@@ -81,6 +81,7 @@ def screw_jack(s):
     av = float(np.interp(rpm, pts[:, 0], pts[:, 1])) * 0.7 / 100 if rpm <= pts[-1, 0] else 0.0
     col = column_mpa(m["sy"], m["E"] * 1e3, K * L / (g["d3"] / 4))
     return {"yield": (m["sy"] / math.hypot(s1, math.sqrt(3) * t1), nf), "column": (col / s1, nf), "motor": (av / T, float(q.get("margin", 1.5))),
+            "bearing": (s["thrust"]["C0a_n"] / F, 2.0),          # NSK table 5.8: at least 2 in ordinary use
             "lock": (math.atan(min(mu) / math.cos(math.radians(15))) / math.atan(g["P"] / (math.pi * g["d2"])), 1.0)}
 
 
@@ -112,7 +113,7 @@ def spur_gear(s):
         ph = math.radians(20)
         Es = float(q.get("elastic_modulus_gpa", 207)) * 1e3 / (2 * (1 - float(q.get("poissons_ratio", 0.292)) ** 2))
         R = 1 / (2 / (d1 * math.sin(ph)) + 2 / (d2 * math.sin(ph)))
-        out["contact"] = ((s["surface_strength_mpa"] / math.sqrt(Kv * Wt / (F * math.cos(ph)) * Es / (math.pi * R))) ** 2, nd)
+        out["contact"] = ((s["surface_strength_mpa"] / math.sqrt(Kv * Wt / (F * math.cos(ph)) * Es / (math.pi * R))) ** 2, nd if "allowable_contact_mpa" in q else 1.15 ** 2)          # 1.15 on stress for a strength read from the steel's hardness (KHK Gear Guide)
     return out
 
 
@@ -148,7 +149,7 @@ def pressure_vessel(s):
     Fb = p * math.pi * ri ** 2 / nb
     As = math.pi / 4 * (d - 0.9382 * P) ** 2
     nom = float(q.get("bolt_torque_nm", 6)) * 1e3 / (0.2 * d)
-    grip = tc + 8
+    grip = tc + s["flange_thickness_mm"]
     kb, km = 207e3 * As / grip, frustum_k(m["E"] * 1e3, d, 1.5 * d, grip / 2) / 2                       # two cones meeting at mid-grip
     C = kb / (kb + km)
     nu = float(q.get("poisson", 0.29 if m["steel"] else 0.33))
@@ -158,7 +159,7 @@ def pressure_vessel(s):
 
 
 def clamp(s):
-    """straight-beam statics of the C: the spine carries F and F (throat + a / 2), the arm F times its own length; thread shear over half the cylinder; screw by T = 0.2 F d"""
+    """straight-beam statics of the C: the spine carries F and F (throat + a / 2), the arm F times its own length; thread shear over half the cylinder; screw by T = 0.2 F d, as a twisted and pulled bar and as a pinned column"""
     q, w = s["requirements"], s["screw"]
     a, t, T, F = s["rounded"]["a"], s["rounded"]["t"], float(q["throat_mm"]), float(q["force_n"])
     sy = MAT.MATERIALS[q.get("frame_material", "6061_T6")]["sy"]
@@ -166,7 +167,10 @@ def clamp(s):
     spine = lambda f: sy / (f / (a * t) * (1 + 6 * (T + a / 2) / a))
     arm = lambda f: sy / (6 * f * T / (t * a * a))
     n = float(q.get("n_frame", 2.0))
-    return {"spine": (spine(F), n), "arm": (arm(F), n), "spine_hand": (spine(Fh), 1.0), "arm_hand": (arm(Fh), 1.0), "force": (Fh, F), "proof": (600 * w["At"] / Fh, 1.5),
+    r3 = (w["d"] - 1.2269 * w["pitch"]) / 2                                                            # the thread's root: area, polar moment A r^2 / 2, radius of gyration r / 2
+    A3, free = math.pi * r3 ** 2, s["jaw_gap_mm"] - s["trim"]["floor"]                                # wound down to the lower jaw: the gap less the floor of the pad
+    return {"spine": (spine(F), n), "arm": (arm(F), n), "spine_hand": (spine(Fh), 1.0), "arm_hand": (arm(Fh), 1.0), "force": (Fh, F), "twist": (640 / math.sqrt((Fh / A3) ** 2 + 3 * (Fh * 0.2 * w["d"] * r3 / (A3 * r3 ** 2 / 2)) ** 2), 1.5),
+            "bow": (A3 * column_mpa(640, 207e3, 2 * free / r3) / Fh, 2.0),
             "strip": (sy / math.sqrt(3) * math.pi * w["d"] * a / 2 / Fh, 1.5)}
 
 

@@ -9,6 +9,8 @@ import json
 import math
 
 from . import _shared as SH
+from ..schema import turn
+from ..timber import END, HEAD
 from ._shared import No
 
 AX = "xyz"
@@ -16,6 +18,7 @@ UV = {0: (1, 2), 1: (0, 2), 2: (0, 1)}          # face axes of CONTRACT.md by no
 FAR = 500.0          # mm, "without end" for the space of a mating part
 CLR = 0.5          # mm between a screw head or driver and the next wall. MY CHOICE: ISO 2768-m is +-0.2 on a 6-30 mm size, both sides, rounded up
 DRIVER = lambda d: _f(3.4 * d + 13)          # mm of free space behind a screw's seat: its head plus the short arm of a hex key. MY CHOICE (34 mm for M6)
+MILL_R = 2.0          # mm, the smallest root radius offered on a milled part: what a 4 mm cutter leaves, and the judge asks for depth / 12. MY CHOICE
 ARC = 32          # segments per quarter circle in the 2D check
 
 
@@ -55,12 +58,19 @@ def MIN(*t):
     return _ext(min, t)
 
 
+def UP(x, step=1.0):
+    """x rounded up to a whole number of steps, so that what follows from a screw head or a radius is still a size someone would write on a drawing"""
+    if isinstance(x, str):
+        return f"({_f(step)} * ceil({x} / {_f(step)} - 1e-06))"
+    return _f(step * math.ceil(x / step - 1e-6))
+
+
 @functools.lru_cache(20000)
 def _code(e):
     return compile(e, "expr", "eval")
 
 
-_FN = {"__builtins__": {}, "min": min, "max": max, "abs": abs, "sqrt": math.sqrt}
+_FN = {"__builtins__": {}, "min": min, "max": max, "abs": abs, "sqrt": math.sqrt, "ceil": math.ceil}
 
 
 def ev(x, P):
@@ -146,6 +156,8 @@ class Part:
         self.adds, self.cuts, self.blends, self.space, self.ghosts, self.limits = [], [], [], [], [], []
         self.round = None
         self.used_dims, self.used_feats, self.stretch, self.corner_of = set(), set(), {}, []
+        self.exact = set()          # axes whose overall size already follows from a stated number, so they are not rounded
+        self.lean, self.effort = {}, 1.0          # see run.py: the free values that stay at one end unless nothing holds there, and how dear the shape is to make beside a plain one
         lim = spec.get("limits") or {}
         self.proc = spec.get("process")
         self.process = self.proc
@@ -360,38 +372,50 @@ class Part:
                 self.free[k], self.params[k] = [a, b], _f((a + b) / 2)
 
     def _sizes(self):
-        """an exact or minimum overall size moves the edge of the solid the family named in `stretch`"""
-        for a, c in (self.spec.get("size_mm") or {}).items():
-            k = AX.index(a)
-            if "max" in c and "eq" not in c and "min" not in c or k not in self.stretch:
+        """an exact or minimum overall size moves the edge of the solid the family named in `stretch`. An overall size the request leaves open is rounded up to a whole millimetre the same way"""
+        size = self.spec.get("size_mm") or {}
+        for a, c in size.items():
+            if AX.index(a) in self.stretch and ("eq" in c or "min" in c):
+                self._set_size(a, c)
+        for k in self.stretch:
+            c = size.get(AX[k], {})
+            if "eq" in c or k in self.exact:
                 continue
-            v, (mode, ids) = c.get("eq", c.get("min")), self.stretch[k]
-            mine = [p for p in self.adds if p["id"] in ids]
-            rest = [self._reach(p, k) for p in self.adds if p["id"] not in ids]
-            own = [self._reach(p, k) for p in mine]
-            lo, hi = MIN(*[r[0] for r in rest + own]), MAX(*[r[1] for r in rest + own])
-            if mode == "both":
-                mid = K(0.5, S(MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])))
-                new = S(mid, -v / 2), S(mid, v / 2)
-            else:
-                new = (None, S(lo, v)) if mode == "hi" else (S(hi, -v), None)
-            own_lo, own_hi = MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])
-            for p in mine:
-                i = None if k == p["ax"] else UV[p["ax"]].index(k)
-                cell = (lambda e: p["w"][e]) if i is None else (lambda e: p["pts"][e][i])
-                for e, x in enumerate(new):
-                    if x is None or p["kind"] != "box":
-                        continue
-                    if "eq" in c:
-                        bound = (own_lo, own_hi)[e]
-                        self.never(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
-                        x = x if p["id"] in ids else cell(e)
-                    else:
-                        x = (MIN, MAX)[e](cell(e), x)
-                    if i is None:
-                        p["w"][e] = x
-                    else:
-                        p["pts"][e][i] = x
+            own = [self._reach(p, k) for p in self.adds if p["id"] in self.stretch[k][1]]
+            v = UP(S(MAX(*[r[1] for r in own]), N(MIN(*[r[0] for r in own]))))
+            self._set_size(AX[k], {"round": MIN(v, c["max"]) if "max" in c else v})
+
+    def _set_size(self, a, c):
+        k = AX.index(a)
+        v, (mode, ids) = c.get("eq", c.get("min", c.get("round"))), self.stretch[k]
+        mine = [p for p in self.adds if p["id"] in ids]
+        rest = [self._reach(p, k) for p in self.adds if p["id"] not in ids]
+        own = [self._reach(p, k) for p in mine]
+        lo, hi = MIN(*[r[0] for r in rest + own]), MAX(*[r[1] for r in rest + own])
+        if "round" in c:
+            lo, hi = MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])
+        if mode == "both":
+            mid = K(0.5, S(MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])))
+            new = S(mid, K(-0.5, v)), S(mid, K(0.5, v))
+        else:
+            new = (None, S(lo, v)) if mode == "hi" else (S(hi, N(v)), None)
+        own_lo, own_hi = MIN(*[r[0] for r in own]), MAX(*[r[1] for r in own])
+        for p in mine:
+            i = None if k == p["ax"] else UV[p["ax"]].index(k)
+            cell = (lambda e: p["w"][e]) if i is None else (lambda e: p["pts"][e][i])
+            for e, x in enumerate(new):
+                if x is None or p["kind"] != "box":
+                    continue
+                if "eq" in c:
+                    bound = (own_lo, own_hi)[e]
+                    self.never(f"its stated size of {v:g} mm along {a}: what sits on it needs more", self._spill(k, e, x, bound))
+                    x = x if p["id"] in ids else cell(e)
+                else:
+                    x = (MIN, MAX)[e](cell(e), x)
+                if i is None:
+                    p["w"][e] = x
+                else:
+                    p["pts"][e][i] = x
 
     @staticmethod
     def _spill(k, e, edge, need):
@@ -442,6 +466,8 @@ class Part:
             if i["id"] not in self.ifs:
                 raise No(f"it cannot make the {i['kind']} {i['id']}")
         self._pull_in()
+        if not self.lean and len([k for k in self.free if not k.startswith("e_")]) > 0:          # how far a part goes past what it carries stays at the least, unless nothing holds there
+            self.lean = {k: 0.0 for k in self.free if k.startswith("e_")}
         feats = []
         for n in range(len(self.adds) + 1):
             feats += [{"id": f"blend{i}", **{k: v for k, v in b.items() if k != "after"}} for i, b in enumerate(self.blends) if b["after"] == n]
@@ -462,7 +488,8 @@ class Part:
                 if not got["ok"]:
                     raise No(f"what is left after the clearances are cut away is not one sound body ({got['error']})")
         return {"id": id, "family": self.family, "why": why, "design": {"params": self.params, "features": feats}, "free": self.free, "interfaces": self.ifs,
-                "walls": [w for w in self.walls if w in self.params], "flat": flat, "assumed": self.assumed}
+                "walls": [w for w in self.walls if w in self.params], "flat": flat, "assumed": self.assumed,
+                **({"lean": {k: e for k, e in self.lean.items() if k in self.free}} if self.lean else {}), **({"effort": self.effort} if self.effort != 1.0 else {})}
 
 
 def _json(p):
@@ -503,8 +530,8 @@ class Face:
             L = self.fill.get("l_mm") or i["l_mm"]
             if int(i.get("count") or 1) > 1:
                 raise No(f"it places one slot per interface, and {self.id} has {i['count']}")
-            j = 0 if i["along"] == "u" else 1
-            self.pts = [tuple(_f(sg * (L - self.d) / 2) if a == j else 0.0 for a in (0, 1)) for sg in (-1, 1)] if L > self.d else [(0.0, 0.0)]
+            cs = turn(i["along"])
+            self.pts = [tuple(_f(sg * q * (L - self.d) / 2) if q else 0.0 for q in cs) for sg in (-1, 1)] if L > self.d else [(0.0, 0.0)]
             self.need = SH.edge_min(self.d, None, p.tmin)
             self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":
@@ -512,7 +539,7 @@ class Face:
             if i.get("fit") == "clearance":          # MY CHOICE: 2 % of the diameter, between 0.2 and 1 mm, so a tube or shaft slides in
                 self.d = self.fill["bore_mm"] = _f(self.d + min(1.0, max(0.2, 0.02 * self.d)))
                 p.assume(f"{self.id}.bore_mm", self.d, f"clearance on the {i['d_mm']:g} mm shaft or pipe; MY CHOICE 2 %, 0.2 to 1 mm")
-            self.need = self.d / 2 + max(3.0, 0.15 * self.d)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
+            self.need = UP(self.d / 2 + max(3.0, 0.15 * self.d), 0.5)          # MY CHOICE ring around a bore in a plate: 15 % of the bore, at least 3 mm
             self.tneed = i.get("min_length_mm") or 0.0
             self.head = self.d if self.role != "free" else 0.0
         elif k == "boss":
@@ -539,6 +566,8 @@ class Face:
         if self.blind:
             self.tneed = self.blind + p.tmin
         self.need = max(SH.edge_min(self.d, sc, p.tmin), self.head / 2, D / 2 + p.tmin if D else 0.0)
+        if i.get("wood_screw"):          # a wood screw near the end of a board splits it
+            self.head, self.need = _f(HEAD * self.d + 2 * CLR), UP(END * self.d, 0.5)
         self.hard = max(self.d, D) / 2 + p.tmin          # the least that leaves a wall: used along an axis whose stated size is too tight for the usual distance (the judge holds the edge rule)
 
     def _pad(self):
@@ -709,7 +738,7 @@ def hole_to_bend(p, f, a, face, t, r):
 def thick(spec, span, width, tmin):
     """upper end for a plate's thickness: 2.5 times what a cantilever of this span and width needs for the loads at a third of yield and, when a deflection limit is given, for stiffness.
     Only sets how far the optimizer may look; the judge decides. Never below 4 x the thinnest wall or 10 mm, never above 0.6 of the span or 60 mm."""
-    from ...cad.materials import MATERIALS
+    from ..matdb import MATERIALS
     m = MATERIALS.get(spec.get("material") or "6061_T6") or MATERIALS["6061_T6"]
     F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
     M = F * span + sum(math.hypot(*w["moment_nmm"]) for w in spec.get("loads") or [] if w.get("moment_nmm"))
@@ -717,7 +746,7 @@ def thick(spec, span, width, tmin):
     t = math.sqrt(6 * M / (b * m["sy"] / 3.0)) if M else 0.0
     dl = (spec.get("limits") or {}).get("max_deflection_mm")
     if dl and M:
-        t = max(t, (4 * M * span ** 2 / (m["E"] * 1e3 * b * dl)) ** (1 / 3))
+        t = max(t, (4 * M * span ** 2 / (m["E"] * b * dl)) ** (1 / 3))
     return max(4 * tmin, 10.0, min(2.5 * t, 0.6 * span, 60.0))
 
 
@@ -764,11 +793,17 @@ def family(name, variants):
         except No as e:
             return [], str(e)
         out, why, seen = [], {}, set()
-        for id, text, build in todo:
-            p = Part(spec, name)
+        for id, text, *builds in [(i, t, *(b if isinstance(b, tuple) else (b,))) for i, t, b in todo]:          # several ways to build one shape: the first that can be made
             try:
-                flat = build(p)
-                c = p.finish(id, text, flat)
+                for n, build in enumerate(builds, 1):
+                    p = Part(spec, name)
+                    try:
+                        c = p.finish(id, text, build(p))
+                        break
+                    except No as e:
+                        first = e if n == 1 else first
+                        if n == len(builds):
+                            raise first from None
                 key = json.dumps(c["design"], sort_keys=True)
                 if key not in seen:          # two variants can come out the same
                     out.append(c)
@@ -778,7 +813,7 @@ def family(name, variants):
         return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
-        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process")}, sort_keys=True))
+        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain")}, sort_keys=True))
 
     def match(spec):
         out, why = go(spec)

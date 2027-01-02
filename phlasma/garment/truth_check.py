@@ -11,7 +11,8 @@ spec (all keys optional; what is left out is reported under not_checked, never p
   measurements  {name: {"kind": "length", "piece", "mm", "tol_mm"} | {"kind": "girth", "pieces", "at", "mm", "tol_mm"}
                 | {"kind": "line", "lines": [[piece, line], ..], "mm", "tol_mm"} | {"kind": "cut_width", "pieces", "mm", "tol_mm"}}
                 length = along the cloth up the middle of a piece; girth = round the pieces at a share of their height; line = along pattern edges on the
-                worn cloth, added up (centre back length, a zip); cut_width = widths of the flat pieces added up
+                worn cloth, added up (centre back length, a zip), plus, with "across": [[piece, corner, corner], ..], straight from corner to corner over a piece
+                (corner k = where pattern line k starts), for a centre back that runs down the middle of a piece; cut_width = widths of the flat pieces added up
   collar        {"piece", "type": "stand"|"fall"} | null       null = no collar
   zone_mm       {"top": [lo, hi], "bottom": [lo, hi]}          height of the garment's top and bottom over the floor
   fabric        {"density": kg/m2, ...}                        any key is compared with job["sim"]
@@ -52,6 +53,7 @@ LIMITS = dict(
     floor_mm=30.0,
     density_pct=10.0)
 FACE = -1.0     # `place` lays every pattern with its drawing towards the skin (+x of a front runs to the wearer's right, of a back to the left), so the drawing shows the wrong side
+                # (a job whose "view" says "right side ..." is drawn from the face instead: its pieces carry their own place on the body, `start`)
 SPEC_KEYS = ("pieces", "seams", "openings", "measurements", "collar", "zone_mm", "fabric", "open_edges", "face_down")
 REQUIRED = ("outline", "pieces", "seam_graph", "seam_lengths", "seam_direction", "finite", "settled", "seam_gap", "stretch", "penetration", "worn", "measurements")
 CANNOT_DECIDE = ("resemblance to a photo or sketch (silhouette, collar style, lapel roll, proportions nobody stated a number for)", "whether the stated spec is the right spec",
@@ -311,6 +313,19 @@ def piece_length(X, uv, T):
     return _cut(X[T], uv[T][:, :, 0] - ((u.min() + u.max()) / 2 + 1e-7))
 
 
+def _drawn_from_face(job):
+    """Does the drawing show the right side? Only where the job says so and every piece carries its own place, so `place` lays none of them."""
+    return str(job.get("view", "")).startswith("right side") and all(p.get("start") for p in job["patterns"])
+
+
+def corner_length(X, uv, T, a, b):
+    """Length along the worn cloth (mm) of the straight pattern line from a to b (metres), over the triangles T."""
+    d = (b - a) / np.linalg.norm(b - a)
+    along = (uv[T].mean(1) - a) @ d
+    T = T[(along > 0) & (along < np.linalg.norm(b - a))]
+    return _cut(X[T], (uv[T] - a) @ np.array([-d[1], d[0]]) + 1e-7)
+
+
 def _named_at(n):
     n = n.lower()
     for k in ("front", "back"):
@@ -476,7 +491,8 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
         pv = float((d[: ins[:len(X)].sum()] > 0.5).sum() / len(X) * 100)
         out["penetration"] = res(max(pv, deep) < L["penetration_pct"] and mx <= L["penetration_max_mm"], vertices_pct=round(pv, 3), points_pct=round(pct, 3), max_mm=round(mx, 2), points=len(Q))
         bad, c = [], X.mean(0)
-        sl = V[(np.abs(V[:, 2] - c[2]) < 0.03) & (np.abs(V[:, 0]) < 0.25)]
+        at = min(max(c[2], V[:, 2].min() + 0.03), V[:, 2].max() - 0.03)      # a tailor's form ends above the middle of a long skirt: compare with its lowest slice
+        sl = V[(np.abs(V[:, 2] - at) < 0.03) & (np.abs(V[:, 0]) < 0.25)]
         off = float(np.linalg.norm(c[:2] - (sl.min(0) + sl.max(0))[:2] / 2) * 1000) if len(sl) else math.inf
         if off > L["centre_mm"]:
             bad.append(f"garment centre is {off:.0f} mm from the body's centre in plan")
@@ -513,7 +529,7 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
         # One piece alone can mislead (the inner half of a sleeve is nearest the ribs, not the arm), so the pieces sewn together answer as one
         PP = [Piece(p) for p in job["patterns"]]
         f = face_out(X, uv, T, pid, np.asarray(body[0], float), np.asarray(body[1], int))
-        f = np.r_[f, np.zeros(len(names) - len(f))]
+        f = np.r_[f, np.zeros(len(names) - len(f))] * (-1 if _drawn_from_face(job) else 1)
         col = spec.get("collar") or {}
         loose = {col.get("piece")} if col.get("type") == "fall" else set()
         down, bad = set(spec.get("face_down") or []), []
@@ -545,13 +561,17 @@ def check_state(job, spec, st, body=None, later=None, later_s=None, steps=None, 
         bad, got = [], {}
         for n, q in spec["measurements"].items():
             k = q["kind"]
-            used = [q["piece"]] if k == "length" else [a for a, _ in q["lines"]] if k == "line" else q["pieces"]
+            used = [q["piece"]] if k == "length" else [a for a, *_ in q["lines"] + q.get("across", [])] if k == "line" else q["pieces"]
             if any(a not in names for a in used):
                 bad.append(f"{n}: the piece to measure is missing")
                 continue
             if k == "line":
                 on = on_lines(job, uv, pid, q["lines"])
                 v = sum(float(np.linalg.norm(X[e[:, 0]] - X[e[:, 1]], axis=1).sum()) * 1000 for e in (E[o[E].all(1)] for o in on))
+                for a, i, j in q.get("across", []):
+                    at = names.index(a)
+                    c = [ln[0] / 1000 for ln in Piece(job["patterns"][at]).lines]
+                    v += corner_length(X, uv, T[pid[T[:, 0]] == at], c[i], c[j])
             elif k == "cut_width":
                 v = sum(float(np.ptp(Piece(job["patterns"][names.index(a)]).P[:, 0])) for a in used)
             else:

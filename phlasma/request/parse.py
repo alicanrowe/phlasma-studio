@@ -18,6 +18,7 @@ LEN, N_ = r"[LC]\d+", r"C\d+"
 ADJ = (r"(?:clearance|tapped|countersunk|countersink|csk|counterbored|counterbore|cbore|through|thru|plain|drill|drilled|mount|fixing|round|evenly|equally|even|equal|space|hex|socket|cap|head|machine|standard|metric|"
        r"screw|bolt|fastener|small|smooth|threaded|matching|same|corner|button|pan|flat-head|size|diameter|close|normal|clear|free|fit|pilot|wood|lag|anchor)")
 NOUN = r"(?:hole|bolt|screw|fastener|thread|stud|anchor|drilling|cap-screw)"
+OF_PLATE = r"@material\d+|flat|thin|thick|solid|plain|plywood|mount|base|cover|adapter|backing|end|top|table|bottom|wall|floor|blanking|blank"          # what may stand between "round" and the name of a plate
 PARTS = [          # first match in this order wins; (pattern over lemmas, frame, shape words it carries)
     (r"(?:c|g)-clamp|(?:c|g) clamp", "verb:clamp"), (r"(?:round |dowel |clevis |hinge |solid |straight |plain |steel )*(?:pin|dowel|axle|rod)(?= |$)(?! (?:holder|hanger|support|bracket|mount|clamp|clip|stay|standoff|stand-off|end|hook|block|hole|bore))", "shaft"), (r"(?:compression |coil |helical |return )*spring", "verb:spring"), (r"(?:screw jack|screw-jack|jack screw|jackscrew|lead screw jack)", "verb:screw_jack"),
     (r"(?:spur )?gear (?:pair|set)|spur gear|gear", "verb:spur_gear"), (r"(?:pressure vessel|pressure-vessel|pressure tube|pressure chamber|pressure housing|pressure tank)", "verb:pressure_vessel"),
@@ -28,13 +29,14 @@ PARTS = [          # first match in this order wins; (pattern over lemmas, frame
     (r"(?:u|channel|u-shape|c)[- ]?(?:shape )?(?:bracket|channel)|channel bracket|u-bracket|u-channel", "channel"),
     (r"(?:pipe|rod|tube|cable|hose|pole|conduit|handrail|rail|bar|closet rod|curtain rod|broom|sensor|dowel|tool|flashlight)(?: (?:wall|mount))? (?:holder|hanger|support|bracket|mount|stand-off|standoff|clamp|clip|stay)|pipe-holder", "holder"),
     (r"(?:mount |fix |adapter |adaptor |base |cover |end |backing |back |side |face |connector |connecting |splice |joining |motor |bolt |blanking |leg |flat |interface |wall |rectangular |square |thin |gusset |support |fixture |tooling |tool )*plate|adapter|adaptor|lid|cover|shim|blanking panel|panel|tab|strap", "plate"),
-    (r"(?:pipe |blind |shaft )?flange", "flange"), (r"(?:round |circular |flat )*(?:disc|disk)|(?:round|circular) (?:mount |base |cover |adapter )?(?:plate|cover|lid)", "disc"), (r"(?:idler |guide |small |track )*(?:wheel|roller|idler)", "disc"),
+    (r"(?:pipe |blind |shaft )?flange", "flange"), (rf"(?:round |circular |flat |@material\d+ |thin |solid |plain |blank |base |cover |mount )*(?:disc|disk)|(?:round|circular|disc-shape|disk-shape)(?: (?:{OF_PLATE}))* (?:plate|cover|lid|sheet|board|panel|blank|blank panel|table-top|tabletop|top|shelf|seat|piece)|circle(?= (?:of|in|from|cut) )|@material\d+ circle(?= (?:,|[LC]\d))", "disc"), (r"(?:idler |guide |small |track )*(?:wheel|roller|idler)", "disc"),
     (r"(?:round |cylindrical |plain |thread |tapped |male |female |mount |shaft |reducer |reducing |step )*(?:spacer|stand-off|standoff|bushing|sleeve|washer|collar|ferrule|ring)(?: (?:tube|ring|block))?|tube spacer", "spacer"),
     (r"(?:coat |wall |ceiling |utility |bag |tool |bike |plant )*hook|hook", "hook"), (r"(?:wall |locating |tool |coat |mount )*peg|spigot|stub", "peg"),
     (r"(?:crank |lever |bell |control )*(?:lever|crank)(?: arm)?|rocker(?: arm)?", "lever"), (r"(?:torque|swing|pivot|idler|crank|actuator|control|rocker) arm", "lever"), (r"(?:connecting |tie |drag |flat )?link(?: arm| bar| plate)?|connecting rod|conrod|tie[- ]bar|tie[- ]rod|dogbone|dog-bone|linkage", "link"),
     (r"(?:electronics |project |junction |open |open-top )*(?:enclosure|box|case|tray|housing|tub)", "enclosure"), (r"(?:end |tube |pipe |dust )*(?:cap|plug|bung)", "cap"),
     (r"(?:corner |shelf |angle |wall |ceiling |right-angle |right angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
     (r"stepped shaft|shaft", "shaft"), (r"(?:solid |clamp |tie |cross |mount |rack |vial |tube |test |test-tube )*(?:block|blank|bar|slab|rack)|cube", "block"),
+    (r"(?<!for a )(?<!for an )(?<!for the )(?<!for )(?:round |plain |straight )*tube(?= .*\b(?:bore|inside|id|hole)\b)", "spacer"),
 ]
 # understood, but one rigid part from the contract's interfaces cannot express it; named so the refusal is plain
 NOT_ONE_PART = re.compile(r"\b(?:hinge|assembly|gearbox|mechanism|linkage mechanism|ratchet|latch|snap|snaps|vise|scissor|folding|foldable|adjustable|telescop\w+|swivel\w*|rotating|moving|sliding|quick-release|spring-load\w*)\b")
@@ -189,9 +191,9 @@ def grammar(p):
     # ---- hole spacing
     CEN = r"(?:between (?:the )?(?:hole |bolt |screw )?center|center to center|center-to-center|on center|c-c|c/c|ctc|hole center|center distance|center(?! (?:bore|hole|@|drill)))"
     FR = r"(?! (?:from|in from|off|inside|above|below|out|x|by)(?= ))"
-    R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle)(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
+    R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle|circle(?= |$))(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
     R(rf"(?:(?:on|in|at|with|arranged|as|a|an|the) )*(?P<a>C\d+) (?:x|by) (?P<b>C\d+) (?:grid|array|matrix)(?: (?:with|at|of|on|,|a|and))* (?P<v>{LEN})(?: (?:spacing|pitch|apart|center|between center))*", lambda m: Fact("pat", k="grid", nu=int(val(m["a"])), nv=int(val(m["b"])), d=ln(m["v"])))
-    R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
+    R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: False if re.match("hole|bolt|screw", m[0]) and re.search(r"[LCSU]\d+(?: [a-z-]+)? $", m.string[:m.start()]) else Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:pattern|spacing|pitch|center|grid)(?: (?:of|is|:|at|=|are))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:(?:on|in|at|with) )*(?:an? |the )?(?:standard )?(?P<a>{LEN}) (?:square (?:bolt |hole |mount )?(?:pattern|spacing|grid)|(?:bolt |hole |mount )?square(?= (?:\.|,|;|and|with|pattern|for|on)|$)(?! plate| block)|square center|square)(?! (?:plate|block|base|tube|,? ?{LEN} thick))", lambda m: False if not re.search(rf"(?:hole|bolt|screw|S\d+|clearance|tapped)[^.;]*$", m.string[:m.start()]) else Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["a"])))
     R(rf"(?:on|in|at) (?:an? )?square (?:pattern )?(?:of |with )?(?P<a>{LEN})(?: (?:side|apart|spacing|pitch|center|on a side))*", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["a"])))
@@ -228,14 +230,18 @@ def grammar(p):
     R(r"(?:, |\( )?(?P<h>H\d+)(?: fit| tolerance)?(?: \))?", lambda m: _fit_near(p, m))
     R(r"(?P<b>@bore\d+) (?:(?:with|as|a|an|in|\(|,|is) )*(?P<k>press[- ]fit|sliding fit|slip fit|slide fit|running fit|clearance fit|loose fit|close fit|interference fit|clearance|snug fit)(?: \))?", lambda m: p.fact_of(m["b"]).update(fit="press" if re.match("press|interf", m["k"]) else "clearance") or p.fact_of(m["b"]))
     # ---- slots, cutouts, edges
+    R(rf"(?:(?P<n>C\d+) )?(?:a |an |vent |through |mount |long |curved |straight |elongated |adjustment |radial |through )*slot (?P<w>{LEN}) wide(?: and| ,| by| x)? (?P<l>{LEN}) long(?: each)?|(?:(?P<n2>C\d+) |a |an )(?P<w2>{LEN}) wide(?: and| ,| by| x)? (?P<l2>{LEN}) long (?:straight |through |radial )*slot|(?:(?P<n3>C\d+) )(?P<w3>{LEN}) wide (?:straight |through |radial )*slot(?: ,)? (?P<l3>{LEN}) long(?: each)?",
+      lambda m: False if "curved" in m[0] else Fact("slot", n=int(val(m["n"] or m["n2"] or m["n3"])) if m["n"] or m["n2"] or m["n3"] else 1, w=ln(m["w"] or m["w2"] or m["w3"]), l=ln(m["l"] or m["l2"] or m["l3"]), way="out" if "radial" in m[0] else None))
+    R(rf"(?P<n>C\d+) (?:straight |through |radial |mount )*slot (?P<k>(?:(?:equally|evenly|spaced|space|arranged|placed|around|round|on|in|a|an|the|at) )*@pat\d+)(?: ,| ,? each)* (?P<w>{LEN}) wide(?: and| ,| by| x)? (?P<l>{LEN}) long(?: each)?", lambda m: Fact("slot", n=int(val(m["n"])), w=ln(m["w"]), l=ln(m["l"]), way="out" if "radial" in m[0] else None), keep=("k",))
     R(rf"(?:(?P<n>C\d+) )?(?:a |an |vent |through |mount |long |elongated |adjustment |cable )*(?:(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) )(?:vent |mount |long |elongated |adjustment )*slot", lambda m: Fact("slot", n=int(val(m["n"])) if m["n"] else 1, w=min(ln(m["a"]), ln(m["b"])), l=max(ln(m["a"]), ln(m["b"]))))
     R(rf"(?:(?P<n>C\d+) )?(?:a |an |vent |through |mount |elongated )*slot(?: (?:each|of|,|\(|that is|is|are|measuring))* (?P<a>{LEN})(?: wide| long)? (?:x|by|and) (?P<b>{LEN})(?: wide| long)?(?: each)?(?: \))?", lambda m: Fact("slot", n=int(val(m["n"])) if m["n"] else 1, w=min(ln(m["a"]), ln(m["b"])), l=max(ln(m["a"]), ln(m["b"]))))
     R(rf"(?:a |an )?(?P<w>{LEN}) wide slot(?: ,)? (?P<l>{LEN}) long|(?:a |an )?slot (?P<w2>{LEN}) wide(?: and| ,)? (?P<l2>{LEN}) long", lambda m: Fact("slot", n=1, w=ln(m["w"] or m["w2"]), l=ln(m["l"] or m["l2"])))
     R(rf"(?:C\d+ |a |an )?(?:rectangular |square )?(?:window|cutout|cut-out|opening)(?: (?:of|,|is|measuring|that is))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})|(?:a |an )?(?P<c>{LEN}) (?:x|by) (?P<d>{LEN}) (?:rectangular |square )?(?:window|cutout|cut-out|opening)", lambda m: Fact("window", a=ln(m["a"] or m["c"]), b=ln(m["b"] or m["d"])))
+    R(rf"(?:with |and |has |a |an |one )*(?P<a>{LEN}) square (?:through |center |central )*(?:hole|opening|cutout|cut-out|window)|(?:with |and |has |a |an |one )*square (?:through |center |central )*(?:hole|opening|cutout|cut-out|window)(?: (?:of|,|is|measuring))* (?P<b>{LEN})(?: (?:across|wide|on a side|a side|side))?(?! (?:x|by) )", lambda m: Fact("window", a=ln(m["a"] or m["b"]), b=ln(m["a"] or m["b"])))
     CR = r"(?:corner radius|corner-radius|radiused corner|round corner|corner round|radius corner|corner radiused|radius on (?:the |all |each )?(?:C\d+ |outside |outer )*corner|round(?:ed)? the corner)"
-    R(rf"(?:(?:with|and|a|an|the|all|C\d+) )*(?:(?P<a>{LEN})(?: radius)? {CR}|{CR}(?: (?:of|to|at|=|:|with|a|is|r|radius|,))* (?P<b>{LEN})(?: radius)?|r (?P<c>{LEN}) corner|corner r (?P<d>{LEN}))", lambda m: Fact("feature", kind="corner_radius", v=ln(m["a"] or m["b"] or m["c"] or m["d"])))
+    R(rf"(?:(?:with|and|a|an|the|all|C\d+) )*(?:(?P<a>{LEN})(?: radius)? {CR}|{CR}(?: (?:of|to|at|=|:|with|a|is|r|radius|,))* (?P<b>{LEN})(?: radius)?(?! (?:x|by) [LC]\d)|r (?P<c>{LEN}) corner|corner r (?P<d>{LEN}))", lambda m: Fact("feature", kind="corner_radius", v=ln(m["a"] or m["b"] or m["c"] or m["d"])))
     INS = r"(?: (?:in|on|at|to|along|around|for) (?:the |all |each |every |its )?(?:inside |inner |internal |outside |outer |top |sharp |exposed )*(?:corner|edge|bend))"
-    R(rf"(?:(?:with|and|a|an|the|all|add|put) )*(?:(?P<a>{LEN})(?: radius| inside| internal)* (?P<k>fillet|chamfer)|(?P<k2>fillet|chamfer)(?: (?:of|to|at|with|a|all|:|=|the|edge|inside|corner|radius))* (?P<b>{LEN}))(?: radius)?{INS}?", lambda m: Fact("feature", kind=m["k"] or m["k2"], v=ln(m["a"] or m["b"])))
+    R(rf"(?:(?:with|and|a|an|the|all|add|put) )*(?:(?P<a>{LEN})(?: radius| inside| internal)* (?P<k>fillet|chamfer)|(?P<k2>fillet|chamfer)(?: (?:of|to|at|with|a|all|:|=|the|edge|inside|corner|radius))* (?P<b>{LEN})(?! (?:x|by) [LC]\d))(?: radius)?{INS}?", lambda m: Fact("feature", kind=m["k"] or m["k2"], v=ln(m["a"] or m["b"])))
     R(rf"(?:(?:with|and|a|an|the|all|outside|inside) )*(?:fillet|chamfer|round corner|round|break|ease)(?: (?:the|all|sharp|outside|inside|inner|outer))* (?:corner|edge)|(?:with|and|has) (?:fillet|round corner)", lambda m: Fact("feature", kind="corner_radius" if "corner" in m[0] and "fillet" not in m[0] else "chamfer" if re.search("chamfer|break", m[0]) else "fillet", v=None))
     R(rf"(?:(?:with|and|a|an|the|C\d+|add|diagonal|triangular|stiffening|side|has) )*(?:gusset(?! plate)|rib|stiffener|web)(?= |$)(?! (?:plate|bracket))(?: (?P<t>{LEN}) thick)?", lambda m: Fact("feature", kind="rib", v=ln(m["t"]) if m["t"] else None))
     # ---- outer size
@@ -254,7 +260,7 @@ def grammar(p):
 
 
 ATTR = {"thick": "thickness", "thickness": "thickness", "wide": "width", "width": "width", "long": "length", "length": "length", "tall": "height", "high": "height", "height": "height", "deep": "depth", "depth": "depth", "diameter": "diameter",
-        "od": "od", "o.d": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
+        "od": "od", "o.d": "od", "outside": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
         "wall thickness": "wall", "wall": "wall", "gauge": "thickness", "in diameter": "diameter", "across": "width", "across flat": "flats"}
 COMP = {"plate": "plate", "leg": "leg", "side": "leg", "flange": "leg", "arm": "arm", "base": "base", "back": "plate", "backplate": "plate", "ear": "ear", "cheek": "ear", "lug": "ear", "wall": "wall", "shelf": "arm", "foot": "base", "floor": "floor", "bottom": "floor", "lip": "lip", "web": "web", "barrel": "barrel", "gap": "gap",
         "opening": "gap", "slot": "gap", "head": "head", "lid": "plate", "disc": "plate", "washer": "plate", "flat": "plate", "part": None, "bracket": None, "body": None, "sheet": "plate", "material": "plate", "stock": "plate"}
@@ -262,6 +268,12 @@ COMP = {"plate": "plate", "leg": "leg", "side": "leg", "flange": "leg", "arm": "
 
 def _dims(p):
     R, ln = p.rule, p.ln
+    if p.frame in ("bracket", "hook"):          # an edge turned up at the end, which keeps things from sliding off
+        LIP = r"(?:(?:front |end )?(?:lip|upstand|upturn|turn-up|hook)|(?:raised|upturned|turned-up|turned up) (?:end|edge|tip|front|lip))"
+        R(rf"(?:(?:with|and|has|have|a|an|the|plus|its|small|low|it|that|is) )*(?:(?P<v>{LEN})(?: -)?(?: (?:high|tall|deep|upturned|raised|front|end|upward))* {LIP}|{LIP}(?: (?:of|is|that is|height|high|,|:|at|=|be))* (?P<w>{LEN})(?! (?:x|by|from|apart|out|wide|long|thick))(?: (?:high|tall|deep|up|in height))*|(?<!no )(?<!without )(?:with|and|plus) (?:a |an |the )*(?:small |low |upturned |raised |front |end )*{LIP})"
+          r"(?: (?:at|on|along|to) (?:the |its )?(?:very |front |free |far |outer )*(?:end|front|tip|edge|lip))?(?= |$)", lambda m: Fact("lip", v=ln(m["v"] or m["w"]) if m["v"] or m["w"] else None))
+    if p.frame == "bracket":          # "wall leg 60 mm tall": how high the part that lies on the wall is
+        R(rf"(?:(?:the|a|with|and|its|has) )*(?:wall|back|vertical|upright|screw|mount|fix) (?:leg|plate|side|flange)(?: (?:is|of|,|:|be|height|at))* (?P<v>{LEN})(?: (?:tall|high|long|in height))*(?! (?:x|by|thick|wide|from|off|apart|deep))|(?P<w>{LEN})(?: -)? (?:tall |high |long )?(?:wall|back|vertical|upright) (?:leg|flange|side)", lambda m: Fact("dim", a="height", of=None, op="eq", v=ln(m["v"] or m["w"])))
     R(rf"(?:stick|sticking|extend|extending|project|projecting|protrude|protruding|reach|reaching|stand|standing)(?: (?:out|by))* (?P<v>{LEN})(?: (?:straight|out|horizontally|from|off|of|away|the|a))*(?: (?:wall @part\d+|wall plate|back plate|wall|face))?", lambda m: Fact("dim", a="reach", of=None, op="eq", v=ln(m["v"])))
     R(rf"(?:(?:and|is|,|then) )*(?:turned|stepped|step|reduced|necked|machined)(?: (?:down|to))+ (?P<d>{LEN})(?: diameter)?(?: (?:for|over|on|along|the|last|first|final|at))* (?P<l>{LEN})(?: long)?(?P<b>(?: (?:on|at|of|from))* (?:each|both|one|either)(?: of)? end)", lambda m: Fact("step", d=ln(m["d"]), l=ln(m["l"]), both="one" not in m["b"]))
     A = "|".join(sorted((re.escape(a) for a in ATTR), key=len, reverse=True))
@@ -478,6 +490,19 @@ def _places(p):
             return False
         f[k] = v
         return f
+    def ring(m):
+        """slots on a circle: the pattern belongs to the group of slots named last before it, when no round hole stands between"""
+        a, b = p.sentence(m.start())
+        seen = [x for x in re.finditer(r"@(holes|slot|bore)\d+", p.s()) if a <= x.start() < m.start()] or [x for x in re.finditer(r"@(holes|slot|bore)\d+", p.s()) if m.end() <= x.start() < b]
+        if not seen or not seen[-1][0].startswith("@slot") or p.fact_of(m["p"])["k"] != "bcd" or p.fact_of(seen[-1][0]).get("pat"):
+            return False
+        t = p.fact_of(seen[-1][0])
+        t["pat"], p.fact_of(m["p"]).used = p.fact_of(m["p"]), True
+        return t
+    EVEN = r"(?:equally|evenly|equal|even|spaced|space|arranged|placed|around|round|on|in|a|an|the|at|,|set|laid out|center|cut|with their center)"
+    R(rf"(?:{EVEN} )*(?P<p>@pat\d+)(?: (?:equally|evenly|spaced|space))*", ring)
+    R(r"(?:,|and|point|run|cut|lie|set|arranged|all|they|each|long|way|pointing|running) ?(?:,|and|point|run|cut|lie|set|arranged|all|they|each|long|way|pointing|running| )*(?:radially|radial|outward|outwards|toward the center|to the center)", lambda m: give(m, "way", "out", "slot"))
+    R(r"(?:radially|radial|outward|outwards|tangentially|tangential)", lambda m: give(m, "way", "round" if "tang" in m[0] else "out", "slot"))
     # spacing first: it names the group
     def pat(m):
         f = p.fact_of(m["p"])
@@ -588,9 +613,15 @@ def _parts(p):
     if not best or p.unsupported and best[2].startswith("verb:"):
         return
     p.frame, m = best[2], best[3]
+    if p.frame == "plate":          # "steel plate, round, 160 mm diameter", "the plate is round"
+        late = re.match(r"(?: ,)?(?: (?:is|that is|which is))? (?:round|circular|disc-shape|disk-shape)(?= (?:,|\.|;|and|with|@|[LC]\d)|$)", s[m.end():])
+        if late:
+            p.frame, best = "disc", (*best[:2], "disc", *best[3:])
+            for i in p.span(m.end() + 1, m.end() + late.end())[::-1]:
+                del p.atoms[i]
     if p.frame == "plate" and re.search(r"(?:^| )(?:peg|spigot)(?= |$)", s):          # a wall plate with a peg is a peg
         p.frame = "peg"
-    f = Fact("part", frame=best[2], word=m[0])
+    f = Fact("part", frame=best[2], word=re.sub(r"@\w+ ", "", m[0]))
     idx = p.span(m.start(), m.end())
     for i in idx:
         f.at |= p.atoms[i][1]
@@ -791,10 +822,58 @@ def _name(p):
     return w or "part"
 
 
+_END = r"(?:at|on|in|near) (?:each|both|either) ends?(?: of (?:it|the \w+))?"
+
+
+_NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?(?:\s?(?:mm|cm|in(?:ch(?:es)?)?\b|\"))?"
+_STUFF = r"(?:(?:(?:mild|stainless|cold[- ]rolled|galvani[sz]ed|cast|solid|flat|thick|thin|white|birch|metal|steel|alumini?um|brass|bronze|copper|titanium|oak|ply(?:wood)?|acrylic|delrin|pla|petg|abs|plastic|leather|\d{4}(?:-?t\d+)?)|\d+(?:[.,/]\d+)?\s?(?:mm|cm|in(?:ch)?|\")(?:\s(?:thick|dia(?:meter)?))?)\s+)*"
+_FLAT = r"(?:(?:mounting|base|cover|adapter|end|back(?:ing)?|blanking|top)\s+)?(?:plates?|covers?|lids?|blanks?)"
+
+
+def _discs(t):
+    """a plate that is called round is a disc: "round steel plate 120 mm across", "a 100 mm round brass plate", "plate, round, 110 mm". The words change places, no number does"""
+    R = r"(?:round|circular)"
+    t = re.sub(rf"\b{R}\s+({_STUFF})(?:table\s*top|tabletop)\b", r"round \1plate", t, flags=re.I)
+    t = re.sub(rf"\b{R}\s+({_STUFF})base\b(?!\s+(?:plate|for|of|with\s+a\s+(?:post|column)))", r"round \1plate", t, flags=re.I)
+    t = re.sub(rf"(?<![\w.])({_NUM}) {R}\s+({_STUFF})({_FLAT})\b", r"\2round \3 \1 diameter", t, flags=re.I)
+    t = re.sub(rf"\b{R}\s+({_STUFF})({_FLAT})\b(?!\s+(?:holder|stand|rack))", r"\1round \2", t, flags=re.I)
+    t = re.sub(rf"\b({_FLAT})\s*,\s*{R}\b(?!\s+(?:hole|bar|rod|corner))", r"round \1", t, flags=re.I)
+    if re.search(rf"\bdis[ck]\b|\bflange\b|\bround {_FLAT}", t, re.I):          # "90 mm dia x 10 mm": how wide it is, then how thick
+        t = re.sub(rf"(?<![\w.])({_NUM})\s*(?:dia(?:meter)?|od|\u00d8)\.?\s*(?:x|by|\u00d7)\s*({_NUM})(?!\s*(?:x|by|\u00d7|\d))(?:\s+thick)?", r"\1 diameter, \2 thick", t, flags=re.I)
+        t = re.sub(r"(\bdis[ck],?\s+)(\d+(?:\.\d+)?)\s*(mm|cm|in)?\s*(?:x|by|\u00d7)\s*(\d+(?:\.\d+)?)\s*(mm|cm|in)\b(?!\s*(?:x|by|\u00d7|\d))(?:\s+thick)?", lambda m: f"{m[1]}{m[2]} {m[3] or m[5]} diameter, {m[4]} {m[5]} thick", t, flags=re.I)
+    return t
+
+
+_ROUND_PART = re.compile(r"\b(?:spacer|washer|bush(?:ing)?|sleeve|ring|collar|stand-?off|ferrule|flange|tube)s?\b", re.I)
+
+
+def reword(text):
+    """the same words in an order the grammar knows: "one hole at each end for M8 screws" is one M8 hole at each end, and a flat strip with stated sizes is a plate. No number is added, left out or changed"""
+    t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
+    t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
+    t = re.sub(rf"\b((?:one |an? )?)(holes? {_END}),? ({_NUM})(?= ?(?:$|[,.;]|dia))(?: dia(?:meter)?)?", r"\1\3 \2", t, flags=re.I)
+    t = re.sub(r"\bpass-through(?= holes?\b)", "clearance", t, flags=re.I)
+    t = re.sub(r"\bhole (cent(?:er|re)|middle)(?=\s*(?:$|[,.;]))", r"hole in the \1", t, flags=re.I)
+    if re.search(r"\bholes\b", t, re.I):          # both distances at a corner are the one number; holes along the middle stand in a row
+        t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?)\s+(?:in(?:wards?)?\s+)?from\s+(?:(?:the|each|every|all|its)\s+)*(?:(?:four|4)\s+)?corners?\b", r"\1 from the edges, at the corners", t, flags=re.I)
+        t = re.sub(r"\b(?:along|down) the (?:middle|cent(?:er|re)(?:\s?line)?)\b", "in a row", t, flags=re.I)
+    if re.search(r"\b(?:box|case|enclosure|tray)\b", t, re.I):
+        t = re.sub(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch)?)\s+cubed?\b", r"\1 x \1 x \1 \2", t, flags=re.I)
+    t = _discs(t)
+    if _ROUND_PART.search(t):
+        t = re.sub(rf"(?<![\d.])(?<!\d )(?<!mm )(?<!in )\b(OD|ID)\b[\s:=]*({_NUM})(?![\d.])(?!\s*(?:OD|ID)\b(?!\s*[:=]?\s*\d))", r"\2 \1,", t, flags=re.I)
+        t = re.sub(r",(\s*,)+", ",", t)
+        if re.search(r"\b(?:outside|od|outer)\b", t, re.I):
+            t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?\s+(?:inside|inner))\b(?!\s+(?:dia|wid|len))", r"\1 diameter", t, flags=re.I)
+    return re.sub(r"\b(?:flat )?(?:strip|flat bar)(?= (?:\d|of (?:steel|alumin|brass|copper|metal)))", "plate", t, flags=re.I) if not re.search(r"\b(?:led|light|weather|rubber|power) strip", t, re.I) else t
+
+
 def parse(text):
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
-    p = Parser(text)
+    from . import timber
+    way, rest = timber.asked(text)
+    p = Parser(reword(rest))
     p.frame = p.head = None
     grammar(p)
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": p.assumed, "missing": p.missing, "refused": None}
@@ -855,7 +934,7 @@ def parse(text):
     if things:
         p.assume("context.things", sorted(set(things)), "named in the request, not modelled")
     for f in p.facts:
-        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "dist", "nema", "bearing", "feature", "mount", "step", "gridn"):
+        if not f.used and f["t"] in ("holes", "bore", "dim", "box", "pat", "slot", "window", "load", "dist", "nema", "bearing", "feature", "mount", "step", "gridn", "lip"):
             left.append(p.raw(f.at))
         elif f["t"] == "load" and f.get("reach") and not f.get("placed"):
             left.append(f"load distance {f['reach']:g} mm")
@@ -879,6 +958,9 @@ def parse(text):
         for f in spec["interfaces"]:
             if f.get("role") == "fixed" and f.get("kind") in ("bolt_pattern", "pad"):
                 f["backed"] = S.backed(text)
+        timber.settle(spec, text, way)
+        if way and not spec.get("grain"):
+            spec["unsupported"].append("grain")
         spec = S.validate(spec)
         g = S.ground(spec, text)
         if g["unused_numbers"]:
@@ -908,13 +990,19 @@ def _material(p, spec):
         p.unsupported.append(f"two materials ({', '.join(names)})")
         return
     key = known.pop()
+    if key is None and ms[0]["word"].lower() == "plastic":          # a bare family name, as "steel" is
+        spec["material"] = "PLA"
+        p.assume("material", "PLA", "'plastic' is taken as PLA, the commonest grade (matdb.py)")
+        return
     if key is None:
         p.unsupported.append(f"material {ms[0]['word']} (no record; the table has {', '.join(MATERIALS)})")
         return
     spec["material"] = key
     if re.search("galvani|zinc", ms[0]["word"].lower()):
         p.assume("context.finish", ms[0]["word"], "zinc coating is recorded only, no rule uses it")
-    if not re.search(r"\d", ms[0]["word"]) and ms[0]["word"].lower() != key.lower():
+    if ms[0]["word"].lower() == "pine":
+        p.assume("material", key, "'pine' is taken as eastern white pine, the weaker of the two on record (matdb.py)")
+    elif not re.search(r"\d", ms[0]["word"]) and re.sub(r"[\s-]+", "_", ms[0]["word"].strip().lower()) != key.lower():
         p.assume("material", key, f"{ms[0]['word']!r} is taken as {key}, the commonest grade (matdb.py)")
 
 

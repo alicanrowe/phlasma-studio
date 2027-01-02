@@ -420,7 +420,8 @@ def check(part, f, mat):
                 keep = []
                 for h in hs:
                     e1, e2 = perp(h["a"])
-                    solid = bool(part.cross(np.array([[h["o"] @ e1 + 1e-4, h["o"] @ e2 + 2e-4]]), h["a"], e1, e2)[0])
+                    ends = [x for iv in h["ivs"] for x in iv]          # metal more than 12 d away, such as a slanted peg in front of a screw hole, closes no hole (2 Jan 2027; before, it did)
+                    solid = any(min(ends) - 12 * h["d"] < z[0] < max(ends) + 12 * h["d"] for z in part.cross(np.array([[h["o"] @ e1 + 1e-4, h["o"] @ e2 + 2e-4]]), h["a"], e1, e2)[0])
                     csk = any(not c["convex"] and abs(c["a"] @ h["a"]) > 1 - 1e-6 and np.linalg.norm(np.cross(c["o"] - h["o"], h["a"])) < 0.05 and 60 <= c["deg"] <= 130
                               and max(q["r"][1] for q in part.cones if np.linalg.norm(np.cross(q["o"] - h["o"], h["a"])) < 0.05) - h["d"] / 2 > max(0.6, 0.2 * h["d"]) for c in part.cones)   # a broken edge is no countersink
                     if (f.get("through") is None or solid != f["through"]) and (not f.get("csk") or csk):

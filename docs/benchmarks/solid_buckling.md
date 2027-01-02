@@ -2,7 +2,7 @@
 
 `phlasma.cad.solid_buckling`: Netgen tets -> 10-node quadratic tets (mid-edge nodes on the CAD surface) -> linear prestress ->
 stress stiffness + follower-pressure stiffness -> (K + Kc + lambda Ks) phi = 0. Numbers come from `tests/test_solid_buckling.py`
-(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 67 tests, about a minute). All sources read 1 Jan 2027.
+(fixed start vectors, 1 Jan 2027, Python 3.13, 4-core CPU shared with three other jobs: 73 tests; about 105 s in one process, 48 s in three parallel parts). All sources read 1 Jan 2027.
 
 ## Results
 
@@ -92,9 +92,10 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
   Always at or below the elastic row. A column rule used for every shape: conservative for flat plates, NOT enough for curved shells.
   The stress in it is the larger of the von Mises level exceeded in 1 % of the volume and the level exceeded in 10 % of the strain energy of the
   buckling mode, so a slim strut on a big block is judged on its own stress.
-- **Peak-yield row**: the worst spot must stay below yield at the limit (`min_peak_yield_factor`, default = `min_load_factor`), all loads together. Elements
-  touching the rim of a support, a point support or a sharp inside corner count with their volume-mean stress, all others with their highest corner.
-  Peaks at holes count in full, which is strict: lower the key if local yield is acceptable there.
+- **Peak-yield row**: the worst spot must stay below yield at the limit (`min_peak_yield_factor`, default = `min_load_factor`), all loads together. The peak is the
+  larger of the quadrature-point values and the averaged values at all 10 nodes, and is raised by an error band of 10 % (STL 20 %) where it has settled and 40 % (STL 50 %) elsewhere, see "Known error of the peak
+  stress"; it includes the bending that compression adds at that load. Only the rim of a support, a point support and a sharp inside corner, where elastic stress has no limit, count with the volume-mean stress of the elements there.
+  Holes and fillets count in full, which is strict: lower the key if local yield is acceptable there.
 - **Constant-load row**, when there is a constant load: that load alone must be the same factor away from buckling.
 - **Small-strain row**, only when it fails: typical stress / E at the required load above 5 % (rubber) is outside what this method means.
 - **Symmetry row**, only when it fails: a flat face (within 10 degrees of square to x, y or z) held only along its normal needs `symmetry`. true = a cut through a symmetric part:
@@ -113,6 +114,8 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
   same test just below a factor that was found proves no lower mode was missed. On the iterative route (very large parts) there is no
   factorisation, so the bound rests on the converged eigensolve, and the row says so. Yield is judged as usual.
 - **Shell row**, only when it fails: a thin curved wall and no `knockdown` in the spec. 1.0 is accepted when given on purpose.
+- **Slivers.** When half the strain energy of the lowest mode sits in fewer than 10 elements and under 0.1 % of the volume, or under one millionth of the volume, the
+  check fails with "cannot be judged": it gives the place, and for an STL the number of sliver facets and the thinnest one. No factor is reported. The same for elements without volume or area.
 - Solver failure, NaN or an unsettled mesh = fail.
 
 **Knock-down.** Linear buckling assumes a perfect part. NASA/SP-8007-2019 (REV), p. 16 eqs. (9)-(10), gives for axially compressed isotropic
@@ -130,7 +133,7 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 
 | finding | hand value | before | now judged |
 |---|---|---|---|
-| 8 mm pin at 600 MPa on a big block, yield 250 | 0.42 (load / area) | 5.16, pass | 0.35 with yield, 0.27 at the worst spot, fail |
+| 8 mm pin at 600 MPa on a big block, yield 250 | 0.42 (load / area) | 5.16, pass | 0.35 with yield, under 0.27 at the worst spot, fail |
 | pressure on the free end of a cantilever | 3.66 (Euler) | 14.0, pass | 3.65, fail at 5 |
 | rubber stub, E 5 MPa | 1.2 (Engesser) | "no elastic buckling" | 1.19, fail |
 | constant load at 98 % of buckling, scaled load pulls | 1.02 | pass | constant-load row 1.02, fail |
@@ -140,6 +143,54 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 | half model turned 1 degree, or `buckling_fixes` the same as `fixes` | 1.52 | 23.3, pass | fails without `symmetry` |
 | E or yield typed in Pa; `min_load_factor` 0.1 | | pass | bad input |
 | any JSON job file through the stand-alone verb | | refused | runs |
+
+## Known error of the peak stress
+
+**Revised 2 Jan 2027.** The band below (40 %, STL 50 %) now holds only where the peak is not shown to have settled; where it is, 10 % (STL 20 %). Up to three extra meshes, finer at the peak, try to show that. The peak also includes the bending that compression adds at the required load, stress at
+support rims and sharp corners is led back from a distance, and flat faces count as a corner from 10 degrees of turn (STL: 25), no longer 75. Rules and measurements: section 4 of docs/benchmarks/solid_fea.md. What follows is the measurement of 1 Jan behind the large band.
+
+Found on real parts, 1 Jan 2027: the corner test took the coarse facets of a fillet (turning more than 40 degrees) for a sharp corner and gave their elements the mean stress. The peak came out
+21-26 % low with no allowance, and only the change between the meshes, which can be next to nothing, stood between that and a pass.
+
+Now an inside edge is a corner only if the two facets lie on different CAD faces whose normals, taken from the CAD points and not from the flat facets, turn by more than 25 degrees. Where both faces are flat (a
+part redrawn from facets, also a 45 degree chamfer root) it takes 75 degrees, and in an STL the file itself must have such an edge there. All else is counted as a fillet, the strict side.
+
+Each part was solved at 8 starting sizes from 60 mm (larger than any cross-section, so curvature alone sets the mesh: the coarsest Netgen makes at default settings) to 3 mm, 14 for the web,
+and each again on the second mesh of the check. "Judged" = the finer value raised by the change between the meshes, before the band. Negative = too low = unsafe. True = von Mises on meshes refined
+at the peak to 0.07 of the radius (good to about 1.5 %). Measured outside the test file, except where the tests repeat a case.
+
+| part | true (MPa) | STEP: worst raw | STEP: worst judged | STL: worst raw | STL: worst judged |
+|---|---|---|---|---|---|
+| bar 20 wide, hole d 8 | 188.6 | -13.6 % | -5.7 % | -30.0 % | **-28.9 %** |
+| bar 40 wide, hole d 6 | 93.6 | -8.9 % | -6.3 % | -25.4 % | -22.5 % |
+| flat bar 30 / 20, fillet r 2.5 | 85.9 | -11.7 % | -10.2 % | -22.2 % | -19.9 % |
+| flat bar 30 / 20, fillet r 1 | 113.6 | -5.7 % | -2.6 % | -22.1 % | -17.9 % |
+| shaft 30 / 20, r 2, bending | 125.8 | -9.1 % | -8.4 % | -26.8 % | -25.6 % |
+| shaft 24 / 20, r 1, bending | 148.0 | -8.4 % | -2.1 % | -25.6 % | -25.4 % |
+| bracket, fillet r 3 | 107.0 | -11.7 % | -11.1 % | -24.7 % | -23.6 % |
+| bracket, fillet r 1 | 206.4 | -6.4 % | -5.8 % | -28.0 % | -25.7 % |
+| round bar d 20, groove r 2 | 100.4 | -3 % | none low | -18.4 % | -6.4 % |
+| flat bar 40, two edge notches r 5 | 91.9 | -5.1 % | -2.1 % | -21.5 % | -17.2 % |
+| strip, 0.4 mm web between two r 9.6 holes | 163.1 | -40.6 % | **-25.3 %** | not run | not run |
+
+(A scan at eleven more sizes on three of the parts went to -11.0 % judged; 3.5 mm on the r 3 bracket to -11.7 %.) The worst unsafe error is 1.34 x for STEP and 1.41 x for STL; the band is 1.40 and 1.50, the
+rest is allowance. It rests on these parts and is not a proof for others. A spec can raise it (`stress_error_band`), never lower it. A margin inside the band is refused and the row says so.
+
+Against handbook factors (largest principal stress, finest meshes): hole d 8, Kt 2.233, 186.1 MPa against 187-193; shaft r 2, Kt 1.863 from `stress_concentration.py`, 137.6 MPa, and r 1, Kt 2.118,
+159.1 MPa against 161.6. The flat bar's Kt of 2.076 gives 83.0 against 85-87 von Mises (handbook 2-5 % lower).
+
+| flat bar 30 / 20, r 2.5 | raw error before | raw error now | judged factor at 1.3 x yield (true 0.77) before | now |
+|---|---|---|---|---|
+| 12 mm | -23.9 % | -10.9 % | 0.79 | 0.61 |
+| 7 mm | -24.3 % | -11.0 % | 0.83 | 0.61 |
+| 3 mm | -23.1 % | -9.2 % | 0.95 | 0.60 |
+
+So on this bar the old check passed up to 1.23 x yield (3 mm), at a limit of 1. With the change between the meshes out of the way its error alone allowed 1.3 x.
+The price: a sound part needs a true margin of about 1.4 (STL 1.5) over `min_peak_yield_factor`, more when the two meshes disagree.
+
+**Slivers on real parts.** Three pieces of the K mold (STL, not in this repo). Before: KC4 and C8 reported factors 30-46 and 93-123 of one sliver and "mesh not settled", KB3 a strength factor of 0. Now all three: "cannot be judged", with
+the place (KC4: 1 element, 6e-10 of the volume; C8: 3 elements, 1.5e-8; KB3: 9 elements, 7e-5, seen on the second mesh only). KA3, a clean piece, passes as before (48.9 raw, mode spread over 1 052 elements).
+KB3 is close to the limit of 10 elements, so another mesh of it may be judged as a real thin edge. A real d 2 to d 8 pin on a 100 mm block (mode in 12 elements or more) is still judged.
 
 ## Solvers
 
@@ -153,4 +204,4 @@ block took 187 s. Slender parts stay on the direct route. If neither works: Buck
 
 Linear: no imperfections, plasticity, contact or shape change before buckling. Symmetric models find symmetric modes only (use `buckling_fixes` for
 the others). Modes are searched up to a typical stress of 0.1 E or 4 x yield. "Buckling stress" is the von
-Mises level described above (MY CHOICES: 1 % and 10 %); a peak at a sharp inside corner is averaged over its element, so check fillets with solid_fea. Forces keep their direction. STL parts are faceted. No thin-shell benchmark was run.
+Mises level described above (MY CHOICES: 1 % and 10 %); a peak at a sharp inside corner is averaged over its element, so nothing here judges a sharp corner: model its real radius. Forces keep their direction. STL parts are faceted. No thin-shell benchmark was run.

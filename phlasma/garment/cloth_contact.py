@@ -21,16 +21,17 @@ contact_all, sim key contact_final). Fine GPU runs of one coat, passing pieces_c
 the first run had none left at the sleeves but failed on one point of a stacked piece that had been read on the wrong side while sewing, which
 is why stacked pieces now take the stated side. No fine run of that last change has been judged yet.
 
-Runs on a GPU do not repeat exactly. A fine coat run six times there with the first version of this contact and the same settings (1 Jan
-2027): four runs agreed to 0.02 mm on average (at most 3 mm), one differed from them by 1.7 mm on average (99th percentile 10 mm, at most
-23 mm) and one by 3.5 mm (21 mm, 34 mm). Crossing edges were 20 to 23 in five runs and 47 in the last. Recording the steps is not the
-cause. So a difference of a few mm between two coats, or a crossing check passed once, can be chance: repeat the run before relying on it.
+Until 1 Jan 2027 runs on a GPU did not repeat exactly: of six runs of a fine coat with the first version of this contact and the same settings,
+four agreed to 0.02 mm on average, one differed from them by 1.7 mm (99th percentile 10 mm) and one by 3.5 mm (21 mm), and crossing edges were
+20 to 23 in five and 47 in the last. The pushes here, in layer_order and in patch_glue were added as floats in whatever order the threads
+finished; they are now added exactly (exact_sum.py). The coat still magnifies any small change of its settings, so a crossing check passed once
+can be luck: run it again with, say, a slightly different time step before relying on it.
 """
 import numpy as np
 import warp as wp
 from scipy import sparse
 
-from .layer_order import k_move
+from .exact_sum import fixed, k_move, totals
 
 TOL = 0.15  # a foot this far outside a triangle (barycentric) still counts, so a vertex over a ridge is not dropped
 
@@ -90,7 +91,7 @@ def k_count(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=int), t: wp.array(dtyp
 
 @wp.kernel
 def k_push(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dtype=int), t: wp.array(dtype=wp.vec3i), s: wp.array(dtype=float),
-           gap: wp.array(dtype=float), cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3)):
+           gap: wp.array(dtype=float), cnt: wp.array(dtype=float), dx: wp.array(dtype=wp.vec3i)):
     """Both sides of a pair take the same share, as in layer_order.k_order, so a push never moves the garment as a whole."""
     k = wp.tid()
     i, f = v[k], t[k]
@@ -102,9 +103,9 @@ def k_push(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), v: wp.array(dty
         return
     m = (gap[k] - h[3] * s[k]) / (d * wp.max(wp.max(cnt[i], cnt[f[0]]), wp.max(cnt[f[1]], cnt[f[2]])))
     n = wp.normalize(wp.cross(x[f[1]] - x[f[0]], x[f[2]] - x[f[0]])) * s[k]
-    wp.atomic_add(dx, i, n * (m * w[i]))
+    wp.atomic_add(dx, i, fixed(n * (m * w[i])))
     for j in range(3):
-        wp.atomic_add(dx, f[j], -n * (m * w[f[j]] * h[j]))
+        wp.atomic_add(dx, f[j], fixed(-n * (m * w[f[j]] * h[j])))
 
 
 def stated_sides(orders, names, X, tris, piece):
@@ -154,6 +155,7 @@ class ClothContact:
         self.at = self.last = None
         self.sewn = False  # closed() sets it
         self.final = 0  # passes after the step's last body contact
+        self.first = 0.04  # m, reach of the first search where contact runs from the first step (always), see begin()
         self.always = False  # True: also in the steps that run without cloth-cloth spacing (self_r = 0, the first third of sewing)
 
     def closed(self):
@@ -163,23 +165,27 @@ class ClothContact:
 
     def begin(self):
         """Once per time step, before the iterations. Two bodies that close on each other each move at most m, so a pair farther apart
-        than reach cannot be within gap until 2 m > reach - gap; the last step's own motion is added for the step to come."""
+        than reach cannot be within gap until 2 m > reach - gap; the last step's own motion is added for the step to come.
+        The first step has no earlier motion to go by, and it can be a jump: a garment that starts at its place on the body is pushed off the
+        skin in one go (sleeve and side panel met from 30 mm apart, 2 Jan 2027). Their sides were then first read when they were already
+        through each other, and kept. So the first search looks farther, while every sheet is still where the job put it."""
         X = self.cl.x.numpy()
         if self.at is not None:
             m = np.sqrt(((X - self.at) ** 2).sum(1).max()) + np.sqrt(((X - self.last) ** 2).sum(1).max())
         self.last = X.copy()
         if self.at is None or 2 * m > self.reach - self.gap:
+            far = self.always and not self.searches
             self.at = self.last
-            self.search(X)
+            self.search(X, self.first if far else self.reach)
 
-    def search(self, X):
+    def search(self, X, reach=None):
         c, d = self.cl, self.cl.dev
         wp.copy(self.pts, c.x)
         self.mesh.refit()
         while True:
             n = wp.zeros(1, dtype=int, device=d)
             if self.room:
-                wp.launch(k_near, c.n, [c.x, self.tri, c.piece, c.root, self.skip, self.mesh.id, self.reach, self.room, n, self.pv, self.pt], device=d)
+                wp.launch(k_near, c.n, [c.x, self.tri, c.piece, c.root, self.skip, self.mesh.id, reach or self.reach, self.room, n, self.pv, self.pt], device=d)
                 if int(n.numpy()[0]) <= self.room:
                     break
             self.room = max(4 * c.n, int(1.5 * int(n.numpy()[0])))
@@ -232,5 +238,5 @@ class ClothContact:
         if self.n:
             c = self.cl
             wp.launch(k_count, self.n, [c.x, self.v, self.t, self.s, self.g, c.cnt], device=c.dev)
-            wp.launch(k_push, self.n, [c.x, c.w, self.v, self.t, self.s, self.g, c.cnt, c.dx], device=c.dev)
-            wp.launch(k_move, c.n, [c.x, c.dx, c.cnt], device=c.dev)
+            wp.launch(k_push, self.n, [c.x, c.w, self.v, self.t, self.s, self.g, c.cnt, totals(c)], device=c.dev)
+            wp.launch(k_move, c.n, [c.x, totals(c), c.cnt], device=c.dev)

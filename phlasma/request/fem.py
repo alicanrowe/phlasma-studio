@@ -1,5 +1,5 @@
 """The judge's linear-elastic solve: cad/solid_fea.py's Netgen mesh and 10-node tetrahedra, with its own fast assembly, elastic supports and loads that do not depend on where the
-mesh happens to put its nodes. Simulation only, nothing built.
+mesh happens to put its nodes. Solid wood is solved with its grain (`Fem.wood`, grain.py). Simulation only, nothing built.
 
 Regions. A support or load acts on a `Region`: boundary triangles picked by a coarse test, plus a mask evaluated at 48 points inside each triangle. A washer's ring or a pad smaller than
 its face is therefore the same size on every mesh, which is what makes two meshes comparable.
@@ -11,7 +11,8 @@ Loads: `wrench` spreads a total force and moment as the traction t = a + b x (r 
 that faces the force (the usual pin-load distribution; ANSYS's Bearing Load does the same), scaled to the exact force; `pressure` is a uniform normal pressure.
 
 Assembly is a closed-form sum over barycentric gradients (straight-sided P2), checked against scikit-fem's in the tests. Factorisation: SuperLU with the MMD_AT_PLUS_A ordering in
-symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it."""
+symmetric mode, 2 to 2.5 x faster than the default here at 17 k unknowns (0.6 s against 1.4 s), and all load cases share it. Since 2027-01-01 chol.py does it in dense blocks instead, with the same
+figures to the last digit shown (57 k unknowns and 48 right-hand sides: 3.3 s against 9.4 s with SuperLU, CPU seconds), and SuperLU is what it falls back on."""
 import itertools
 import math
 
@@ -21,10 +22,13 @@ from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
+from . import grain as GR
+from .chol import Chol
 
-DIRECT_MAX = 16000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 1 Jan 2027
+DIRECT_MAX = 110000          # unknowns up to which the direct solve is simply taken. MY CHOICE from timings, 2 Jan 2027: a plain L bracket of 79 k, one element through its thickness in places, took the block Cholesky of chol.py 11 s and 1.4 GB, and CG 84 s (375 steps) on the same machine; 47 k in a bulky pillow block 7 s against 11 s, 29 k 4 s against 9 s
 THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
+DIRECT_THIN = 260000         # the same for a part with THIN or more of its nodes on the surface, where CG is at its worst and the factor stays small. MY CHOICE: a folded tray of 1.5 mm sheet, 156 k, took 3.3 s and 2.2 GB in all, and CG never got there
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
 # Seconds, 1 thread, shared machine: CG | SuperLU MMD_AT_PLUS_A | COLAMD. Neither always wins: the bulkier the part, the more a factorisation fills in; the thinner it is, the worse CG converges
 #   dev01 L bracket, no ribs   26 k    2.1 |  2.8 |  6.7        51 k   4.3 | 51 | 27
@@ -88,30 +92,10 @@ _TN = np.column_stack([_TP * (2 * _TP - 1), 4 * _TP[:, 0] * _TP[:, 1], 4 * _TP[:
 
 
 def mesh_part(src, maxh, curvature=1.0, grading=0.35, near=()):
-    """tet mesh of a STEP file or a build123d solid: solid_fea.mesh_geometry with Netgen's curvature refinement exposed (its default 2 doubles the element count of a small bracket with
+    """tet mesh of a STEP file or a build123d solid: solid_fea.mesh_apart with Netgen's curvature refinement exposed (its default 2 doubles the element count of a small bracket with
     screw holes). near: [(point, h)], places where the elements may be no larger than h. -> {"points", "tets"}"""
-    import os
-    import tempfile
-    from build123d import export_step
-    from netgen.meshing import MeshingParameters
-    from netgen.occ import OCCGeometry
-    tmp = None
-    if not isinstance(src, (str, os.PathLike)):
-        fd, tmp = tempfile.mkstemp(suffix=".step")
-        os.close(fd)
-        export_step(src, tmp)
-    try:
-        mp = MeshingParameters(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
-        for q, h in near:
-            mp.RestrictH(*(float(x) for x in q), h=float(h))
-        m = S._glued(OCCGeometry(str(tmp or src))).GenerateMesh(mp)
-    finally:
-        if tmp:
-            os.unlink(tmp)
-    p, t, _, _ = S._netgen_mesh_to_arrays(m)
-    if not len(t):
-        raise ValueError("the mesher produced no tetrahedra")
-    return {"points": p, "tets": t}
+    m = S.mesh_apart(src, maxh, grading, curvature, [(*q, h) for q, h in near])  # in the mesher's own process: on macOS Netgen can't be loaded beside build123d
+    return {"points": m["points"], "tets": m["tets"]}
 
 
 class Stalled(Exception):
@@ -147,6 +131,7 @@ class Region:
     """quadrature points of a loaded or held part of the surface: x (N, 3), n (N, 3), w (N,) areas, nodes (N, 6), N (N, 6) shape values"""
 
     def __init__(self, fem, facets, mask=None):
+        self.facets = facets
         f = fem.bf[facets]
         p = fem.p[f]
         cr = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
@@ -198,6 +183,7 @@ class Fem:
         self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
         self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
         self.springs, self.means, self.patches, self.pushes, self.stalled, self.K = [], [], [], [], False, None
+        self.wood = None                                     # (matdb record's `grain`, the direction it runs): solved and judged with its grain
 
     def surface_share(self):
         """share of the nodes that lie on the surface: near 1 in a part one element thick, whose stiffness matrix is almost that of a flat net and factorises with little fill"""
@@ -239,10 +225,14 @@ class Fem:
         # A_ij^{cd} = V sum_ab R_ijab G_ca G_db
         T = np.einsum("nca,ndb->ncdab", G, G).reshape(len(V), 9, 16) * V[:, None, None]
         A = (T @ _R.reshape(100, 16).T).reshape(len(V), 3, 3, 10, 10)            # (ne, c, d, i, j)
-        K = lam * A + mu * A.transpose(0, 2, 1, 3, 4)
-        tr = mu * np.einsum("nccij->nij", A)
-        for c in range(3):
-            K[:, c, c] += tr
+        if self.wood:
+            self.C = GR.stiffness(*self.wood)
+            K = np.einsum("abcd,nbdij->nacij", self.C, A, optimize=True)
+        else:
+            K = lam * A + mu * A.transpose(0, 2, 1, 3, 4)
+            tr = mu * np.einsum("nccij->nij", A)
+            for c in range(3):
+                K[:, c, c] += tr
         dof = 3 * self.conn[:, None, :] + np.arange(3)[None, :, None]            # (ne, c, i)
         I = np.broadcast_to(dof[:, :, None, :, None], K.shape)
         Jx = np.broadcast_to(dof[:, None, :, None, :], K.shape)
@@ -345,22 +335,33 @@ class Fem:
                     V.append(G.ravel() * e[c] * e[d])
         n = K.shape[0]
         A = (K + coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()).tocsc()
+        self.A, self.lu = A, None
         F = np.column_stack(cases)
         C, kp = (np.column_stack([p[0] for p in self.patches]), np.array([p[1] for p in self.patches])) if self.patches else (np.zeros((n, 0)), np.zeros(0))
         nc, m, self.pushes = F.shape[1], len(kp), [np.zeros(len(kp))] * F.shape[1]
         U = None
-        if n > (DIRECT_LAST if self.stalled or self.surface_share() > THIN else DIRECT_MAX):
+        thin = n > min(DIRECT_LAST, DIRECT_MAX) and self.surface_share() > THIN
+        last = max(DIRECT_LAST, DIRECT_THIN) if thin else DIRECT_LAST
+        if n > (last if self.stalled or thin else DIRECT_MAX):
             try:
-                U = self._iterate(A, F, C, kp, CG_MAX if n <= DIRECT_LAST else CG_MORE)
+                U = self._iterate(A, F, C, kp, CG_MAX if n <= last else CG_MORE)
             except Stalled as e:
                 self.stalled = True                          # the next solve on this part, and its finer mesh, go straight to the factorisation
-                if n > DIRECT_LAST:
+                if n > last:
                     raise ValueError(f"the FEA solve did not converge ({e}), and {n} unknowns are too many for the direct solve") from None
         if U is None:
-            lu, B = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), np.column_stack([F, C])
-            X = lu.solve(B)
+            B = np.column_stack([F, C])
+            try:
+                lu, how = Chol(A, self.X), "block Cholesky"
+                X = lu.solve(B)
+                if not np.abs(B - A @ X).max() < 1e-6 * max(np.abs(B).max(), 1e-30):
+                    raise np.linalg.LinAlgError("the block solve left a residual")
+            except np.linalg.LinAlgError:
+                lu, how = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), "SuperLU"
+                X = lu.solve(B)
+            self.lu = lu
             X += lu.solve(B - A @ X)                         # one step of iterative refinement: thin parts on weak springs are badly conditioned
-            self.solver = "SuperLU, CG stalled" if self.stalled else "SuperLU"
+            self.solver = how + (", CG stalled" if self.stalled else "")
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
             if m:                                            # push = k max(0, movement into the wall): a small quadratic programme over the patches, solved exactly (non-negative least squares)
                 S_ = C.T @ XC
@@ -404,6 +405,84 @@ class Fem:
         self.solver = f"pyamg SA + CG, {steps} steps"
         return U
 
+    def buckle(self, u, case=0, steps=80):
+        """the lowest factor on this load at which the part buckles, from (K + f Kg) x = 0 with Kg of the stress of the displacements u (linear, perfect shape, the load keeps its direction), or inf
+        when nothing in it is pressed enough. The wall patches that push in this case hold; the others don't. A mode that lives in the weak "drift" springs is the part turning on its
+        supports as a whole and not buckling: it is left out. None when the part is too large for the factorisation this needs. Lanczos on K^-1 Kg, the largest 1 / f"""
+        n = self.A.shape[0]
+        if n > (DIRECT_THIN if self.surface_share() > THIN else DIRECT_LAST):
+            return None
+        A, lu = self.A, self.lu
+        on = [(lam, p) for lam, p in zip(self.pushes[case], self.patches) if lam > 0]
+        if on:
+            C = csr_matrix(np.column_stack([math.sqrt(p[1]) * p[0] for _, p in on]))
+            A, lu = (A + C @ C.T).tocsc(), None
+        if lu is None:
+            try:
+                lu = Chol(A, self.X)
+            except np.linalg.LinAlgError:
+                lu = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+        p = self.p[self.conn[:, :4]]
+        J = p[:, 1:] - p[:, :1]
+        V, Gi = np.abs(np.linalg.det(J)) / 6, np.linalg.inv(J)
+        G = np.concatenate([-Gi.sum(2, keepdims=True), Gi], axis=2)              # (ne, c, a)
+        U, k = u[self.conn], np.zeros((len(V), 10, 10))
+        for q in range(4):                                                       # the 4-point rule
+            L = np.full(4, 0.1381966011250105)
+            L[q] = 0.5854101966249685
+            dN = np.zeros((10, 4))
+            for i in range(4):
+                dN[i, i] = 4 * L[i] - 1
+            for e, (a, b) in enumerate(_E):
+                dN[4 + e, a], dN[4 + e, b] = 4 * L[b], 4 * L[a]
+            D = np.einsum("ia,nca->nic", dN, G)
+            g = np.einsum("nid,nic->ndc", U, D)
+            e = (g + g.transpose(0, 2, 1)) / 2
+            s = np.einsum("abcd,ncd->nab", self.C, e, optimize=True) if self.wood else 2 * self.mu * e + self.lam * np.einsum("ncc->n", e)[:, None, None] * np.eye(3)
+            k += np.einsum("nic,ncd,njd->nij", D, s, D, optimize=True) * (V / 4)[:, None, None]
+        I, Jx = np.broadcast_to(self.conn[:, :, None], k.shape), np.broadcast_to(self.conn[:, None, :], k.shape)
+        S_ = coo_matrix((-k.ravel(), (I.ravel(), Jx.ravel())), shape=(self.nn, self.nn)).tocsr()
+        KG = lambda x: (S_ @ x.reshape(-1, 3)).ravel()
+        x = lu.solve(np.random.default_rng(0).standard_normal((n, 1))).ravel()   # Lanczos in the product x . A y with every step made orthogonal again. It finds the ends of the spectrum first
+        x /= math.sqrt(x @ (A @ x))
+        Q, AQ, al, be, last = [x], [A @ x], [], [], None
+        for j in range(steps):
+            y = lu.solve(KG(Q[-1])[:, None]).ravel()
+            al.append(float(y @ AQ[-1]))
+            for _ in range(2):
+                y -= np.column_stack(Q) @ (np.column_stack(AQ).T @ y)
+            Ay = A @ y
+            be.append(math.sqrt(max(float(y @ Ay), 0.0)))
+            if be[-1] < 1e-12 * max(map(abs, al)):
+                break
+            if j >= 9 and j % 5 == 4:
+                w, Z = np.linalg.eigh(np.diag(al) + np.diag(be[:-1], 1) + np.diag(be[:-1], -1))
+                top = self._firm_modes(w[::-1], Z[:, ::-1], Q, AQ)
+                if last is not None and abs(top - last) < max(2e-3 * top, 2e-3):          # a factor of 500 is as good as none
+                    return 1.0 / top if top > 2e-3 else math.inf
+                last = top
+            Q.append(y / be[-1])
+            AQ.append(Ay / be[-1])
+        w, Z = np.linalg.eigh(np.diag(al) + np.diag(be[:len(al) - 1], 1) + np.diag(be[:len(al) - 1], -1))
+        top = self._firm_modes(w[::-1], Z[:, ::-1], Q, AQ)
+        return 1.0 / top if top > 2e-3 else math.inf
+
+    def _firm_modes(self, w, Z, Q, AQ):
+        """the largest positive 1 / f whose mode does not live in the weak springs, or 0"""
+        for m, z in zip(w, Z.T):
+            if m <= 0:
+                break
+            x = (np.column_stack(Q[:len(z)]) @ z).reshape(-1, 3)                 # x . A x = 1
+            weak = 0.0
+            for r, ks, name in self.springs:
+                if name[0] == "drift":
+                    y = np.einsum("qi,qic->qc", r.N, x[r.nodes])
+                    y = y if r.dir is None else (y @ r.dir)[:, None]
+                    weak += ks * float((r.w * r.s) @ (y ** 2).sum(1))
+            if weak < 0.5:
+                return float(m)
+        return 0.0
+
     def reactions(self, u, case=0):
         """[(name, force on the part, moment about the region's centroid, centroid)] of each support; the walls' pushes of load case number `case` last"""
         out = []
@@ -444,12 +523,21 @@ class Fem:
                     dN[4 + e, a] = 4.0
             g = np.einsum("nid,ia,nca->ndc", U, dN, G, optimize=True)
             e = (g + g.transpose(0, 2, 1)) / 2
-            tr = self.lam * np.einsum("ncc->n", e)
-            s = [2 * self.mu * e[:, i, i] + tr for i in range(3)] + [2 * self.mu * e[:, a, b] for a, b in ((0, 1), (1, 2), (0, 2))]
-            raw = max(raw, float(_vm(s).max()))
+            if self.wood:
+                q = np.einsum("abcd,ncd->abn", self.C, e, optimize=True)
+                s = [q[a, b] for a, b in GR.SIX]
+            else:
+                tr = self.lam * np.einsum("ncc->n", e)
+                s = [2 * self.mu * e[:, i, i] + tr for i in range(3)] + [2 * self.mu * e[:, a, b] for a, b in ((0, 1), (1, 2), (0, 2))]
+            raw = max(raw, float(self.worth(s).max()))
             for i in range(6):
                 sig[i] += np.bincount(self.conn[:, k], s[i], self.nv)
-        return _vm(sig / cnt), raw
+        self.sig = sig / cnt                                                     # kept for the picture (app/sims.between)
+        return self.worth(self.sig), raw
+
+    def worth(self, s):
+        """the one figure a stress is judged by: von Mises, or for wood the pull across the grain that uses up as much of it"""
+        return GR.worth(s, *self.wood) if self.wood else _vm(s)
 
 
 def _vm(s):

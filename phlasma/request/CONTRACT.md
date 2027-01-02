@@ -27,6 +27,7 @@ Units: mm, N, N mm, MPa, g, degrees. Axes: Z up, gravity -Z. Right-handed.
      "limits": {"max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm"},   all optional
      "stated_dims": [{"what": "wall_thickness"|"fillet_r"|"plate_thickness"|"arm_length"|..., "value": 6, "of": id|null}],
      "keepouts": [{"min":[x,y,z], "max":[x,y,z], "why": ""}],
+     "grain": "x"|"y"|"z",                     solid wood only: the axis its grain runs along. timber.py fills it in when it is not said
      "assumed": [{"key", "value", "why"}],
      "missing": [{"key", "question"}],          non-empty => the run is refused with the questions
      "unsupported": ["phrase we understood but cannot do", ...]}    non-empty => refused, naming the phrase
@@ -38,11 +39,11 @@ Put the first fixed interface at [0,0,0].
 
 | kind | extra keys |
 |---|---|
-| bolt_pattern | `screw`: "M5" or null, `hole`: "clearance"\|"tapped"\|"plain", `d_mm` (plain only, else null), `count`, `layout`: "single"\|"line"\|"rect"\|"circle"\|"points", `dx`, `dy` (spacing along the face's u and v), `bcd_mm`, `points` [[u,v]...], `countersunk`/`counterbored` bool |
+| bolt_pattern | `screw`: "M5" or null, `hole`: "clearance"\|"tapped"\|"plain", `d_mm` (plain only, else null), `count`, `layout`: "single"\|"line"\|"rect"\|"circle"\|"points", `dx`, `dy` (spacing along the face's u and v), `bcd_mm`, `points` [[u,v]...], `countersunk`/`counterbored` bool, `wood_screw`: "#10"\|"5 mm"... (the names in timber.py; `hole` is then "plain", `screw` null and `d_mm` the shank) |
 | bore | round through hole that holds or passes a shaft, pipe, pin or bearing: `d_mm`, `fit`: "H7"\|"clearance"\|"press"\|"plain", `min_length_mm`. `normal` is the bore axis |
 | boss | male cylinder (peg, spigot): `d_mm`, `length_mm` |
 | pad | flat rectangular or round face: `w_mm`, `h_mm` or `d_mm` (null = free) |
-| slot | through slot: `w_mm` (width), `l_mm` (overall length), `along`: "u"\|"v" |
+| slot | through slot: `w_mm` (width), `l_mm` (overall length), `along`: "u"\|"v", or degrees from u towards v |
 | cavity | open-topped pocket/enclosure interior: `w_mm`, `l_mm`, `depth_mm`; `normal` is the open side |
 
 `backed`, on a fixed `bolt_pattern` or `pad`: true (the face lies flat on a wall, floor, bench or machine face), false (it stands on bolts, posts or rails, or spans a gap) or null (the request does not say, the default).
@@ -91,11 +92,25 @@ make-ability for the process. At `final`, also mesh convergence and measurement 
 
 ## 5. Run (`run.py`)
 
+Up to four designs are judged at once, each in a worker process of its own (`$PHLASMA_MAKE_JOBS` sets the number). Designs the search will probably ask for are sent ahead; results are read in the order of the
+search, so the number of workers changes the time and not the part. Each topology is searched by a straight-line fit of its margins and mass (`Topology.model`), then a pattern search on the grid. The final judge and
+its limits are untouched. `opts["start"]` `[{candidate, params}]` are designs an earlier run found good: they are judged first and like any other, so a change that run offered holds when it is chosen. `opts["show"](log, spec, cand, params, mass_g, passes)` is called with each new best design, for a picture of it. Equations are solved by `chol.py`, with SuperLU behind it.
+
 `make(job, out, log, **opts)`: optimize2 over each candidate's `free` (objective mass), final judge of the best of each, lightest passing one wins, and
 writes `make.json`: `{"status": "verified"|"refused"|"failed", "reason", "label", "files": {step, stl, glb, dxf, drawing_svg, drawing_dxf, record, report},
 "requirements": [{"key","value","unit","limit","editable","source"}], "rows": [Row], "candidates": [summary of each tried, with why it lost], "assumed", "parse"}`.
 "refused" = the request was not accepted (missing, unsupported, contradictory, no family). "failed" = nothing in the search met every row; `reason` names
 the blocking row, the best value reached and the limit.
+
+Sizes are searched in whole mm (half where a range is short), so what is judged is what is drawn: nothing is rounded afterwards. A candidate may also have `lean` `{free name: where it stays}` (the other free sizes then move
+together, up a ladder, until the design holds) and `effort` (how much dearer than a plain shape it is to machine; designs are compared by mass x effort). With `opts["start"]` the first listed candidate is searched alone,
+from its own sizes, and the others only when it does not hold or its mass moves by more than `NEAR`; `candidates` says so. `make.json` also has `process`, `material`, `flat` (true when one outline cut through a plate makes the part; `files.dxf` is that outline), `threads` (`[{"thread", "d", "count", "depth"}]`, `d` the drill size the hole is modelled at, `depth` null when through or unknown), `outside: true` on a thread cut on a round, which is plain in the model and named in `warnings`, `howto` (only with `phlasma --set howto=true cad make`: what `phlasma/cad/howto.py` says about making the part; it never changes the status) and `stock` (`{"form": "plate"|"block", "size_mm", "text"}`, null for a printed or bent
+part) and, with `opts["watch"]`, `roomier` (`{"params", "set", "mass_g", "room"}` or null): the lightest design of the winning shape with about `ROOM` times what the load needs, by the quick mesh. It is an offer, not a verdict.
+`make.json` also has `stock` (`{"form", "text"}`: the first row of `buy.json`, so that one size is said everywhere), `pull` (`{"each_n", "total_n", "screws", "hardest", "arm_mm", "moment_nmm", "by": "leverage" | "simulation", "taller"?}`:
+how hard the worst wall screw is pulled; information, no check) and `not_bent: true` when a bent version was ruled out. A request that names no process and comes out as an L of one thickness in a metal a shop bends
+is bent from sheet (`run._bent`), at a thickness that is sold; when no such sheet holds the load it is milled as before. `would_pass_with` names changes as paths into the spec (`loads.0.force_n`,
+`interfaces.0.screw`, `stated_dims.0.value`, `size_mm.x`, `interfaces.load.at`), with `also` for a second one made together with it; `diagnosis.tried` lists the ones that were looked at.
+`opts["proved"]` (`{"candidate", "params"}`): a design an earlier run saw pass with exactly this spec.
 
 ## 6. Round 2: two outside readings, and parts described by their shape
 
@@ -107,6 +122,9 @@ facts reading never sees the spec. A part is verified only if it meets its spec 
 With only `text`, the built-in parser is used as before. `llm_spec.accept(spec, text, facts)` is the one door for outside readings:
 `{"job", "facts", "refused", "feedback", "feedback_facts", "doubts"}`. `feedback` and `feedback_facts` are plain sentences for each reader's next try (the second never mentions the spec); both are
 empty when the readings are accepted, and when `refused` is a reading's own verdict on the request, which is final. `doubts` stop nothing and are kept in `assumed` under `context.doubts`.
+
+Asking a real model is done outside this package, in `phlasma/router/part_reader.py`: `read(text, backend)` holds both conversations, `again(text, backend, last, make_json)` sends a failed part's feedback
+to the reader it concerns, and together they never use more than three tries.
 
 **Described solids.** A spec may carry, besides or instead of interfaces:
 
@@ -166,3 +184,5 @@ anyway. What the vocabulary cannot say goes to `unmeasured`, by the reader, or b
 `facts.cross(spec, facts)` compares the readings before anything is built: material, process, limits and loads present. Fewer holes than the facts count is a doubt here; the judge counts them on the solid.
 Contradictory, vague or more-than-one-part readings refuse the run with the reading's own reason. When a run fails, `make.json` has `feedback`: a list of plain sentences meant for the reader's next try.
 Retries: a reader may be given `feedback` (`llm_spec.prompt_retry`) and try again at most twice; the number of tries is recorded.
+
+**Sizes the reader guessed.** A dim with a `why` and no number of the request behind its quote is a guess (`guesses.py`). When the described part fails, or cannot be built, the guesses may move, by as little as will do; a stated number never moves, nor does a guess that a limit, a load's size or place, or an overall size is made from. The part must pass every row again, at the final level too, and keep as many holes. What moved is in `assumed` with its first value. Screws whose spacing the request leaves open get six diameters, listed in `assumed` as well.

@@ -7,8 +7,6 @@ import time
 
 VOL_TOL = 1e-3        # MY CHOICE: 0.1 % of volume, far under what any geometry change would give, above the STEP writer's rounding
 STL_TOL = 1e-2        # MY CHOICE: 1 %, the facets of round holes and fillets at the mesh settings below
-STL_MM, STL_RAD = 0.05, 0.2
-STL_STEPS = ((STL_MM, STL_RAD), (0.02, 0.2), (0.1, 0.5))      # MY CHOICE: when the mesh of the first setting does not close, the next is tried
 
 
 def _row(name, value, limit, op, unit, method, plain):
@@ -23,6 +21,10 @@ def build(cand, params):
     if not r["ok"]:
         raise RuntimeError(f"the winning design did not rebuild: {r['error']}")
     return r["solid"]
+
+
+def _grams(g):
+    return f"{g:.3g} g" if g < 999.5 else f"{g / 1000:.3g} kg" if g < 99950 else f"{g / 1000:.0f} kg"
 
 
 def _slug(name):
@@ -120,22 +122,8 @@ def flat_dxf(solid, normal, path):
 def mesh_files(solid, stl, glb, material):
     import numpy as np
     import trimesh
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.BRepTools import BRepTools
-    from OCP.IMeshTools import IMeshTools_Parameters
-    from OCP.StlAPI import StlAPI_Writer
-    for mm, rad in STL_STEPS:
-        BRepTools.Clean_s(solid.wrapped)                          # a mesh left from judging or drawing would be used again, whatever is asked for here
-        q = IMeshTools_Parameters()                               # not build123d's export_stl: its tolerance is RELATIVE to each edge, and with no least size the edges of gear flanks got points 0.01 mm apart
-        q.Deflection, q.Angle, q.Relative, q.MinSize, q.InParallel = mm, rad, False, mm, False      # and triangles of no area, which share an edge four ways
-        BRepMesh_IncrementalMesh(solid.wrapped, q)
-        w = StlAPI_Writer()
-        w.ASCIIMode = False
-        if not w.Write(solid.wrapped, str(stl)):
-            raise RuntimeError("the STL file could not be written")
-        m = trimesh.load_mesh(stl)
-        if m.is_watertight:
-            break
+    from ..cad._occ import write_stl
+    m = write_stl(solid, stl)
     g = m.copy()
     g.apply_scale(1e-3)                                           # glTF: metres, Y up
     g.apply_transform(np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]]))
@@ -146,39 +134,11 @@ def mesh_files(solid, stl, glb, material):
     return m
 
 
-def _notes(svg, dxf, cand, params, th):
-    """on the sheet beside the overall sizes and the hole table: the design's own dimensions by name, and the thread callouts (also in the drawing DXF)"""
-    import html
-    from ..cad.design import _num
-    P = {}
-    for k, v in {**cand["design"].get("params", {}), **params}.items():
-        try:
-            P[k] = float(_num(v, {**P, "pi": 3.141592653589793}))
-        except Exception:  # noqa: BLE001 - not a dimension
-            continue
-    names = [k for k in P if k in params or k in (cand.get("walls") or []) or cand.get("family") == "described"][:24]
-    L = ['<text class="k" x="290" y="150">DESIGN DIMENSIONS, mm (names as in design.json)</text>'] if names else []
-    L += [f'<text class="t" x="{290 + 42 * (i // 8)}" y="{155 + 4 * (i % 8)}">{html.escape(k)} = {P[k]:.4g}</text>' for i, k in enumerate(names)]
-    calls = [f"{t['count']}x {t['thread']} THREAD" + (f", DRILL DIA {t['d']:.4g}" if t["d"] else "") + (f", {t['depth']:.4g} DEEP" if t["depth"] else " THROUGH" if t["d"] else "") for t in th]
-    L += [f'<text class="w" x="290" y="{194 + 4 * i}">{html.escape(c)}</text>' for i, c in enumerate(["THREADS (modelled as plain holes at drill size):"] + calls)] if calls else []
-    s = open(svg).read()
-    for d in {round(t["d"], 2) for t in th if t["d"]}:            # the thread on its holes' own rows of the hole table, unless a plain hole of the same size makes that unsure
-        mine, rows = [t for t in th if t["d"] and round(t["d"], 2) == d], rf"(>\d+  hole dia {d:.2f}[^<]*)(</text>)"
-        if len({t["thread"] for t in mine}) == 1 and len(re.findall(rows, s)) == sum(t["count"] for t in mine):
-            s = re.sub(rows, lambda m: f"{m[1]}  {html.escape(mine[0]['thread'])}{m[2]}", s)
-    open(svg, "w").write(s.replace("</svg>", "\n".join(L) + "\n</svg>"))
-    if calls and dxf:
-        import ezdxf
-        d = ezdxf.readfile(dxf)
-        for i, c in enumerate(calls):
-            d.modelspace().add_text(c, dxfattribs={"layer": "NOTE", "height": 3.0}).set_placement((290, 100 - 5 * i))
-        d.saveas(dxf)
-
-
 def write_all(spec, cand, params, fin, out, log):
     """-> ({kind: path}, {"rows": file check rows, "record_ok", "record_why"})"""
     from build123d import Solid, export_step, import_step
-    from ..cad import drawing as DW
+    from ..cad import deliver as DL, drawing as DW, sheet_check as SC
+    from . import workshop as WS
     solid = build(cand, params)
     name = _slug(spec.get("name"))
     p = lambda e: os.path.join(out, name + e)
@@ -197,7 +157,10 @@ def write_all(spec, cand, params, fin, out, log):
     files["step"] = p(".step")
 
     m = mesh_files(solid, p(".stl"), p(".glb"), spec.get("material"))
+    if not m.is_watertight and len(back.solids()) == 1:           # OpenCascade leaves some fused solids open at every setting, and closes the same solid once it has been through the STEP file checked above
+        m = mesh_files(back.solids()[0], p(".stl"), p(".glb"), spec.get("material"))
     import numpy as np
+    from ..cad._occ import STL_STEPS
     loose = 0 if m.is_watertight else max(1, int((np.unique(m.edges_sorted, axis=0, return_counts=True)[1] != 2).sum()))
     rows.append(_row("delivered STL file: open edges", loose, 0, "<=", "edges", f"STL opened again; every edge has two triangles in a closed mesh; {len(STL_STEPS)} mesh settings are tried", "Is the STL a closed mesh?"))
     rows.append(_row("delivered STL file: volume against the judged part", abs(abs(m.volume) - vol) / vol, STL_TOL, "<=", "fraction", "STL opened again, volumes compared", "Does the STL hold the same part?"))
@@ -212,16 +175,49 @@ def write_all(spec, cand, params, fin, out, log):
                          "DXF opened again, closed loops found, area compared with the solid's section", "Does the DXF outline match the part?"))
         files["dxf"] = p(".dxf")
 
-    info = f"{spec.get('material')}   {fin['mass_g']:.1f} g   {spec.get('process') or 'process not stated'}   generated by phlasma from a request; {'simulation only, nothing built'}"
+    th = threads(cand, params)
+
+    def right(read):
+        """the sheet's reader measures between the ends of a size line: a diameter across a notched rim ends at the notches, and the 8 of "3/8-16" is no distance at all"""
+        rounds = [2 * float(f.radius) for f in solid.faces() if f.geom_type.name == "CYLINDER"]
+        names = [str(t["thread"]) for t in th]
+        ok = lambda w: (m := re.fullmatch(r"\s*\u00d8\s?(\d+(?:\.\d+)?)\s*", w)) and any(abs(float(m[1]) - d) < 0.006 for d in rounds) or any(n in w and not re.search(r"\d", w.replace(n, "")) for n in names)
+        return {**read, "wrong": [w for w in read["wrong"] if not ok(w)]}
     try:
-        dj = DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], name, p(".drawing.svg"), p(".drawing.dxf"), info=info)
-        th = threads(cand, params)
-        _notes(p(".drawing.svg"), p(".drawing.dxf"), cand, params, th)
+        made = {**cand, "_at": params}
+        q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
+        got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
+        tapped, tol = WS.callouts(spec, solid, q)
+        gdt = WS.datums(solid, spec, made, q, tol)
+        say = WS.note(spec, q)
+        for t in th:          # a thread the holes themselves can't tell is said in words
+            if t["d"] not in tapped:
+                say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
+        for t in spec.get("outside_threads") or []:
+            say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
+        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}."}
+        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
+        dj = draw(dict(meta))
+        read, sent = right(SC.check(solid, p(".drawing.svg"))), []
+        shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")
+        if read["missing"] and not read["wrong"] and (len(read["missing"]) > 8 or all(w.startswith(shaped) for w in read["missing"])):          # the teeth of a rack, or notches all round a ring, have no room for sizes of their own: the sheet says where their shape is. Over 8 faces: MY CHOICE
+            dj = draw({**meta, "free": True})
+            with open(p(".drawing.svg"), encoding="utf-8") as f:
+                told = SC.read(f.read())["free"]
+            read = right(SC.check(solid, p(".drawing.svg")))
+            sent = read["missing"] if told and (len(read["missing"]) > 8 or all(w.startswith(shaped) for w in read["missing"])) else []
         dj["threads"] = th
+        dj["complete"] = read
         with open(p(".drawing.json"), "w") as f:
             json.dump(dj, f, indent=1, default=float)
         files["drawing_svg"], files["drawing_dxf"] = p(".drawing.svg"), p(".drawing.dxf")
         rows.append(_row("drawing: overall size against the part", max(abs(a - b) for a, b in zip(dj["size_mm"], size)), 0.01, "<=", "mm", "sizes printed on the sheet compared with the solid", "Does the drawing show the right size?"))
+        rows.append(_row("drawing: faces of the part no size fixes", (0 if sent else len(read["missing"])) + len(read["wrong"]), 0, "<=", "faces",
+                         f"the finished sheet is read back: every one of the {read['faces']} faces of the solid must follow from the sizes, diameters, radii and depths printed on it" + (f"; open: {'; '.join([*read['missing'], *read['wrong']][:4])}" if read["missing"] or read["wrong"] else ""),
+                         "Can the part be made from the drawing alone?"))
+        if sent:
+            rows[-1]["warning"] = f"the drawing alone is not enough: {len(sent)} curved or slanting faces have no size on it ({sent[0]}{', and others' if sent[1:] else ''}), and the sheet sends the reader to the STEP file for them"
+        DL.lists(out, WS.buy(spec, q, got, sc), WS.steps(spec, made, q, got, sc))
     except Exception as e:  # noqa: BLE001 - a hidden-line failure is a missing drawing, and a missing drawing is a failed row
         log("drawing_error", "error", error=f"{type(e).__name__}: {e}")
         rows.append(_row("drawing written", 0.0, 1.0, ">=", "pass", f"cad/drawing.py raised {type(e).__name__}: {str(e)[:120]}", "Was the drawing made?"))

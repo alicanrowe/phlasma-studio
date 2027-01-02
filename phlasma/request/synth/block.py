@@ -1,5 +1,5 @@
 """Blocks that hold a rod, pipe, pin or bearing on a flat face: a solid block, a pillow (a ring on a foot), a saddle strap open toward the face, and a hub standing square on a flange."""
-from ._build import AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, through
+from ._build import AX, CLR, MILL_R, K, MAX, MIN, N, No, Part, S, THICK, UP, family, faces, process_ok, stated_feature, thick, through
 
 RING = {"ring_thickness", "wall_around_bore", "wall_thickness", "wall", "hub_wall"}
 LENGTH = {"block_length", "length_along_bore", "hub_length", "bearing_length", "width_along_bore"}
@@ -105,18 +105,19 @@ def _par(p, spec, solid):
     for f in bores:
         if f.coord(k) is None:          # the lowest bore the ring allows; a tapped hole under it needs its thread depth
             under = max([0.0] + [g.tneed + p.tmin for g in base if g.tap])
-            f.set(k, S(pa, K(up, S(MAX(S(ring, 0.5), under), f.d / 2))), "height of the bore not stated; the lowest place that leaves its wall")
+            f.set(k, S(pa, K(up, UP(S(MAX(S(ring, 0.5), under), f.d / 2)))), "height of the bore not stated; the lowest place that leaves its wall")
     e1, e2 = p.var("e_along", 0.0, 8.0), p.var("e_across", 0.0, max(8.0, 0.4 * d))
     b0c, b1c = _base_span(base, c, e1)
     b0m, b1m = _base_span(base, m, e2)
     hub = [(S(f.f, K(-0.5, L)), S(f.f, K(0.5, L))) for f in bores]
     c0, c1 = MIN(*[h[0] for h in hub]), MAX(*[h[1] for h in hub])
-    circ = [[f.coord(m), f.coord(k), S(f.d, K(2, ring))] for f in bores]
+    circ = [[f.coord(m), f.coord(k), UP(S(f.d, K(2, ring)))] for f in bores]
     swap = (lambda q: q) if m < k else (lambda q: [[y, x, z] for x, y, z in q])
     left, right = MIN(*[S(x[0], K(-0.5, x[2])) for x in circ]), MAX(*[S(x[0], K(0.5, x[2])) for x in circ])
     far = (MAX if up > 0 else MIN)(*[S(x[1], K(up / 2, x[2])) for x in circ])
     if solid:
-        top = S(far, K(up, p.var("e_top", 0.0, 6.0)))
+        top = S(pa, K(up, UP(S(K(up, S(far, N(pa))), p.var("e_top", 0.0, 6.0)))))
+        p.exact.add(k)
         a, b = [0] * 3, [0] * 3
         a[c], b[c], a[m], b[m] = MIN(c0, b0c), MAX(c1, b1c), MIN(left, b0m), MAX(right, b1m)
         a[k], b[k] = (pa, top) if up > 0 else (top, pa)
@@ -144,7 +145,7 @@ def _par(p, spec, solid):
         mid = K(0.5, S(left, right))
         half = MIN(S(K(0.5, S(right, N(left))), foot), S(mid, N(a[m])), S(b[m], N(mid)))
         p.hull("ring", c, swap(circ + [[S(mid, N(half)), zb, 0], [S(mid, half), zb, 0]]), (c0, c1))
-        r = p.var("r", 0.5, max(2.0, 0.15 * d), {"fillet_r", "fillet"}, ids + bids)
+        r = p.var("r", MILL_R if p.proc in ("cnc", None) else 0.5, max(3.0, 0.15 * d), {"fillet_r", "fillet"}, ids + bids)
         fix = stated_feature(p, "fillet", r, ids + bids)
         p.fillet("foot", "ring", r, optional=not fix)
         _skirt(p, first, S(pa, K(up, tb)), up, {m: (S(mid, N(half)), S(mid, half)), c: (c0, c1)}, r)
@@ -179,7 +180,7 @@ def _saddle(p, spec):
     L = p.var("length", max(need, max(g.span(c)[1] - g.span(c)[0] for g in base)), max(1.5 * need, 1.5 * f.d, 30.0), LENGTH | {"width"}, [f.id])
     e = p.var("e_across", 0.0, 8.0)
     lo, hi = S(f.f, K(-0.5, L)), S(f.f, K(0.5, L))
-    D = S(f.d, K(2, ring))
+    D = UP(S(f.d, K(2, ring)))
     b0, b1 = _base_span(base, m, e)
     a, b = [0] * 3, [0] * 3
     a[c], b[c], a[m], b[m] = lo, hi, b0, b1
@@ -199,7 +200,7 @@ def _saddle(p, spec):
             else:
                 p.free[L] = [max(p.free[L][0], v.get("min", 0)), x]
         p.stretch.pop(c)
-    r = p.var("r", 0.5, max(2.0, 0.12 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
+    r = p.var("r", MILL_R if p.proc in ("cnc", None) else 0.5, max(3.0, 0.12 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
     fix = stated_feature(p, "fillet", r, ids + [f.id])
     p.fillet("feet", "arch", r, optional=not fix)
     _skirt(p, first, S(pa, K(up, tb)), up, {m: (S(q, K(-0.5, D)), S(q, K(0.5, D))), c: (lo, hi)}, r)
@@ -231,7 +232,7 @@ def _hub(p, spec):
     L = p.var("length", need, 1.25 * need, LENGTH, [f.id])
     e = p.var("e_base", 0.0, 10.0)
     u, v = first.uv
-    D = S(f.d, K(2, ring))
+    D = UP(S(f.d, K(2, ring)))
     lo = [MIN(_base_span(base, a, e)[0], S(x, K(-0.5, D))) for a, x in zip((u, v), f.c)]
     hi_ = [MAX(_base_span(base, a, e)[1], S(x, K(0.5, D))) for a, x in zip((u, v), f.c)]
     p.plate("foot", first, tb, lo, hi_)
@@ -240,7 +241,7 @@ def _hub(p, spec):
     w = (S(pa, K(up / 2, tb)), top) if up > 0 else (top, S(pa, K(up / 2, tb)))
     c = f.at()
     p.cyl("hub", k, c, D, w)
-    r = p.var("r", 0.5, max(2.0, 0.1 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
+    r = p.var("r", MILL_R if p.proc in ("cnc", None) else 0.5, max(3.0, 0.1 * f.d), {"fillet_r", "fillet"}, ids + [f.id])
     fix = stated_feature(p, "fillet", r, ids + [f.id])
     p.fillet("foot", "hub", r, optional=not fix)
     _skirt(p, first, S(pa, K(up, tb)), up, {a: (S(x, K(-0.5, D)), S(x, K(0.5, D))) for a, x in zip((u, v), f.c)}, r)

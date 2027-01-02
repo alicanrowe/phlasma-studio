@@ -9,7 +9,8 @@ from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
 UV = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}
-TIP = 12.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for a lip or an edge. MY CHOICE
+WOODS = ("oak", "white oak", "birch ply", "birch plywood", "plywood", "ply", "wood")
+TIP = 12.0          # mm from the tip of an arm that ends in a lip to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for the lip. MY CHOICE. Without a lip the load sits at the tip itself
 
 
 def g(x):
@@ -18,6 +19,18 @@ def g(x):
 
 def grid(pat):
     return [[round((i - (pat["nu"] - 1) / 2) * pat["d"], 6), round((j - (pat["nv"] - 1) / 2) * pat["d"], 6)] for i in range(pat["nu"]) for j in range(pat["nv"])]
+
+
+def spacing(d, full=None, gaps=1, corner=0.0):
+    """the distance between screws of size d when nobody gives one: 8 diameters, less when the stated size leaves no room for 2 diameters to each edge and for the `corner` of a bracket. MY CHOICE"""
+    return round(min(8 * d, max(2.5 * d, math.floor((full - 4 * d - corner) / gaps) if corner else (full - 4 * d) / gaps)) if full else 8 * d, 3)
+
+
+def corner(process, material=None, t=None):
+    """what the other leg of a bracket takes of the leg on the wall: its thickness and the corner; bent from sheet, the bend with the clear 2.5 t + r a hole needs beside it (judge.py "hole to bend")"""
+    from .synth._build import bend_least
+    t = t or 3.0          # a common thickness for a small bracket, when it isn't said. MY CHOICE
+    return (3.5 + 2 * bend_least({"material": material})) * t if process == "sheet" else t + max(3.0, t / 2) + 2.0
 
 
 class Frame:
@@ -88,7 +101,7 @@ class Frame:
             if abs(inch - 0.25) < 1e-6:
                 d, why = 0.281 * 25.4, "1/4 in screw: 0.281 in (9/32 drill), ASME B18.2.8 normal fit as quoted at eng-tips.com/threads/523458"
             else:
-                d, why = inch * 25.4 * 1.1, f"{u} screw, major diameter {inch:.3f} in: hole 1.1 x that, MY CHOICE (no table read for this size)"
+                d, why = inch * 25.4 * 1.1, f"{u} screw, {inch:.3f} in across: its hole is a tenth wider, MY CHOICE"
             d = round(d, 2)
             p.assume(f"interfaces.{iid}.d_mm", d, why)
             p.assume(f"context.{iid}_screw", f"{u}", "inch screw, its hole is a plain hole in the spec")
@@ -109,7 +122,7 @@ class Frame:
         if default is None:
             p.ask(f"interfaces.{iid}.screw", "What screw size or hole diameter?")
             return {**out, "hole": "clearance", "screw": "M5"}, 5.0
-        p.assume(f"interfaces.{iid}.screw", default, f"no screw size stated: {default} is MY CHOICE")
+        p.assume(f"interfaces.{iid}.screw", default, f"no screw size stated: {default} is MY CHOICE" + ("" if default == "M5" or not any(x["word"].lower() in WOODS for x in p.find("material")) else ", the smallest whose washer spreads the pull of this load enough for wood"))
         return {**out, "screw": default, "hole": "tapped" if f["tap"] else "clearance"}, float(default[1:])
 
     def bolts(self, f, iid, role, normal, at, host=None, bcd=None, direction=None, default=None):
@@ -219,7 +232,9 @@ class Frame:
             def space(w):          # 8 diameters, less when the stated size leaves no room for 2 diameters to each edge
                 full = self.size.get(u if w == "dx" else v, {})
                 full = full.get("eq") or full.get("max")
-                return round(min(8 * nom, max(2.5 * nom, (full - 4 * nom) / (1 if sq else n - 1))) if full else 8 * nom, 3)
+                made, of = self.p.find("process"), self.p.find("material")
+                t = next((x["v"] for x in self.p.find("dim") if x.a == "thickness"), next((x["value"] for x in self.dims if "thick" in x["what"]), None))
+                return spacing(nom, full, 1 if sq else n - 1, corner(made[0]["v"] if made else None, of[0]["v"] if of else None, t) if self.p.frame in ("bracket", "hook") and w == "dy" and normal == "-x" else 0.0)
             k.update(layout="rect" if sq else "line", **({"dx": space("dx"), "dy": space("dy")} if sq else {way: space(way)}))
             for w in ("dx", "dy") if sq else (way,):
                 p.assume(f"{key}.{w}", k[w], "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE")
@@ -581,6 +596,23 @@ def slots(fr):
     for s in p.find("slot"):
         s.used = True
         pitch = 0
+        if s.get("pat"):          # on a circle: the middle of each slot stands on it
+            D, n = s["pat"]["d"], s["n"]
+            out = s.get("way") != "round"
+            if not s.get("way"):
+                p.assume("slots.along", "radial", "which way the slots run is not stated: each points at the middle, MY CHOICE")
+            if n > 1:
+                p.assume("slots.start_angle_deg", 0.0, "the first slot stands on the x axis and the rest follow evenly")
+            for i in range(n):
+                a = 360.0 * i / n
+                fr.add(id=f"slot{i + 1}" if n > 1 else "slot", role="mate", kind="slot", normal="+z", at=[round(D / 2 * math.cos(math.radians(a)), 6) + 0.0, round(D / 2 * math.sin(math.radians(a)), 6) + 0.0, None], w_mm=s["w"], l_mm=s["l"],
+                       along=round((a if out else a + 90) % 180, 6))
+                if i:
+                    p.assume(f"interfaces.{fr.ifs[-1]['id']}.at", fr.ifs[-1]["at"][:2], f"evenly on the {g(D)} mm circle")
+                else:
+                    p.derive(f"interfaces.{fr.ifs[-1]['id']}.at.0", round(D / 2, 6), f"{g(D)}/2", "the middle of the slot stands on the stated circle")
+                p.assume(f"interfaces.{fr.ifs[-1]['id']}.along", fr.ifs[-1]["along"], "follows from the circle")
+            continue
         if s["n"] > 1:
             pitch = round(2 * s["w"], 3)
             p.assume("slots.pitch", pitch, "slot spacing not stated: twice the slot width between centres, MY CHOICE")
@@ -593,6 +625,10 @@ def slots(fr):
 
 
 def disc(fr):
+    p = fr.p
+    if not p.find("dim", a="diameter") and not p.find("dim", a="od"):          # "100 mm across" or "100 mm wide" can only be the diameter of something round
+        for f in p.find("dim", a="width")[:1]:
+            f["a"] = "diameter"
     plate(fr, round_=True)
 
 
@@ -601,7 +637,7 @@ def flange(fr):
     for b in p.find("bore"):
         b["center"] = True
     plate(fr, round_=True)
-    if not any(f["kind"] == "bore" for f in fr.ifs):
+    if not any(f["kind"] == "bore" for f in fr.ifs) and "blind" not in p.head["word"]:          # a blind flange has none
         p.ask("bore", "What does the flange fit on (bore diameter)?")
 
 
@@ -781,8 +817,8 @@ def lever(fr):
     link(fr, lever=True)
 
 
-def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
-    """loads on a cantilever bracket: a pad whose centre is at the stated reach"""
+def arm_load(fr, normal, out, side, reach_dim=None, name="load", lip=False):
+    """loads on a cantilever bracket: a pad whose centre is at the stated reach, or at the very end of the arm (the judge lays the contact over what metal is there and keeps the force's line at the end)"""
     p = fr.p
     ld = p.find("load")
     reach, key = None, f"interfaces.{name}.at"
@@ -796,13 +832,48 @@ def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
     elif rs and rs != {reach_dim}:
         reach = rs.pop()
     elif reach_dim:
-        reach = round(reach_dim - min(TIP, reach_dim / 4), 6)
-        p.assume(key, reach, ("the load acts at the end of the arm (the worst place)" if not any(f.get("tip") for f in ld) else "load at the end of the arm, as stated") + f"; its patch sits just inside the tip, centre {g(reach_dim - reach)} mm in, MY CHOICE")
+        said = any(f.get("tip") for f in ld)
+        if lip:
+            reach = round(reach_dim - min(TIP, reach_dim / 4), 6)
+            p.assume(key, reach, ("load at the end of the arm, as stated" if said else "the load acts at the end of the arm (the worst place)") + f"; it sits just inside the lip, its middle {g(reach_dim - reach)} mm in, MY CHOICE")
+        elif said:
+            reach = reach_dim
+            p.derive(key, reach, g(reach_dim), "load at the end of the arm, as stated")
+        else:
+            reach = reach_dim
+            p.assume(key, reach, "the load acts at the end of the arm (the worst place)")
     for f in ld:
         f["placed"] = True
     if reach is None:
         return None
     return reach
+
+
+RIM = 3.2              # in wood: the peak stress beside a washer, over the hand-worked pull on its screw divided by the washer's width squared. Fitted to the judge on an oak bracket (40 kg, 191 mm out, three screws):
+# M5 to M10 came out at 0.9 to 2.1, and the final mesh reads up to 1.4 times the quick one. MY CHOICE, and it only chooses the screw the search starts from; the judge decides whether it holds
+
+
+def wall_screw(fr, f, R, side):
+    """the screw for a request that names none: M5, and in a wooden part the smallest whose washer spreads the pull enough, because wood gives way across the grain beside a small washer"""
+    from .matdb import MATERIALS, resolve
+    p = fr.p
+    try:
+        m = MATERIALS[resolve(p.find("material")[0]["word"])]
+    except (IndexError, KeyError):
+        return "M5"
+    ld = [x for x in p.find("load") if x["kind"] in ("F", "K")]
+    if m["family"] != "wood" or not ld or any(f.get(k) for k in ("screw", "usc", "nominal", "d")):
+        return "M5"
+    from .synth._shared import SCREWS as tab
+    F, arm, n = sum(x["v"] if x["kind"] == "F" else x["v"] / 1000 * G0 for x in ld), max((x.get("reach") or 0 for x in ld), default=0) or (R if R else 0), max(1, f.get("n") or 2)
+    pat = f.get("pat") or {}
+    for s in ("M5", "M6", "M8", "M10", "M12"):
+        d = tab[s]["d"]
+        up = [3 * d + i * (pat.get("d") or 8 * d) for i in range(n)]          # of each screw over the lower edge the part turns about: one above the other, the lowest three diameters in
+        pull = F * arm * up[-1] / sum(y * y for y in up) if side == "wall" else F / n
+        if RIM * pull / tab[s]["washer"] ** 2 <= m["sy"] / m["sf"]:
+            break
+    return s
 
 
 def legs(fr):
@@ -851,6 +922,23 @@ def legs(fr):
     return R, H, W, T
 
 
+def lip(fr, always=False):
+    """the edge turned up at the end of an arm, in stated_dims as `lip_height`: a hook always has one, a bracket when it is asked for"""
+    p = fr.p
+    got = p.find("lip")
+    if not got and not always:
+        return
+    for f in got:
+        f.used = True
+    vs = {f["v"] for f in got if f["v"]}
+    if len(vs) > 1:
+        p.unsupported.append("two heights for the lip")
+    deep = (fr.size.get("x") or {}).get("eq") or 40.0
+    fr.stated("lip_height", vs.pop() if vs else float(max(10, min(20, round(deep / 5)))))
+    if not any(f["v"] for f in got):
+        p.assume(f"stated_dims.{len(fr.dims) - 1}", fr.dims[-1]["value"], "height of the lip not stated: a fifth of the depth, between 10 and 20 mm, so that what hangs there stays on, MY CHOICE")
+
+
 def bracket(fr):
     p = fr.p
     word = p.head["word"]
@@ -896,7 +984,7 @@ def bracket(fr):
     del base
     direction = {"wall": "dx" if two or both else "dy", "floor": "dy", "ceiling": "dy"}[side]
     iid = "mount"
-    dflt = "M5"
+    dflt = wall_screw(fr, main, R, side)
     fr.bolts(main, iid, "fixed", normal, [0, 0, 0], direction=direction, default=dflt)
     # what the other side carries
     up = "+z" if side == "wall" else "+x"
@@ -917,7 +1005,7 @@ def bracket(fr):
                 p.assume(a["key"].replace("mount", "leg"), a["value"], a["why"])
         del leg
     if ld:
-        reach = arm_load(fr, normal, out, side, None if tgt else R, name=tgt or "load")
+        reach = arm_load(fr, normal, out, side, None if tgt else R, name=tgt or "load", lip=bool(p.find("lip")))
         if reach is None and tgt is None:
             p.ask("load.reach", "How far from the fixed face does the load act?")
             reach = 1.0
@@ -938,6 +1026,7 @@ def bracket(fr):
             fr.add(id="load", role="mate", kind="pad", normal=up, at=at)
             p.assume("interfaces.load", "the free leg", "nothing is said about the other leg: a plain face")
     slots(fr)
+    lip(fr)
 
 
 def holder(fr):
@@ -1148,13 +1237,13 @@ def hook(fr):
     normal, out, side = mount_of(fr, "wall")
     main = fixed_group(fr) or type(p.head)("holes", n=None, tap=False, csk=False, cbore=False)
     b = fr.take("bore")
-    fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], direction="dy", default="M5")
     R = fr.dim("reach", "length", "depth", of=(None, "arm"))
+    fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], direction="dy", default=wall_screw(fr, main, R["v"] if R else None, side))
     o = fr.dim("gap") or b and {"v": b["d"], "a": "gap", "op": "eq"}
     ld = p.find("load")
     if not ld:
         p.ask("load", "How much weight hangs on the hook?")
-    r = arm_load(fr, normal, out, side, R["v"] if R else None)
+    r = arm_load(fr, normal, out, side, R["v"] if R else None, lip=True)
     if r is None:
         r = round(o["v"] / 2 + 10, 3) if o else 30.0
         p.assume("interfaces.load.at", r, ("half the opening plus 10 mm from the fixed face" if o else "30 mm from the wall, room for a strap or coat loop") + ", MY CHOICE")
@@ -1174,8 +1263,9 @@ def hook(fr):
     t = fr.dim("thickness", of=(None, "plate"))
     if t:
         fr.stated("plate_thickness", t)
-    fr.stated("hook", 1) if False else None
-    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the spec has no key for the lip, so the load pad stands for the inside of the hook")
+    if side == "wall":
+        lip(fr, always=True)
+    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the load pad stands for the inside of the hook")
     fr.outer()
     for f in ld:
         fr.load(f, "load", {**BASIS, "away": out, "side": (0, 1, 0), "into": tuple(-c for c in out)})

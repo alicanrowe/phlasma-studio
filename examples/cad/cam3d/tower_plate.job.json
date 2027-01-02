@@ -4,10 +4,11 @@
            {"id": 2, "d": 5.0, "flutes": 3, "kind": "flat", "vc_m_min": 200.0, "fz_mm": 0.03, "max_rpm": 18000, "flute_len": 15.0, "holder": [[24.0, 60.0, 40.0]]},
            {"id": 3, "d": 2.5, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.05, "max_rpm": 18000, "flute_len": 30.0},
            {"id": 4, "d": 3.4, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.06, "max_rpm": 18000, "flute_len": 35.0},
-           {"id": 5, "d": 4.5, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.08, "max_rpm": 18000, "flute_len": 40.0}],
+           {"id": 5, "d": 4.5, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": 0.08, "max_rpm": 18000, "flute_len": 40.0},
+           {"id": 6, "d": 2.0, "flutes": 2, "kind": "flat", "vc_m_min": 100.0, "fz_mm": 0.01, "max_rpm": 18000, "flute_len": 8.0, "holder": [[12.0, 50.0, 20.0]]}],
  "setups": [
   {"ops": [{"op": "rough", "tool": 1, "stepdown": 4.5, "stepup": 1.0, "leave": 0.2}, {"op": "drill", "tool": 3, "peck": 2.0}, {"op": "drill", "tool": 4, "peck": 2.5},
-           {"op": "drill", "tool": 5, "peck": 3.0}, {"op": "finish", "tool": 2, "scallop": 0.02}]},
+           {"op": "drill", "tool": 5, "peck": 3.0}, {"op": "bore", "tool": 6, "d": 2.5}, {"op": "finish", "tool": 2, "scallop": 0.02}]},
   {"flip": "x", "floor_mm": -2.0,
    "ops": [{"op": "rough", "tool": 1, "stepdown": 2.5, "leave": 0.2}, {"op": "finish", "tool": 2, "scallop": 0.02}]}],
  "sim": {"px_mm": 0.15, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05},

@@ -12,6 +12,7 @@ and `d_mm` on a cavity (a round blind pocket, w_mm and l_mm then null). A rectan
 import ast
 import copy
 import itertools
+import keyword
 import math
 import operator
 import re
@@ -19,6 +20,7 @@ import re
 from ..cad import design as D
 from ..cad.threads import tap_drill
 from ..core.jobs import BadJob
+from .timber import SCREWS as WOOD_SCREWS
 from .units import G0, LB, SCREWS, quantities
 
 SCHEMA = "phlasma.request/1"
@@ -26,7 +28,7 @@ PROCESSES = ("cnc", "laser", "sheet", "fdm")
 ROLES = ("fixed", "load", "mate", "free")
 NORMALS = ("+x", "-x", "+y", "-y", "+z", "-z")
 KINDS = {          # kind -> its extra keys with defaults
-    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False, "backed": None},
+    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False, "backed": None, "wood_screw": None},
     "bore": {"d_mm": None, "fit": "plain", "min_length_mm": None},
     "boss": {"d_mm": None, "length_mm": None},
     "pad": {"w_mm": None, "h_mm": None, "d_mm": None, "backed": None},
@@ -39,7 +41,7 @@ HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rec
 FEATURES = ("fillet", "chamfer", "rib", "cutout", "corner_radius")
 LIMITS = ("max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm")
 TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived",
-       "dims", "solid", "notes", "material_name", "exprs", "read_by")
+       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid", "grain", "outside_threads")
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
 
 
@@ -125,6 +127,19 @@ def backed(text):
                                                                      r"worktop|desk|table|ground|slab|machine (?:bed|face|table))\b(?! plate)|\b(?:wall|floor|ceiling|bench)[- ]mount\w*", text, re.I) else None
 
 
+def _inch_hole(screw, tapped):
+    """the hole of a screw named in inches: its tapping drill, or the middle of its clearance sizes; None when the name is on no table"""
+    from .factcheck import Unmeasurable, screw_range          # only here: this module is pure data otherwise
+    try:
+        if tapped:
+            return tap_drill(screw)["drill_mm"]
+        m = re.match(r"\s*(#\s?\d+|\d+/\d+|1)\b", screw)
+        lo, hi, _ = screw_range(m[1].replace(" ", "")) if m else (None, None, None)
+        return m and round((lo + hi) / 2, 3)
+    except (ValueError, Unmeasurable):
+        return None
+
+
 def _interface(raw, n):
     key = f"interfaces[{n}]"
     if not isinstance(raw, dict):
@@ -162,10 +177,18 @@ def _interface(raw, n):
         if f["layout"] is None:
             f["layout"] = "points" if pts else "circle" if f["bcd_mm"] else "single" if n_ == 1 else "rect" if f["dx"] and f["dy"] else "line"
         _pick(f["layout"], LAYOUTS, key + ".layout")
+        if f["screw"] is not None and not str(f["screw"]).upper().startswith("M"):          # an inch screw: a plain hole of the size that screw has
+            d = _inch_hole(str(f["screw"]), f["hole"] == "tapped")
+            if d:
+                f.update(screw=None, hole="plain", d_mm=f["d_mm"] or d)
         if f["screw"] is not None:
             m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f["screw"]))
             if not m or float(m[1]) not in SCREWS:
                 raise BadJob(f"{key}.screw must be an ISO metric size such as \"M5\", got {f['screw']!r}")
+        if f["wood_screw"] is None:
+            del f["wood_screw"]
+        elif f["wood_screw"] not in WOOD_SCREWS or f["hole"] != "plain":
+            raise BadJob(f"{key}.wood_screw is one of {', '.join(WOOD_SCREWS)} in a plain hole, got {f['wood_screw']!r}")
         if f["hole"] == "plain" and not f["d_mm"]:
             raise BadJob(f"{key}: a plain hole needs d_mm")
         if f["hole"] != "plain" and (f["d_mm"] or not f["screw"]):
@@ -189,7 +212,11 @@ def _interface(raw, n):
     elif kind == "bore":
         _pick(f["fit"], FITS, key + ".fit")
     elif kind == "slot":
-        _pick(f["along"], ("u", "v"), key + ".along")
+        if isinstance(f["along"], (int, float)) and not isinstance(f["along"], bool) and math.isfinite(f["along"]):          # degrees from u towards v; a square one is a word again, which every family knows
+            a = round(float(f["along"]) % 180.0, 6)
+            f["along"] = {0.0: "u", 90.0: "v", 180.0: "u"}.get(a, a)
+        else:
+            _pick(f["along"], ("u", "v"), key + ".along")
     if kind in ("bore", "boss") and f["d_mm"] is None:
         raise BadJob(f"{key}.d_mm is needed for a {kind}")
     if kind == "boss" and f["length_mm"] is None:
@@ -336,7 +363,7 @@ def _is_free(expr, dims):
     return False
 
 
-_TEXT = {"id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "quote", "why", "what", "of", "op", "on", "case", "key"}
+_TEXT = {"id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "quote", "why", "what", "of", "op", "on", "case", "key", "wood_screw"}
 
 
 def _plug(v, path, dims, vals, got, key=None):
@@ -481,7 +508,8 @@ def _feature(f, n, vals, earlier):
             if f.get(k) is not None:
                 _words(f[k], f"{key}.{k}")
     c.done()
-    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid, **({} if f.get("quote") or f.get("why") else {"why": NO_WHY})}, num
+    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid, **({} if f.get("quote") or f.get("why") else {"why": NO_WHY}),
+            **({"optional": True} if t in ("fillet", "chamfer") and not f.get("quote") and f.get("optional") is None else {})}, num          # a rounding the reader added on its own may be left off where there is no edge for it; the judge sees the corner as it is
 
 
 def _edges(v, key, earlier):
@@ -612,12 +640,54 @@ def doubts(spec):
     return out
 
 
+def turn(along):
+    """(cos, sin) of the way a slot runs on its face, from u towards v: "u", "v" or degrees"""
+    a = {"u": 0.0, "v": 90.0}.get(along, along)
+    return (1.0, 0.0) if a == 0 else (0.0, 1.0) if a == 90 else (math.cos(math.radians(a)), math.sin(math.radians(a)))
+
+
+def _named(spec):
+    """a dim under a name that no expression can use ("in", "min") gets one that it can: "in_". Only the name changes"""
+    dims = spec.get("dims")
+    bad = [n for n in dims if isinstance(n, str) and (keyword.iskeyword(n) or n in D._FUNCS or n == "pi")] if isinstance(dims, dict) else []
+    if not bad or any(n + "_" in dims for n in bad):
+        return spec
+    pat = re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, bad)) + r")(?![\w(])(?!\s*\()")
+
+    def walk(v, key=None):
+        if isinstance(v, str):
+            return pat.sub(r"\1_", v) if key not in _TEXT | {"type", "axis", "mode", "edges", "thread", "note", "normal", "schema", "name", "text"} else v
+        if isinstance(v, dict):
+            return {k: walk(x, k) for k, x in v.items()}
+        return [walk(x, key) for x in v] if isinstance(v, (list, tuple)) else v
+    out = {k: walk(spec[k], k) for k in ("solid", "interfaces", "size_mm", "limits", "stated_dims", "loads") if k in spec}
+    return {**spec, **out, "dims": {(n + "_" if n in bad else n): walk(d, None) for n, d in dims.items()}}
+
+
+def _spaced(spec):
+    """screws in a line, a square or a circle whose spacing the request leaves open: six screw diameters, and three between neighbours on a circle. It is listed in `assumed`. MY CHOICE"""
+    if spec.get("solid") or not isinstance(spec.get("interfaces"), list):
+        return spec
+    out, told = [], []
+    for n, f in enumerate(spec["interfaces"]):
+        m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f.get("screw") or "")) if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
+        d = float(m[1]) if m else f.get("d_mm") if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
+        lay, k = (f.get("layout"), f.get("count")) if isinstance(f, dict) else (None, None)
+        if isinstance(d, (int, float)) and d > 0 and isinstance(k, int) and k > 1 and all(f.get(x) is None for x in ("dx", "dy", "bcd_mm", "points")):
+            new = {"line": {"dx": 6 * d}, "rect": {"dx": 6 * d, "dy": 6 * d} if k == 4 else {}, "circle": {"bcd_mm": max(6 * d, math.ceil(3 * d / math.sin(math.pi / k)))}}.get(lay) or {}
+            f = {**f, **new}
+            told += [{"key": f"interfaces.{f.get('id') or 'i%d' % n}.{x}", "value": v, "why": "the request does not say how far apart the screws are; MY CHOICE: six screw diameters"} for x, v in new.items()]
+        out.append(f)
+    return {**spec, "interfaces": out, "assumed": [*(spec.get("assumed") or []), *told]} if told and isinstance(spec.get("assumed") or [], list) else spec
+
+
 def validate(spec, problems=None):
     from .matdb import MATERIALS
     _keys(spec, TOP, "spec")
     if spec.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {spec['schema']!r}")
     c = _Collect()
+    spec = _spaced(_named(spec))
     s = {"schema": SCHEMA, "name": spec.get("name") or "part", "text": spec.get("text") or ""}
     with c:
         for k in ("name", "text"):
@@ -629,6 +699,9 @@ def validate(spec, problems=None):
         s["material"] = _pick(spec.get("material"), tuple(MATERIALS), "material", null=True)
     with c:
         s["process"] = _pick(spec.get("process"), PROCESSES, "process", null=True)
+    if spec.get("grain"):          # solid wood only: the axis its grain runs along (timber.py)
+        with c:
+            s["grain"] = _pick(spec["grain"], ("x", "y", "z"), "grain")
     if spec.get("material_name"):
         with c:
             s["material_name"] = _words(spec["material_name"], "material_name")
@@ -736,6 +809,20 @@ def validate(spec, problems=None):
                 rows.append(dict(d))
         if rows or name != "notes":
             s[name] = rows
+    for n, d in enumerate(_list(spec, "outside_threads")):
+        with c:
+            _keys(d, ("on", "thread", "quote", "major_mm"), f"outside_threads[{n}]")
+            f = next((f for f in solid if f["id"] == d.get("on")), None)
+            if f is None or f["type"] != "cylinder" or f.get("mode", "add") != "add":
+                raise BadJob(f"outside_threads[{n}].on must be the id of a cylinder of the solid that adds material, got {d.get('on')!r}")
+            try:
+                t = tap_drill(d.get("thread"))
+            except ValueError as e:
+                raise BadJob(f"outside_threads[{n}]: {e}") from None
+            have = _value(f["d"], vals, f"solid.{f['id']}.d") if f.get("d") is not None else None
+            if not isinstance(have, (int, float)) or abs(have - t["major_mm"]) > 0.02:
+                raise BadJob(f"outside_threads[{n}]: {f['id']} has to be as thick as the {t['callout']} thread on it, {t['major_mm']:g} mm, not {have}")
+            s.setdefault("outside_threads", []).append({"on": f["id"], "thread": t["callout"], "major_mm": t["major_mm"], "quote": _words(d.get("quote") or "", f"outside_threads[{n}].quote")})
     with c:
         s["unsupported"] = _list(spec, "unsupported")
         if not all(isinstance(u, str) and u for u in s["unsupported"]):
@@ -784,6 +871,10 @@ def validate(spec, problems=None):
             ex[p] = e
     if ex:
         s["exprs"] = ex
+    if spec.get("grid") is not None:          # the tape the searched sizes are read on: "in" for sixteenths of an inch, else whole millimetres (run.variables)
+        if spec["grid"] != "in":
+            raise BadJob('grid is "in" or left out')
+        s["grid"] = "in"
     if spec.get("read_by"):
         s["read_by"] = str(spec["read_by"])
     return s
@@ -802,8 +893,8 @@ def refusal(spec):
 
 # ---------------------------------------------------------------- grounding
 _KIND_OF = {"force_n": "FK", "moment_nmm": "T", "pressure_mpa": "P", "max_mass_g": "K", "count": "C", "min_safety_factor": "CJ"}          # key -> token kinds a value may come from; every other key is a length
-_CONST = (G0, LB, LB * G0, 25.4, 304.8, 0.0254, 0.3048, LB * G0 / 25.4 ** 2, math.pi, 60.0, 90.0, 180.0, 360.0, *(float(10 ** k) for k in range(1, 7)), *(float(k) for k in range(13)), 0.5, 0.25, 0.75, 1.5, 0.1, 0.01, 0.001)
-# may appear in a derived expression without being in the text: unit factors (kgf, lb, lbf, inch, foot, psi), halves and small whole numbers
+_CONST = (G0, LB, LB * G0, 25.4, 304.8, 0.0254, 0.3048, LB * G0 / 25.4 ** 2, LB * 1000, LB * 1000 / 16, math.pi, 60.0, 90.0, 180.0, 360.0, *(float(10 ** k) for k in range(1, 7)), *(float(k) for k in range(13)), 0.5, 0.25, 0.75, 1.5, 0.1, 0.01, 0.001)
+# may appear in a derived expression without being in the text: unit factors (kgf, lb, lbf, inch, foot, psi, lb and oz in g), halves and small whole numbers
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 
 
@@ -848,11 +939,13 @@ def _eval(expr):
             return _OPS[type(n.op)](ev(n.left), ev(n.right))
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
             return -ev(n.operand)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in D._FUNCS and not n.keywords:          # the parts of a slanted load: 500*cosd(30)
+            return float(D._FUNCS[n.func.id](*[ev(a) for a in n.args]))
         raise ValueError
     try:
         return ev(ast.parse(str(expr), mode="eval")), nums
-    except (ValueError, SyntaxError, ZeroDivisionError):
-        raise BadJob(f"derived: {expr!r} is not plain arithmetic on numbers") from None
+    except (ValueError, TypeError, SyntaxError, ArithmeticError):
+        raise BadJob(f"derived: {expr!r} is not plain arithmetic on numbers (+ - * / ( ) and {', '.join(D._FUNCS)}, angles in degrees)") from None
 
 
 def _from_text(q, kinds, v):
@@ -924,6 +1017,8 @@ def spans(quote, text):
 
 _COUNT = {1: r"\b(?:a|an|one|single|once|1)\b", 2: r"\b(?:two|pair|both|double|twin|twice|each (?:end|side)|either (?:end|side))\b", 3: r"\b(?:three|triple|triangle|triangular)\b", 4: r"\b(?:four|quad|each corner|(?:the |all )?corners)\b"}
 _LENGTHS = (25.4, 10.0, 1000.0, 304.8)
+_METRIC = ("mm", "cm", "m", "millimeter", "millimetre", "millimeters", "millimetres", "centimeter", "centimetre", "centimeters", "centimetres", "meter", "metre", "meters", "metres")
+_POUNDS = ("lb", "lbs", "pound", "pounds", "lbf", "psi", "oz", "ounce", "ounces", "ft-lb", "in-lb", "ft-lbs", "in-lbs")
 _NOUN = r"(?:\W+[\w./-]+){0,3}?\W+(?:hole|bolt|screw|slot|pin|rib|leg|port|magnet|tooth|teeth|spoke|arm|notch|finger|prong|hook|stud|groove|fin|lug|boss|peg|pocket|compartment|foot|feet)"
 
 
@@ -931,6 +1026,9 @@ def readings(text):
     """the numbers of a text with what an outside reader may fairly make of each: {"k", "raw", "a", "b", "vals": {...}, "code": part of a name such as C45, "soft": a number word that need not be a count}"""
     out = quantities(text)
     units = {u for u in _LENGTHS if any(t["k"] == "L" and t.get("n") and _close(t["v"], t["n"] * u) for t in out)}
+    if not any(t["k"] == "L" and t["u"] in _METRIC or t["k"] == "S" for t in out) and any(t["k"] == "U" or t["k"] == "C" and "/" in t["raw"] or t["u"] in _POUNDS or t["k"] == "L" and t["u"] in ("foot", "feet", "ft") for t in out) or any(
+            t["k"] == "C" and re.match(r"\s+in\b", text[t["b"]:]) for t in out):          # "1/4 plate 3 wide 7 long": nobody writes a fraction of a millimetre. "6 in between centers": the unit, or the word
+        units.add(25.4)
     for t in out:
         a, b = t["a"], max(t["b"], t["a"] + 1)
         m = re.match(r"[A-Za-z]+|\d+(?:\.\d+)?(?:[- ]\d+)?(?:/\d+)?", text[a:])
@@ -943,7 +1041,7 @@ def readings(text):
             if frac:
                 t["vals"].add(v * 25.4)
         elif t["k"] == "L" and t["u"] in ("foot", "feet", "in") and isinstance(n, (int, float)):          # "a 40 x 40 foot": the noun, not the unit
-            t["vals"] |= {n} if t["u"] != "in" else set()
+            t["vals"] |= {n} if t["u"] != "in" or re.match(r"\s+(?:from|between|towards?|depth|width|height|length|diameter|total|all|each|every|line)\b", text[b:]) and any(x["k"] == "L" and x["u"] == "mm" for x in out) else set()          # "13 in from the tip" in a request in mm
         elif t["k"] == "J":
             t["vals"] |= {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t["raw"])}
         elif t["k"] == "E":
@@ -967,6 +1065,24 @@ def readings(text):
     return out
 
 
+_BAND = re.compile(r"(?:give or take|plus or minus|plus/minus|\+\s?/?\s?-|\u00b1|within)\s*(\d+(?:\.\d+)?)\s*(%|percent|per cent|kg|g\b|grams?|lbs?\b|pounds?|oz\b)?|(\d+(?:\.\d+)?)\s*(%|percent|per cent)\s+(?:either way|up or down|more or less)", re.I)
+
+
+def mass_band(text):
+    """(least, most) grams when the request wants a part to weigh so much with a play either way ("weigh 150 g, give or take 5", "1 kg (3 percent either way is fine)"), or None"""
+    for t in quantities(text):
+        if t["k"] == "K" and isinstance(t["v"], (int, float)) and (re.search(r"\bweigh(?:s|ing|t)?\b|\bmass\b", near := _BAND.sub(" ", text[max(0, t["a"] - 60):t["a"] + 60]), re.I)
+                                                                       or not re.search(r"\b(?:loads?|hold|holds|holding|carr(?:y|ies)|supports?|hang\w*|lift\w*|push\w*|pull\w*|force|bears?|rated|tak(?:e|es)|on (?:it|top))\b", near, re.I)):
+            m = _BAND.search(text, t["b"], t["b"] + 45)
+            if m:
+                n, u = float(m[1] or m[3]), (m[2] or m[4] or "").lower()
+                per = {"%": None, "percent": None, "per cent": None, "kg": 1000.0, "lb": 453.59237, "lbs": 453.59237, "pound": 453.59237, "pounds": 453.59237, "oz": 28.349523125, "": t["v"] / t["n"] if t.get("n") else 1.0}.get(u, 1.0)
+                d = t["v"] * n / 100 if per is None else n * per
+                if 0 < d < 0.5 * t["v"]:
+                    return t["v"] - d, t["v"] + d
+    return None
+
+
 def _say(t):
     return f"{t['raw']!r}" + (f" ({t['v']:g} mm)" if t["k"] == "L" and t["u"] not in ("mm", None) else "")
 
@@ -983,7 +1099,9 @@ def _literals(f):
         elif isinstance(v, str):
             if path.split(".")[0] not in ("id", "type", "axis", "normal", "mode", "of", "edges", "thread", "quote", "why", "note"):
                 try:
-                    out.extend((path, float(n.value), True) for n in ast.walk(ast.parse(v.replace("$", "").strip(), mode="eval")) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)))
+                    tree = ast.parse(v.replace("$", "").strip(), mode="eval")
+                    share = {id(n.right) for n in ast.walk(tree) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div) and isinstance(n.right, ast.Constant) and isinstance(n.right.value, int) and n.right.value <= 24}
+                    out.extend((path, float(n.value), True) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and id(n) not in share)          # hold/6 shares a length out: no length
                 except SyntaxError:
                     pass
         elif isinstance(v, dict):
@@ -1013,13 +1131,15 @@ def fair(v, quote, at, q):
     near = [x for t in mine if t["k"] not in "FKTP" for x in t["vals"]]
     if any(_close(v, x) for t in mine for x in t["vals"]) or any(_close(v, k) and re.search(p, low) for k, p in _COUNT.items()):
         return None, says
+    if _close(v, 90) and re.search(r"\bright[- ]angles?\b|\bperpendicular\b|\bsquare to\b|\bsquarely\b|\bquarter[- ]turn\b", low):
+        return None, says
     if _raw(v, mine or q):
         return "error", says
     if any(_close(v, x) for t in q for x in t["vals"]):
         return "doubt", says + ", though the request has the number elsewhere"
     if re.search(r"\b(?:at least|min(?:imum)?|or more|more than|over|above|no less)\b", low) and any(x <= v <= 2 * x for x in near) or re.search(r"\b(?:at most|max(?:imum)?|or less|less than|under|below|no more|up to|within)\b", low) and any(x / 2 <= v <= x for x in near):
         return "doubt", says + ", a limit that it keeps"
-    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
+    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|magnets?|bearings?|coins?|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
         return "doubt", says + ", so this is that size with some play"
     if any(t["k"] == "L" and 0 < abs(v - x) <= 0.12 * x for t in mine for x in t["vals"]):          # a length of the quote, not quite: a slip, whatever standard the quote names as well. MY CHOICE
         return "error", says
@@ -1114,6 +1234,15 @@ def _strings(f):
     return out
 
 
+def _component(s, path, q):
+    """is this number of a load one component of a slanted load whose whole size is in the request? Then its sine or cosine needs no source of its own"""
+    m = re.match(r"loads\.(\d+)\.(force_n|moment_nmm)\b", path)
+    if not m:
+        return False
+    v = s["loads"][int(m[1])].get(m[2])
+    return bool(v) and sum(x != 0 for x in v) > 1 and any(isinstance(t["v"], (int, float)) and _from_text(t, _KIND_OF.get(m[2], "L"), math.hypot(*v)) for t in q)
+
+
 def _in(t, at):
     return any(max(t["a"], a) < min(max(t["b"], t["a"] + 1), b) for a, b in at)
 
@@ -1139,6 +1268,7 @@ def ground(spec, text=None, collect=False):
     outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes") or any(w.get("quote") for w in s["interfaces"] + s["loads"]))
     q = readings(text) if outside else quantities(text)
     hits = {i: set() for i in range(len(q))}          # text number -> places that use it
+    band = mass_band(text) if outside else None
     loose, bad, items, inter, odd, chosen = [], [], [], s.get("exprs", {}), [], []
     if outside:
         items, bad, odd, chosen = _items(s, text, q)
@@ -1154,6 +1284,8 @@ def ground(spec, text=None, collect=False):
             continue
         if path in inter:
             continue
+        if key == "d_mm" and any(path == f"interfaces.{i['id']}.d_mm" and i.get("wood_screw") and _holds(WOOD_SCREWS[i["wood_screw"]], v) for i in s["interfaces"]):          # the shank of the wood screw that was asked for or assumed
+            continue
         der = [d for d in s["derived"] if _under(path, d["key"]) and _holds(d["value"], v)]
         if any(_under(path, a["key"]) and _holds(a["value"], v) for a in s["assumed"]):
             continue
@@ -1167,17 +1299,27 @@ def ground(spec, text=None, collect=False):
                 continue
             if not _holds(d["value"], val) and not (outside and isinstance(d["value"], (int, float)) and abs(d["value"] - val) <= 5e-3 * abs(val)):
                 bad.append(f"derived: {d['key']} says {d['value']}, but {d['expr']} is {val:g}")
-            for n in nums:
+            for i, t in enumerate(q):                              # "1/16 in" worked out as 25.4/16: the value is the text's own number
+                if isinstance(t["v"], (int, float)) and isinstance(d["value"], (int, float)) and _from_text(t, _KIND_OF.get(key, "L"), d["value"]):
+                    hits[i].add(path)
+            for n in nums if not (band and key == "max_mass_g" and _close(val, band[1])) else ():
+                if any(_close(n, float(x)) for w in re.findall(r"(\d+)\s*/\s*(\d+)", text) for x in w):          # the two halves of a fraction in the text
+                    continue
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_close(n, t["v"]) or t["k"] == "K" and _close(n, t["v"] / 1000) or _close(n, t.get("n", t["v"])))
                         or t["k"] == "S" and _close(n, float(t["v"][1:]))]
                 mine = [i for i in mine if q[i]["k"] != "K" or "force_n" in path or "mass" in path or "moment" in path]
                 if not mine and not any(abs(abs(n) - c) <= 2e-3 * c + 1e-9 for c in _CONST) and not any(_holds(a["value"], n) for a in s["assumed"] if not isinstance(a["value"], str)) \
-                        and not (outside and any(_close(n, c) for c in known)):
+                        and not (outside and any(_close(n, c) for c in known)) and not (abs(n) <= 1 and _component(s, path, q)):
                     (bad if not outside or top in ("loads", "limits") else odd).append(f"derived: {d['key']} uses {n:g}, which is not in the request")
                 for i in mine:
                     hits[i].add(path)
             found = True
         if found:
+            continue
+        if key == "max_mass_g" and band and _close(v, band[1]):          # the top of the play the request allows
+            for i, t in enumerate(q):
+                if t["k"] == "K" and _close(t["v"], sum(band) / 2):
+                    hits[i].add(path)
             continue
         if key == "screw":
             mine = [i for i, t in enumerate(q) if t["k"] == "S" and t["v"] == v]

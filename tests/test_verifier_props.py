@@ -83,7 +83,7 @@ def test_restrained_stress_has_no_sign_and_grows(dT, k):
 @given(tols=st.lists(st.floats(0, 1), min_size=1, max_size=6), noms=st.lists(st.floats(-5, 5), min_size=6, max_size=6), extra=st.floats(0, 1), u=st.sampled_from([1 / 25.4, 10.0]))
 def test_chain_looser_tolerance_never_helps_and_units_do_not_matter(tols, noms, extra, u):
     def f(ts, s=1.0):
-        return GD.chain_stack({"name": "c", "limit": 1.0 * s, "min_gap": -2.0 * s, "max_gap": 3.0 * s, "links": [{"name": str(i), "nominal": n * s, "tol": t * s} for i, (t, n) in enumerate(zip(ts, noms))]})
+        return GD.chain_stack({"name": "c", "limit": 1.0 * s, "min_gap": -2.0 * s, "max_gap": 3.0 * s, "links": [{"name": str(i), "nominal": n * s, "tol": t * s, "sign": 1} for i, (t, n) in enumerate(zip(ts, noms))]})
     a, b, c = f(tols), f([tols[0] + extra] + tols[1:]), f(tols, u)
     assert b["worst_case"] >= a["worst_case"] and not (b["pass"] and not a["pass"]) and a["rss"] <= a["worst_case"] + 1e-12
     edge = min(abs(a["worst_case"] - 1), abs(a["gap_range_worst"][0] + 2), abs(a["gap_range_worst"][1] - 3))

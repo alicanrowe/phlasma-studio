@@ -296,15 +296,24 @@ def k_seam_rest(rest: wp.array(dtype=float), kind: wp.array(dtype=int), seam_sca
 
 @wp.kernel
 def k_loop_sum(x: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), ring: wp.array(dtype=int), m: int, grad: wp.array(dtype=wp.vec3),
-               total: wp.array(dtype=float)):
+               part: wp.array(dtype=wp.vec2)):
     k = wp.tid()
     p = x[ring[k]]
     a = p - x[ring[(k + m - 1) % m]]
     b = p - x[ring[(k + 1) % m]]
     g = wp.normalize(a) + wp.normalize(b)
     grad[k] = g
-    wp.atomic_add(total, 0, wp.length(b))
-    wp.atomic_add(total, 1, w[ring[k]] * wp.dot(g, g))
+    part[k] = wp.vec2(wp.length(b), w[ring[k]] * wp.dot(g, g))
+
+
+@wp.kernel
+def k_loop_total(part: wp.array(dtype=wp.vec2), m: int, total: wp.array(dtype=float)):
+    """One thread, so the parts are added in the same order every time (see exact_sum)"""
+    s = wp.vec2(0.0, 0.0)
+    for k in range(m):
+        s = s + part[k]
+    total[0] = s[0]
+    total[1] = s[1]
 
 
 @wp.kernel
@@ -329,12 +338,12 @@ class Loop:
         self.m, self.rest, self.start = len(ring), rest, float(np.linalg.norm(cl.x0[ring] - np.roll(cl.x0[ring], -1, 0), axis=1).sum())
         self.ring, self.who, self.at = W(ring), W(who), W([first[int(root[i])] for i in who])
         self.grad = wp.zeros(self.m, dtype=wp.vec3, device=cl.dev)
-        self.total = wp.zeros(2, dtype=float, device=cl.dev)
+        self.part, self.total = wp.zeros(self.m, dtype=wp.vec2, device=cl.dev), wp.zeros(2, dtype=float, device=cl.dev)
 
     def project(self, cl, open_share):
         """open_share: 1 at the start of sewing (the ring may keep its starting length) to 0 when the seams are shut"""
-        self.total.zero_()
-        wp.launch(k_loop_sum, self.m, [cl.x, cl.w, self.ring, self.m, self.grad, self.total], device=cl.dev)
+        wp.launch(k_loop_sum, self.m, [cl.x, cl.w, self.ring, self.m, self.grad, self.part], device=cl.dev)
+        wp.launch(k_loop_total, 1, [self.part, self.m, self.total], device=cl.dev)
         wp.launch(k_loop_pull, len(self.who), [cl.x, cl.w, self.who, self.at, self.ring, self.grad, self.total, self.rest + open_share * max(0.0, self.start - self.rest)], device=cl.dev)
 
 
@@ -565,6 +574,9 @@ class Cloth:
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
         contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
+        if thick > getattr(self, "_thick", thick):  # a clearance that grows brings the body nearer, as a moving body does
+            wp.launch(k_near_shrink, n, [self.near_r, thick - self._thick + 1e-7], device=self.dev)
+        self._thick = thick
         if contact is not None and (self_r > 0 or contact.always):
             contact.begin()
             hooks.append(contact)

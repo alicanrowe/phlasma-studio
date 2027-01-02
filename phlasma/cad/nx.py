@@ -21,6 +21,8 @@ import re
 
 import numpy as np
 
+from ..core.jobs import BadJob
+
 SCHEMA_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
 MATERIAL_RGB = {
     "aluminium": (0.72, 0.74, 0.77), "aluminum": (0.72, 0.74, 0.77), "steel": (0.45, 0.47, 0.50),
@@ -369,6 +371,8 @@ def read_assembly(path):
     from OCP.XCAFDoc import XCAFDoc_ColorType
     from build123d import Shape
 
+    if os.path.isfile(path) and (gone := dangling_refs(open(path, encoding="latin-1").read())):          # the kernel takes them for what they should be: most times an odd shape, now and then a segmentation fault
+        raise BadJob(f"the STEP file is damaged: it refers to {', '.join(f'#{g}' for g in gone[:3])}, which {'is' if len(gone) == 1 else 'are'} not in it: {path}")
     STEPControl_Controller.Init_s()
     doc = TDocStd_Document(ES("XmlOcaf"))
     XCAFApp_Application.GetApplication_s().NewDocument(ES("MDTV-XCAF"), doc)
@@ -376,7 +380,7 @@ def read_assembly(path):
     for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode, r.SetGDTMode):
         f(True)
     if not str(r.ReadFile(path)).endswith("RetDone"):
-        raise ValueError(f"cannot read STEP: {path}")
+        raise BadJob(f"cannot read STEP (cut short, or not a STEP file): {path}")
     if not r.Transfer(doc):
         raise ValueError(f"STEP transfer failed: {path}")
     main = doc.Main()
@@ -464,6 +468,12 @@ def _loc_matrix(loc):
 
 
 # ------------------------------------------------------------------------------------------------ checker
+def dangling_refs(txt):
+    """[number] of the entities a STEP text refers to and does not hold. Words in quotes and comments don't count ("screw #10")"""
+    t = re.sub(r"'(?:[^']|'')*'|/\*.*?\*/", "''", txt, flags=re.S)
+    return sorted({int(n) for n in re.findall(r"#(\d+)", t)} - {int(n) for n in re.findall(r"#(\d+)\s*=", t)})
+
+
 def part21_summary(path):
     """independent ISO 10303-21 parse (no OCC): header schema, entity count, dangling references, assembly structure"""
     txt = open(path, encoding="latin-1").read()
@@ -473,7 +483,7 @@ def part21_summary(path):
     ents = {}
     for em in re.finditer(r"#(\d+)\s*=\s*(.*?);\s*(?=#\d+\s*=|\Z)", data, re.S):
         ents[int(em.group(1))] = em.group(2)
-    dangling = sorted({int(r) for body in ents.values() for r in re.findall(r"#(\d+)", body) if int(r) not in ents})
+    dangling = dangling_refs(txt)
     kinds = {}
     for body in ents.values():
         k = re.match(r"\s*\(?\s*([A-Z_0-9]+)", body)

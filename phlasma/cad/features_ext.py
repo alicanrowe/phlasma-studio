@@ -2,10 +2,13 @@
 
   sketch   "arcs": {name: [centre, start, end]} (counter-clockwise), usable in any outline. "plane": {"origin": [x, y, z], "normal": [..], "x": [..]} puts the sketch on a tilted plane;
            x is the sketch's own x direction and must lie in the plane, because a normal alone leaves the sketch free to spin.
+           "ellipses": {name: [centre, half axis, half axis, turn in degrees]} is an outline by itself ("outer": [name]), "ellipse_arcs": {name: [ellipse, start, end]} (counter-clockwise) part of one.
+           Both for extrude and revolve. They cannot be drafted, lofted or swept, and no edge can be named from them: an offset ellipse is no ellipse.
   extrude  "draft_deg": a: every side leans in by a degrees going away from the sketch (a negative angle leans out).
   revolve  {"sketch", "outer", "axis": a line of the sketch, "angle_deg": 360, "mode"}: counter-clockwise seen from the far end of the axis line.
   loft     {"sections": [{"sketch", "outer"} or {"sketch", "circle"}, ...], "mode"}: flat (ruled) sides between parallel sketches. Line k of one outline meets line k of the next.
   fillet / chamfer   "edges": [{"of": feature, "cap": "start"|"end", "lines"|"arcs"|"circles": [names]}, {"of": feature, "side": [points]}], with "r" or "d".
+           {"of": feature, "meets": feature} is every edge where the surfaces of those two meet (a boss on a plate, a hole through a curved wall), which no sketch draws.
            "cap" is the sketch plane (start) or the far face (end) of that extrude. "side" is the edge a sketch point sweeps. With "hole": feature the names are taken from that feature's sketch
            instead: the rim a hole leaves in the cap. An edge is found again from its sketch, so it cannot drift to another one; if it is no longer on the body the rebuild stops.
 
@@ -39,14 +42,27 @@ def sketch_plane(spec, num):
 
 
 # ------------------------------------------------------------------------------------------------ outlines of lines and arcs
-def chain(s, names):
-    """[("line", p, q) or ("arc", centre, r, start angle, signed sweep, p, q)] round a closed outline, counter-clockwise"""
+def chain(s, names, curves=False):
+    """[("line", p, q), ("arc", centre, r, start angle, signed sweep, p, q) or, with curves, ("ellipse", centre, rx, ry, turn, start, signed sweep, p, q)] round a closed outline, counter-clockwise"""
     for n in names:
-        if n not in s.lines and n not in s.arcs:
+        if n not in s.lines and n not in s.arcs and n not in s.ellipses and n not in s.ellipse_arcs:
             raise ExtError(f"the sketch has no line or arc {n!r}")
+    if any(n in s.ellipses for n in names) and len(names) > 1:
+        raise ExtError("a whole ellipse is an outline by itself; to join it to lines use ellipse_arcs")
+    if any(n in s.ellipses or n in s.ellipse_arcs for n in names) and not curves:
+        raise ExtError("an ellipse can be extruded or turned, and nothing else yet: an offset ellipse is no ellipse")
+    if names[0] in s.ellipses:
+        p = s.ellipse_points(names[0], 1)
+        return [("ellipse", *s.ellipse_geom(names[0]), p[0], p[0])]
     out = []
     for n, rev, a, b in s.chain(names):
         p, q = s.get(a), s.get(b)
+        if n in s.ellipse_arcs:
+            c, rx, ry, w, a0, sw = s.ellipse_geom(n)
+            if sw < 1e-9:
+                raise ExtError(f"ellipse arc {n!r} has no length")
+            out.append(("ellipse", c, rx, ry, w, a0 + sw, -sw, p, q) if rev else ("ellipse", c, rx, ry, w, a0, sw, p, q))
+            continue
         if n in s.lines:
             out.append(("line", p, q))
             continue
@@ -67,6 +83,8 @@ def _ring(s, names):
 
 
 def _flip(g):
+    if g[0] == "ellipse":
+        return (*g[:5], g[5] + g[6], -g[6], g[8], g[7])
     return ("line", g[2], g[1]) if g[0] == "line" else ("arc", g[1], g[2], g[3] + g[4], -g[4], g[6], g[5])
 
 
@@ -79,6 +97,21 @@ def moments(segs):
             A += (x0 * y1 - x1 * y0) / 2
             X += (y1 - y0) * (x0 * x0 + x0 * x1 + x1 * x1) / 6
             Y -= (x1 - x0) * (y0 * y0 + y0 * y1 + y1 * y1) / 6
+            continue
+        if g[0] == "ellipse":          # x = cx + P cos t + Q sin t, y likewise; the three integrals of products of sines and cosines over the sweep
+            (cx, cy), rx, ry, w, a, sw = g[1:7]
+            b = a + sw
+            P, Q, R, S = rx * math.cos(w), -ry * math.sin(w), rx * math.sin(w), ry * math.cos(w)
+            x, y = np.array([cx, P, Q]), np.array([cy, R, S])
+            dx, dy = np.array([0, Q, -P]), np.array([0, S, -R])          # derivative in t, on the same basis 1, cos, sin
+            sa, sb, ca, cb = math.sin(a), math.sin(b), math.cos(a), math.cos(b)
+            c1, s1, c2, s2, sc = sb - sa, ca - cb, sw / 2 + (sb * cb - sa * ca) / 2, sw / 2 - (sb * cb - sa * ca) / 2, (sb * sb - sa * sa) / 2
+            two = np.array([[sw, c1, s1], [c1, c2, sc], [s1, sc, s2]])
+            c3, s3, c2s, cs2 = (sb - sb ** 3 / 3) - (sa - sa ** 3 / 3), (ca - ca ** 3 / 3) - (cb - cb ** 3 / 3), (ca ** 3 - cb ** 3) / 3, (sb ** 3 - sa ** 3) / 3
+            three = np.array([two, [[c1, c2, sc], [c2, c3, c2s], [sc, c2s, cs2]], [[s1, sc, s2], [sc, c2s, cs2], [s2, cs2, s3]]])
+            A += float(x @ two @ dy - y @ two @ dx) / 2
+            X += float(np.einsum("ijk,i,j,k", three, x, x, dy)) / 2
+            Y -= float(np.einsum("ijk,i,j,k", three, y, y, dx)) / 2
             continue
         (cx, cy), r, a, w = g[1:5]
         b = a + w
@@ -96,10 +129,25 @@ def face(segs):
     for g in segs:
         if g[0] == "line":
             E.append(Edge.make_line((*g[1], 0), (*g[2], 0)))
+        elif g[0] == "ellipse":
+            E.append(_ellipse_edge(*g[1:7]))
         else:
             m = g[3] + g[4] / 2
             E.append(Edge.make_three_point_arc((*g[5], 0), (g[1][0] + g[2] * math.cos(m), g[1][1] + g[2] * math.sin(m), 0), (*g[6], 0)))
     return Face(Wire(E))
+
+
+def _ellipse_edge(c, rx, ry, w, a, sw):
+    """OpenCascade wants the long axis first, so a tall ellipse is a wide one turned a quarter and started a quarter earlier"""
+    from build123d import Edge
+    from ._occ import occ
+    gp = occ("gp")
+    if rx < ry:
+        rx, ry, w, a = ry, rx, w + math.pi / 2, a - math.pi / 2
+    e = gp.gp_Elips(gp.gp_Ax2(gp.gp_Pnt(*c, 0), gp.gp_Dir(0, 0, 1), gp.gp_Dir(math.cos(w), math.sin(w), 0)), rx, ry)
+    lo, hi = sorted((a, a + sw))
+    mk = occ("BRepBuilderAPI").BRepBuilderAPI_MakeEdge
+    return Edge(mk(e).Edge() if hi - lo > 2 * math.pi - 1e-9 else mk(e, lo, hi).Edge())
 
 
 def _same(solid, want, what):
@@ -128,7 +176,8 @@ def drafted(segs, h, deg):
         n = segs[(k + 1) % len(segs)]
         turn = math.atan2(_cross(_dir(g, 1), _dir(n, 0)), sum(a * b for a, b in zip(_dir(g, 1), _dir(n, 0))))
         if "arc" in (g[0], n[0]) and abs(turn) > 1e-6:
-            raise ExtError("draft: an arc must run smoothly into its neighbours (a sharp corner at an arc has no closed-form offset here)")
+            from .sweep_ext import leaned
+            return leaned(segs, h, deg)          # a sharp corner at an arc: its path up the side is no straight line, and has its own closed form
         K += math.tan(turn / 2) + (g[4] / 2 if g[0] == "arc" else 0.0)
         P += math.dist(g[1], g[2]) if g[0] == "line" else g[2] * abs(g[4])
     d = h * t
@@ -157,6 +206,10 @@ def _dir(g, end):
 def _points(g, n=64):
     if g[0] == "line":
         return [g[1]]
+    if g[0] == "ellipse":
+        (cx, cy), rx, ry, w, a, sw = g[1:7]
+        c, s = math.cos(w), math.sin(w)
+        return [(cx + rx * math.cos(t) * c - ry * math.sin(t) * s, cy + rx * math.cos(t) * s + ry * math.sin(t) * c) for t in (a + sw * i / n for i in range(n))]
     return [(g[1][0] + g[2] * math.cos(g[3] + g[4] * i / n), g[1][1] + g[2] * math.sin(g[3] + g[4] * i / n)) for i in range(n)]
 
 
@@ -168,7 +221,7 @@ def revolved(s, outer, axis, deg):
         raise ExtError(f"revolve: the sketch has no line {axis!r} to turn about")
     if not 0 < deg <= 360:
         raise ExtError(f"revolve: angle_deg must be over 0 and at most 360, got {deg}")
-    segs = chain(s, outer)
+    segs = chain(s, outer, True)
     (px, py), (qx, qy) = (s.get(p) for p in s.lines[axis])
     L = math.hypot(qx - px, qy - py)
     u = ((qx - px) / L, (qy - py) / L)
@@ -239,7 +292,23 @@ def named_edges(solid, specs, made):
     E = [(e, [np.array(tuple(e.position_at(t))) for t in (0, .25, .5, .75, 1)]) for e in solid.edges()]
     for q in specs:
         if not isinstance(q, dict):
-            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side}")
+            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets}")
+        if "meets" in q:
+            if set(q) != {"of", "meets"}:
+                raise ExtError(f"edge {q}: 'meets' goes with 'of' and nothing else")
+            bodies = []
+            for k in ("of", "meets"):
+                if "tool" not in made.get(q[k], {}):
+                    raise ExtError(f"no earlier solid feature named {q[k]!r} to take an edge from")
+                bodies.append(made[q[k]]["tool"])
+            from .edges_ext import meeting
+            on = meeting(solid, *bodies)
+            hits = [k for k, (e, _) in enumerate(E) if any(e.wrapped.IsSame(x.wrapped) for x in on)]
+            if not hits:
+                raise ExtError(f"edge {q['of']} meets {q['meets']}: the two share no edge on the body")
+            got += [E[k][0] for k in hits if k not in seen]
+            seen |= set(hits)
+            continue
         odd = sorted(set(q) - {"of", "cap", "side", "lines", "arcs", "circles", "hole"})
         if odd or ("cap" in q) == ("side" in q):
             raise ExtError(f"edge {q}: " + (f"unknown keys {odd}" if odd else "give either cap or side"))

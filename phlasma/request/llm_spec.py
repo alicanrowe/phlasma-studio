@@ -18,6 +18,7 @@ import re
 from ..core.jobs import BadJob
 from . import facts as F
 from . import schema as S
+from .guesses import guesses
 from .lexicon import BEARINGS, NEMA
 from .matdb import MATERIALS
 from .synth._shared import SCREWS
@@ -117,7 +118,7 @@ _BEAR_ROW = ", ".join(f"{k} {a}x{b}x{c}" for k, (a, b, c) in BEARINGS.items())
 RULES = f"""You read one plain request for ONE rigid mechanical part and write down what it says as JSON. A program then builds the part, measures it and checks its strength. It never guesses, and it checks your JSON against the words, so nothing may be dropped or made up. Answer with one JSON object only.
 
 UNITS AND AXES
-mm, N, N mm, MPa, g, degrees. Convert inches (1 in = 25.4 mm) yourself and do not round: 3/8 in is 9.525. Z is up, gravity is -Z. Right-handed. Lay a flat plate with its thickness along z. Turn a round part about z unless it is used lying down. A wall is at x < 0 and its face is the plane x = 0; a floor is below z = 0.
+mm, N, N mm, MPa, g, degrees. Convert inches (1 in = 25.4 mm) yourself and do not round: 3/8 in is 9.525. In a request written in inches the bare numbers ("3 wide", "1/4 plate") are inches too. Z is up, gravity is -Z. Right-handed. Lay a flat plate with its thickness along z. Turn a round part about z unless it is used lying down. A wall is at x < 0 and its face is the plane x = 0; a floor is below z = 0.
 
 TOP-LEVEL KEYS
 schema "{S.SCHEMA}", name (letters, digits, "-"), material, material_name, process, dims, solid, interfaces, loads, size_mm, stated_dims, limits, notes, assumed, derived, missing, unsupported. Leave out what you do not need, but always give interfaces and loads (may be []).
@@ -159,11 +160,11 @@ Edges:
   fillet, chamfer   r, edges: "vertical" (parallel to z), "all", {{"parallel": "x", "of": id}}, or {{"between": [id, id]}} (where two elements meet). "optional": true for cosmetic ones. Put fillets BEFORE the holes unless the holes are meant
 "skip_if": expression: the element is left out when it is 0 or less. "allow_overlap": true on an add that may lie inside what is there.
 The first element adds. Every add must touch the body and add something; every cut must remove something, and should overshoot by 1 mm at open faces (start at -1, length t + 2). The result is ONE body. Words like rib, lip, notch, keyway are boxes or prisms; a keyway in a bore is a box cut from the centre.
-It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), except a turned shoulder that something seats against, such as under the flange of a bushing: leave that sharp. A blend the request does not ask for must not shorten or thin a stated dimension: a stated length, diameter, width or thickness still has to measure in full beside it, so put the blend where nothing is stated, keep it small, or leave it out. List every such blend in assumed: {{"key": "solid.<id>", "value": "fillet 2 mm", "why": "..."}}. Further, walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge, and the hole for a nut, head or washer leaves room round it.
-Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
+It must also be makeable, and this is checked: a milled slot has round ends (hull_prism of two circles), the inside corners of a milled pocket or window have a radius of at least 1/12 of its depth and 0.5 mm (say so with "why"), every other inside corner of a machined part gets a small fillet ("between" the two elements, with a why), except a turned shoulder that something seats against, such as under the flange of a bushing: leave that sharp. A blend the request does not ask for must not shorten or thin a stated dimension: a stated length, diameter, width or thickness still has to measure in full beside it, so put the blend where nothing is stated, keep it small, or leave it out. List every such blend in assumed: {{"key": "solid.<id>", "value": "fillet 2 mm", "why": "..."}}. Further, walls stay thicker than about 1 mm (1.2 printed), holes keep 1.2 diameters from their centre to an edge or to another hole's wall (take 1.5 or more where you choose the outline), and the hole for a nut, head or washer leaves room round it.
+Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t. An inside bend radius that is not given: 1 t, but 3 t in 6061 (bent aluminium without a grade is 5052_H32, 1 t). Keep the edge of every hole 2.5 t + the bend radius away from the bend, and make a leg whose height is open long enough for that.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
-  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
+  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); wood_screw "#10" or "5 mm" with hole "plain", only when wood screws are asked for; count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
   bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis. Optional fit "H7"|"clearance"|"press"|"plain", min_length_mm
   boss           d_mm, length_mm: a round peg.   pad: a flat face, w_mm h_mm or d_mm, or none of them
   backed         on a fixed bolt_pattern or pad: is there a solid surface behind the whole face? The check lets that surface carry load only when this is true, so decide it from the words alone.
@@ -180,12 +181,13 @@ NOTHING DROPPED: every number and every shape word of the request must be in the
 NOTHING INVENTED: a number of your own has a why.
 
 WHEN TO REFUSE, AND WHEN NOT
-unsupported: [phrases] only when it cannot be one solid part of these elements: several parts or moving parts, electronics, springs, text or organic shapes, external screw threads that must work, service conditions no data covers (a furnace). Also when the request refers to something you cannot see.
+outside_threads: [{{"on": "stud", "thread": "M3", "quote"}}] for a standard screw thread on the OUTSIDE of a stud, a bolt end or a pipe end: model that length as a cylinder of the thread's outside diameter (M3: d 3; 1/4-20: d 6.35) and name the cylinder here. The thread goes on the drawing for a die or a lathe; it is not a shape in the model.
+unsupported: [phrases] only when it cannot be one solid part of these elements: several parts or moving parts, electronics, springs, text or organic shapes, worm or lead screw threads, service conditions no data covers (a furnace). Also when the request refers to something you cannot see.
 missing: [{{"key", "question"}}] only when there is no way to start: no shape and no job, or a load that matters is mentioned without an amount and nothing else fixes the sizes.
 Do NOT ask about an ordinary detail: thickness, edge distance, corner radius, hole position ("near the end"), wall, fit, grade, screw length. Choose a normal value with a why. A request with odd or impossible numbers (holes that overlap, a bore larger than the outside) is still written down exactly as it says; the program finds and reports the clash. Do not correct it.
 
 STANDARDS. Use your general knowledge for parts with a standard name (VESA, NEMA, MGN rail blocks, camera threads, board mounting holes, bearings by number, screw numbers, pipe threads): quote the name, give the value, name the standard in why.
-Clearance holes (ISO 273 medium): {_HOLE_ROW}. Inch and number screws: #6 is 3.505 mm across, #8 4.166, #10 4.826, #12 5.486, #14 6.147, 1/4 6.35, 5/16 7.938, 3/8 9.525; make a clearance hole about 8 % larger.
+Clearance holes (ISO 273 medium): {_HOLE_ROW}. Inch and number screws: #6 is 3.505 mm across, #8 4.166, #10 4.826, #12 5.486, #14 6.147, 1/4 6.35, 5/16 7.938, 3/8 9.525; make a clearance hole about 8 % larger up to 3/8 in; 1/2 in 13.5, 5/8 in 16.7, 3/4 in 19.9, 1 in 26.2.
 Socket head diameter/height (ISO 4762): {_HEAD_ROW}; counterbore 1 mm wider and 0.5 mm deeper. Flat head diameter (ISO 10642, 90 degrees): {_CSK_ROW}; wood screws about twice the screw diameter.
 {_NEMA_ROW}.
 Ball bearings bore x outside x width: {_BEAR_ROW}."""
@@ -238,7 +240,7 @@ FACT_RULES = f"""You read one plain request for ONE mechanical part and list the
 
 {{"schema": "{F.SCHEMA}", "facts": [...], "contradictions": [], "vague": [], "not_one_part": null, "unmeasured": [], "notes": []}}
 
-UNITS: mm, N, kg for a carried mass, N mm, g for the part's own mass, degrees. Convert inches (1 in = 25.4 mm) without rounding.
+UNITS: mm, N, kg for a carried mass, N mm, g for the part's own mass, degrees. Convert inches (1 in = 25.4 mm) without rounding; in a request written in inches the bare numbers ("3 wide") are inches too.
 
 Each fact: {{"fact": kind, "quote": "words copied exactly from the request", keys...}}. The numbers of a fact must stand in its quote. Leave out every key the request does not state, also a count ("M4 holes at 50 x 35" has none), as long as one key is left that can be measured. Kinds and keys:
 {_fact_lines()}
@@ -254,7 +256,7 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
   distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice and a spacing fact describes it: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"), "hole edge" (metal left between two holes is from "hole edge" to "hole edge"). No other words. The width of a rim or ring is from "face" to "face", with the word rim in the quote
-  load           mass_kg for something carried, force_n, or torque_nmm. direction: down, along (along the part's length), across, pull (away from its fixing), any. arm_mm if stated
+  load           mass_kg for something carried, force_n, or torque_nmm. direction: down, up, horizontal (sideways, level with the ground), along (along the part's length), across (square to the part's length or flat face), pull (away from its fixing), any (also when the words are about something else, like a hole's axis). arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made
 
@@ -262,7 +264,7 @@ RULES
 - One fact may not repeat another. Do not list a number twice in two kinds.
 - A size that follows only by arithmetic is not a fact. A standard the request names (a bearing number, VESA, NEMA) may give facts you know for certain: quote the name and add "why": "the standard".
 - "About", "roughly": give mm_min and mm_max 15 % either side and add "why": "about". Where a kind has no range keys, give the number.
-- An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 14 mm square bar", "for a 24 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("25 mm hole", "9 mm bore") gets exactly that size.
+- An opening described by the part that goes in it ("for a 1/2 in shaft", "takes a 14 mm square bar", "for a 24 mm nut") may be a little larger. Round: bore with d_min = that size and d_max = that size + 1, and "why": "fit". Flat sided: no slot or pocket fact, but distance with mm_min = that size, mm_max = that size + 1, from "face", to "face", "why": "fit". A gap that only has to clear or straddle something gets mm_min alone. A distance from such a hole says from "bore" without a diameter. An opening whose own size is stated ("25 mm hole", "9 mm bore") gets exactly that size.
 - Holes named only by a screw size get screw, not d_mm.
 - unmeasured: a requirement on the shape that none of these kinds and keys can say: {{"quote": "...", "why": "..."}}. Put it here and make no fact of it; never bend a kind to something it does not mean. It is shown to the person as not checked. A load, a mass and a limit always go in a fact.
 - notes: words copied from the request that hold a number no fact uses (what the part is for, a speed, a model number, a keyway depth).
@@ -308,6 +310,7 @@ def _load(answer):
     return d
 
 
+_PUSH = r"\b(?:i|you|we|they|he|she|someone|somebody|hand|hands|arm|foot) (?:\w+ ){0,2}?(?:puts?|push(?:es)?|pulls?|press(?:es)?|leans?|yanks?|applies|apply|crank(?:s)?|turns?|twists?)\b|\b(?:push|pull|force|clamp(?:ing)?|thrust|preload|bump|yank)(?:es|s|ed)?\b"
 _TAP, _CSK, _CBORE = r"\btapped\b|\bthreaded\b|\bthreads?\b|\btap\b", r"\bcounter-?s[iu]nk\b", r"\bcounter-?bor"
 # shape words that a reading should account for in a quote. A missing one is a doubt, not an error: many name the part, not a detail of it
 _SHAPE = (r"fillet\w*|round(?:ed)?|radius\w*|chamfer\w*|bevel\w*|taper\w*|slots?|slotted|grooves?|notch\w*|keyway|ribs?|gussets?|flanges?|lips?|hooks?|hex(?:agonal)?|knurl\w*|splines?|spokes?|lugs?|boss(?:es)?|hubs?|"
@@ -329,7 +332,10 @@ def _words(spec, text):
     if fams and not any(F.same_material(spec, w) for w in fams):
         hard.append(f"the request names {' and '.join(dict.fromkeys(fams))}; the spec has the material {spec['material'] or spec.get('material_name') or 'null'}. Use the stated one, or material_name when the list has no such record"
                     + ("" if spec["material"] else ". If that word is about something else, put it in notes"))
-    made = [(m[0], p) for pat, p in F.PROCESS for m in [re.search(pat, low)] if m and m[0] not in aside]
+    flat = re.sub(r"\bturned (?=(?:by |through |at |a )*(?:quarter|half|right angle|square|over|round|sideways|upside|\d+ ?(?:deg|\u00b0)))", "", low)          # "the forks are turned 90 deg to each other" is no lathe
+    made = [(m[0], p) for pat, p in F.PROCESS for m in [re.search(pat, flat)] if m and m[0] not in aside]
+    if made and spec["process"] is None and len({p for _, p in made}) == 1:          # the word settles it: left out is no wrong answer
+        spec["process"] = made[0][1]
     if made and spec["process"] not in [p for _, p in made] and not (spec["process"] == "laser" and any(p == "sheet" for _, p in made)):
         hard.append(f"the request says {made[0][0]!r}, so process is \"{made[0][1]}\", not {json.dumps(spec['process'])}")
     bolts = [f for f in spec["interfaces"] if f["kind"] == "bolt_pattern"]
@@ -343,7 +349,9 @@ def _words(spec, text):
     for t in S.readings(text):
         if t["k"] == "K" and spec["loads"] and not re.search(_ASIDE, low):
             mine = [w["force_n"] for w in spec["loads"] if w.get("force_n") and S._close(math.hypot(*w["force_n"]), t["v"] / 1000 * S.G0)]
-            if mine and not any(v[2] < 0 for v in mine):
+            hung = re.search(r"\bhandle\b|\bcarry(?:ing)?\b|\blifting\b", low) and re.search(r"\bhangs?\b|\bhung\b|\bcarr(?:y|ies|ying)\b|\blift", low)          # the hand holds the part up and the weight hangs on its fixed side: seen from there the grip is pulled up
+            push = hung or re.search(_PUSH, low)                     # "I put 100 lb on the end of it": a push, whose direction the words or the part give, where the pound is as often a force
+            if mine and not any(v[2] < 0 for v in mine) and not (push and (hung or re.search(r"lb|pound|#", t["raw"], re.I))):
                 hard.append(f"{t['raw']!r} is a weight, so its force points down: [0, 0, -F]")
     for n in range(len(spec["loads"])):
         for a in spec["assumed"]:
@@ -435,6 +443,8 @@ def accept(answer, text, facts=None):
                 res["doubts"] += odd + soft + F.unused(res["facts"], text)
             if spec.get("solid") and not wrong:
                 hard, soft = _built(spec)
+                if hard and guesses(spec):          # a size nobody asked for may be what is in the way, and those can move
+                    hard, soft = [], soft + hard
                 res["feedback"] += hard
                 res["doubts"] += soft
     except BadJob as e:

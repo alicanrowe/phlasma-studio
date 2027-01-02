@@ -10,8 +10,10 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
   modal        list of solid_modal specs: natural frequencies of a solid part against the frequencies that excite it (solid_modal.py)
   buckling     list of solid_buckling specs: linear buckling load factor of a solid part (solid_buckling.py)
   contact      list of solid_contact specs: contact between solid parts (solid_contact.py)
+  plastic      list of solid_plastic specs: collapse load, plastic strain and permanent set of a solid part (solid_plastic.py)
+  bolted_fe    list of solid_bolted specs: bolted joints with preload between solid parts (solid_bolted_fe.py)
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
-The last three take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
+The last five take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
 when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
 is a FAILED row; bad input, an empty list or a missing package stops the run without a record. Each of these specs runs in its own Python process, so a crash inside Netgen is a
 FAILED row too, and so is one that takes longer than its time limit: "time_limit_s" in the spec, else "solid_time_limit_s" in the manifest, else 1800 s.
@@ -51,9 +53,9 @@ KEYS = {
     "bearing": _T("name kind C_n C0_n Fr_n Fa_n X Y X0 Y0 rpm required_h reliability_pct"),
     "bolted": _T("name d_mm pitch_mm grade_sp_mpa grade_sy_mpa E_bolt_gpa E_plate_gpa grip_mm washer_d_mm torque_nm K tightening_scatter axial_n shear_n mu_slip interfaces embedding_um required"),
     "formulas": _T("name expr limit op source unit as"),
-    "shape": _T("name mesh region min_r95_mm min_r95_over_spacing reference_region min_ratio_to_reference"),
+    "shape": _T("name mesh region min_r95_mm min_r95_over_spacing reference_region min_ratio_to_reference max_rippled_pct"),
     "fatigue": _T("name material sut_mpa sy_mpa se_prime_mpa se_corrected_mpa se_source finish diameter_mm area_mm2 kc kd ke kf kt q loading criterion required_n loads"),
-    "thermal": _T("name kind motor current_a phases_energised h_w_m2k ambient_c alpha length_mm dT_k limit_mm alpha_a alpha_b E_mpa limit_mpa alpha_hole alpha_pin radius_mm gap_mm min_gap_mm power_w area_m2 limit_c"),
+    "thermal": _T("name kind material material_class motor current_a phases_energised h_w_m2k ambient_c alpha length_mm dT_k limit_mm alpha_a alpha_b E_mpa limit_mpa alpha_hole alpha_pin radius_mm gap_mm min_gap_mm power_w area_m2 limit_c"),
     "run": _T("name module verb job set open method assumes"),
 }
 SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "function"): _T("name kind at part from to axis expect"), ("clash", "allow"): _T("a b max_mm3"),
@@ -63,15 +65,15 @@ SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "functi
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),
        ("tolerance", "links"): _T("name type nominal sign tol datum position zone modifier mmc lmc actual")}
-SOLID_STAGES = ("modal", "buckling", "contact")
-KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py) refuses a key it does not know
+SOLID_STAGES = ("modal", "buckling", "contact", "plastic", "bolted_fe")
+KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py, solid_plastic.py, solid_bolted_fe.py) refuses a key it does not know
 ONE = ("clash", "mates", "statics", "electrical")              # one spec; every other stage is a list of them
 # what a check assumes when the manifest does not say: written into the row, so a default is never mistaken for an input
 DEFAULTS = {
     "fatigue": {"finish": "machined", "loading": "axial (kc 0.85)", "criterion": "goodman", "required_n": 1.5, "kt": "1, no stress concentration", "sy_mpa": "not given, first-cycle yield not checked"},
     "bolted": {"K": 0.2, "tightening_scatter": 1.6, "mu_slip": 0.15, "E_bolt_gpa": 207, "E_plate_gpa": 207, "washer_d_mm": "1.5 d", "embedding_um": 0},
     "bearing": {"C0_n": "not given, static rating (denting at low speed) not checked", "reliability_pct": 90},
-    "section": {"required_n": 2.0},
+    "section": {"required_n": 2.0, "bend_about": "u, the first of the two axes the section lies in"},
     "thermal": {"ambient_c": "30 C for a motor winding, 25 C otherwise", "h_w_m2k": "10 W/m2K for a motor winding", "phases_energised": 2, "min_gap_mm": 0},
     "drives": {"margin": 1.5},
 }
@@ -127,6 +129,17 @@ def _validate(job):
                         _known(d, SUB[st, k], f"{where} {k}")
                 if k in PLAUSIBLE and isinstance(v, (int, float)) and abs(v) > PLAUSIBLE[k]:
                     raise BadJob(f"verify: {where}: {k} = {v:g} is past anything real ({PLAUSIBLE[k]:g}); the unit is in the key's name")
+    for what, need in (("recorded", ("text", "from", "value", "limit")), ("requirements", ("text",))):
+        rows = job.get(what, [])
+        if not isinstance(rows, list):
+            raise BadJob(f"verify: '{what}' must be a list of rows")
+        for i, row in enumerate(rows):
+            gone = [k for k in need if not isinstance(row, dict) or row.get(k) in (None, "")]
+            if gone:
+                raise BadJob(f"verify: {what} [{i}] has no {' and no '.join(map(repr, gone))}; a row needs {', '.join(need)}")
+            odd = [k for k in ("value", "limit") if what == "recorded" and (isinstance(row[k], bool) or not isinstance(row[k], (int, float)))]
+            if odd or (what == "recorded" and row.get("op", "<=") not in ("<=", ">=")):
+                raise BadJob(f"verify: {what} [{i}] {row['text']!r}: value and limit are numbers and op is <= or >=, got {[row.get(k) for k in ('value', 'op', 'limit')]}")
     if not any(not _comment(k) for k in stages) and not job.get("recorded") and not job.get("requirements"):
         raise BadJob("verify: no stages, recorded results or requirements: nothing would be checked")
 
@@ -299,6 +312,7 @@ def _declare_function(mech, spec):
     other two extents), cast a ray toward the other direction (min: toward -axis) onto part `to` and measure the distance to its first surface. A clamp's opening, for example,
     is the distance from the screw tip to the lower jaw with the screw fully retracted."""
     import numpy as np
+    from .mech import _ray_hits
 
     def fn(m):
         W = m.pose(spec.get("at"))
@@ -309,10 +323,10 @@ def _declare_function(mech, spec):
         o[ax] = a.bounds[0][ax] if lo_side else a.bounds[1][ax]
         d = np.zeros(3)
         d[ax] = -1.0 if lo_side else 1.0
-        loc, _, _ = b.ray.intersects_location([o - 1e-6 * d], [d], multiple_hits=False)
+        loc, _ = _ray_hits(b, np.array([o - 1e-6 * d]), np.array([d]))
         if not len(loc):
             return False, {"error": "the ray hit nothing"}
-        dist = float(np.linalg.norm(loc[0] - o))
+        dist = float(np.linalg.norm(loc - o, axis=1).min())
         lo, hi = spec["expect"]
         return bool(lo <= dist <= hi), {"measured_mm": round(dist, 3), "expect_mm": [lo, hi], "at": spec.get("at")}
     mech.expect(spec["name"], fn)
@@ -526,6 +540,8 @@ def verify(job, out, log, **opts):
         openby = _open(cfg, rep["checks"], "clash", not_covered)
         failed = [k for k in rep.get("failed", []) if k not in openby]
         summary["clash"] = {"failed": failed, "open_by_design": sorted(openby & set(rep.get("failed", [])))}
+        for x in not_checked(rep):
+            not_covered.append(f"Not checked by 'clash' ({x['check']}): {x['why']}")
         for name, c in rep["checks"].items():
             if name in openby:
                 continue
@@ -695,16 +711,16 @@ def verify(job, out, log, **opts):
         files.append("bearing_bolted.json")
         for r, sp in zip(bres, stages.get("bearing", [])):
             _row(rows, f"Bearing '{r['name']}': L10h {r['L10h']:.0f} h against {r['required_h']:.0f} h", "Does the bearing's basic rating life meet the requirement?", r["pass"], "work/bearing_bolted.json (this run)",
-                 "ISO 281 basic rating life L10 = a1 (C/P)^p", "basic life only (no a_ISO factor for lubrication or contamination); load and rating are the manifest's" + _assumed("bearing", sp),
+                 f"ISO 281 basic rating life L10 = a1 (C/P)^p; the bearing is rated for {float(sp['C_n']):.0f} N and carries {r['P_n']:.0f} N, p {r['exponent']:.3g} and a1 {r['a1']:g}; that is {r['L10_Mrev']:.4g} million turns, or {r['L10h']:.0f} h at {float(sp['rpm']):g} rpm", "basic life only (no a_ISO factor for lubrication or contamination); load and rating are the manifest's" + _assumed("bearing", sp),
                  value=float(r["L10h"]), limit=float(r["required_h"]), op=">=", unit="h")
             if r["static_factor"] is not None:
                 _row(rows, f"Bearing '{r['name']}': static factor C0/P0 {r['static_factor']:.3g} against {r['static_factor_required']:g}", "Is the load below what would dent the bearing's races?", r["static_factor"] >= r["static_factor_required"],
-                     "work/bearing_bolted.json (this run)", "static equivalent load against the basic static rating (Koyo bearing knowledge, table 5-10, normal rotation)", "no shock load", value=float(r["static_factor"]), limit=float(r["static_factor_required"]), op=">=", unit="x")
+                     "work/bearing_bolted.json (this run)", f"static equivalent load against the basic static rating (Koyo bearing knowledge, table 5-10, normal rotation); rated for {float(sp['C0_n']):.0f} N, carries {float(sp['C0_n']) / r['static_factor']:.0f} N", "no shock load", value=float(r["static_factor"]), limit=float(r["static_factor_required"]), op=">=", unit="x")
         for r, sp in zip(jres, stages.get("bolted", [])):
             for k, v in r["rows"].items():
                 if v["value"] != float("inf"):
                     _row(rows, f"Bolted joint '{r['name']}' {k}: {v['value']:.2f} against {v['need']:.2f}", f"Does the bolt keep its {k} margin?", v["pass"], "work/bearing_bolted.json (this run)",
-                         "simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation, slip", "one bolt; NOT checked: plate bearing and thread stripping, eccentric load, thermal change, fatigue" + _assumed("bolted", sp),
+                         f"simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation, slip; {LC.bolted_words(k, r, sp)}", "one bolt; NOT checked: plate bearing and thread stripping, eccentric load, thermal change, fatigue" + _assumed("bolted", sp),
                          value=float(v["value"]), limit=float(v["need"]), op=">=", unit="x")
         clk("bearing_bolted", t0)
     if stages.get("formulas"):
@@ -729,10 +745,15 @@ def verify(job, out, log, **opts):
         files.append("shape.json")
         for r in sres:
             lim = r["limits"]
+            if r.get("not_checked"):
+                not_covered.append(f"Not checked by shape '{r['name']}': {r['not_checked']}")
             txt = ", ".join([f"R95 {r['r95_mm']:.1f} mm"] + ([f"{r['r95_over_spacing']:.1f} spacings" ] if "r95_over_spacing" in r else []) + ([f"{r['ratio_to_reference']:.2f} x the reference" ] if "ratio_to_reference" in r else []))
-            lims = ", ".join(f"{k} >= {v:g}" for k, v in lim.items())
+            lims = ", ".join(f"{k} >= {v:g}" for k, v in lim.items() if k != "rippled_pct")
+            if "rippled_pct" in lim:
+                _row(rows, f"Shape '{r['name']}': {r['rippled_pct']:.3g} % of the surface bends both ways tighter than its limit radius (at most {lim['rippled_pct']:g} %)", "Is there a small crumpled patch?", r["rippled_pct"] <= lim["rippled_pct"],
+                     "work/shape.json (this run)", "two-way tight curvature per mesh edge (shape.rippled)", "the allowed share is the manifest's, not calibrated on real garments", value=float(r["rippled_pct"]), limit=float(lim["rippled_pct"]), op="<=", unit="%")
             _row(rows, f"Shape '{r['name']}': {txt} (limits: {lims})",
-                 "Is the surface free of crumpled or ruffled patches?", r["pass"], "work/shape.json (this run)",
+                 "Is the surface free of crumpled or ruffled patches?", r.get("r95_pass", r["pass"]), "work/shape.json (this run)",
                  "discrete curvature per interior mesh edge: face-normal angle / centroid distance, 95th percentile",
                  "limits are manifest choices, not calibrated on real garments; absolute R95 depends on mesh edge length, so prefer r95_over_spacing or a reference region",
                  value=float(r["r95_mm"]), limit=float(lim.get("r95_mm", 0.0)), op=">=", unit="mm")
@@ -747,7 +768,7 @@ def verify(job, out, log, **opts):
         files.append("fatigue.json")
         for r, sp in zip(fres, stages["fatigue"]):
             _row(rows, f"Fatigue '{r['name']}': safety factor {r['min_safety_factor']:.3g} by {r['criterion']} is at least {r['required']}" + (f", Miner damage {r['miner_damage']:.3g} below 1" if r["miner_damage"] is not None else "") + (f", yield on the first cycle {r['first_cycle_yield_factor']:.3g}x away" if r["first_cycle_yield_factor"] is not None else ""),
-                 f"Will {r['name']} survive its load cycles?", r["pass"], "work/fatigue.json (this run)", f"Marin-modified endurance limit and {r['criterion']} line (Shigley ch. 6), Basquin life and Palmgren-Miner damage",
+                 f"Will {r['name']} survive its load cycles?", r["pass"], "work/fatigue.json (this run)", f"Marin-modified endurance limit and {r['criterion']} line (Shigley ch. 6), Basquin life and Palmgren-Miner damage" + LC.fatigue_words(r),
                  "material strengths and surface, size and reliability factors are the manifest's; stress is nominal (notch factor only where given)" + _assumed("fatigue", sp),
                  value=float(r["min_safety_factor"]) if math.isfinite(r["min_safety_factor"]) else 1e9, limit=float(r["required"]), op=">=", unit="x safety factor")
         clk("fatigue", t0)
@@ -883,7 +904,9 @@ def verify(job, out, log, **opts):
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2), "from_cache": CK.hits})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
-    return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
+    open_reqs = [{"check": "requirements", "why": f"{r['id']} {r['text']!r}: stated, and nothing here measures it"} for r in rec["requirements"] if r["status"] == "unverified"]
+    return {"not_checked": [{"check": "stages", "why": x} for x in not_covered if x.startswith("Not checked by")] + open_reqs, "must_check": ["requirements"],
+            "outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
             "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary, "warnings": warned}}

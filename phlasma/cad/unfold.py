@@ -114,7 +114,10 @@ def unfold(shape, k=0.4, thickness=None):
     if t is None:                        # the sheet's other side: the largest plane facing away from the root
         back = [(area[i], float((_V(faces[root].center()) - _V(faces[i].center())) @ normal[root])) for i in planes if normal[i] @ normal[root] < -1 + 1e-9]
         back = [b for b in back if b[1] > 1e-6]
-        t = max(back)[1] if back else shape.volume / area[root]
+        # the outside of the other leg of a U faces away too, and is as large: a sheet is never thicker than 6 V / A (a cube is exactly that), and of equal faces the nearer one is its other side
+        most = 6.0 * shape.volume / sum(f.area for f in faces) * 1.001
+        back = [b for b in back if b[1] <= most] or back
+        t = min(b[1] for b in back if b[0] > 0.99 * max(back)[0]) if back else shape.volume / area[root]
     # root frame: map root plane to z = 0 with its normal on +Z
     n0 = normal[root]
     c0 = _V(faces[root].center())
@@ -131,7 +134,6 @@ def unfold(shape, k=0.4, thickness=None):
     while queue:
         A = queue.pop(0)
         nA = normal[A]
-        cA = _V(faces[A].center())
         for C in [c for c in adj[A] if kind[c][0] == "cyl" and c not in done]:
             P0, a, R = kind[C][1]
             if abs(a @ nA) > 0.2:
@@ -148,7 +150,7 @@ def unfold(shape, k=0.4, thickness=None):
                 return {"ok": False, "reason": f"bend {C}: inside radius {r_in:.3f} < 0 for thickness {t:.3f}"}
             r_in = max(r_in, 0.0)
             d = _unit(np.cross(a, nA))                       # along the sheet, away from A
-            if d @ (foot - cA) < 0:
+            if d @ (cc - foot) < 0:                         # away is where the bend lies, not where the middle of A does not: a flange inside a notch has most of A on its own side
                 d = -d
             up = bool((P0 - foot) @ nA > 0)                  # the centre of the bend is on the side A faces: toward the reader of the flat
             u0 = _unit(r0)

@@ -14,10 +14,10 @@
  },
  "clamp": {
   "verified": true,
-  "screw": "M6",
-  "a_mm": 23.5,
-  "t_mm": 12.5,
-  "mass_kg": 0.261
+  "screw": "M8",
+  "a_mm": 27.5,
+  "t_mm": 16.0,
+  "mass_kg": 0.373
  },
  "honing_guide": {
   "verified": true,
@@ -29,12 +29,12 @@
   "x": [
    "17HS19-2004S1",
    8.0,
-   5.5
+   2.5
   ],
   "y": [
    "17HS19-2004S1",
    8.0,
-   5.2
+   2.4
   ]
  }
 }
