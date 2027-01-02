@@ -65,6 +65,9 @@ def title(spec):
     return re.sub(r"\bnema\b", "NEMA", re.sub(r"^(L|U|T|Z) ", lambda m: m[1] + " ", n), flags=re.I)
 
 
+FITS = re.compile(r"slid|clearance|press|h7|exact|loose|fits?\b", re.I)          # nobody said how the thing in a plain hole fits, so nothing is claimed about it; "press fit" can still be asked for
+
+
 def plain(why):
     """an assumption's reason as a person reads it"""
     w = re.sub(r"\bMY CHOICE( of \w+)?\b", "a choice made here", str(why or "")).strip()
@@ -294,7 +297,7 @@ def _fields(spec, like=None):
             m = THING.search(str(spec.get("text") or ""))
             name = f"{m[1].capitalize()} diameter" if m and f["id"] == "held" else "Middle hole diameter" if sum(x["kind"] == "bore" for x in fs) == 1 and any(num(x.get("d_mm")) for x in holes) and [q or 0 for q in f["at"]] == [0, 0, 0] else "Hole diameter" if sum(x["kind"] == "bore" for x in fs) == 1 else f"{_nice(f['id']).replace('Bore', 'Hole ')} diameter".replace("Hole  ", "Hole ")
             add(_length(f"i{n}_d", name, f["d_mm"]), at("interfaces", n, "d_mm"), f"{who}.d_mm")
-            add(_choice(f"i{n}_fit", "Fit", f["fit"], [("clearance", "sliding"), ("H7", "close, H7"), ("press", "press"), ("plain", "exactly that size")], "How the thing in the hole fits. Sliding leaves a little room.", plain_default=not re.search(r"slid|clearance|press|h7|exact|loose|fit\b", text)), at("interfaces", n, "fit"), f"{who}.fit")
+            add(_choice(f"i{n}_fit", "Fit", f["fit"], [("clearance", "sliding"), ("H7", "close, H7"), ("press", "press"), ("plain", "exactly that size")], "How the thing in the hole fits. Sliding leaves a little room.", plain_default=not FITS.search(text), open=not (m and f["id"] == "held") and not FITS.search(text)), at("interfaces", n, "fit"), f"{who}.fit")
             if num(f.get("min_length_mm")):
                 add(_length(f"i{n}_len", "Length of the hole, at least", f["min_length_mm"]), at("interfaces", n, "min_length_mm"), f"{who}.min_length_mm")
         else:
@@ -597,11 +600,11 @@ def sentence(spec, ins):
     return {"main": first, "tail": ", ".join(tail)}
 
 
-def summary(job):
+def summary(job, unit=None):
     """the part in one line for a list: its first three numbers"""
     from .words import value_of
     got = [i for i in inputs(job) if i["type"] == "number" and i["source"] == "stated" and i["unit"]][:3]
-    return ", ".join(f"{i['label'].lower()} {value_of(i, i['value'])}" for i in got)
+    return ", ".join(f"{i['label'].lower()} {value_of(i, i['value'], unit)}" for i in got)
 
 
 # ---------------------------------------------------------------- a change said in words
@@ -763,7 +766,7 @@ def edit(text, job, units=None):
             continue
         if i["type"] == "number" and not i["min"] <= v <= i["max"] or i.get("number") and v not in [c["value"] for c in i["choices"]]:
             lo, hi = (i["min"], i["max"]) if i["type"] == "number" else (None, None)
-            missing.append({"key": k, "question": f"{i['label']} can be {lo:g} to {words.with_unit(f'{hi:g}', i['unit'])}, and the text says {v:g}. What should it be?" if lo is not None else f"{i['label']} can be {words.joined([c['label'] for c in i['choices']]).replace(' and ', ' or ')} here.", **({"min": lo, "max": hi} if lo is not None else {})})
+            missing.append({"key": k, "question": f"{i['label']} can be {U.span(i, U.Units({**own.keys, **typed}, ins))}, and the text says {U.told(v, i['unit'], U.Units({**own.keys, **typed}, ins), k)}. What should it be?" if lo is not None else f"{i['label']} can be {words.joined([c['label'] for c in i['choices']]).replace(' and ', ' or ')} here.", **({"min": lo, "max": hi} if lo is not None else {})})
             del put[k]
     left = [w for w in re.findall(r"[a-z][a-z'-]+", t) if w not in FILL and not any(re.fullmatch(rx, w) for rx, _ in CUE)]
     if left:
@@ -867,7 +870,7 @@ def unread(r, text):
     named = _asked_for(_clean(text))
     if not part:
         if named and (no or not re.search(r"\b(?:part|thing|piece|design|object|component|model)$", named)):
-            return {"part": False, "say": f"I can\u2019t make {named} yet" + (f": it is {why}." if "more than one" in why else ". I can make brackets, plates, spacers, boxes and holders out of one piece of material.")}
+            return {"part": False, "say": f"I can\u2019t make {named} yet" + (f": it is {why}." if "more than one" in why else ".")}
         return {"part": False, "say": "Name the part, its main sizes and what it has to hold."}
     say = f"I don\u2019t know what to do with {_said(no)}{': ' + plain(why) if why else ''}. Say it another way, or leave it out." if no else ""
     return {"part": True, "say": " ".join([*([say] if say else []), *ask[:2]])}

@@ -22,6 +22,24 @@ BROKE = "Something inside PHLASMA broke while this was worked out. The part and 
 WAY = {"laser": "A laser was ruled out", "bend": "Cutting and bending one sheet was ruled out", "cnc3": "A 3-axis mill was ruled out", "print": "Printing was ruled out"}
 SPOT = re.compile(r"\bat x (-?[\d.]+), y (-?[\d.]+), z (-?[\d.]+) mm")
 INSIDE = ("no STEP given",)          # notes of the verb to itself, about what it chose not to hand to a check
+PLAIN = [(re.compile(a), b) for a, b in (          # the cutting rules' own words (cad/buildable.py) -> a sentence anyone can read, same figures
+    (r"^part is ([\d.]+ x [\d.]+) in: larger than the vendor's largest (.+?) part, ([\d.]+) x ([\d.]+) in$", r"The part is \1 in, and the cutting service takes \2 up to \3 x \4 in"),
+    (r"^part is ([\d.]+ x [\d.]+) in: smaller than the vendor's smallest (.+?) part at ([\d.]+) in, ([\d.]+) x ([\d.]+) in$", r"The part is \1 in, and the cutting service's smallest part in \2 this thick is \4 x \5 in"),
+    (r"^part is ([\d.]+ x [\d.]+) in: over the instant-quote size ([\d.]+) x ([\d.]+) in, needs a custom quote$", r"The part is \1 in. Over \2 x \3 in the cutting service prices it by hand"),
+    (r"^thinnest wall ([\d.]+) mm, needs ([\d.]+) mm in ([\d.]+) mm stock$", r"The thinnest wall is \1 mm, and a sheet \3 mm thick needs \2 mm"),
+    (r"^(?:1 hole\(s\)) narrower than ([\d.]+) mm \(smallest ([\d.]+) mm\) in ([\d.]+) mm stock: .*$", r"One hole is \2 mm across, and the cutting service cuts none under \1 mm in a sheet \3 mm thick"),
+    (r"^(\d+) hole\(s\) narrower than ([\d.]+) mm \(smallest ([\d.]+) mm\) in ([\d.]+) mm stock: .*$", r"\1 holes are too narrow, the smallest \3 mm across. The cutting service cuts none under \2 mm in a sheet \4 mm thick"),
+    (r"^cross-section changes through the thickness.*$", "It is not the same shape all the way through: it has a pocket, a step or a hole that stops part way"),
+    (r"^small part: the vendor may read the file as inches, check the units after upload$", "The part is small, so the cutting service may read the file as inches. Check the size it shows after you upload it"),
+    (r"^The mesh is closed and ([\d.]+ x [\d.]+ x [\d.]+ mm), so the printer needs at least that much room\.$", r"The part is \1. The printer needs at least that much room."),
+    (r"^(1 bend): down (\d+) degrees, inside radius", r"\1, \2 degrees down, with an inside radius of"),
+    (r"^The flat length uses a K-factor of ([\d.]+)\. ", r"The flat length allows for the stretch in the bend with a K-factor of \1, which each shop sets for its own machine. "),
+    (r"^The cut file was read back and frees the right part\.$", "The cutting file was read back, and it cuts out the right part."),
+    (r"no straight cutter gets at 1 deep narrow place", "no straight cutter reaches one deep, narrow place"),
+    (r"no straight cutter gets at (\d+)", r"no straight cutter reaches \1"),
+    (r"^The simulated cut leaves at most ([\d.]+ mm) extra and cuts at most ([\d.]+ mm) too deep\.$", r"In the simulation the cut comes out within \1 of the part: it never cuts more than \2 too deep."),
+    (r"It takes ([\d.]+ mm) of reach with a cutter of at most ([\d.]+ mm)\.", r"A cutter for it has to be \2 wide at most and reach \1 down."))]
+INCHES = re.compile(r"(\d+(?:\.\d+)?)(?: x (\d+(?:\.\d+)?))? in(?![\w/])")
 
 
 def _state(root):
@@ -31,6 +49,12 @@ def _state(root):
 def folder(root):
     """where the answer is: the one asked for here, else one the run was made with (`--howto true`); None when there is none"""
     return next((d for d in (os.path.join(root, "howto"), os.path.join(root, "out", "howto")) if _obj(os.path.join(d, "howto.json")).get("result")), None)
+
+
+def files(root):
+    """[(name, path from the run's folder)] of what was worked out, to go into the folder with everything"""
+    d = folder(root)
+    return [(f["name"], f["path"]) for f in dress(_obj(os.path.join(d, "howto.json")), d, root)["files"]] if d else []
 
 
 def offered(rid, root):
@@ -43,8 +67,12 @@ def offered(rid, root):
 # ---------------------------------------------------------------- the answer, as the window says it
 def _sentence(s):
     """a vendor rule's own words as a sentence"""
-    s = re.sub(r"\b(\d+) (\w+)\(s\)", lambda m: f"{m[1]} {m[2]}{'' if m[1] == '1' else 's'}", str(s).strip())
+    s = str(s).strip()
+    for a, b in PLAIN:
+        s = a.sub(b, s)
+    s = re.sub(r"\b(\d+) (\w+)\(s\)", lambda m: f"{m[1]} {m[2]}{'' if m[1] == '1' else 's'}", s)
     s = re.sub(r" with `[^`]+`", " from the command line", s)
+    s = re.sub(r"(\d+)\.0+(?= mm\b)", r"\1", re.sub(r"(\.\d*[1-9])0+(?= mm\b)", r"\1", s))          # 6.00 mm is 6 mm
     s = re.sub(r"\d+\.\d{5,}", lambda m: f"{float(m[0]):.4g}", s)
     return s and s[:1].upper() + s[1:] + ("" if s[-1] in ".!?" else ".")
 
@@ -52,13 +80,34 @@ def _sentence(s):
 def _say(s, unit):
     """a sentence with its sizes in the person's own unit, a place on the part as a whole"""
     def place(m):
-        got = [units.shown(float(x), "mm", unit.common("mm")) for x in m.groups()]
-        return "at x {:g}, y {:g}, z {:g} ".format(*(v for v, _ in got)) + got[0][1]
+        u = units.length_of(unit)
+        x, y, z = (("-" if v < 0 else "") + units.length(abs(v), u, bare=True) for v in map(float, m.groups()))
+        return f"at x {x}, y {y}, z {z} {u}"
     s = _sentence(s)
     if isinstance(unit, units.Units) and unit.common("mm"):
         s = SPOT.sub(place, s)          # before the rest, which would change only the last of the three
-        return units.say(s, unit)
-    return s
+        s = units.say(s, unit)
+    if units.length_of(unit) != "in":          # the cutting service publishes its limits in inches
+        return INCHES.sub(lambda m: " x ".join(f"{float(x) * 25.4:.0f}" for x in m.groups() if x) + " mm", s)
+    return INCHES.sub(lambda m: " x ".join(units.inches(float(x)) or f"{float(x):g}" for x in m.groups() if x) + " in", s)
+
+
+def _cutter(name, unit):
+    """a cutter as it is sold: its own size first, and beside it what that is in the person's inches"""
+    m = re.match(r"([\d.]+) mm ", name)
+    if units.length_of(unit) != "in" or not m:
+        return name
+    return f"{units.length(float(m[1]), 'in')}{name[m.end() - 1:]}" if units.parts(float(m[1]) / 25.4) else f"{name} ({units.length(float(m[1]), 'in')})"
+
+
+def _by_hand(s, unit):
+    """a step after the machine. A tapping drill keeps the size it is sold in, with the inches beside it"""
+    if units.length_of(unit) != "in":
+        return s
+    at = re.search(r"([\d.]+) mm(?=, the tapping drill size)", s)
+    if not at:
+        return units.work(s, unit)
+    return units.work(s[:at.start()], unit) + f"{at[0]} ({units.length(float(at[1]), 'in')})" + s[at.end():]
 
 
 def dress(doc, d, root, unit=None):
@@ -74,7 +123,7 @@ def dress(doc, d, root, unit=None):
     return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in doc.get("why") or []],
             "instead": [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and t.get("why") != doc.get("why")],
             "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith("assumed") else f"Source: {m['source']}")} if m else None,
-            "tools": [{"name": t["name"], "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [_sentence(x) for x in doc.get("by_hand") or []],          # a thread's drill keeps the size it is sold in
+            "tools": [{"name": _cutter(t["name"], unit), "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [_by_hand(_sentence(x), unit) for x in doc.get("by_hand") or []],          # a drill keeps the size it is sold in
             "assumes": [_say(x, unit) for x in [*(doc.get("assumes") or []), *(w for w in doc.get("warnings") or [] if not str(w).startswith(INSIDE))]], "sources": [_sentence(x) for x in doc.get("sources") or []],
             "files": files, "spots": [{"text": _say(s["text"], unit), "at": s["at"]} for s in doc.get("spots") or [] if s.get("at")], "more_spots": doc.get("more_spots") or 0, "suggest": [_say(x, unit) for x in doc.get("suggest") or []],
             "label": _sentence(doc.get("label") or "simulation only, nothing built"), "seconds": doc.get("seconds"), "again": doc.get("because") == "time"}

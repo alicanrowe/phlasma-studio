@@ -1337,7 +1337,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         detail["pull"] = p
     base = (f"linear elastic, solved with the grain of the wood along {mat['runs']}: {mat['grain']['EL']:g} MPa stiff along it and {mat['grain']['ET']:g} across; strengths {mat['grain']['tension']:g} MPa in bending, {mat['grain']['crush']:g} crushed "
             f"along, {mat['grain']['shear']:g} sheared along, {mat['grain']['tension_across']:g} pulled apart across and {mat['grain']['crush_across']:g} crushed across, put together by the Tsai-Hill criterion" if mat["runs"] else f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the face grain" if mat["family"] == "wood" else "") + ")")
-    base = (base + "; steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
+    base = (base + "; steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the usual one for this material"))
     worst = min((r["margin"] for r in gate), default=1.0)
     if cases:
         skip = None

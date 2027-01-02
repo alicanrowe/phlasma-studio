@@ -222,7 +222,7 @@ def _shot(path):
         return None
 
 
-def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, about=None, shot=None, lines=None, uncovered=None):
+def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, about=None, shot=None, lines=None, uncovered=None, unchecked=None):
     """the page. run: the folder of the finished run the record came from, for the window's own names and the numbers in the formulas.
     From the app: rows (the window's own checks), about (title, what was asked), shot (path of the window's picture of the part), lines (the same part as an SVG line
     drawing, which is what gets printed) and uncovered (what the checks don't cover)"""
@@ -236,6 +236,8 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     done, open_ = [c for c in rows if c["status"] != "open"], [c for c in rows if c["status"] == "open"]
     bad = [c for c in done if c["status"] == "fail"]
     verdict = ("No check has been run." if not done else f"All {len(done)} checks pass." if not bad and len(done) > 1 else "The check passes." if not bad else f"{_s(len(bad), 'check')} of {len(done)} {'fails' if len(bad) == 1 else 'fail'}: {'; '.join(c['name'] for c in bad)}.")
+    if unchecked and done and not bad:          # a part nobody gave a load: said in the verdict itself, as the window does
+        verdict = f"{verdict.rstrip('.')}, {unchecked} not checked."
     names = T.run_names(run) if run else {"": {}}
     picture = _shot(shot)
     marks, items, work = [], [], []

@@ -12,6 +12,33 @@ def _mm(v):
     return f"{float(v):.{4 if abs(v) >= 100 else 3}g} mm" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
 
 
+SCREW, EDGES = {}, [False]          # of the part that is being told about, set by `about`
+
+
+def about(spec):
+    """what the lines lean on besides their own entry: the size of each group of screws, and whether the request placed its holes from an edge or a corner"""
+    SCREW.clear()
+    for f in spec.get("interfaces") or []:
+        d = re.fullmatch(r"M([\d.]+)", str(f.get("screw") or ""))
+        if d:
+            SCREW[f.get("id")] = float(d[1])
+    EDGES[0] = bool(re.search(r"\b(?:in |away )?from (?:(?:each|every|the|all|its|both|either)\s+)*(?:\w+\s+)?(?:edge|corner|side|end)s?\b|\b(?:in|at|near) (?:(?:each|every|the|all|its|both|either)\s+)+(?:\w+\s+)?(?:corner|end)s?\b", str(spec.get("text") or ""), re.I))
+
+
+def _spaced(v, key):
+    """how the space between two screws was come by: eight times their thickness, when it is, else as much of that as the part has room for"""
+    d = SCREW.get(key.split(".")[-2]) if key.count(".") else None
+    if not d or not isinstance(v, (int, float)):
+        return ""
+    return " That is 8 times the screw\u2019s thickness." if abs(v - 8 * d) < 1.6 else " There isn\u2019t room for the usual 8 times the screw\u2019s thickness." if v < 8 * d else ""
+
+
+def _same(said, key):
+    """whether what was written names the material in full: "white oak" leaves nothing open"""
+    n = lambda w: re.sub(r"[\s_-]+", " ", str(w or "")).strip().lower()
+    return n(said) == n(key) or n(said) == n(_material(key))
+
+
 def _material(v):
     from .make_spec import material
     return material(v)
@@ -19,7 +46,7 @@ def _material(v):
 
 ROWS = [  # (key, words in the record's reason, the line: str.format with v (the value with mm), raw (as it is), m (the match in the reason)); "" says nothing
     (r"material$", r"names no material|no material stated", lambda v, m, k: f"Material: {_material(v)}, because you didn\u2019t name one." if v else ""),
-    (r"material$", r"'(.+?)' is taken as", lambda v, m, k: f"Material: {_material(v)}, because you said only \u201c{m[1]}\u201d."),
+    (r"material$", r"'(.+?)' is taken as", lambda v, m, k: "" if _same(m[1], v) else f"Material: {_material(v)}, because you said only \u201c{m[1]}\u201d."),
     (r"process$", r"one thickness throughout", lambda v, m, k: "How it\u2019s made: bent from sheet, because you didn\u2019t say and it is one thickness all over. Milling it from a block would turn most of the block into chips."),
     (r"process$", r"", lambda v, m, k: f"How it\u2019s made: {({'cnc': 'machined', 'laser': 'laser cut', 'sheet': 'bent from sheet', 'fdm': '3D printed'}).get(v, v)}, because you didn\u2019t say."),
     (r"loads$|context\.things$|units$|orientation$|size\.order$|base\.\w$|context\.(?:grid|held_mm|length_meaning|screw_length|clears_mm|pivot|motor|bearing|\w+_screw(?:_mm)?)$|approximate$", r"", lambda v, m, k: ""),
@@ -30,7 +57,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"\.d[xy]$", r"follow the height of the back", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. Screws farther apart pull less, so they follow the height of the back."),
     (r"\.d[xy]$", r"stated height leaves room", lambda v, m, k: f"Space between the screws: {_mm(v)}, as far apart as the height you gave leaves room for."),
     (r"\.screw$", r"a wood screw", lambda v, m, k: f"Screws: {v} wood screws, because you didn\u2019t name a size."),
-    (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. That is 8 times the screw\u2019s thickness, or less where there isn\u2019t room." if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
+    (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one." + _spaced(v, k) if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
     (r"\.edge$", r"", lambda v, m, k: f"Holes to the edge: {_mm(v)}, because you didn\u2019t say. That is twice the hole\u2019s width."),
     (r"\.bcd_mm$", r"", lambda v, m, k: f"Circle the holes sit on: {_mm(v)} across, halfway between the hole in the middle and the rim, because you didn\u2019t give one."),
     (r"\.layout$", r"one above the other", lambda v, m, k: "Screws: one above the other, because that holds a load on the front best."),
@@ -63,7 +90,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"outline_corner_r$", r"", lambda v, m, k: f"Outside corners: rounded to {_mm(v)}, so they aren\u2019t sharp."),
     (r"fillet_r$|features\.\d+\.value_mm$|chamfer$", r"without a size", lambda v, m, k: f"Rounded or bevelled edges: {_mm(v)}, because you gave no size."),
     (r"features\.\d+\.value_mm$", r"", lambda v, m, k: ""),
-    (r"outline_centre$|\.at$|points$", r"centred|middle", lambda v, m, k: "Holes: centred on the part, because you didn\u2019t say where." if "outline" in k or "other holes" in m.string or "grid" in m.string else "Load: in the middle of the top face." if "load" in k else "Hole: in the middle, because you didn\u2019t say where."),
+    (r"outline_centre$|\.at$|points$", r"centred|middle", lambda v, m, k: ("" if EDGES[0] else "Holes: centred on the part, because you didn\u2019t say where.") if "outline" in k or "other holes" in m.string or "grid" in m.string else "Load: in the middle of the top face." if "load" in k else "Hole: in the middle, because you didn\u2019t say where."),
     (r"min_thickness$|min_floor$", r"", lambda v, m, k: f"Thinnest it may be: {_mm(v)}, so it stays stiff in the hand, because you gave no load."),
     (r"shape\.hook$", r"", lambda v, m, k: "End of the hook: turned up, so that what hangs on it can\u2019t slide off."),
     (r"lip_mm$", r"", lambda v, m, k: f"Raised tip: {_mm(v)}, so that what hangs on it stays on."),

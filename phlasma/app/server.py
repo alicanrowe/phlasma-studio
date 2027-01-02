@@ -230,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
                     make = self.server.maker.get(seg[1], root)
                     if make:
                         v["howto"] = make
+                    if v.get("files"):
+                        v["packed"] = len(handover.packed(root, v))
                     return self._send(200, sims.settle(v))
                 if seg[2] == "thumb" and len(seg) == 3:
                     f = runs.thumb(root)
@@ -256,8 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise Problem(404, "no picture of this file")
                         return self._send(200, seen.encode(), "image/svg+xml", csp=CSP_RUN)
                     give = {"Content_Disposition": attach(os.path.basename(f))} if "download" in q else {}
-                    page = handover.report(root) if f.endswith("report.html") else None          # made when it is asked for: in today's words, with the picture the window has taken since
-                    return self._send(200, page.encode(), "text/html; charset=utf-8", csp=CSP_RUN, **give) if page else self._file(f, csp=CSP_RUN, **give)
+                    page = handover.own(root, f)          # made when it is asked for: in today's words, with the picture the window has taken since
+                    return self._send(200, page.encode(), "text/csv; charset=utf-8" if f.endswith(".csv") else "text/html; charset=utf-8", csp=CSP_RUN, **give) if page else self._file(f, csp=CSP_RUN, **give)
             raise Problem(404, "no such route")
         f = inside(STATIC, *(p.strip("/") or "index.html").split("/"))
         if not f:
@@ -414,19 +416,15 @@ class Handler(BaseHTTPRequestHandler):
         v = runs._obj(os.path.join(root, "view", "view.json"))
         if not v:
             raise Problem(409, "the run has not finished")
-        buf, used = io.BytesIO(), {"job.json"}
+        buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("job.json", json.dumps(runs._obj(os.path.join(root, "app.json")).get("job", {}), indent=1))
-            got = words.files(v)
-            where = handover.folders(f["group"] for f in got)
-            for f in got:
-                src, name = inside(root, *f["path"].split("/")), where[f["group"]] + "/" + f["save_as"]
-                while name in used:
-                    name = f"{name.rpartition('/')[0]}/_{name.rpartition('/')[2]}".lstrip("/")
-                if src:
-                    used.add(name)
-                    page = handover.report(root) if name.endswith("report.html") else None
-                    z.writestr(name, page) if page else z.write(src, name)
+            for name, path in handover.packed(root, v):
+                src = inside(root, *path.split("/"))
+                page = json.dumps(runs._obj(src).get("job", {}), indent=1) if path == "app.json" else handover.own(root, src) if src else None
+                if page is not None:
+                    z.writestr(name, page)
+                elif src:
+                    z.write(src, name)
         self._send(200, buf.getvalue(), "application/zip", Content_Disposition=attach(handover.zip_name(v, runs.info(rid))))
 
 

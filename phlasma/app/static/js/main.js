@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
-import { before, clockWords, exact, lengthIn, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
+import { before, clockWords, ends, exact, larger, lengthIn, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { Howto } from './howto.js';
 import { partName, stageWords, uncovered } from './plain.js';
@@ -181,7 +181,7 @@ function sizeBox(d, el) {
   let typing = !!old, done = false; el.classList.add('editing');
   const b = box = h('form', { class: 'peek size-box', popover: 'auto', onsubmit: (e) => { e.preventDefault(); if (typing && !take(true)) { inp.focus(); return; } done = true; b.hidePopover(); solve(); } },
     h('label', { for: 'hold-v', class: 'peek-name', text: i?.label || d.label }), h('p', { class: 'peek-what', text: i ? means(i, now) : 'Phlasma chose this size. Change it and it’s fixed there, with everything else worked out around it.' }),
-    h('div', { class: 'size-row' }, inp, h('span', { text: unit(u) })), reads, slide, i ? h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), u) })) : null, err, h('p', { class: 'peek-go', text: 'Enter solves it. Esc puts it back.' }));
+    h('div', { class: 'size-row' }, inp, h('span', { text: unit(u) })), reads, slide, i ? h('p', { class: 'peek-ends' }, ends(i).map((text) => h('span', { text }))) : null, err, h('p', { class: 'peek-go', text: 'Enter solves it. Esc puts it back.' }));
   inp.addEventListener('input', () => { typing = true; take(false); }); slide?.addEventListener('input', () => { typing = false; const v = k === 1 ? Number(slide.value) : Math.min(i.max, Math.max(i.min, Math.round(Number(slide.value) / stepOf(i)) * stepOf(i))); inp.value = inWriting(i, v); err.textContent = ''; inp.removeAttribute('aria-invalid'); reads.hidden = true; put(v); track(v); });
   inp.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; e.preventDefault(); e.stopPropagation(); done = true; if (i) sentence.drop(i.key); else unpin(); b.hidePopover(); });
   document.body.append(b); b.addEventListener('toggle', (e) => {
@@ -195,7 +195,7 @@ function sizeBox(d, el) {
 function hint(v, n) {
   if (n) { tellIn.placeholder = 'Say another change, or press Enter to solve'; return; }
   const may = (v?.inputs || []).filter((x) => x.type !== 'choice' && x.value > 0 && x.unit), i = may.find((x) => x.source === 'stated') || may[0]; if (!i) return; // a count has no unit, and "number of holes 3" is nobody's sentence
-  const k = scaleOf(i), now = i.value / k, p = 10 ** Math.floor(Math.log10(now)), r = [p * 0.5, p, p * 0.1, p * 0.05].find((q) => q <= now * 0.3 && q * k >= (i.step || 0) * 0.999) || stepOf(i) / k, x = Math.min((i.max ?? Infinity) / k, Number(((Math.floor(now / r + 1e-6) + 1) * r).toPrecision(6))); // the next round number up: 80 mm gives 85, 2,000 N gives 2,500
+  const k = scaleOf(i), now = i.value / k, p = 10 ** Math.floor(Math.log10(now)), r = (shownUnit(i) === 'in' ? [5, 1, 1 / 2, 1 / 4, 1 / 8, 1 / 16] : [p * 0.5, p, p * 0.1, p * 0.05]).find((q) => q <= now * 0.3 && q * k >= (i.step || 0) * 0.999) || stepOf(i) / k, x = Math.min((i.max ?? Infinity) / k, Number(((Math.floor(now / r + 1e-6) + 1) * r).toPrecision(6))); // the next round number up: 80 mm gives 85, 2,000 N gives 2,500
   tellIn.placeholder = `Say a change, like “${i.label.split(',')[0].toLowerCase()} ${withUnit(x, shownUnit(i))}”`;
 }
 async function told() {
@@ -432,7 +432,7 @@ function weights(tries) {
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */
 /** the ends of an axis of sizes, in the unit the opening was typed in */
-const span = (name, lo, hi) => { const q = { unit: 'mm', show_unit: (get().live || get().view)?.inputs?.find((i) => i.key === 'opening_mm')?.show_unit }; return `${name}, ${num(shown(q, lo))} to ${withUnit(shown(q, hi), shownUnit(q) || 'mm')}`; };
+const span = (name, lo, hi) => { const q = { unit: 'mm', show_unit: (get().live || get().view)?.inputs?.find((i) => i.key === 'opening_mm')?.show_unit }; return `${name}, ${inWriting(q, lo)} to ${sized({ ...q, value: hi })}`; };
 function plot(tries) {
   const ends = (k) => [Math.min(...tries.map((x) => x[k])), Math.max(...tries.map((x) => x[k]))], [a0, a1] = ends('a'), [t0, t1] = ends('t'), wideA = a1 - a0 > 1e-6, wideT = t1 - t0 > 1e-6; // a size that is fixed has no axis of its own
   const both = wideA && wideT, W = 420, H = both ? 190 : 84, L = both ? 44 : 10, B = 34, T = (x, y, text) => svg('text', { x, y }, text), best = tries.filter((x) => x.ok && x.g).sort((a, b) => a.g - b.g)[0];
@@ -450,7 +450,7 @@ const headline = (v) => {
 /** changes are waiting: what they are, and the one button that runs them */
 function notYet(v, n) {
   delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}`); }),
-    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || k; const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
+    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || (/_fit$/.test(k) ? 'Fit' : k); const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', typeof x === 'string' ? (v.inputs.find((q) => q.key === k)?.choices?.find((c) => c.value === x)?.label || x) : x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();
@@ -461,13 +461,13 @@ const pair = (label, a, b) => h('li', { class: `${a || ''}${b}`.length > 24 ? 'l
 function roomier(v, c) {
   const i = ['n_frame', 'safety_margin', 'design_factor', 'yield_factor', 'safety_factor', 'strength_factor', 'required_margin', 'margin'].map((k) => v.inputs.find((x) => x.key === k)).find((x) => x && (c.inputs || []).includes(x.key)), d = v.dims?.find((x) => x.pin);
   if (i && i.value < i.max) return () => { const st = i.step || 0.1; sentence.draft(i.key, Math.min(i.max, Number((Math.ceil((i.value * 1.2) / st - 1e-9) * st).toPrecision(8)))); };
-  return d ? () => pin(d.pin, Math.ceil(d.value * 1.1 * 2) / 2) : null;
+  return d ? () => pin(d.pin, larger(d.value, d)) : null;
 }
 
 function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run; const broken = ['failed', 'refused', 'error'].includes(v.status);
   const kids = [h('h2', { class: `verdict ${v.status}` }, broken ? mark('fail') : v.status === 'verified' ? mark('pass') : null, headline(v))], top = tightest(v);
-  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
+  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, larger(pinned.value, pinned)) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
   const kg = v.status === 'verified' && weighs(v), kg0 = kg && prev?.verb === v.verb && weighs(prev); if (kg) kids.push(h('p', { class: 'weighs' }, `${kg.say} `, h('b', { text: kg.text }), kg0 && kg0.text !== kg.text && kg0.say === kg.say ? `, was ${kg0.text}.` : '.'));
@@ -476,9 +476,9 @@ function finished(s) {
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
   if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Report' }));
-  else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: v.files_say || 'Get the files' }));
+  else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: v.files_say || 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = Math.max(fam.findIndex((r) => r.id === v.id), 0) || Math.max(0, fam.findIndex((r) => r.version === v.version));
-  if (report) acts.push(h('button', { type: 'button', class: 'line', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: 'Files' }));
+  if (report) acts.push(h('button', { type: 'button', class: 'line', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: 'Files' }));
   if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${at + 1} of ${fam.length}`));
   if (!report && fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), 'aria-label': `Show version ${fam.length}, the newest`, text: 'Newest' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
@@ -510,10 +510,10 @@ function compared(c) {
 }
 function differences(a, b) {
   const inputs = [], sizes = [], seen = new Set(), g = a.module === 'garment';
-  for (const i of b.inputs || []) { const o = (a.inputs || []).find((x) => x.key === i.key); if (o && o.value !== i.value) { seen.add(i.label); inputs.push(pair(i.label, i.type === 'choice' ? choiceLabel(i, o.value) : before(i, o.value), i.type === 'choice' ? choiceLabel(i, i.value) : withUnit(shown(i, i.value), shownUnit(i)))); } }
+  for (const i of b.inputs || []) { const o = (a.inputs || []).find((x) => x.key === i.key); if (o && o.value !== i.value) { seen.add(i.label); inputs.push(pair(i.label, i.type === 'choice' ? choiceLabel(i, o.value) : before(i, o.value), i.type === 'choice' ? choiceLabel(i, i.value) : sized(i))); } }
   const near = (x, y) => num(x) === num(y);
   for (const d of b.dims || []) { const o = (a.dims || []).find((x) => x.id === d.id); if (o && !d.input && !near(o.value, d.value) && !seen.has(d.label)) { seen.add(d.label); sizes.push(pair(d.label, (d.show_unit === 'in' ? inWriting(d, o.value) : num(shown(d, o.value))), sized(d))); } }
-  for (const r of b.results || []) { const o = (a.results || []).find((x) => x.label === r.label); if (o && !near(o.value, r.value) && !seen.has(r.label)) sizes.push(pair(r.label, num(o.value), withUnit(r.value, r.unit))); }
+  for (const r of b.results || []) { const o = (a.results || []).find((x) => x.label === r.label); if (o && !near(o.value, r.value) && !seen.has(r.label)) sizes.push(pair(r.label, r.show_unit ? inWriting(r, o.value) : num(o.value), sized(r))); }
   return { inputs, sizes, g };
 }
 

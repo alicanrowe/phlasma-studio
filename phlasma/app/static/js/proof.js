@@ -61,7 +61,7 @@ export class Proof {
 
   row({ c, r, w }, old, plain = false) {
     const open = this.sel === c.id, fail = c.status === 'fail', bar = !plain && !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
-    const was = old && figure(old) !== fig ? figure(old) : '';
+    const then = old && figure({ ...old, ...(c.was || {}) }), was = old && then !== fig ? then : ''; // said in the units this version is said in
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
       h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, c.reason ? h('span', { class: `check-ask${bar ? ' flush' : ''}`, text: regroup(c.reason) }) : null,
@@ -82,16 +82,19 @@ export class Proof {
       h('p', {}, c.question ? `${regroup(c.question)} ` : '', h('strong', { text: answer(c) })),
       c.group === 'rule' ? h('p', { class: 'check-why', text: 'This is a rule of thumb about shape, not a strength. Meeting it exactly is enough.' }) : null,
       w.why && w.why !== c.question ? h('p', { class: 'check-why', text: w.why }) : null,
-      all.length ? h('p', { class: 'drives' }, ways ? (all.length > 1 ? 'To give it more room, the strongest first: ' : 'To give it more room: ') : c.inputs?.length > 1 && !held.length ? 'Each of these has its sizes chosen again, so the number can go either way: ' : 'Change it with ', ...all.flatMap((i, n) => [n && n === all.length - 1 ? 'or ' : '', h('span', { class: 'hold' }, h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: way(i) }), n === all.length - 1 ? '.' : n === all.length - 2 ? '' : ','), ' '])) : null,
+      all.length ? h('p', { class: 'drives' }, ways ? (all.length > 1 ? 'To give it more room, the strongest first: ' : 'To give it more room: ') : c.inputs?.length > 1 && !held.length ? 'Change any of these and the sizes are chosen again, so this figure can go up or down: ' : 'Change it with ', ...all.flatMap((i, n) => [n && n === all.length - 1 ? 'or ' : '', h('span', { class: 'hold' }, h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: way(i) }), n === all.length - 1 ? '.' : n === all.length - 2 ? '' : ','), ' '])) : null,
       wk && (wk.lines.length || wk.sources.length) ? h('details', { class: 'working' }, h('summary', { text: 'How it was worked out' }), wk.lines[0] ? h('p', { text: wk.lines[0] }) : null, ...(c.working || []).map((q) => h('p', { class: `sum ${q.kind}` }, maths(q.html))), ...wk.lines.slice(1).map((t) => h('p', { class: /[=×/]/.test(t) && !/^Taken/.test(t) ? 'sum' : null, text: t })), wk.sources.length ? h('p', {}, wk.sources.length > 1 ? 'Sources: ' : 'Source: ', ...wk.sources.flatMap((q, n) => [n ? '; ' : '', q.url ? h('a', { class: 'link', href: q.url, target: '_blank', rel: 'noopener', text: q.title }) : q.title]), '.') : null) : null);
   }
 }
+
+/** a check's name where a thing is meant (words.py about_) */
+const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']t/.test(n) ? `that it ${low(n)}` : low(n));
 
 /** one plain line about how close it is; a size the person holds is named first when it is the cause */
 export function summary(view) {
   const m = tightest(view), c = view.failure?.cause; if (!m) return '';
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
-  const own = !m.c.yes_no && !match(m.c) && m.r != null, name = low(regroup(m.c.name));
+  const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
   return c ? `${regroup(c.text)} The worst check ${is}.` : `${regroup(m.c.name)}: no${far ? `, ${far}` : ''}.`;

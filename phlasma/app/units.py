@@ -26,7 +26,9 @@ class Units:
     """`of(key, base)`: the unit one input is said in; `common(base)`: the unit of a number that is no input. None means the engine's own"""
 
     def __init__(self, keys=None, inputs=(), common=None):
-        self.keys = {k: u for k, u in (keys or {}).items() if isinstance(u, str)}
+        keys = {k: u for k, u in (keys or {}).items() if isinstance(u, str)}
+        common = {**(common or {}), **{k[1:]: u for k, u in keys.items() if k[:1] == "*"}}          # "*mm": what every length with no input is said in, kept when one size was typed in another unit
+        self.keys = {k: u for k, u in keys.items() if k[:1] != "*"}
         said = {}
         for i in inputs:
             u = self.keys.get(i["key"])
@@ -41,6 +43,13 @@ class Units:
     def of(self, key, base):
         u = self.keys.get(key)
         return u if u in SCALE.get(base, {}) else self.common(base)
+
+    def about(self, keys, inputs):
+        """the same units for something that is about these inputs: their own unit first, so a check of the opening is in the unit the opening was typed in"""
+        by, out = {i["key"]: i.get("unit") for i in inputs}, Units(self.keys)
+        mine = {by[k]: self.keys[k] for k in reversed(list(keys)) if k in self.keys and self.keys[k] in SCALE.get(by.get(k), {})}
+        out.all = {b: u for b, u in {**self.all, **mine}.items() if u != b}
+        return out
 
     def __bool__(self):
         return bool(self.all) or any(self.keys.values())
@@ -136,7 +145,8 @@ def of_run(a):
     return got or None
 
 
-NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?(?: ?[\u00d7x] ?\d[\d,]*(?:\.\d+)?)*)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?(?:(?: ?[\u00d7x] ?| to | by )\d[\d,]*(?:\.\d+)?)*)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
 
 
 def inches(v):
@@ -149,6 +159,105 @@ def inches(v):
     return " ".join(x for x in (str(w) if w or not r else "", f"{r // g}/{16 // g}" if r else "") if x)
 
 
+# ---------------------------------------------------------------- one way to write a length, for the page, the report, the files and the drawings
+def parts(v, deepest=64):
+    """inches as a fraction down to a 64th, "17/64", or None: what drills and plates are sold in"""
+    d = 16
+    while d <= deepest:
+        n = round(v * d)
+        if n and abs(v * d - n) <= 0.02:
+            g = math.gcd(n, d)
+            w, r = divmod(n // g, d // g)
+            return " ".join(x for x in (str(w) if w or not r else "", f"{r}/{d // g}" if r else "") if x)
+        d *= 2
+    return None
+
+
+def length(mm, unit="mm", places=3, up=False, bare=False):
+    """a length in mm as it is written for someone who works in `unit`: "9.53 mm", "3/8 in", "1.083 in". `up`: to the next sixteenth of an inch or whole mm, for stock
+    that has to be large enough. `bare`: without the unit"""
+    if unit == "in":
+        v = math.ceil(mm / 25.4 * 16 - 0.02) / 16 if up else mm / 25.4
+        t = parts(v) or f"{v:.{places}f}".rstrip("0").rstrip(".")
+    else:
+        unit = unit if unit in SCALE["mm"] else "mm"
+        v = mm / SCALE["mm"][unit]
+        t = f"{math.ceil(v - 1e-6) if up and unit == 'mm' else math.floor(v * 100 + 0.5 + 1e-7) / 100:.2f}".rstrip("0").rstrip(".")          # a half goes up, so 9.525 is 9.53 wherever it stands
+    return t if bare else f"{t} {unit}"
+
+
+def both(mm, unit="mm"):
+    """a length for a drawing: in the person's inches with the millimetres in brackets, else in millimetres alone. 3/8 in [9.53 mm]"""
+    return f"{length(mm, 'in')} [{length(mm)}]" if unit == "in" else length(mm)
+
+
+def length_of(unit):
+    """the one unit a run's lengths are written in: "mm", "in", "cm", from what of_run gives"""
+    return pick(unit, "mm") or "mm"
+
+
+SOLD = re.compile(r" (?:thick|plate|sheet|round bar|bar|across)\b")
+
+DRILL = re.compile(r"\b(?:drill|drilled|ream|tap)\b[^,.;]*$", re.I)
+
+
+def work(text, unit, up=False):
+    """a sentence for the workshop in the person's units: like `say`, but to a thousandth of an inch, and a size that is sold in millimetres (a drill, a plate) keeps them beside it.
+    What a standard names (ISO, DIN) stays as it is sold. `up`: sizes of stock go to the next sixteenth"""
+    if length_of(unit) != "in":
+        return say(text, unit)
+    if not text or re.search(r"\b(?:ISO|DIN|NSK)\b", text):
+        return text
+
+    def one(m):
+        got = [float(x.replace(",", "")) for x in FIGURE.findall(m[1])]
+        if m[2] != "mm":
+            return say(m[0], unit)
+        if len(got) == 1 and not parts(got[0] / 25.4) and DRILL.search(text, 0, m.start()):
+            return f"{m[0]} ({length(got[0], 'in')})"
+        if len(got) == 1 and SOLD.match(text, m.end()) and not parts(got[0] / 25.4):
+            return f"{length(got[0], 'in')} ({m[0]})"
+        return re.sub(r" ?[\u00d7x] ?", " \u00d7 ", FIGURE.sub(lambda x: length(float(x[0].replace(",", "")), "in", up=up and len(got) > 1, bare=True), m[1])) + " in"
+    text = re.sub(r"(\d[\d.]*) mm to spare", lambda m: f"at least {length(math.floor(float(m[1]) / 25.4 * 16) / 16 * 25.4, 'in')} to spare", text)          # a size of stock goes up to the next sixteenth, so the room round it is never less
+    return NUMBER.sub(one, text)
+
+
+def ends(i, as_unit=None):
+    """(least, most) of an input's range as someone would say it in the unit they use, rounded inwards: 10 to 300 mm is "1/2 to 11 3/4 in\", not 0.394 to 11.8"""
+    lo, hi = i.get("min"), i.get("max")
+    f = SCALE.get(i.get("unit"), {}).get(as_unit)
+    if not f or as_unit == i.get("unit") or not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)):
+        return lo, hi
+
+    def near(v, up):
+        x = v / f
+        if not x:
+            return 0
+        if as_unit in ("mm", "cm", "m", "kN", "N cm"):          # a power of ten away: 760 mm is 76 cm, and already round
+            return float(f"{x:.10g}")
+        a = abs(x)
+        step = (1 / 16 if a < 0.25 else 1 / 8 if a < 2 else 1 / 4 if a < 12 else 1 if a < 100 else 5) if as_unit == "in" else 10 ** math.floor(math.log10(a)) * (0.1 if a / 10 ** math.floor(math.log10(a)) < 5 else 0.5)
+        n = math.ceil(x / step - 1e-6) if up else math.floor(x / step + 1e-6)
+        return float(f"{n * step:.10g}") or x
+    return near(lo, True), near(hi, False)
+
+
+def told(v, base, unit=None, key=None):
+    """a value of the engine's with its unit, as the person says it: "4 1/2 in", "300 lb\" """
+    from .words import exact, num, with_unit
+    x, u = shown(v, base, pick(unit, base, key))
+    return with_unit((inches(x) if u == "in" else None) or (exact(x) if u == base else num(x, 4)), u)
+
+
+def span(i, unit=None):
+    """an input's range in words, "1/2 to 11 3/4 in\" """
+    from .words import exact, with_unit
+    u = pick(unit, i.get("unit"), i.get("key")) or i.get("unit")
+    lo, hi = ends(i, u)
+    fig = lambda v: (inches(v) if u == "in" else None) or exact(v)
+    return f"{fig(lo)} to {with_unit(fig(hi), u)}"
+
+
 def say(text, unit):
     """a sentence with its numbers in the person's units. Only for sentences about the part: a thread, a stock size or a catalogue figure keeps its own"""
     if not text or not isinstance(unit, Units):
@@ -156,9 +265,12 @@ def say(text, unit):
     from .words import num
 
     def one(m):
-        got = [shown(float(x.replace(",", "")), m[2], unit.common(m[2])) for x in re.split(r" ?[\u00d7x] ?", m[1])]
-        u = got[0][1]
-        return m[0] if u == m[2] else " \u00d7 ".join((inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, 1 if u == "in" and v < 0.01 else 3)) for v, _ in got) + f" {u}"
+        u = shown(1.0, m[2], unit.common(m[2]))[1]
+
+        def fig(x):
+            v, _ = shown(float(x[0].replace(",", "")), m[2], u)
+            return (inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, 1 if u == "in" and v < 0.01 else 3))
+        return m[0] if u == m[2] else re.sub(r" ?[\u00d7x] ?", " \u00d7 ", FIGURE.sub(fig, m[1])) + f" {u}"
     return NUMBER.sub(one, text)
 
 
@@ -204,6 +316,20 @@ def round_to(v, i, as_unit=None, down=False):
     return int(got) if got == int(got) else got
 
 
+def _kept(verb, parent, typed):
+    """the units a part had before one of its sizes was typed in another: every size that had none of its own is given the one it was shown in, so that 4 1/2 in
+    typed on a part in millimetres moves that size alone"""
+    from . import catalog
+    if not parent:
+        return {}
+    was, keys = of_run({**parent, "verb": verb}) or Units(), dict(parent.get("units") or {})
+    ins = catalog.inputs(verb, parent.get("job") or {})
+    for b in {i["unit"] for i in ins if i["key"] in (typed or {}) and i.get("unit") in SCALE and (typed[i["key"]] != (was.of(i["key"], i["unit"]) or i["unit"]))}:
+        keys[f"*{b}"] = was.common(b) or b
+        keys.update({i["key"]: was.of(i["key"], b) or b for i in ins if i.get("unit") == b})
+    return keys
+
+
 def stored(verb, parent, request, typed=None):
     """what a new run keeps: its parent's units (or what its own words say), with the ones typed since. {} when everything is in the engine's units"""
     from . import catalog
@@ -211,7 +337,11 @@ def stored(verb, parent, request, typed=None):
         return None
     if verb == "make":          # its inputs are its own: what was typed since the request, and what the version before kept
         names = {u for us in SCALE.values() for u in us}
-        return {k: u for k, u in {**((parent or {}).get("units") or {}), **(typed or {})}.items() if u in names} or None
+        return {k: u for k, u in {**_kept(verb, parent, typed), **(typed or {})}.items() if u in names} or None
+    if parent and typed:
+        keep = _kept(verb, parent, typed)
+        known = {i["key"]: i["unit"] for i in catalog.inputs(verb, {})}
+        return {k: u for k, u in {**keep, **typed}.items() if u in SCALE.get(known.get(k) or k[1:], {})}
     keys = (parent.get("units") if isinstance(parent.get("units"), dict) else _from_text(verb, str(parent.get("request") or ""))[0]) if parent else _from_text(verb, str(request or ""))[0]
     known = {i["key"]: i["unit"] for i in catalog.inputs(verb, {})}
     return {k: u for k, u in {**keys, **(typed or {})}.items() if u in SCALE.get(known.get(k), {})}

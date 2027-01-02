@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { family } from './dialogs.js';
 import { h } from './dom.js';
-import { count, lengthUnit, low, regroup } from './format.js';
+import { count, lengthUnit, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 import { picture } from './thumbs.js';
 
@@ -70,9 +70,9 @@ export class Home {
     return [...family(runs).values()].map((l) => [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status))).filter((r) => r && r.origin !== 'agent' && !own.has(same(r.request))).sort((a, b) => b.created - a.created).slice(0, BESIDE);
   }
   async use(text, now) { this.ta.value = glue(text); this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
+  /** why it can't be made. What can be is in the pictures right below */
   cant(text, p) {
-    const names = p.can || [], n = names.length;
-    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), this.yours(text, p.unclear), p.rest ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(p.rest.text), text: regroup(p.rest.say) })) : null, p.can_read ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.readOut(), text: 'Have your language model read it' }), ' instead. Your words go to the model you set up, and nowhere else.') : p.near?.length || p.rest ? null : this.works(), p.near?.length ? h('div', { class: 'can' }, h('p', { text: 'Close to it, and ready to change:' }), h('ul', { class: 'near' }, ...p.near.map((t) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(t), text: regroup(t) }))))) : null, n ? h('p', { class: 'can' }, 'What I can make: ', ...names.flatMap((c, i) => [i ? (i === n - 1 ? ' or ' : ', ') : '', h('button', { type: 'button', class: 'link', onclick: () => this.use(c.example), text: low(c.title) })]), '.') : null);
+    return text.length < 6 ? h('p') : h('div', { class: 'cant' }, h('p', { text: regroup(p.refused) || 'I can’t make that yet.' }), this.yours(text, p.unclear), p.rest ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(p.rest.text), text: regroup(p.rest.say) })) : null, p.can_read ? h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => this.readOut(), text: 'Have your language model read it' }), ' instead. Your words go to the model you set up, and nowhere else.') : null, p.near?.length ? h('div', { class: 'can' }, h('p', { text: 'Close to it, and ready to change:' }), h('ul', { class: 'near' }, ...p.near.map((t) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => this.use(t), text: regroup(t) }))))) : null);
   }
   /** the person's own words, with the ones that aren't clear underlined; nothing when none are */
   yours(text, at) {
@@ -81,8 +81,6 @@ export class Home {
     for (const [a, b] of at) { if (a < n) continue; out.push(text.slice(n, a), h('mark', { text: text.slice(a, b) })); n = b; }
     return h('p', { class: 'yours' }, ...out, text.slice(n));
   }
-  /** wording that is read for certain */
-  works() { return h('p', { class: 'can', text: 'This reads best: name the part, give its sizes, then the holes or screws, then the load and where it acts. “A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart.” “A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N.”' }); }
   /** a request the built-in reader gave up on, read by the language model this computer has set up. Only when it's asked for */
   async readOut() {
     const text = this.words(), n = (this.n = (this.n || 0) + 1); clearTimeout(this.t); this.form.classList.remove('ready'); this.go.disabled = true;

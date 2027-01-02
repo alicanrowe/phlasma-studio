@@ -59,6 +59,7 @@ def trim(text):
         t = blank(t, *n.span("n"))
     take(DEVICES, "device", lambda m: re.search(AHEAD, t[:m.start()], re.I) or re.match(r"\s+(?:mount(?:ing)?|holder|bracket|plate|box|case|tray)\b", t[m.end():], re.I), keep=True)
     take(WOOD, "other", lambda m: re.search(AHEAD, t[:m.start()], re.I) and re.match(rf"\s+(?:[a-z]+\s+)?(?:{THINGS})s?\b", t[m.end():], re.I))
+    take(r"bronzes?|sculptures?|statues?|statuettes?|figurines?|busts?|vases?|trophy|trophies|lamps?|clocks?", "other", lambda m: re.search(r"\b(?:for|to hold|holding|that holds|under|to display|displaying)\s+(?:(?:an?|the|my|our|his|her|their|small|large|little|old|heavy|cast)\s+)+(?:[a-z]+\s+)?$", t[:m.start()], re.I) and not re.match(r"\s+(?:bar|plate|bush(?:ing)?|bearing|shaft|rod|tube|pipe|screw|bolt|sleeve|ring|post|pole|frame|bracket)\b", t[m.end():], re.I))          # "for a bronze" is the thing that stands on it, not what it is made of
     take(LOOKS, "other", lambda m: not re.match(r"\s+(?:end|bore|hole|eye|one|gear|enough|radius|as)\b", t[m.end():], re.I) and not re.search(r"\b(?:as|how|too)\s+$", t[:m.start()], re.I))
     take(COLOUR, "other", lambda m: not re.match(r"\s+(?:pipe|oak|walnut|iron|oxide|anodi|zinc)", t[m.end():], re.I))
     take(PLACES, "other", keep=True)

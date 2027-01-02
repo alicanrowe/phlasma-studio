@@ -1002,7 +1002,7 @@ def _material(p, spec):
         p.assume("context.finish", ms[0]["word"], "zinc coating is recorded only, no rule uses it")
     if ms[0]["word"].lower() == "pine":
         p.assume("material", key, "'pine' is taken as eastern white pine, the weaker of the two on record (matdb.py)")
-    elif not re.search(r"\d", ms[0]["word"]) and ms[0]["word"].lower() != key.lower().replace("_", " "):
+    elif not re.search(r"\d", ms[0]["word"]) and re.sub(r"[\s-]+", "_", ms[0]["word"].strip().lower()) != key.lower():
         p.assume("material", key, f"{ms[0]['word']!r} is taken as {key}, the commonest grade (matdb.py)")
 
 

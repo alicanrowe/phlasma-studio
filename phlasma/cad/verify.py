@@ -700,16 +700,16 @@ def verify(job, out, log, **opts):
         files.append("bearing_bolted.json")
         for r, sp in zip(bres, stages.get("bearing", [])):
             _row(rows, f"Bearing '{r['name']}': L10h {r['L10h']:.0f} h against {r['required_h']:.0f} h", "Does the bearing's basic rating life meet the requirement?", r["pass"], "work/bearing_bolted.json (this run)",
-                 "ISO 281 basic rating life L10 = a1 (C/P)^p", "basic life only (no a_ISO factor for lubrication or contamination); load and rating are the manifest's" + _assumed("bearing", sp),
+                 f"ISO 281 basic rating life L10 = a1 (C/P)^p; the bearing is rated for {float(sp['C_n']):.0f} N and carries {r['P_n']:.0f} N, p {r['exponent']:.3g} and a1 {r['a1']:g}; that is {r['L10_Mrev']:.4g} million turns, or {r['L10h']:.0f} h at {float(sp['rpm']):g} rpm", "basic life only (no a_ISO factor for lubrication or contamination); load and rating are the manifest's" + _assumed("bearing", sp),
                  value=float(r["L10h"]), limit=float(r["required_h"]), op=">=", unit="h")
             if r["static_factor"] is not None:
                 _row(rows, f"Bearing '{r['name']}': static factor C0/P0 {r['static_factor']:.3g} against {r['static_factor_required']:g}", "Is the load below what would dent the bearing's races?", r["static_factor"] >= r["static_factor_required"],
-                     "work/bearing_bolted.json (this run)", "static equivalent load against the basic static rating (Koyo bearing knowledge, table 5-10, normal rotation)", "no shock load", value=float(r["static_factor"]), limit=float(r["static_factor_required"]), op=">=", unit="x")
+                     "work/bearing_bolted.json (this run)", f"static equivalent load against the basic static rating (Koyo bearing knowledge, table 5-10, normal rotation); rated for {float(sp['C0_n']):.0f} N, carries {float(sp['C0_n']) / r['static_factor']:.0f} N", "no shock load", value=float(r["static_factor"]), limit=float(r["static_factor_required"]), op=">=", unit="x")
         for r, sp in zip(jres, stages.get("bolted", [])):
             for k, v in r["rows"].items():
                 if v["value"] != float("inf"):
                     _row(rows, f"Bolted joint '{r['name']}' {k}: {v['value']:.2f} against {v['need']:.2f}", f"Does the bolt keep its {k} margin?", v["pass"], "work/bearing_bolted.json (this run)",
-                         "simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation, slip", "one bolt; NOT checked: plate bearing and thread stripping, eccentric load, thermal change, fatigue" + _assumed("bolted", sp),
+                         f"simplified VDI 2230 / Shigley ch. 8: preload from torque, load factor, proof, separation, slip; {LC.bolted_words(k, r, sp)}", "one bolt; NOT checked: plate bearing and thread stripping, eccentric load, thermal change, fatigue" + _assumed("bolted", sp),
                          value=float(v["value"]), limit=float(v["need"]), op=">=", unit="x")
         clk("bearing_bolted", t0)
     if stages.get("formulas"):
@@ -757,7 +757,7 @@ def verify(job, out, log, **opts):
         files.append("fatigue.json")
         for r, sp in zip(fres, stages["fatigue"]):
             _row(rows, f"Fatigue '{r['name']}': safety factor {r['min_safety_factor']:.3g} by {r['criterion']} is at least {r['required']}" + (f", Miner damage {r['miner_damage']:.3g} below 1" if r["miner_damage"] is not None else "") + (f", yield on the first cycle {r['first_cycle_yield_factor']:.3g}x away" if r["first_cycle_yield_factor"] is not None else ""),
-                 f"Will {r['name']} survive its load cycles?", r["pass"], "work/fatigue.json (this run)", f"Marin-modified endurance limit and {r['criterion']} line (Shigley ch. 6), Basquin life and Palmgren-Miner damage",
+                 f"Will {r['name']} survive its load cycles?", r["pass"], "work/fatigue.json (this run)", f"Marin-modified endurance limit and {r['criterion']} line (Shigley ch. 6), Basquin life and Palmgren-Miner damage" + LC.fatigue_words(r),
                  "material strengths and surface, size and reliability factors are the manifest's; stress is nominal (notch factor only where given)" + _assumed("fatigue", sp),
                  value=float(r["min_safety_factor"]) if math.isfinite(r["min_safety_factor"]) else 1e9, limit=float(r["required"]), op=">=", unit="x safety factor")
         clk("fatigue", t0)
