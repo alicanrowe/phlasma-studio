@@ -34,7 +34,7 @@ def _hub(n):
 def clamp(job, s, n, parts):
     a, t, O, T, H, W, d, L = (n[k] for k in ("a", "t", "O", "T", "H", "W", "d", "L"))
     g, bare = span(W, H), (H + _hub(n)) / 2                     # the screw is measured where it shows, between the frame and the handle
-    dims = [dim("opening", "Opening", O, (W, a, t), (W, a + O, t), (g, 0, 0), "opening_mm"), dim("throat", "Throat", T, (a, a, t), (a + T, a, t), (0, -a - g, 0), "throat_mm"),
+    dims = [dim("opening", "Opening", O, (W, a, t), (W, a + O, t), (g, 0, 0), "opening_mm"), dim("throat", "Throat", T, (a, a, t), (a + T, a, t), (0, 0.9 * g, 0), "throat_mm", keep=True, mouth=True),     # inside the mouth, where the work goes: below the jaw it would take its height from the picture
             dim("arm", "Frame width", a, (0, H, t), (a, H, t), (0, g, 0), pin="a_mm", step=0.5), dim("thickness", "Plate", t, (0, H, 0), (0, H, t), (-g, 0, 0), pin="t_mm", step=0.5), dim("screw", "Screw", d, (a + T - d / 2, bare, t / 2), (a + T + d / 2, bare, t / 2), (0, 0, 0.5 * d + 0.5), kind="diameter")]
     sc = s.get("screw") or {}
     out = [res("Screw", f"{sc['name']}, class 8.8")] if sc else []

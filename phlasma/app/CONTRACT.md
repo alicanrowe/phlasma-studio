@@ -61,7 +61,7 @@ Optional keys:
 - View `caveat` (a sentence, or ""): the one important thing about this part that its checks don't cover. Show it beside the verdict, not only in the fold.
 - Check `place: {part, at}`: the spot the check is about, world mm at the home pose.
 - Joint `parent: null`: it turns or slides against the fixed world. `ratio_of`: no slider of its own; its value is `ratio` times the named joint's (degrees for revolute, mm for prismatic). `blend`: don't move the part, bend it: `blend.glb` is the same mesh (same vertex order) at `max`, and the shape between is linear from `min` to `max`.
-- Dim `step`: the smallest change the generator keeps. `at_least: true`: the input is a floor, so a smaller value may not make the part smaller.
+- Dim `step`: the smallest change the generator keeps. `at_least: true`: the input is a floor, so a smaller value may not make the part smaller. `mouth: true`: measured inside an opening of the part (a clamp's throat): its line and its words may stand there, where no metal is behind them.
 - Record `skipped`: checks that ran but had nothing to look at in this part, left out of `checks`. Say so near the seal.
 
 Preview: one helper process keeps the CAD kernel loaded and is started when a finished run is opened. The sizes the solver chose in the base run are held unless the job pins them, so the run that follows may choose others, or refuse. Nothing in a preview has been checked: say so, and never show the base run's verdict beside it. Its meshes are in `<run>/preview/`, the last three are kept.
