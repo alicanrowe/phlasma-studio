@@ -67,8 +67,8 @@ def spring(job, s, n, parts):
     g = span(L0, hole)
     dims = [dim("free", "Free length", L0, (-R, 0, 0), (-R, 0, L0), (-g, 0, 0)), dim("squeeze", "Squeezed by", y, (R, 0, L0 - y), (R, 0, L0), (g, 0, 0), "deflection_mm"),
             dim("outside", "Outside", D + d, (-R, 0, L0), (R, 0, L0), (0, 0, g), kind="diameter"), dim("hole", "Hole it must fit", hole, (-hole / 2, 0, L0), (hole / 2, 0, L0), (0, 0, 2.2 * g), "max_od_mm", kind="diameter"),
-            dim("inside", "Inside", D - d, (-(D - d) / 2, 0, 0), ((D - d) / 2, 0, 0), (0, 0, -g), kind="diameter")]
-    return dims, [res("Wire", d, "mm"), res("Coils", s["total_coils"]), res("Stiffness", s["rate_n_per_mm"], "N/mm"), res("Length when shut", s["solid_length_mm"], "mm"), res("Force when shut", s["force_at_solid_n"], "N")]
+            dim("inside", "Inside", D - d, (-(D - d) / 2, 0, 0), ((D - d) / 2, 0, 0), (0, 0, -g), kind="diameter"), dim("wire", "Wire", d, (R - d, 0, 0), (R, 0, 0), (0, 0, -2.2 * g), kind="diameter")]
+    return dims, [res("Wire", d, "mm"), res("Coils in all", s["total_coils"]), res("Coils that move", s["active_coils"]), res("Length under the load", L0 - y, "mm"), res("Stiffness", s["rate_n_per_mm"], "N/mm"), res("Length when shut", s["solid_length_mm"], "mm"), res("Force when shut", s["force_at_solid_n"], "N")]
 
 
 def shaft_bearing(job, s, n, parts):
@@ -129,7 +129,7 @@ def shaft_key(job, s, n, parts):
     dims = [dim("shaft", "Shaft", d, (-stub / 2, -d / 2, 0), (-stub / 2, d / 2, 0), (-g, 0, 0), "shaft_diameter_mm", kind="diameter"), dim("hub", "Hub length", hub, (-hub / 2, -ro, 0), (hub / 2, -ro, 0), (0, -g, 0), "hub_length_mm"),
             dim("key_length", "Key length", L, (-L / 2, 0, d / 2 + h / 2), (L / 2, 0, d / 2 + h / 2), (0, 0, h + g), "min_key_length_mm", at_least=True), dim("key_width", "Key width", b, (L / 2, -b / 2, d / 2 + h / 2), (L / 2, b / 2, d / 2 + h / 2), (0, 0, h + 2.2 * g)),
             dim("key_height", "Key height", h, (L / 2, 0, d / 2 - h / 2), (L / 2, 0, d / 2 + h / 2), ((stub - L) / 2 + g, 0, 0))]
-    return dims, [res("Key", f"{b:g} by {h:g} by {L:g}", "mm"), res("Shear stress", s["shear_mpa"], "MPa"), res("Crushing stress", s["crushing_mpa"], "MPa"), res("Weakest part", s["weakest_part"])]
+    return dims, [res("Key", f"{b:g} by {h:g} by {L:g}", "mm"), *([res("Seat in the shaft", f"{b:g} wide, {s['shaft_seat_depth_mm']:g} deep", "mm"), res("Seat in the hub", f"{b:g} wide, {s['hub_seat_depth_mm']:g} deep", "mm")] if s.get("shaft_seat_depth_mm") else []), res("Shear stress", s["shear_mpa"], "MPa"), res("Crushing stress", s["crushing_mpa"], "MPa"), res("Weakest part", s["weakest_part"])]
 
 
 def boxdims(parts):

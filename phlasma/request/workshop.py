@@ -228,6 +228,55 @@ def callouts(spec, solid, q):
     return tapped, tol
 
 
+PLACE = 0.4            # mm: how far a hole that no screw of this part decides may stand from its exact place, as the width of a zone (ours: what ISO 2768-m already allows over 30 to 120 mm is 0.3 each way)
+
+
+def datums(solid, spec, cand, q, tol):
+    """the tolerance block of the sheet: the face the part is laid or screwed on is A, and the two edges its holes are measured from are B and C; on a round plate B is its outside.
+    Every hole gets a position zone. For a hole a screw passes, or a thread it goes into, that is half the play between the screw and its clearance hole, so that two parts made to
+    the same rule always go together (ASME Y14.5-2009 appendix B, fixed fastener: T = (H - F) / 2). None for wood and prints, and where a face to measure from is missing:
+    then only the fits in `tol` are on the sheet"""
+    from ..cad.drawing import _gt
+    plain = {"holes": tol} if tol else None
+    if not _metal(spec.get("material")) or q["process"] == "fdm" or not q["stacks"]:
+        return plain
+    faces_ = {k: v for k, v in (cand.get("interfaces") or {}).items() if v.get("kind") == "bolt_pattern"}
+    fixed = next((i["normal"] for i in faces_.values() if i.get("role") == "fixed" and i.get("normal")), None)
+    k = "xyz".index(q["flat"]["normal"]) if q["flat"] else "xyz".index(fixed[-1]) if fixed else None
+    if k is None:
+        return plain
+    bb = solid.bounding_box()
+    lo, hi, mid = ([c.X, c.Y, c.Z] for c in (bb.min, bb.max, bb.center()))
+    flat_at = lambda face: any(_gt(f) == "PLANE" and abs([f.normal_at().X, f.normal_at().Y, f.normal_at().Z]["xyz".index(face[1])] - (1 if face[0] == "+" else -1)) < 1e-6 and abs([f.center().X, f.center().Y, f.center().Z]["xyz".index(face[1])] - (hi if face[0] == "+" else lo)["xyz".index(face[1])]) < 1e-3 for f in solid.faces())
+    a = fixed if fixed and not q["flat"] else "-" + "xyz"[k]
+    u, v = [i for i in range(3) if i != k]
+    mine = [h for h in q["stacks"] if abs(h["axis"][k]) > 0.999]
+    if not mine or not flat_at(a) or len({round(h["d"], 2) for h in mine}) > 4 or len(mine) >= 12 and q["flat"]:          # past a dozen a table gives the places
+        return plain
+    side = [("+" if view(solid, spec, q) == "x" and "xyz"[i] == "x" else "-") + "xyz"[i] for i in (u, v)]          # the left and the lower edge of the view that sees the holes
+    size = [hi[i] - lo[i] for i in range(3)]
+    disc = abs(size[u] - size[v]) < 0.01 * size[u] and not flat_at(side[0])
+    if disc:
+        out, at = [0.0] * 3, list(mid)
+        out[u], out[v] = -math.sqrt(0.5), math.sqrt(0.5)
+        at[u], at[v] = mid[u] + out[u] * size[u] / 2, mid[v] + out[v] * size[v] / 2
+        D = {"A": a, "B": {"at": at, "out": out}}
+    elif all(map(flat_at, side)):
+        D = {"A": a, "B": side[0], "C": side[1]}
+    else:
+        return plain
+    rows = []
+    for d in sorted({h["d"] for h in mine}):
+        i = next((i for i in faces_.values() if i.get("screw") and re.fullmatch(r"M\d+", str(i["screw"])) and (abs(float(i.get("d_mm") or 0) - d) < 0.06 or i.get("hole") == "tapped" and any(t["thread"] == i["screw"] and t["d"] and abs(t["d"] - d) < 0.06 for t in q["threads"]))), None)
+        m = float(i["screw"][1:]) if i else None
+        play = (DL.clearance(m) if i.get("hole") == "tapped" else d) - m if i else None
+        zone = max(0.1, math.floor(play / 2 * 20 + 1e-6) / 20) if play else PLACE
+        fit = next((t for t in tol if t["d_min"] <= d <= t["d_max"]), {})
+        only = disc and len(mine) > 1 and sum(h["d"] == d for h in mine) == 1 and math.dist([next(h for h in mine if h["d"] == d)["at"][j] for j in (u, v)], [mid[u], mid[v]]) < 0.01
+        rows.append({"d_min": d - 0.01, "d_max": d + 0.01, **fit, "position": zone, "datums": list(D), "_boxed": not disc, **({"note": "on the middle"} if only else {})})
+    return {"datums": D, "holes": rows}
+
+
 def view(solid, spec, q):
     """the axis the main view looks along: a part that hangs on a wall is drawn as it hangs, seen from beside it. None: the sheet chooses"""
     if q["flat"] or q["round"]:
