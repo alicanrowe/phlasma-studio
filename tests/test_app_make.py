@@ -152,6 +152,10 @@ def test_more_room_says_what_it_comes_to_and_goes_once_it_is_there(seen):
     assert not (seen(roomier=None)["closest"]["more"] or {}).get("run") and "wall" in v["caveat"]
 
 
+def test_every_size_that_can_be_fixed_has_a_name():
+    assert [make_spec.hold_label(f"hold_{k}") for k in ("t", "r", "wide", "t_shelf")] == ["Thickness", "Inside corner radius", "Width", "Shelf thickness"]
+
+
 def _row(name, value=0.0, limit=0.05, ok=True):
     return {"name": name, "value": value, "limit": limit, "op": "<=", "unit": "mm", "ok": ok, "margin": None, "required": 1.0, "source": "stated", "method": "", "assumes": "", "plain": ""}
 

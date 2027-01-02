@@ -5,6 +5,7 @@ import re
 
 from ..judge import washer_d
 from ._shared import SCREWS
+from .angle import LEG_MIN
 
 NAMED = re.compile(r"\bT[- ]?(?:shaped? |section )?(?:bracket|plate|profile|section|bar)\b|\btee[- ]bracket\b", re.I)
 PAD = 20.0          # mm, the loaded face when its size is not stated, as in the other families. MY CHOICE
@@ -46,7 +47,7 @@ def make(spec):
     dx, dy, L = float(h.get("dx") or 0), float(h["dy"]), float(w["at"][0])
     pw, pl = float(w.get("w_mm") or PAD), float(w.get("h_mm") or PAD)
     edge = max(2 * d, head)
-    low = {"fdm": 2.0}.get(spec.get("process"), 1.5)
+    low = {"fdm": 2.0, "laser": 1.5, "sheet": 1.5}.get(spec.get("process"), LEG_MIN)          # a T is milled unless the request says otherwise
     top = round(min(0.5 * (dy - 2 * head) * 0.6, max(8.0, 0.2 * L)), 3)
     if top <= low or L - pl / 2 <= 0:
         return []

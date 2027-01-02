@@ -649,8 +649,9 @@ def build(root, a, run):
         v["unchecked"] = "strength"
         v["headline"] += ", strength not checked"
     more = m.get("roomier") or {}
-    if status == "verified" and more.get("set") and all(k in make_spec.PARAM and isinstance(x, (int, float)) for k, x in more["set"].items()):
-        size = _list([f"{make_spec.PARAM[k].lower()} {_mm(x)}" for k, x in more["set"].items()])
+    if status == "verified" and more.get("set") and all(isinstance(x, (int, float)) for x in more["set"].values()):
+        new = {k: x for k, x in more["set"].items() if x != (m.get("params") or {}).get(k)}
+        size = _list([f"{make_spec.hold_label(k).lower()} {_mm(x)}" for k, x in new.items()]) if len(new) < 3 else "a little larger all over"
         v["roomier"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in more["set"].items()}, "text": f"Give it more room: {size}, about {_weight(more['mass_g'])}", "run": True}
     if status == "failed" and parts:
         v["nearest"] = "This is the closest design that was tried. It doesn\u2019t do what you asked, so there are no files to make it from."

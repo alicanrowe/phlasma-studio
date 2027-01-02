@@ -1175,6 +1175,11 @@ def roomier(t, rec, fin, judge, most=3):
             if hi - lo < 2:
                 break
             k = k - 1 if fits(r) else min(k + 1, top)
+        if len(main) > 1 and hi <= top:                           # one of the sizes alone may be enough
+            alone = [{**rec["free"], n: at(hi)[n]} for n in (s["name"] for s in main) if at(hi)[n] != rec["free"][n]]
+            t.ahead(alone)
+            for p in alone:
+                t.ev(p)
     ok = [r for key, r in t.seen.items() if key not in t.barred and fits(r)]
     b = min(ok, key=lambda r: r["mass_g"], default=None)
     return {"params": b["params"], "set": {s["name"]: b["params"][s["name"]] for s in t.space.specs if b["params"][s["name"]] != rec["params"][s["name"]] or s in main}, "mass_g": b["mass_g"], "room": round(room(b), 3)} if b else None

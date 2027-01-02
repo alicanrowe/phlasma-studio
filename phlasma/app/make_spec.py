@@ -26,7 +26,8 @@ SIZES = [f"M{d:g}" for d in SCREWS if 2 <= d <= 24]
 WHAT = {"wall_thickness": "Wall thickness", "plate_thickness": "Plate thickness", "thickness": "Thickness", "fillet_r": "Inside corner radius", "arm_length": "Arm length", "outer_diameter": "Outside diameter", "floor_thickness": "Floor thickness", "rib_thickness": "Rib thickness"}
 LIMIT = {"max_deflection_mm": ("Most it may bend", "mm"), "min_safety_factor": ("Safety margin", "x"), "max_mass_g": ("Most it may weigh", "g"), "min_wall_mm": ("Thinnest wall allowed", "mm")}
 PARAM = {"t": "Thickness", "t_fixed": "Thickness at the mounting", "t_load": "Arm thickness", "t_rib": "Rib thickness", "t_base": "Base thickness", "t_seat": "Seat thickness", "wall_u": "Wall thickness", "wall_v": "End wall thickness", "floor": "Floor thickness", "rib": "Rib thickness", "rim": "Rim width",
-         "ring": "Ring thickness", "tube": "Tube wall", "web": "Web thickness", "L": "Length", "OD": "Outside diameter", "W": "Length", "H": "Width", "b": "Width"}
+         "ring": "Ring thickness", "tube": "Tube wall", "web": "Web thickness", "L": "Length", "OD": "Outside diameter", "W": "Length", "H": "Width", "b": "Width", "t_wall": "Back thickness", "t_shelf": "Shelf thickness"}
+ALSO = {"wide": "Width", "r": "Inside corner radius", "length": "Length", "depth": "Depth"}          # sizes the search chooses that another dimension already shows
 HOLD = "hold_"          # a job key for a size the search chose: hold_t = [6, 6] keeps the parameter t at 6
 OWN = ("text", "spec", "facts", "try")
 THING = re.compile(r"\b(pipe|tube|rod|shaft|bar|pole|bearing|pin|axle|dowel|handle|cable|hose)s?\b", re.I)
@@ -39,7 +40,7 @@ def material(key):
 
 def hold_label(key):
     p = key[len(HOLD):] if key.startswith(HOLD) else key
-    return PARAM.get(p) or _nice(p)
+    return PARAM.get(p) or ALSO.get(p) or _nice(p)
 
 
 def _nice(s):
