@@ -98,7 +98,7 @@ def screw_jack(job, s, n, parts):
         h, face = m["frame_mm"] / 2, f["motor"]
         lo = face - float(m["body_mm"])
         dims += [dim("motor", "Motor", 2 * h, (-h, -h, lo), (h, -h, lo), (0, -g, 0)), dim("motor_length", "Motor length", face - lo, (h, -h, lo), (h, -h, face), (g, 0, 0))]
-    return dims, [res("Screw", s["screw"]), res("Motor", s["motor"]), *([res("Thrust bearing", "NSK " + s["thrust"]["name"])] if s.get("thrust") else []), res("Torque to lift", s["raising_torque_nm"], "N m"), res("Motor gives", s["motor_torque_nm"], "N m"), res("Motor speed", s["rpm"], "rpm"), res("Buckles at", s["buckling_load_n"], "N", -1)]
+    return dims, [res("Screw", s["screw"]), res("Motor", s["motor"]), *([res("Thrust bearing", "NSK " + s["thrust"]["name"])] if s.get("thrust") else []), res("Torque to lift", s["raising_torque_nm"], "N m"), res("Motor gives", s["motor_torque_nm"], "N m"), res("Motor speed", s["rpm"], "rpm")]          # what it buckles at stands in its own check
 
 
 def spur_gear(job, s, n, parts):
