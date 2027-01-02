@@ -1645,6 +1645,8 @@ def make(job, out, log, **opts):
     except ImportError:                                           # no such module on Windows
         pass
     doc["verified"] = doc["status"] == "verified"                 # the flag the generator contract reads
+    if doc["verified"] and str(opts.get("howto", "")).lower() in ("true", "1"):
+        doc["howto"] = _howto(out, doc, log)
     from .report import write_report
     doc["files"]["report"] = write_report(doc, os.path.join(out, "report.md"))
     path = os.path.join(out, "make.json")
@@ -1655,6 +1657,16 @@ def make(job, out, log, **opts):
         raise BadJob(doc["reason"])
     return {"outputs": {"make": path, **{k: v for k, v in doc["files"].items() if v}}, "checks": {"every_requirement_met": {"pass": doc["status"] == "verified", "reason": doc["reason"]}},
             "metrics": {"status": doc["status"], "candidate": doc.get("winner"), "mass_g": doc.get("mass_g"), "judge_calls": doc.get("judge_calls"), "verified": doc["verified"]}}
+
+
+def _howto(out, doc, log):
+    """how to make a verified part, from phlasma/cad/howto.py, which writes only to <out>/howto. It gets a copy of the run's record, so neither it nor a failure in it can change the part's rows or status"""
+    try:
+        from ..cad import howto
+        return howto.for_make(out, copy.deepcopy(_finite(doc)), log)
+    except Exception as e:  # noqa: BLE001 - the part is verified whether or not someone can say how to machine it
+        log("howto_error", "error", error=f"{type(e).__name__}: {e}")
+        return {"result": "error", "why": f"{type(e).__name__}: {e}"}
 
 
 def _warned(doc, res):
@@ -1856,6 +1868,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
     _made_by(doc, fin)
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["stock"] = stock_of(win.cand, fin)
+    doc["process"], doc["material"], doc["flat"] = (fin.get("detail") or {}).get("process"), (fin.get("detail") or {}).get("material"), bool(win.cand.get("flat"))
+    doc["threads"] = F.threads(win.cand, rec["params"])
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)

@@ -32,9 +32,9 @@ For the retry, one agent wrote all seven second shape answers in one session, so
 square to a star held at its tips (k16), "may bend 4 mm" read as sheet bending (k15), and the sine of a slanted load called an invented number (k11). Six of these are fixed; "horizontal" and "up" are new words for the facts reader,
 so k19 needs a new reading. k13 and k15 then fail for other reasons: strength not reached within the search, and hole positions that do not match the request. k41: a snap clip with a wall thinned to nothing, not looked into.
 
-**Missed in set 4, first answer (13).** The second reading or its check refused the part in ten: no distance found to a tapped or D-shaped hole (m04, m17), a flat-walled pocket with a smaller hole in its floor counted as having no
+**Missed in set 4, first answer (13).** The checks that hold the part against the readings refused it in ten: no distance found to a tapped or D-shaped hole (m04, m17), a flat-walled pocket with a smaller hole in its floor counted as having no
 floor (m37), a count of eight holes demanded from each of two patterns of four (m23), the height of a bent lip measured on its flat (m33, and m15, where the FEA also did not converge), a load along the line of holes refused (m16), a height read as the overall
-height (m09), pounds and sixteenths of an inch called invented numbers (m12), and a slot without a size (m42). The other three: strength and sag (m21), edge distance (m05), mesh convergence (m06). Retry mended m05, m06, m12 and m42. m21 then
+height (m09, which also had holes too near a bend), pounds and sixteenths of an inch called invented numbers (m12), and a slot without a size (m42). The other three: strength and sag (m21), edge distance (m05), mesh convergence (m06). Retry mended m05, m06, m12 and m42. m21 then
 built, but its STL had open edges, so it was not delivered.
 
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
