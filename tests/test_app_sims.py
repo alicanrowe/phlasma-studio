@@ -132,6 +132,26 @@ def test_charts_pass_through_the_recorded_point(make, verb, job):
     assert any(progress.Progress(verb).feed(x) for x in lines)
 
 
+def test_the_motors_are_charted_by_what_limits_them(tmp_path, monkeypatch):
+    """heat at 1.21x its limit and torque at 29x: the chart is the heat, through the recorded temperature; with torque closer, or two unlike motors, it is not one shared heat chart"""
+    from phlasma.cad.lifecycle import thermal_check
+    monkeypatch.setenv("PHLASMA_APP_STRICT", "1")
+    work = tmp_path / "verify" / "work"
+    work.mkdir(parents=True)
+    amps, motor = 1.54, "17HS19-2004S1"
+    hot = [thermal_check({"name": f"{a} motor winding at {amps} A", "kind": "motor_winding", "motor": motor, "current_a": amps, "ambient_c": 35}) for a in "xy"]
+
+    def drives(margin):
+        return [{"name": f"{a}_axis", "motor": motor, "run_current_a": amps, "motor_rpm_max": 450.0, "required_nm_max": {"nut": 0.0065}, "margin": m, "required_margin": 1.5} for a, m in zip("xy", margin)]
+    (tmp_path / "stage.json").write_text("{\"ok\": true}")
+    (work / "thermal.json").write_text(json.dumps(hot))
+    (work / "drives.json").write_text(json.dumps(drives((44.0, 29.0))))
+    c, = charts.build("stage", {}, str(tmp_path))
+    assert c["id"] == "heat" and c["limit"]["value"] == 130 and c["limit"]["met"] is True and c["point"]["y"] == pytest.approx(hot[0]["value"], rel=1e-4) and "1.21" in c["point"]["label"] and "19\u00d7" in c["note"]
+    (work / "drives.json").write_text(json.dumps(drives((1.6, 29.0))))
+    assert [c["id"] for c in charts.build("stage", {}, str(tmp_path))] == ["motor-x", "heat-y"]
+
+
 def test_a_refused_clamp_still_has_the_chart_that_says_why():
     c, = charts.build("clamp", {"opening_mm": 80, "throat_mm": 60, "force_n": 5000, "hand_torque_nm": 5}, "/nonexistent")
     assert c["point"]["y"] < c["limit"]["value"] == 5000 and [s["label"] for s in c["series"]] == ["M8 screw", "M10 screw", "M12 screw"]

@@ -737,8 +737,10 @@ def dress(v, root):
     if v["status"] not in ("failed", "refused", "error"):
         v["todo"], v["shopping"] = to_do(root)
     if any(s.get("kind") == "chart" and s.get("drawn") != charts.DRAWN for s in v.get("sims") or []):          # saved before charts were drawn against what's needed
-        new = {c["id"]: c for c in charts.build(verb, job, os.path.join(root, "nearest" if v.get("nearest") else "out"))}
-        v["sims"] = [new.get(s["id"], s) if s.get("kind") == "chart" else s for s in v["sims"]]
+        new = charts.build(verb, job, os.path.join(root, "nearest" if v.get("nearest") else "out"))
+        if new:          # what is drawn now, in the charts' old place: a run may have other charts than it was saved with
+            at = next(i for i, s in enumerate(v["sims"]) if s.get("kind") == "chart")
+            v["sims"] = [*v["sims"][:at], *new, *(s for s in v["sims"][at:] if s.get("kind") != "chart")]
     for s in v.get("sims") or []:
         if s.get("kind") == "chart":
             charts.lay(units.chart(s, unit))
