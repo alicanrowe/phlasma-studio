@@ -776,8 +776,9 @@ class Setup:
                         continue
                     z = max(z, L.bounds[0] - t["cut"][1][0] * (pt < 180) - 0.3)
                     G = sim.folded(sim.hull(t["cut"], np.array([self.b.stock.bounds[2] + 3, 0]), np.array([z, 0])))
-                    gain = shapely.intersection(G, L).area
-                    if gain < (0.02 if pt != 180 else 0.001):
+                    took = shapely.intersection(G, L)
+                    gain = took.area
+                    if gain < 0.001 or gain < 0.02 and pt != 180 and took.buffer(-0.02).is_empty:
                         continue
                     k = gain * (0.97 if pt == 118 else 0.9 if pt == 180 else 1.0) * (0.85 if d > 8 and abs(d / 2 - min(R, key=lambda r: abs(r - d / 2), default=0)) < 0.06 else 1.0)      # wide holes are bored to size
                     if best is None or k > best[0]:
@@ -796,7 +797,7 @@ class Setup:
             self.bore_drill(t, z)
             made.append(t)
             ids += 1
-            tries = [x for x in tries if x[0] != t["d"] or x[1] == 180 != t["point"]]
+            tries = [x for x in tries if x[0] != t["d"] or x[1] != t["point"] and t["point"] != 180]
         self.sinks(ids)
 
     def sinks(self, ids):
@@ -866,25 +867,37 @@ class Setup:
                     return
                 t = min((t for t in T if score(t) > 0.9 * top), key=self.stiff)
             used.add(t["id"])
-            b.use(t)
-            before = L.area
-            if t["kind"].startswith("groove"):
-                self.plunge(t, where)
-                self.trace(t, where)
-            else:
-                thick = not L.buffer(-0.5 * t["step"] - 0.05).is_empty
-                if thick and self.levels(t, where, 0.1):
-                    self.trace(t, where, 0.1, True)
-                n = len(b.notes)
-                self.trace(t, where)
-                if any("too wide" in x for x in b.notes[n:]) and self.levels(t, where, 0.04):   # a thin layer across the tool's way: short passes, then the edge again
-                    self.trace(t, where)
-            if not b.unused():
-                b.off(self.lanes(t, where))
+            kept = (len(b.moves), b.stock, b.t, b.at)
+            try:
+                b.use(t)
+                before = L.area
+                self._one(t, where, L)
+                if not b.unused():
+                    b.off(self.lanes(t, where))
+            except Stuck as e:                                      # it got in and can't get out: as if it had never been
+                b.notes.append(f"{t['name']}: {e}")
+                del b.moves[kept[0]:]
+                b.stock, b.t, b.at = kept[1:]
+                shapely.prepare(b.stock)
+                continue
             if before - self.left(where).area < 0.2 * R[t["id"]].area:      # it did not do what its shape promised: twice, and the place is given up
                 dull += 1
                 if dull > 2:
                     return
+
+    def _one(self, t, where, L):
+        b = self.b
+        if t["kind"].startswith("groove"):
+            self.plunge(t, where)
+            self.trace(t, where)
+        else:
+            thick = not L.buffer(-0.5 * t["step"] - 0.05).is_empty
+            if thick and self.levels(t, where, 0.1):
+                self.trace(t, where, 0.1, True)
+            n = len(b.notes)
+            self.trace(t, where)
+            if any("too wide" in x for x in b.notes[n:]) and self.levels(t, where, 0.04):   # a thin layer across the tool's way: short passes, then the edge again
+                self.trace(t, where)
 
     def stiff(self, t):
         """small is better: blades wide, bars thick, corners large, long overhang last"""
@@ -975,8 +988,11 @@ def thread_tool(S, t):
             continue
         solid = shapely.union(S.T, S.b.jaws) if S.b.jaws is not None else S.T
         solid = shapely.difference(solid, sim.thread_zone(S.T, t).buffer(1e-3, join_style="mitre")).buffer(-0.008)
+        whole = (shapely.union(S.T, S.b.jaws) if S.b.jaws is not None else S.T).buffer(-0.008)
         r = t["r"] - s * t["depth"]
-        clash = lambda a, b: not shapely.intersection(sim.folded(shapely.union_all([sim.hull(c, np.array(a), np.array(b)) for c in (x["cut"], *x["body"])])), solid).is_empty
+        def clash(a, b):                                            # the bar beside the insert gets no room from the thread
+            C, B = (sim.folded(shapely.union_all([sim.hull(c, np.array(a), np.array(b)) for c in cs])) for cs in ([x["cut"]], x["body"]))
+            return not shapely.intersection(C, solid).is_empty or not shapely.intersection(B, shapely.difference(whole, C)).is_empty
         start = next((t["z0"] + k * P for k in (3.0, 2.5, 2.0) if not clash((t["z0"] + k * P, r), (t["z0"], r)) and not clash((t["z0"] + k * P, r), (t["z0"] + k * P, t["r"] + s * 0.5))), None)
         if start is None:
             continue
