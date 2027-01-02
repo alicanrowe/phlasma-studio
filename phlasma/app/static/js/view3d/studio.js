@@ -80,9 +80,9 @@ float ph_h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); 
 float ph_n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(ph_h(i), ph_h(i+vec2(1,0)), f.x), mix(ph_h(i+vec2(0,1)), ph_h(i+vec2(1,1)), f.x), f.y); }
 float ph_streak(vec2 p, float fine){ // long along x, hair-thin across y; each octave fades before it can alias
   float w = length(vec2(dFdx(p.y), dFdy(p.y))) * fine, s = 0.0;
-  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.06 * (1.0 - smoothstep(0.04, 0.16, w));
-  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.45 * (1.0 - smoothstep(0.018, 0.06, w));
-  s += (ph_n(vec2(p.x * 2.2 + 31.0, p.y * 47.0 * fine)) - 0.5) * 0.80 * (1.0 - smoothstep(0.008, 0.026, w));
+  s += (ph_n(vec2(p.x * 0.35, p.y * 7.0 * fine)) - 0.5) * 0.02 * (1.0 - smoothstep(0.04, 0.16, w));
+  s += (ph_n(vec2(p.x * 0.9 + 9.0, p.y * 19.0 * fine)) - 0.5) * 0.16 * (1.0 - smoothstep(0.018, 0.06, w));
+  s += (ph_n(vec2(p.x * 2.2 + 31.0, p.y * 47.0 * fine)) - 0.5) * 0.72 * (1.0 - smoothstep(0.010, 0.032, w));
   return s; }`;
 
 /** the softboxes stand near the work, not at infinity: what a face reflects shifts from one end of it to the other, which is what gives flat metal its falloff */
@@ -90,8 +90,8 @@ export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
 export const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
-  plate: { mode: 1, flat: 0.29, side: 0.50, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet: duller, scored through the thickness
-  milled: { mode: 1, flat: 0.31, side: 0.33, lay: 0.10, mark: 0.085, mill: 1 }, // cut from a block: the cutter leaves overlapping arcs on every flat face
+  plate: { mode: 1, flat: 0.30, side: 0.34, lay: 0.30, mark: 0.060 },     // brushed along the sheet, hair-thin; its edges milled clean along their length
+  milled: { mode: 1, flat: 0.31, side: 0.33, lay: 0.10, mark: 0.045, mill: 1 }, // cut from a block: the cutter leaves overlapping arcs on every flat face
   scale: { mode: 4, flat: 0.44, side: 0.40, lay: 0, mark: 0.07 },       // hot rolled: the dark skin it left the mill with, cloudy and without a direction
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
   ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
@@ -134,7 +134,7 @@ export function surface(m, cloth = false, fin = null) {
   mat.roughness = fin.flat;
   const lay = fin.lay > 0, dark = Math.max(mat.color.r, mat.color.g, mat.color.b) < 0.09;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uMill: { value: fin.mill ? Math.min(0.55 * [...fin.ext].sort((a, b) => a - b)[1], 32) : 0 }, uEdge: { value: fin.mill ? 0.85 : fin.id === 'plate' && thin(fin.ext) ? 0.46 : 0.84 }, uCut: { value: fin.cut ?? 0 }, uQuarter: { value: fin.quarter ? 1 : 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uMill: { value: fin.mill ? Math.min(0.55 * [...fin.ext].sort((a, b) => a - b)[1], 32) : 0 }, uEdge: { value: fin.mill ? 0.85 : fin.id === 'plate' && thin(fin.ext) ? 0.62 : 0.9 }, uCut: { value: fin.cut ?? 0 }, uQuarter: { value: fin.quarter ? 1 : 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
   mat.userData.seat = (key) => { u.uSeatA.value.set(...key.bbox[0]).addScalar(-0.5); u.uSeatB.value.set(...key.bbox[1]).addScalar(0.5); };
   mat.userData.grain = u.uGrain; mat.userData.fine = steel ? 1.9 : 1.25;
   mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${dark}-${lay}-${fin.cut != null}`;
@@ -146,8 +146,8 @@ export function surface(m, cloth = false, fin = null) {
       .replace('#include <shadowmap_pars_fragment>', `${SOFT}\n#include <shadowmask_pars_fragment>`)
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
         #if PH_MODE == 1
-          // wide faces: brushed along the sheet. edges: fine lines through the thickness, as a jet of water leaves them
-          vec3 run = normalize(cross(uAxis, oN) + 1e-5); vec3 acr = normalize(cross(uAxis, uLay)); sp = end > 0.5 ? vec2(dot(q, uLay), dot(q, acr)) : vec2(ax, dot(q, run)); phDir = end > 0.5 ? uLay : uAxis; fine = end > 0.5 ? 1.0 : 0.8;
+          // wide faces: brushed along the sheet. edges: milled along their length, so nothing crosses them
+          vec3 run = normalize(cross(uAxis, oN) + 1e-5); vec3 acr = normalize(cross(uAxis, uLay)); sp = end > 0.5 ? vec2(dot(q, uLay), dot(q, acr)) : vec2(dot(q, run), ax); phDir = end > 0.5 ? uLay : run; fine = 1.0;
           if (uMill > 0.0 && max(abs(oN.x), max(abs(oN.y), abs(oN.z))) > 0.999) { // a face mill: each pass leaves arcs of its own radius, and the next pass laps over it
             vec3 mu = uLay - oN * dot(uLay, oN); mu = dot(mu, mu) < 0.2 ? acr - oN * dot(acr, oN) : mu; mu = normalize(mu); vec3 mv = cross(oN, mu); float my = dot(q, mv), mw = uMill * 1.5, mp = (fract(my / mw + 0.5) - 0.5) * mw, mx = sqrt(max(uMill * uMill - mp * mp, 0.0)); sp = vec2(atan(mp, mx) * uMill, dot(q, mu) - mx + 7.0 * floor(my / mw + 0.5)); phDir = mv; fine = 0.7; }
         #elif PH_MODE == 2
@@ -160,7 +160,7 @@ export function surface(m, cloth = false, fin = null) {
           phDir = vec3(1.0, 0.0, 0.0); sp = abs(oN.z) > 0.6 ? q.xy : abs(oN.x) > 0.6 ? q.yz : q.xz; fine = 0.0;
         #endif
         #if PH_MODE == 1
-          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 || uMill > 0.0 ? 0.22 : 0.5), sp.y), fine);
+          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 || uMill > 0.0 ? 0.22 : 0.5), sp.y), fine) * mix(0.45, 1.0, max(end, step(0.001, uMill)));
         #elif PH_MODE == 4
           sp *= uGrain; float mark = (ph_n(sp * 9.0) + ph_n(sp * 19.0) - 1.0) * (1.0 - smoothstep(0.02, 0.09, length(fwidth(sp))));
         #else
@@ -171,6 +171,11 @@ export function surface(m, cloth = false, fin = null) {
         #endif
         float roughnessFactor = clamp(mix(uRough.y, uRough.x, end) + mark * uRough.z, 0.05, 1.0);
         float bore = PH_MODE == 2 && end < 0.5 ? smoothstep(0.55, 0.85, -dot(oN, rad)) : 0.0; roughnessFactor = mix(roughnessFactor, 0.5, bore); // the inside of a hole sees mostly its own other side, not the lamps`)
+      // a wide turned face shows a soft sheen, not the spokes of a compact disc
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #if PH_MODE == 2 && defined( USE_ANISOTROPY )
+          material.anisotropy *= mix(1.0, 0.12, end); material.alphaT = mix(pow2(material.roughness), 1.0, pow2(material.anisotropy));
+        #endif`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         #ifdef USE_ANISOTROPY
           { vec3 along = normalize(normalMatrix * phDir); vec3 T = normalize(cross(normal, along)); tbn = mat3(T, cross(normal, T), normal); }
@@ -189,13 +194,16 @@ float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() 
  #endif
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
  #if PH_MODE == 1
- { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; float key = 1.15 * po.y - 0.90 * po.x; reflectedLight.indirectSpecular *= max(0.28, key > 0.0 ? 1.0 + 0.16 * (1.0 - exp(-4.0 * key)) : 1.0 + 1.05 * key) * mix(uEdge, 1.0, end) * (1.0 + 2.6 * mark * uRough.z); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
+ { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; float key = 1.15 * po.y - 0.90 * po.x; reflectedLight.indirectSpecular *= max(0.52, key > 0.0 ? 1.0 + 0.16 * (1.0 - exp(-4.0 * key)) : 1.0 + 0.72 * key) * mix(uEdge, 1.0, end) * (1.0 + 2.6 * mark * uRough.z); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
  #endif
 // a white card fills the dark side: inside a corner the metal is dim, never black
- { vec3 fill = 0.030 + material.specularColor * (0.06 + 0.02 * vUp); fill *= clamp(1.0 + 2.6 * vPhO.z, 0.55, 1.5); reflectedLight.indirectSpecular += fill * exp(-reflectedLight.indirectSpecular / fill); }
+ { vec3 see = normalize(geometryViewDir); float facing = saturate(dot(normal, see)), turned = 1.0 - facing, key = pow(saturate(0.45 + 0.55 * dot(normal, normalize(vec3(-0.50, 0.55, 0.65)))), 2.0), under = pow(saturate(dot(normal, normalize(vec3(0.62, -0.62, 0.48)))), 1.5);
+  // one wide soft lamp high on the left gives every face its own tone, whatever it happens to mirror; a second, low on the right, runs along whatever turns away underneath, so nothing sinks into the black
+  reflectedLight.indirectSpecular += (1.0 - 0.8 * bore) * shut * ((0.05 + material.specularColor) * 0.085 * key + (0.26 + 0.3 * material.specularColor) * 0.105 * under * clamp(1.0 - 2.2 * vPhO.z, 0.6, 1.4) + (0.06 + material.specularColor) * 0.30 * turned * turned * turned * (0.35 + 0.65 * smoothstep(0.35, -0.5, normal.y)));
+  vec3 fill = 0.030 + material.specularColor * (0.06 + 0.02 * vUp); fill *= clamp(1.0 + 1.4 * vPhO.z, 0.75, 1.4); reflectedLight.indirectSpecular += fill * exp(-reflectedLight.indirectSpecular / fill); }
 #ifdef PH_CUT
  if (cutF > 0.5) { // where the saw went: milled flat, fine lines at 45 degrees, the light falling off across it and the shade of what stands in front of it. Duller and more even than any face that is really there
-   vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.60 - 0.42 * to.x + 0.34 * to.z, 0.16, 1.15), shade = mix(0.42, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
+   vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.66 - 0.36 * to.x + 0.28 * to.z, 0.36, 1.15), shade = mix(0.62, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
    reflectedLight.indirectSpecular = diffuseColor.rgb * 0.36 * fall * shade * (1.0 + 0.30 * lines); reflectedLight.directSpecular = vec3(0.0); }
 #endif`);
     sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_DARK ${dark ? 1 : 0}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut, uQuarter;\n' : ''}` + sh.fragmentShader;
@@ -289,7 +297,7 @@ void main(){ vec3 P = position;
       float r = s1 <= 0.0 && s2 <= 0.0 ? 0.0 : H + 0.75; S = side * r; w.xyz += across / max(length(across), 1e-4) * side * r * px + to * px * 1.6; W = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `varying vec3 N, W; varying float S, H, O; uniform float uRot, uPower, uPx;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
-        float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
+        float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0) + 0.40 * smoothstep(-0.15, -0.75, R.z) + 0.30 * smoothstep(0.45, 0.75, n.z); // the last two: a low lamp, a thin line under whatever stands on the floor, and the broken edge round a face that looks up
         float run = 0.5 + 0.5 * sin(dot(W, vec3(0.9, 1.3, 1.1)) * 0.11 / max(uPx * 400.0, 0.02)) * sin(dot(W, vec3(1.7, -0.8, 0.6)) * 0.07 / max(uPx * 400.0, 0.02)); // a hand or a cutter ran along it, so it takes the light a little differently from place to place
         gl_FragColor = vec4(vec3(1.0), clamp(0.055 + k * (0.42 + 0.34 * run), 0.0, 0.72) * clamp(H + 0.5 - abs(S), 0.0, 1.0) * uPower * O); }` });
 }
