@@ -5,6 +5,8 @@ Simulation only. Nothing here was cut, milled, bent or printed.
 `howto` takes a finished part and answers how to make it: a cutting file for a laser, a cutting file with bend lines, programs for a 3-axis mill, a mesh for a printer, or a refusal that names the
 spot. It does not change the part.
 
+Round parts go to a 2-axis lathe since 2 January 2027, measured on its own parts in [turn](turn.md). The counts below are from before that and have no lathe in them.
+
 ## The fair count: 30 of 38
 The 38 parts that came out of blind request set 5 ([request](request.md)), on code frozen (commit 016b697) before the first of them was tried. One more part of that set could not be rebuilt from its saved readings and is not
 counted. No fix had seen these parts.
