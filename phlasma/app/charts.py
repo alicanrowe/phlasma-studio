@@ -306,7 +306,7 @@ def spur_gear(job, out, s):
     T = float(job["torque_nm"]) if "torque_nm" in job else float(job["power_kw"]) * 1000.0 / (2 * math.pi * float(job["pinion_rpm"]) / 60.0)
     a = G.VELOCITY_A[job.get("profile", "milled")]
     for z, v in zip((s["pinion_teeth"], s["gear_teeth"]), s["bending_stress_mpa"]):
-        _same(G.bending_stress(2000 * T / s["pitch_diameters_mm"][0], s["face_width_mm"], s["module_mm"], G.lewis_y(z), s["pitch_line_speed_ms"], a), v)
+        _same(G.bending_stress(2000 * T / s["pitch_diameters_mm"][0], s["face_width_mm"], s["module_mm"], G.lewis_y(z) * G.THINNER, s["pitch_line_speed_ms"], a), v)
     sc, sf = s.get("surface_strength_mpa"), s.get("contact_stress_mpa")
     faces = []
     if sc and sf and s.get("contact_load_factor"):          # Hertz stress goes with the square root of the load
