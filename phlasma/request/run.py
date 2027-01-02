@@ -57,9 +57,11 @@ FEW = 8                  # fewer whole steps than this in a range, and it is ste
 STEEP = 1.8              # how fast a margin grows with the thickness, as a power, before two designs have shown it: 2 in bending, 1 in tension. Only chooses what to judge next
 DEAR = 1.2               # from this effort on (synth: how dear a shape is to make beside a plain one) a shape waits for what the plain ones weigh
 LIGHT_G = 150.0          # and is not tried when a plain one that meets everything weighs less than this: nobody mills pockets or ribs to save a few grams. MY CHOICE
+WOOD_HOPE = 0.9          # the same for a bracket sawn from wood: 22 designs between the sizes never came above the largest, 0.86, on a walnut bracket (2 Jan 2027), and the time goes into finding what does hold. MY CHOICE
 GRADE_S = 120            # what the other grades may take together, on top of SEARCH_S, when the request leaves the grade open
 FINAL_S = 90             # after this long in final judging no further design goes up (the first always does); a failure cut short so says so
 SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
+WOOD_RELAX_S = 150        # the same for a bracket sawn from wood: its final check takes longer, and there are more things of our own to try than one. MY CHOICE
 GUESS_S = 90             # and on moving the reader's own guesses (guesses.py)
 CALL_TIMEOUT_S = {"coarse": 120, "final": 240}
 
@@ -874,9 +876,10 @@ class Topology:
         self.ev(self.point(1.0))
         self.ev({s["name"]: self._value(s, s["_bins"] - 1) for s in self.space.specs})
         top = held(math.inf)
-        if top < HOPE:
+        hope = WOOD_HOPE if timber.sawn(self.spec) else HOPE
+        if top < hope:
             self.why = f"not searched further: the strongest of its designs, the largest among them, holds {top:.2f} of what is needed"
-        return top < HOPE
+        return top < hope
 
     def out_of_reach(self):
         """names of facts that fail in every design judged and stay unmet when each free value in turn goes to the end of its range that helps, and then all together. These designs are only
@@ -1503,25 +1506,43 @@ def _moves(spec, tops):
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
             put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
-    if timber.sawn(spec):                                        # what was our own guess first, then what was asked for, and less load last of all
+    if timber.sawn(spec):                                        # what was our own guess first, then another wood or sheet, then two of these together, then what was asked for, and less load last of all
         guess = lambda name: any(k in assumed for k in (name, re.sub(r"^interfaces\.(\d+)\.(\w+)$", lambda m: f"interfaces.{spec['interfaces'][int(m[1])]['id']}.{'screw' if m[2] == 'wood_screw' else m[2]}", name)))
-        out = sorted(out, key=lambda m: 2 if m[0].startswith("loads.") else 0 if guess(m[0]) else 1)
-        if timber.solid(spec) and timber.is_bracket(spec) and not spec.get("solid"):          # what a joiner would do first: a sheet that is as strong both ways, or the grain up the back
+        ours = [m for m in out if guess(m[0]) and not m[0].startswith("loads.")]
+        said = sorted((m for m in out if m not in ours), key=lambda m: m[0].startswith("loads."))
+        if timber.is_bracket(spec) and not spec.get("solid"):
             def other(key):
                 def change(s, to):
                     s[key] = to
                     s["assumed"] = [a for a in s.get("assumed") or [] if a.get("key") != key]
                     timber.settle(s)
                 return change
-            back = timber.way(spec, "back")
-            ply, more = other("material"), next((m for e in (".wood_screw", ".count") for m in out if m[0].endswith(e)), None)          # the thickest of the screws on offer holds most in the wood behind it
-            both = [("material", spec["material"], ["birch_ply"], lambda s, to: (more[3](s, more[2][-1]), ply(s, to)), (more[0], more[1], more[2][-1]))] if more else []          # the sheet holds, and the screws in the wall want help
-            return [("material", spec["material"], ["birch_ply"], ply), *both, *([("grain", spec["grain"], [back], other("grain"))] if spec.get("grain") not in (None, back) else []),
-                    *out], (share, t, r)
-        return out, (share, t, r)
+
+            def both(a, x, b, y):          # two changes as one: `a` is the one the offer is named after
+                return (a[0], a[1], [x], lambda s, to: (b[3](s, y), a[3](s, to)), (b[0], b[1], y))
+            by = {m[0].split(".")[-1]: m for m in out}
+            board, apart, screw_, more = by.get("y"), by.get("dy"), by.get("wood_screw"), by.get("count")
+            woods, pairs = [], []
+            if timber.solid(spec):          # what a joiner would do: a wood that is harder to split, or a sheet that is as strong both ways
+                woods = [("material", spec["material"], [to], other("material")) for to in (*timber.tougher(spec), "birch_ply")]
+                back = timber.way(spec, "back")
+                if spec.get("grain") not in (None, back) and "grain" in assumed:
+                    ours.append(("grain", spec["grain"], [back], other("grain")))
+            if board and apart and guess(board[0]) and guess(apart[0]):
+                pairs.append(both(board, board[2][0], apart, apart[2][-1]))
+            if board and screw_:
+                pairs += [both(board, x, screw_, y) for x, y in dict.fromkeys(zip((board[2][0], board[2][-1]), (screw_[2][0], screw_[2][-1])))]
+            for w in woods:
+                with_ = (screw_ or more) if w[2] == ["birch_ply"] else board          # the sheet itself holds and its screws want help; a harder wood wants more of itself
+                if with_:
+                    pairs.append(both(w, w[2][0], with_, with_[2][-1 if w[2] == ["birch_ply"] else 0]))
+            return [*ours, *woods, *pairs, *[(*m, *((None,) if len(m) < 5 else ()), ASKED) for m in said]], (share, t, r)
+        return [*ours, *said], (share, t, r)
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
 
 
+NEAR_PAIR = 0.85         # what two changes should reach together, by what each reached alone, to be worth a look. MY CHOICE
+ASKED = "asked"          # marks a change to what the person said: looked at only when none of our own guesses can give way
 MOVE_LOW = 1.3           # what a cure must show on the quick mesh before the final judge, which decides, is asked: less than a search asks of wood, because here one design is judged and not the lightest of many. MY CHOICE
 THINNER = (0.35, 0.5)     # of the range of its thickness: what a cure is tried at before the thickest. MY CHOICE
 
@@ -1529,6 +1550,8 @@ THINNER = (0.35, 0.5)     # of the range of its thickness: what a cure is tried 
 def _moved(spec, top, move, stages, judge, log, reach=None):
     """one change, judged on the strongest design there is: the quick check, and the final one when that leaves what this kind of part needs -> would_pass_with entry or None"""
     name, was, tos, change, *also = move
+    also = [x for x in also if isinstance(x, tuple)]
+    wood = timber.sawn(spec) and name != "loads.0.force_n"          # its strongest shape is the largest its new board and screws leave room for
     _, t, r = top
     for to in tos:
         if judge.late() and name != "material":                   # plywood in the place of a board is the cure a joiner reaches for: one design, tried even when the clock has run out
@@ -1541,11 +1564,12 @@ def _moved(spec, top, move, stages, judge, log, reach=None):
                 continue
             new = Topology(c, s2, judge, log)
             new.corner, new.spares = min(new.corner, MOVE_LOW), [1.0]
-            free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" and name not in ("material", "grain") else new.point(1.0)[s["name"]] for s in new.space.specs}
+            free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" and name not in ("material", "grain") and not wood else new.point(1.0)[s["name"]] for s in new.space.specs}
             rec = new.ev(free)
-            if reach is not None:                                 # how far this change alone came
-                reach[name] = max(reach.get(name, 0.0), min(_loaded(rec.get("rows") or []).values(), default=0.0))
-            if new.rank(rec)[0]:
+            if reach is not None and not also:                    # how far this change alone came
+                one = to if name == "material" else name
+                reach[one] = max(reach.get(one, 0.0), min(_loaded(rec.get("rows") or []).values(), default=0.0))
+            if new.rank(rec)[0] or wood and min(_loaded(rec["rows"]).values(), default=SPARE) < SPARE:          # white oak for walnut: 1.05 on the quick mesh, 0.99 on the final one, and a minute and a half gone
                 continue
             tries = [rec]
             if new.space and "t" in free:                         # the strongest design is the thickest, and a stress beside a screw settles worse there: thinner ones that hold go first, and are lighter
@@ -1605,7 +1629,13 @@ def relaxations(spec, tops, stages, judge, log, seed):
         judge.tried_moves = [m[0] for m in moves]
         reach = {}
         for m in moves:
-            if len(m) > 4 and out:                                # two changes only where one of them isn't enough
+            pair = m[-1] if isinstance(m[-1], tuple) else None
+            if out and m[-1] is ASKED or pair and len(out) > 1:          # the person's own numbers only when nothing else will do, and two changes only where single ones aren't choice enough
+                continue
+            if pair and any(o["change"] == m[0] and (m[0] != "material" or o["to"] == m[2][0]) for o in out):          # the same answer once more, only stouter
+                continue
+            alone = [reach.get(k) for k in (m[2][0] if m[0] == "material" else m[0], pair[0])] if pair else []
+            if all(alone) and alone and alone[0] * alone[1] / top[0] < NEAR_PAIR:          # neither came near on its own: together they won't either
                 continue
             if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log, reach)):
                 out.append(got)
@@ -2258,7 +2288,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         elif fixed:                                               # the described numbers themselves break a rule: no limit, envelope or material changes that
             d["reason"] += ". The stated and assumed dimensions set this, so no search can mend it" if spec.get("solid") else ". No shape tried can meet it, whatever its free dimensions"
         elif str(opts.get("relax", True)).lower() not in ("false", "0"):
-            judge.stop_at = time.time() + more * RELAX_S
+            judge.stop_at = time.time() + more * (WOOD_RELAX_S if timber.sawn(spec) else RELAX_S)
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
             d["tried"] = getattr(judge, "tried_moves", [])
             m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)

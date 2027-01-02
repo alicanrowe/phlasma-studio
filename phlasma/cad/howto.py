@@ -663,7 +663,7 @@ def on_a_lathe(p, out, solid, controller, minutes, log):
     step = os.path.join(out, "turn", "part.step")
     os.makedirs(os.path.dirname(step), exist_ok=True)
     shutil.copyfile(p["step"], step)
-    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART"}
+    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART", **({"bar_mm": p["bar_mm"]} if p.get("bar_mm") else {})}
     lathe.turn(job, os.path.join(out, "turn"), log)
     with open(os.path.join(out, "turn", "turn.json"), encoding="utf-8") as f:
         d = json.load(f)

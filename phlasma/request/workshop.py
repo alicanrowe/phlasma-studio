@@ -58,6 +58,7 @@ def look(solid, spec, cand, mass_g, th, flat=None):
     k = "xyz".index(flat["normal"]) if flat else None
     q["t"] = ext[k] if flat else None
     q["round"] = not flat and S.look(solid, hs)[0] == "round"
+    q["outside"] = sorted({round(h["d"], 2) for h in hs if h["kind"] == "boss"})
     if proc == "sheet" and not flat:
         q["t"] = next((v for n, v in _numbers(cand).items() if n == "t"), None)
         q["blank"] = blank(solid, q["t"])
@@ -131,14 +132,14 @@ def stock(solid, spec, q):
         return {**b, "shape": "board", "say": f"{'a sawn board' if b['sawn'] else 'a planed board'} at least {_mm(b['sawn'] or t)} x {_mm(L)} x {_mm(W)} mm, the length along the grain" + (f", to plane to {_mm(t)} mm thick" if b["sawn"] else ""),
                 "kg": round((b["sawn"] or t) * L * W * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm board",
                 "spare": f"The board is {_mm(b['over'][0])} mm longer and {_mm(b['over'][1])} mm wider than the part, our choice. Choose a piece that is dry and has no knots: the strength is that of clear, straight-grained wood.{glue}"}
-    got = DL.stock(solid, name, q["t"] if q["face"] else None, rho=q["kg_mm3"] * 1e9, sold=q["sold"])
+    got = DL.stock(solid, name, q["t"] if q["face"] else None, rho=q["kg_mm3"] * 1e9, sold=q["sold"], turned=spec.get("grid") == "in", inch=spec.get("grid") == "in")          # in mm the bar sold in that very size is used as it is
     if q["face"]:
         sold = q["sold"]
         word = "sheet" if q["t"] < 3 or not _metal(name) else "plate"
         got["sheet"] = f"{_mm(sold)} mm {word}" + (", milled" if sold > q["t"] + 0.02 else "")
         got["shape"] = word
     elif got["shape"] == "round bar":
-        got["sheet"] = f"{_mm(got['d'])} mm round bar" if got.get("d") else "Round bar"
+        got["sheet"] = f"{_plain(got['d'], 3)} mm round bar" if got.get("d") else "Round bar"
     else:
         got["sheet"] = got["say"].replace("at least ", "")
     return got
@@ -286,8 +287,8 @@ def steps(spec, cand, q, got, sc):
         else:
             L.append(f"Have the outline cut from the DXF cutting file with a laser{' or a waterjet' if metal else ' or a router'}, or mark it out from the drawing and saw it." + _in_file(q))
     elif q["round"]:
-        L.append(f"Saw the bar to {_mm(max(ext) + DL.FACING) if got.get('shape') == 'round bar' else 'length'} mm." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
-        L.append("Face both ends and turn the outside to the sizes on the drawing.")
+        L.append(f"Saw the bar to {_plain(got['long'], 3)} mm: the ends are faced after that." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
+        L.append("Face both ends. The outside stays as the bar is sold." if got.get("d") and len(q["outside"]) == 1 and abs(got["d"] - q["outside"][0]) < 0.02 else "Face both ends and turn the outside to the sizes on the drawing.")
     else:
         L.append(f"Saw a block that finishes at {box} mm, with {DL.FACING:g} mm over on each size.")
         L.append("Mill the outside square to size first: every size on the drawing is measured from these faces.")

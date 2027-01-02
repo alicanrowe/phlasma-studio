@@ -69,7 +69,10 @@ def test_cures_try_our_own_guesses_first_and_less_load_last():
         asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
     names = [m[0] for m in moves]
-    assert names[:4] == ["material", "material", "grain", "interfaces.0.dy"] and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)
+    first = names.index("material")
+    assert set(names[:first]) == {"interfaces.0.dy", "grain"} and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names[first:])
+    asked = {n for n, m in zip(names, moves) if m[-1] is run.ASKED}          # what was asked for waits until nothing of our own helps
+    assert asked == {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y", "loads.0.force_n"}
     for name, was, tos, change, *_ in moves:          # each leaves a request that can be drawn
         s2 = copy.deepcopy(s)
         change(s2, tos[0])
@@ -134,7 +137,7 @@ def test_a_bracket_of_one_board_is_one_outline_with_drilled_holes():
     assert got and got["axis"] == "y" and len(got["holes"]) == 3
 
 
-def test_a_shelf_keeps_its_depth_and_plywood_comes_first():
+def test_a_shelf_keeps_its_depth_and_a_tougher_wood_or_sheet_comes_before_it():
     s = run.defaults(spec_of(STUD))
     row = {"name": "strength (main)", "value": 1.0, "limit": 3.0, "margin": 0.33, "op": ">=", "ok": False, "unit": "x", "method": ""}
 
@@ -142,7 +145,10 @@ def test_a_shelf_keeps_its_depth_and_plywood_comes_first():
         seen = {"a": {"rows": [row], "mass_g": 1.0, "params": {}}}
         asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
-    assert [m[2] for m in moves[:3]] == [["birch_ply"], ["birch_ply"], ["z"]]
+    woods = [m[2] for m in moves if m[0] == "material" and not isinstance(m[-1], tuple)]
+    assert woods == [["birch_ply"]] and moves[-1][0] == "loads.0.force_n"          # it is white oak already
+    walnut = run._moves({**s, "material": "walnut"}, [T()])[0]
+    assert [m[2] for m in walnut if m[0] == "material" and not isinstance(m[-1], tuple)] == [["white_oak"], ["birch_ply"]]
     assert all(v >= 0.75 * m[1] for m in moves if m[0] == "size_mm.x" for v in m[2])
 
 

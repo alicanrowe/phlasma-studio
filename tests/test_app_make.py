@@ -207,7 +207,7 @@ def test_progress_says_what_is_being_tried():
     a = p._make("candidates", {"ids": ["a", "b"]})
     b = p._make("judged", {"candidate": "a", "level": "coarse", "n": 3, "mass_g": 80.2, "failed": []})
     c = p._make("judged", {"candidate": "a", "level": "final", "n": 3, "mass_g": 80.2, "failed": ["strength (main)"]})
-    assert a["detail"] == "2 shapes can do this" and "lightest passing 80 g" in b["detail"] and "stouter" in c["detail"]
+    assert a["detail"] == "2 shapes can do this" and "lightest that passed the quick check is 80 g" in b["detail"] and "stouter" in c["detail"]
 
 
 # ---------------------------------------------------------------- the search and its final judge

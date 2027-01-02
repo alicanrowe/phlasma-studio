@@ -1166,7 +1166,10 @@ def cures(root, job, unit=None):
     if wood:          # what nobody asked for gives way first, and the load last of all
         if bad and out and all(r["name"].startswith(("strength", "buckling")) or ": " in r["name"] for r in bad):
             note = (f"No shape sawn from one board of {material(m['spec']['material'])[:1].lower() + material(m['spec']['material'])[1:]} that was tried holds this as it is asked for. " + note).strip()
-        return sorted(out, key=lambda f: (not f["set"].keys() & {"material", "grain"}, bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
+        mine = lambda f: not f["set"].keys() & {*loads} and not any(by[k]["source"] == "stated" for k in f["set"] if k in by and k != "material")
+        if any(mine(f) for f in out):          # a change to our own guess or to the wood holds it: nobody is asked for less of what they wanted
+            out = [f for f in out if f.get("result") == "verified" and not f["set"].keys() & {*loads}]
+        return [{**f, "rank": n} for n, f in enumerate(sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])))], note
     return sorted(out, key=lambda f: f["change"]), note
 
 

@@ -339,6 +339,13 @@ def moves(spec, n):
     return out
 
 
+def tougher(spec):
+    """("white_oak",) when that is harder to pull apart across the grain than the wood that was asked for, by the same table: the one sold nearly everywhere. MY CHOICE of wood"""
+    from .matdb import MATERIALS
+    across = lambda k: MATERIALS[k]["grain"]["tension_across"]
+    return ("white_oak",) if solid(spec) and across("white_oak") > 1.1 * across(spec["material"]) else ()
+
+
 def unsettle(spec):
     """wood screws and the board taken back out of a part that is no longer of solid wood"""
     keep = spec.get("assumed") or []
