@@ -12,6 +12,7 @@ Options (job["cut"], all optional):
   bed           {"w_mm", "h_mm", "margin_mm", "max_tilt_deg"}
   hardware      [piece glob], bought parts (zips): listed, not cut
   zips          {"window_mm", "tape_mm", "bag_depth_mm", "in": {zip: piece to cut}, "bag": {zip: {"depth", "to": [x, y]}}} over cut_openings.ZIPS; false = no windows
+  welts         {"pieces": [glob], "slot_mm", "bag_depth_mm", "bag": {welt: {"depth", "to"}}} over cut_openings.WELTS: strips that become pockets; left out = none
   stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, E]], "sewn": [[glob, E]]}; E = the edges not, or the only ones, sewn down: [names], "top", "bottom" or a direction [x, y]
   turn_of_cloth false = leave the turned layers as large as the ones below
   lining        {"pleat": {piece: [edge, edge]}, "pleat_mm", "raise_mm", "hem_ease_mm"} or true; left out = no lining. The pleat runs from the end of one edge to the end of the other
@@ -578,6 +579,8 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
         made += new
         types = grow(g)
     zips, bags = openings.windows(g, zparts, job, opts, {**extras.STITCH, **opts.get("stitch", {})}["edge_mm"], extras.Chart)
+    more = openings.slots(g, made, job, opts, {**extras.STITCH, **opts.get("stitch", {})}["edge_mm"], extras.Chart)
+    zips, bags = zips + more[0], bags + more[1]
     openings.sew_bags(g, bags)
     made += bags[1::2]                                       # the layer next to the leather shows its right side to the other one
     types = grow(g)
@@ -614,7 +617,7 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
             score, ids, lost = [], None, []
         pcs.append(dict(no=i, material="lining" if cloth else "leather", holes=H[n], windows=[z["window"] for z in zips if z["on"] == n], placed=put[n], name=n, what=p.spec.get("what", p.spec["kind"]), outline=np.asarray(cut[n].exterior.coords)[:-1], sew=np.asarray(net_p.exterior.coords)[:-1], score=score + (ids or []),
                         number_scored=bool(ids), seam_numbers_without_room=lost, allowance={e: (types[n][e], p.sa(e)) for e in p.edges}, grain=list(p.grain), bed=f, clip=clips(p), area_mm2=round(cut[n].area)))
-    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts, hardware=hardware, zips=zips, stitches=stitches, lining=lined, turn_of_cloth=turned)
+    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts, hardware=hardware, openings=zips, stitches=stitches, lining=lined, turn_of_cloth=turned)
     res["checks"] = checks(res)
     if out:
         write(res, out, log)
@@ -684,8 +687,10 @@ def checks(r):
             tear += [f"{p['name']}: a hole {d:.2f} mm from the cut edge"] if d < min(need, o["edge_mm"]) - .05 else []
     empty = [f"{s.get('a', s.get('applied'))}: {s['holes']} of {s['holes'] + s['skipped']} holes" for s in r["stitches"] if s["holes"] < .8 * (s["holes"] + s["skipped"]) - 1]
     thin = [f"{t['piece']}: {t['measured_mm']} mm of {t['asked_mm']}" for t in r["turn_of_cloth"] if t["measured_mm"] is None or abs(t["measured_mm"] - t["asked_mm"]) > .6]
+    lost = {s["applied"]: s["no_room_below"] for s in r["stitches"] if s.get("no_room_below")}
+    tight = [f"{z['name']}: {lost[z['name']]} of its holes have no room in {z['on']}" for z in r["openings"] if z["kind"] == "welt" and lost.get(z["name"], 0) > 2]
     gaps = [f"{e}: {mm} mm open" for e, mm in (r["lining"] or {}).get("vent_gaps", []) if mm > 12]
-    return {"zip_openings": C([f"{z['zip']}: {z['problem']}" for z in r["zips"] if z.get("problem")], cut=sum(bool(z["on"]) for z in r["zips"])), "lining_closes_the_vent": C(gaps), "holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
+    return {"pocket_openings": C([f"{z['name']}: {z['problem']}" for z in r["openings"] if z.get("problem")] + tight, cut=sum(bool(z["on"]) for z in r["openings"])), "lining_closes_the_vent": C(gaps), "holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
             without=[f"{s['no']}: {s['none']}" for s in r["seams"] if s.get("none")]), "fits_the_bed": C(long_), "turned_edges_are_straight": C(bent),
             "every_piece_numbered": C([p["name"] for p in r["pieces"] if not p["number_scored"] and p.get("material") != "lining" and max(a for _, a in p["allowance"].values()) > 0])}
 
@@ -769,7 +774,7 @@ def read_back(out, r, tol=.05):
         if len(win) != len(p["windows"]) or abs(sum(w.area for w in win) - sum(Polygon(w).area for w in p["windows"])) > .5:
             bad.append(f"{p['name']}: {len(win)} windows in the file, {len(p['windows'])} planned")
         edge = {**extras.STITCH, **r["options"].get("stitch", {})}["edge_mm"]
-        bad += [f"{p['name']}: a hole {w.distance(Point(x)):.2f} mm from a zip window" for w in win for x in o[k] if w.distance(Point(x)) < edge - tol]
+        bad += [f"{p['name']}: a hole {w.distance(Point(x)):.2f} mm from an opening" for w in win for x in o[k] if w.distance(Point(x)) < edge - tol]
         mine[p["name"]] = o[k] - p["sheet_offset"]
         if k.sum() != len(p["holes"]) or any(not P.contains(Point(x)) for x in o[k]):
             bad.append(f"{p['name']}: {k.sum()} holes in the file, {len(p['holes'])} planned")
@@ -835,12 +840,12 @@ def _marks(r):
                            holes=[(np.asarray(h[k == "b"]) + o).round(3).tolist() for h in held.get(i, [])])
         out.append(dict(seam=i, kind=s.kind, **side))
     return {"note": r["note"] + " Notch positions are on the sewing line; each V is cut in the outline square to it.", "seams": out,
-            "zip_windows": [dict(zip=z["zip"], piece=z["on"], outline=(z["window"] + off[z["on"]][0]).round(3).tolist(), holes=(np.array(z["holes"]).reshape(-1, 2) + off[z["on"]][0]).round(3).tolist()) for z in r["zips"] if z["on"]]}
+            **{key: [dict(name=z["name"], piece=z["on"], outline=(z["window"] + off[z["on"]][0]).round(3).tolist(), holes=(np.array(z["holes"]).reshape(-1, 2) + off[z["on"]][0]).round(3).tolist()) for z in r["openings"] if z["on"] and z["kind"] == kind] for key, kind in (("zip_windows", "zip"), ("welt_slots", "welt"))}}
 
 
 def _report(r, out):
     clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset", "holes", "placed", "windows")} for p in r["pieces"]], "seams": r["seams"],
-             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "zips": [{k: v for k, v in z.items() if k not in ("window", "ring", "tape", "holes")} for z in r["zips"]], "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
+             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "openings": [{k: v for k, v in z.items() if k not in ("window", "ring", "tape", "holes")} for z in r["openings"]], "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
     with open(os.path.join(out, "cut_pieces.json"), "w") as f:
         json.dump(clean, f, indent=1, default=float)
     with open(os.path.join(out, "marks.json"), "w") as f:

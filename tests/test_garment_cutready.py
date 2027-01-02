@@ -323,7 +323,8 @@ def zipped(tall=840.0):
     j = full()
     j["cut"]["zips"] = {"bag_depth_mm": 90.0}
     front = lambda n, x, y, w, h, off, on: dict(piece(n, [("", [(0, 0)]), ("", [(w, 0)]), ("", [(w, h)]), ("", [(0, h)])], kind="trim"), start=start((0, 0, w, h), x, y, off), glue_to=[on], line_names=["e0", "e1", "e2", "e3"])  # noqa: E731
-    j["patterns"] += [front("zip_a", 90, 420, 120, 24, 1.0, "front"), front("patch", 100, 60, 150, 200, 1.0, "front"), front("zip_b", 130, 80, 20, 150, 2.0, "front")]
+    j["patterns"] += [front("zip_a", 90, 420, 120, 24, 1.0, "front"), front("patch", 100, 60, 150, 200, 1.0, "front"), front("zip_b", 130, 80, 20, 150, 2.0, "front"), front("welt", 145, 350, 120, 20, 1.0, "front")]
+    j["cut"]["welts"] = {"pieces": ["welt"]}
     b = j["patterns"][1]
     i = b["line_names"].index("fold")
     b["line_names"][i:i + 1] = ["vent", "fold"]
@@ -345,16 +346,16 @@ def opened(tmp_path_factory):
 def test_zip_windows_and_vent_pass(opened):
     r, _ = opened
     assert {k: v["problems"] for k, v in r["checks"].items() if not v["pass"]} == {}
-    assert r["checks"]["zip_openings"]["cut"] == 2
+    assert r["checks"]["pocket_openings"]["cut"] == 3
 
 
 def test_window_is_cut_where_the_zip_is_drawn(opened):
     r, _ = opened
-    a, b = r["zips"]
+    a, b = r["openings"][:2]
     assert a["on"] == "front" and b["on"] == "patch"                                                     # the patch lies between the zip and the front
     assert Polygon(a["window"]).bounds == pytest.approx((94, 426, 206, 438), abs=.05)
     assert Polygon(b["window"]).bounds == pytest.approx((34, 24, 46, 166), abs=.05)
-    assert len(by(r, "front")["windows"]) == 1 and "back" in b["bag"]                                    # the front stays whole behind the patch pocket
+    assert len(by(r, "front")["windows"]) == 2 and "back" in b["bag"]                                    # the front stays whole behind the patch pocket
     for z in (a, b):
         d = [Polygon(z["window"]).exterior.distance(Point(h)) for h in z["holes"]]
         assert len(d) > 60 and min(d) > 2.99 and max(d) < 3.1
@@ -374,9 +375,9 @@ def test_a_zip_without_room_is_reported():
     j = zipped()
     j["patterns"][4]["start"] = start((0, 0, 120, 24), 2, 420, 1.0)
     r = c.cut_pieces(j)
-    assert not r["checks"]["zip_openings"]["pass"] and "zip_a" in r["checks"]["zip_openings"]["problems"][0]
+    assert not r["checks"]["pocket_openings"]["pass"] and "zip_a" in r["checks"]["pocket_openings"]["problems"][0]
     j["cut"]["zips"] = False
-    assert c.cut_pieces(j)["zips"] == []
+    assert [z["kind"] for z in c.cut_pieces(j)["openings"]] == ["welt"]
 
 
 def test_lining_is_sewn_to_the_vent_up_to_its_top(opened):
@@ -410,3 +411,49 @@ def test_read_back_finds_a_missing_window(opened, tmp_path):
     doc.saveas(tmp_path / "cut_pieces.dxf")
     (tmp_path / "lining_pieces.dxf").write_bytes((d / "lining_pieces.dxf").read_bytes())
     assert c.read_back(str(d), r)["pass"] and not c.read_back(str(tmp_path), r)["pass"]
+
+
+def test_welt_hides_its_slot_and_stays_open_on_top(opened):
+    r, _ = opened
+    z = r["openings"][2]
+    W = Polygon(z["window"])
+    assert z["on"] == "front" and W.bounds == pytest.approx((152, 356.3, 258, 358.3), abs=.1)             # the strip covers 145 to 265, 350 to 370
+    assert np.allclose(np.array(z["holes"])[:, 1], 361.35, atol=.03)                                     # one row above the slot, under the strip
+    F = by(r, "front")["holes"]
+    at_ = lambda y: [h for h in F if abs(h[1] - y) < .1 and 145 < h[0] < 265]  # noqa: E731
+    assert len(at_(353)) > 25 and len(at_(367)) <= 2                                                     # lower edge sewn down, upper edge open
+    t = next(s for s in r["stitches"] if s.get("applied") == "welt" and not s.get("window"))
+    assert t["no_room_below"] == 0
+
+
+def test_welt_bag_is_clear_of_facings_hem_and_side(opened):
+    r, _ = opened
+    g, z = r["garment"], r["openings"][2]
+    B = Polygon(by(r, "welt_bag_back")["outline"])
+    assert B.distance(LineString(g.parts["front"].edges["side"])) > 11.9 and min(z["bag"]["clear_mm"].values()) > 1.9
+    for n in ("front_facing", "front_hem_facing"):
+        assert g.parts[n].mirrored("m").polygon().distance(B) > 1.9
+    b = g.parts["welt_bag_back"].edges["bag"]
+    assert b[:, 1].min() == pytest.approx(353 - 120, abs=.1)
+    assert g.parts["welt_bag_back"].length("bag") == pytest.approx(g.parts["welt_bag_front"].length("bag"))
+
+
+def test_a_welt_too_narrow_or_too_near_the_side_is_reported():
+    for box, word in (((145, 350, 120, 12), "narrow"), ((170, 350, 120, 20), "no room")):
+        j = zipped()
+        w = j["patterns"][-1]
+        x, y, a, b = box
+        w["points"] = [[0, 0, 0], [a, 0, 0], [a, b, 0], [0, b, 0]]
+        w["start"] = start((0, 0, a, b), x, y, 1.0)
+        k = c.cut_pieces(j)["checks"]["pocket_openings"]
+        assert not k["pass"] and word in k["problems"][0]
+
+
+def test_slot_follows_a_strip_that_gets_narrower():
+    j = zipped()
+    j["patterns"][-1]["points"] = [[0, 0, 0], [120, 0, 0], [120, 15, 0], [0, 20, 0]]
+    r = c.cut_pieces(j)
+    z = r["openings"][2]
+    assert r["checks"]["pocket_openings"]["pass"] and z["strip_covers_stitching_mm"] > 2
+    low = np.array(z["window"])[:, 1].min()
+    assert low == pytest.approx(356.3, abs=.15)                                                          # still parallel to the sewn lower edge

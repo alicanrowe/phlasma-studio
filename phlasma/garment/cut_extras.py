@@ -177,11 +177,11 @@ def holes(g, cut, job, opts, zips=()):
         if z["on"]:
             L, n = length(z["ring"]), z["on"]
             k = round(L / o["pitch_mm"])
-            X = [x for x in (at(z["ring"], i / k) for i in range(k)) if far(n, x) and room(n, x)]
+            X = [x for x in (at(z["ring"], (i + .5 * (z["kind"] == "welt")) / k) for i in range(k)) if far(n, x) and room(n, x)]
             H[n] += X
             z["holes"] = X
-            put[n].append((z["zip"], [z["tape"].tolist()]))
-            rec.append(dict(applied=z["zip"], window=True, on=[n], length_mm=round(L, 1), pitch_mm=round(L / k, 2), holes=len(X), skipped=k - len(X)))
+            put[n] += [(z["name"], [z["tape"].tolist()])] if "tape" in z else []
+            rec.append(dict(applied=z["name"], window=True, on=[n], length_mm=round(L, 1), pitch_mm=round(L / k, 2), holes=len(X), skipped=k - len(X)))
     starts = {p["name"]: p["start"] for p in job["patterns"] if p.get("start")}
     charts = {}
     for n, p in list(g.parts.items()):
@@ -201,6 +201,7 @@ def holes(g, cut, job, opts, zips=()):
         if n + "_under" in g.parts:
             H[n + "_under"] += [x * [-1, 1] for x in keep]
         free, only = ([x for a, x in o.get(k, []) if fnmatch.fnmatch(n, a)] for k in ("open", "sewn"))
+        free += [z["open"] for z in zips if z["name"] == n and z.get("open")]
         free = {e for x in free for e in _edges(p, x)} | ({*p.edges} - {e for x in only for e in _edges(p, x)} if only else set())
         edge = lambda x: min(p.edges, key=lambda e: LineString(p.edges[e]).distance(Point(x)))  # noqa: E731
         down = [x for x in keep if edge(x) not in free]
