@@ -125,6 +125,40 @@ from the sheets alone before they see an answer. Same rule for "complete" and sa
 earlier samples of unseen sheets together (0 of 8 and 2 of 8). Fisher's exact test, two-sided: 9 or more is a gain beyond luck (p = 0.02), 8 is borderline (0.05), fewer proves nothing. Second number: the builder's first STEP, saved before any check against the sheet, judged the same way,
 which shows what the checks add.
 
+### Result
+
+**8 of 16 complete, 990 of 1,014 items met, every gate valid.** Before: 2 of 16 complete over the two earlier unseen samples, and 490 of 524 items on the third. By the rule above 8 is borderline (Fisher p = 0.054): probably a gain, not proven by this count alone.
+Radii and chamfers, one of the two usual misses: 244 of 255 met.
+
+| Drawing | Met | Complete | First STEP, before any check | What missed |
+|---|---|---|---|---|
+| 104 | 96 / 100 | no | 93, no | two rounds left off, one R1 built as R2, one R1.2 drawn as R2 |
+| 105 | 51 / 51 | **yes** | 51, yes | |
+| 109 | 54 / 54 | **yes** | 51, no | |
+| 110 | 36 / 42 | no | 37, no | R13.8 built as R10; 25.3 and 86.8 about 0.6 off; two sheet conflicts; one unclear |
+| 114 | 40 / 40 | **yes** | 40, yes | |
+| 125 | 64 / 64 | **yes** | 64, yes | |
+| 130 | 80 / 86 | no | 80, no | a window left closed by a 1 mm skin; 60.6 measures 60.50; four unclear |
+| 133 | 39 / 40 | **yes** | 39, yes | one unclear, not counted |
+| 134 | 106 / 107 | no | 104, no | 281 printed, face at 282: sheet conflict |
+| 136 | 104 / 105 | **yes** | 100, no | 36.51 for 36.58, marked unsure beforehand |
+| 137 | 42 / 43 | no | 42, no | dia 6 (4X) where four holes are drawn 5: sheet conflict |
+| 139 | 41 / 42 | no | 40, no | "all internal corners 1 mm blend" on the outer ribs only |
+| 140 | 53 / 55 | no | 54, no | 101 each side and 200 overall: sheet conflict |
+| 141 | 92 / 92 | **yes** | 92, yes | |
+| 146 | 39 / 39 | **yes** | 39, yes | |
+| 148 | 53 / 54 | no | 53, no | 106.3 measures 106.351, 0.001 over the limit |
+
+- **Sheets that contradict themselves.** 134, 137 and 140 miss only there. Setting those aside would make 11 of 16. The earlier samples were not counted that way, so 8 is the number to quote.
+- **What the checks add.** The first STEP files, saved before any comparison with the sheet: 6 of 16 complete, 979 items. So the checks brought 2 parts and 11 items; the rest of the gain was there before them.
+  140 lost one item between the two: the builder chose the other side of a conflict. 110 lost one too, and there the first was right.
+- **PHLASMA's own verdict.** `part_check` said ok on no incomplete part, and ok on 5 of the 8 complete ones. That flatters it: on the others `coverage` failed because the sheets print no volume, right or wrong, so its "no" said little.
+  It missed the closed window on 130, the three wrong rounds on 104 (it counts equal radii together and does not look where they sit), and sizes the builders had put in `left_out`.
+- **Changed from the third sample besides the code:** builders were told to finish every drawing and had as long as they needed. The gain belongs to the whole procedure, not to one feature.
+- Judgement calls are in the same spirit as last time. Threads count as plain tap holes. 109's four outer sizes are taken to the middle of the edge rounds, where all four printed numbers fit. Features without a printed size were compared by overlay and do not count.
+
+40 of the 49 drawings are used now. Nine are still unopened.
+
 ## The first sample again (a repeat, not blind)
 
 | | N | First run | Same jobs, build123d 0.14, before this round's changes | With the changes |
