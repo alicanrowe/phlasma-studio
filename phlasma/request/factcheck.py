@@ -39,7 +39,6 @@ INCH_ROOM = {"#2": ((.094, .098), (.102, .108), (.116, .126)), "#4": ((.120, .12
 FLAT = 0.35               # a part is a flat one when its thickness is at most this share of its width. MY CHOICE
 REACH_OVER = 0.10         # MY CHOICE
 _OUT = re.compile(r"\b(stick\w*|stuck|stand\w*|project\w*|protrud\w*|reach\w*|extend\w*|hang\w*|jut\w*)\b.{0,20}?\bout\b|\b(projects?|projecting|protrudes?|protruding|reach(es|ing)?|overhang\w*)\b|\bout from\b|\b(from|off) (the|a|an|its) (\w+ )?wall\b", re.I)
-_ITS = re.compile(r"\b(?:pin|dowel|axle|shaft|rope|rivet|cable|rod|cord|hinge|pivot|bolt|screw)[- ]holes?\b", re.I)
 _FOR = re.compile(r"\bfor (a|an|the|my|our|its)?\s?(?:[\w./\"-]+ ){0,3}?(pins?|balls?|rods?|shafts?|bolts?|screws?|dowels?|axles?|studs?|magnets?|pipes?|tubes?|cables?|rope|spindle|shackles?|clevis)\b|\b(split|cotter|hitch|clevis|shackle) ?pins?\b", re.I)
 _GROUP = re.compile(r"\b(pattern|group|set|block|cluster)s?\b")
 
@@ -504,7 +503,7 @@ class _Checker:
     def _played(self, f, rng):
         """(range, holes): a hole told by the thing that goes through it may have that thing's play; a thread for a wire insert is cut larger"""
         hs, said = self.P.holes(rng), str(f.get("quote") or "")
-        if not hs and rng and not f.get("thread") and f.get("d_mm") and (_FOR.search(said) or _ITS.search(said)):          # "5/8 hole for the hitch pin": the pin has to go in
+        if not hs and rng and not f.get("thread") and f.get("d_mm") and _FOR.search(said):          # "5/8 hole for the hitch pin": the pin has to go in
             play = (rng[0], float(f["d_mm"]) * 1.02 + 0.3 + FTOL, rng[2] + " and a little play")
             if self.P.holes(play):
                 return play, self.P.holes(play)

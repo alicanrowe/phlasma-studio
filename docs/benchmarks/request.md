@@ -95,5 +95,28 @@ each of two edges (s10), a vee's mouth (t06), windows given by angle (t09), wall
 
 The older requests with this code and their first answers: set 6, 84 of 90 (q03 is lost because its reader gave 316 for 316L); practice, 117 of 128 (c08 is lost to main's stricter look at deep inside corners, c17 and d37 are won); all 62 bad requests refused; one wrong part, r15, as before.
 
+**Set 8 (2 Jan): more materials, and what the checks could not measure.** Of the 90 parts of set 7, 11 were refused for want of material data and 9 were right parts that the fact check could not measure. So 163 sourced records were added (39 before; `matdb_more.py`, each with its data sheet, 145 read and the rest from
+search extracts), and the checks were mended against known right and wrong parts of set 7, with the readers' facts: right ones turned down fell from 12 to 1 of 90, wrong ones caught went from 75 to 76 of 90. New facts: `centred`, and half round grooves. Three new writers then wrote 120 requests (90 parts, 15 impossible, 15 to refuse), hashed
+before the code was changed (`tests/request/HELDOUT8_SHA256`). Each code got its own fresh readers, 18 agents each.
+
+| Code | Parts right | Bad requests turned down | Verified but wrong | Refused for want of material data |
+|---|---|---|---|---|
+| before (344978c5), first answers, blind | 60 of 90 | 30 of 30 | 0 of 60 | 10 |
+| **this round (9bfcb01d), first answers, blind** | **64 of 90** (71 %, 95 % interval 61 to 80 %) | 30 of 30 | 1 of 65 | 1 |
+| second answers on 30 that failed, 24 of them parts: alone | 12 of 24 | 6 of 6 | 0 of 12 | 1 |
+| first and second together | **76 of 90** | 30 of 30 | 1 of 77 | 1 |
+| after mending, first answers, no longer blind | 84 of 90 | 30 of 30 | 1 | 0 |
+
+The new code is right on 11 parts the old one missed and misses 7 the old one had (sign test, p = 0.48), so this set does not show that the first-try score went up. The material data did what it was for; three of the seven losses came from it: "ABS" was taken for the printed record only, and a spec with ABS sheet was refused (x03, x06,
+x22). No named material was swapped and no wish left unsaid, with either code.
+
+The wrong part is v01, "holes for 10 mm bolts": 11.0 mm, ISO 273 medium; the exam allows 10 to 10.9. Like r15 in set 6 it may be the exam that is too strict, but it counts as wrong. The old code's reader happened to choose the close size, 10.5 mm.
+
+Missed on the first answer (25): right parts the check could not measure (v16 a groove that splits a round's length, v18 a ball, v22 "10-32" read as one inch, v26 the lowest line of a cope, w03 two bores joined by a slit, w04 a taper told from the face, w12 holes along half a circle, x15 and v17 51CrV4 and 409 without a record,
+w11 "wire EDM is fine" taken as a demand); walls the person gave called too thin (w22, x23); readings refused over a form (v03 and v08 lag screws, v06 a weight square to a bore, w27 "one percent", x01 initials); ABS (three); and the rest in the reading or the design (v11, w18, w19, x21, x30). All but the last group are mended. One mend went too
+far and was taken out again: it let a "12 mm rope hole" be 12.5 mm (x30). Held against set 8's own 90 right and 90 wrong parts the check turned down 10 right ones before these mends.
+
+Set 7 with this code and its first answers: 85 of 90, set 6 with the blind code 86 of 90 (its second answers), the one wrong part r15 as before. Both sets guided mends, so neither is a result.
+
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
 as clamped in the scorer. Buckling is checked since 2 Jan, linear only (row `buckling (case)`, at least 2 or the safety factor asked for). Not modelled: fatigue, impact, creep, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.

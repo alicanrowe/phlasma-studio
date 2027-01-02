@@ -106,7 +106,8 @@ def test_right_parts_of_set_8_the_check_could_not_measure():
     for x in (-15, 15):
         plate -= Pos(x, 0, 0) * Cylinder(6.45, 10)
     pin = lambda q: {"fact": "holes", "count": 2, "d_mm": 12.7, "quote": q}
-    assert _seen(plate, pin("two 1/2 in pin holes")) == [True] and _seen(plate, pin("two 1/2 in holes")) == [False]
+    assert _seen(plate, pin("two 1/2 in holes for the hitch pin")) == [True]
+    assert _seen(plate, pin("two 1/2 in holes")) == _seen(plate, pin("two 1/2 in rope holes")) == [False]          # a size said of the hole is the hole's
 
 
 def test_ten_thirty_two_is_a_number_ten_screw():
