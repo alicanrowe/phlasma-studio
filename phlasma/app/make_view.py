@@ -726,8 +726,8 @@ def build(root, a, run):
                 spec = settle(spec, solid)
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
-                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6", "304_annealed", "316_annealed") else None
-                if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin"):
+                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6", "304_annealed", "316_annealed", "304L_annealed", "316L_annealed") else None
+                if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin", "POM_C"):
                     finish = "milled"                          # cut from a block: the 3D view shows the cutter's passes, not the grain of a sheet
                 specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else _run_of(spec)))]
                 parts, _ = view.write_parts(specs, [], root)
@@ -955,6 +955,15 @@ def notes(m, job):
     cut = m.get("stock") if m.get("status") == "verified" else None
     if cut:
         out.append({"id": "stock", "title": "What it is cut from", "items": [cut["text"][:1].upper() + cut["text"][1:] + "."]})
+    met = [_plainly(x["says"]) for x in m.get("asked") or [] if isinstance(x, dict) and x.get("state") == "met" and x.get("says")]
+    if met and m.get("status") == "verified":
+        out.append({"id": "asked", "title": "What you also asked for, and got", "items": met})
+    room = [_plainly(x["say"]) for x in m.get("clearances") or [] if isinstance(x, dict) and x.get("say")]
+    if room and m.get("status") == "verified":
+        out.append({"id": "clearances", "title": "Room round the screws", "items": room})
+    left = [f"\u201c{x}\u201d" for x in m.get("unread") or [] if isinstance(x, str) and x.strip()]
+    if left:
+        out.append({"id": "unread", "title": "Words nothing was made of", "items": left})
     if un:
         out.append({"id": "unmeasured", "title": "What couldn\u2019t be checked", "items": un})
     warn = [_plainly(re.sub(r"^(?:main|[\w.-]+): ", "", str(w))) for w in m.get("warnings") or []]
