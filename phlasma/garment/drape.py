@@ -234,6 +234,15 @@ def skip_seams(names, skip, a, b):
     return out
 
 
+def _runs(edges):
+    """split mesh edges (k, 2) into joined-up runs: two pieces may share two seams, one on each side of a sleeve"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    u, e = np.unique(edges, return_inverse=True); e = e.reshape(-1, 2)
+    lab = connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(len(u),) * 2), directed=False)[1][e[:, 0]]
+    return [np.flatnonzero(lab == k) for k in np.unique(lab)]
+
+
 def _stack(hinges, uv, X):
     """arguments of SeamBending for several sets of hinges at once: a garment has one SeamBending"""
     H, G, turn, flat = (np.concatenate(z) for z in zip(*hinges))
@@ -399,6 +408,7 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
 
 def drape(job, out, log, **opts):
     """Sew and drape a 2D pattern job on the mannequin; outputs garment.obj, stills and seam/penetration/stretch checks."""
+    job = pattern.with_starts(job)
     o = {**DEFAULTS, **(job.get("sim") or {}), **opts}
     import warp as wp
     wp.init()
@@ -623,7 +633,13 @@ def drape(job, out, log, **opts):
             held = {tuple(sorted(e)) for h in hinges for e in np.vstack([h[0][:, [0, 1]], h[0][:, [4, 5]]]).tolist()}  # the collar seam above keeps its own angle
             H6 = H6[[tuple(sorted(e)) not in held for e in H6[:, :2].tolist()]]
             hinges.append((H6, np.full(len(H6), float(o["bend_seam_flat"]) * CLOTH_Q_SCALE), np.zeros(len(H6)), np.ones(len(H6), bool)))
-            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))  # with the collar seam and the kept folds, which it used to replace
+            n0, names, creases = sum(len(h[0]) for h in hinges[:-1]), [M["name"] for M in G["meshes"]], []
+            for *two, deg in o.get("bend_seam_crease") or ():  # [[piece, piece, degrees off flat], ...]: seams pressed to a crease, as stiff as the rest
+                pa, pb = pid[H6[:, 0]], pid[H6[:, 4]]; i = np.flatnonzero(skip_seams(names, [two], pa, pb))
+                for q in {tuple(sorted(p)) for p in zip(pa[i].tolist(), pb[i].tolist())}:
+                    j = i[[tuple(sorted(p)) == q for p in zip(pa[i].tolist(), pb[i].tolist())]]
+                    for s in _runs(H6[j][:, :2]): creases.append((n0 + j[s], float(deg)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X), crease=creases)  # with the collar seam and the kept folds, which it used to replace
         log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
@@ -769,10 +785,14 @@ def drape(job, out, log, **opts):
     i_settle, why = i0 if ph0 == 2 else 0, "cap"
     if rule and rule.prev is None:
         rule.update(i_settle, cl.positions(), cl.metrics())
+    # settle_iters_end, opt-in: more sweeps for the second half of the phase. What is left unsolved shows as stretch where a whole panel hangs from a few
+    # points (a neck point, a seam end), and is not in the cloth; the first half only has to fall into place.
+    it_settle = o.get("settle_iters", 3 * o["iters"])
+    it_end = o.get("settle_iters_end", it_settle)
     if release:
         cl.keep_cross = False
     for i in range(i_settle, n_settle):  # 3. settle
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
+        cl.step(dt, it_settle if i < n_settle // 2 else it_end, seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle = i + 1
         if (n_settle - i_settle) % every == 0 and (rule or more or n_settle - i_settle < 2 * n_half):
             late.append((i_settle, cl.positions()))
@@ -788,7 +808,7 @@ def drape(job, out, log, **opts):
         if why == "settled":
             break
     while why == "cap" and i_settle < n_settle + more and not watch.still():
-        cl.step(dt, o.get("settle_iters", 3 * o["iters"]), seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), **mk)
+        cl.step(dt, it_end, seam_scale=0.0, g=-9.81, damp=o.get("settle_damp", 0.96), self_r=self_r, **mk)
         i_settle += 1
         if (n_settle - i_settle) % every == 0:
             late.append((i_settle, cl.positions()))
@@ -798,9 +818,8 @@ def drape(job, out, log, **opts):
         wp.synchronize()
     T["simulate"] = time.time() - t
     if warm or rule:
-        it_s = o.get("settle_iters", 3 * o["iters"])
         log("steps", sew=n_sew, pose=n_pose, settle=i_settle, settle_cap=n_settle, stopped=why if rule else "fixed",
-            solver_iters=int((n_sew + n_pose) * o["iters"] + i_settle * it_s))
+            solver_iters=int((n_sew + n_pose) * o["iters"] + min(i_settle, n_settle // 2) * it_settle + max(0, i_settle - n_settle // 2) * it_end))
     Xf = cl.positions()
     bVp = _posed(o["pose_to"])
     checks_m = cl.metrics()

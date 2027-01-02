@@ -121,7 +121,7 @@ def plan(spec):
         raise No("more than one peg on the same end")
     ask.done()
     off = {s: [h for h in st.holes if h not in holes and any(x["same"] is s for x in [h["it"]] + h["others"])] for s in (True, False)}
-    return dict(ask=ask, st=st, c=c, od=od, od_lo=max(2 * (like if 2 * like <= cap else need), od_min), od_max=od_max, L=L, l=(lo, hi), cham=cham, holes=holes, off=off, cups=cups,
+    return dict(ask=ask, st=st, c=c, od=od, od_lo=max(min(float(math.ceil(2 * like - 1e-6)), cap) if 2 * like <= cap else 2 * need, od_min), od_max=od_max, L=L, l=(lo, hi), cham=cham, holes=holes, off=off, cups=cups,
                 hub_d=hub_d, hub_lim=hub_lim, tf=tf, reach=reach, need=need)
 
 

@@ -37,6 +37,18 @@
    "verdict": "review",
    "note": "Wrapper is Apache-2.0; OpenCascade itself is LGPL-2.1 with the OCCT exception. Allowed for commercial use if the shared libraries stay replaceable (dynamic link) and the notice ships."
   },
+  "nanocct": {
+   "verdict": "review",
+   "note": "Bindings are Apache-2.0; OpenCascade inside is LGPL-2.1 with the OCCT exception, and the wheel bundles FreeImage (FIPL) and FreeType (FTL). Allowed for commercial use if the shared libraries stay replaceable (dynamic link) and the wheel's licence files ship. Checked 1 Jan 2027 in nanocct 8.0.2.2."
+  },
+  "netgen-mesher": {
+   "verdict": "review",
+   "note": "LGPL-2.1. Optional runtime import, never vendored. Allowed for commercial use if it stays a separate, replaceable package. Checked 1 Jan 2027 in netgen-mesher 6.2.2608."
+  },
+  "netgen-occt": {
+   "verdict": "review",
+   "note": "OpenCascade libraries for Netgen: LGPL (classifier LGPLv2+, the wheel carries the LGPL-2.1 text). Not GPL: the automatic classifier misreads the words 'Lesser General Public License' as GPL. Same terms as cadquery-ocp. Checked 1 Jan 2027 in netgen-occt 7.8.1."
+  },
   "ocpsvg": {
    "verdict": "review",
    "note": "No licence declared in package metadata; confirm upstream (MIT per its repository at time of writing; verify) before shipping."

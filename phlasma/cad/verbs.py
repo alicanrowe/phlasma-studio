@@ -571,8 +571,8 @@ def drawing(job, out, log, **opts):
     folder = os.path.join(out, "drawings")
     os.makedirs(folder, exist_ok=True)
     index = {"title": title, "sheets": [], "note": DR.NOTE}
-    r = DR.sheet(Compound([s for _, s in items]), f"{title} ASSEMBLY", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
-                 size, info=f"{len(items)} parts (mesh hidden-line removal)", fast=True)
+    r = DR.sheet(Compound([s for _, s in items]), f"{title} assembly", os.path.join(folder, "assembly.svg"), os.path.join(folder, "assembly.dxf"),
+                 size, info=f"{len(items)} parts", fast=True)
     index["sheets"].append({"name": "assembly", "svg": "drawings/assembly.svg", "dxf": "drawings/assembly.dxf", **r})
     log("drawing", name="assembly", parts=len(items))
     left = []
@@ -705,16 +705,20 @@ def sketch(job, out, log, **opts):
         X, Y = (lambda x: x - minx), (lambda y: maxy - y)
 
         def draw(chain_names, layer):
-            """true LINE and ARC entities (and an SVG path with A commands): arcs are cut as arcs, not as chords"""
-            d = []
+            """one closed polyline whose bends are true arcs (and an SVG path with A commands): a cutter takes it as one loop, with nothing to join. An outline
+            with a free curve in it stays separate LINE, ARC and SPLINE entities"""
+            d, loop = [], []
+            whole = not any(n in s.splines for n in chain_names)
             for n, rev, a, b in s.chain(chain_names):
                 A, B = s.get(a), s.get(b)
                 if not d:
                     d.append(f"M{X(A[0]):.3f},{Y(A[1]):.3f}")
                 if n in s.arcs:
                     C, r, a0, a1 = s.arc_geom(n)
-                    msp.add_arc(C, r, a0, a1, dxfattribs={"layer": layer})
                     sweep = (a1 - a0) % 360.0
+                    loop.append((*A, math.tan(math.radians(sweep) / 4) * (-1 if rev else 1)))
+                    if not whole:
+                        msp.add_arc(C, r, a0, a1, dxfattribs={"layer": layer})
                     d.append(f"A{r:.3f},{r:.3f} 0 {1 if sweep > 180 else 0} {1 if rev else 0} {X(B[0]):.3f},{Y(B[1]):.3f}")
                 elif n in s.splines:
                     c = s.spline_curve(n)
@@ -723,8 +727,12 @@ def sketch(job, out, log, **opts):
                     pts = [tuple(c(t)) for t in (ts[::-1][1:] + [0.0] if rev else ts)]
                     d += [f"L{X(x):.3f},{Y(y):.3f}" for x, y in pts]
                 else:
-                    msp.add_line(A, B, dxfattribs={"layer": layer})
+                    loop.append((*A, 0.0))
+                    if not whole:
+                        msp.add_line(A, B, dxfattribs={"layer": layer})
                     d.append(f"L{X(B[0]):.3f},{Y(B[1]):.3f}")
+            if whole:
+                msp.add_lwpolyline(loop, format="xyb", close=True, dxfattribs={"layer": layer})
             svg.append(" ".join(d) + "Z")
 
         for c in pf.get("holes", ()):

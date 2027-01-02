@@ -50,13 +50,13 @@ def shaft_key(job, out, log, **opts):
     if 0.577 * sy_parts["shaft"] / tau_s < n:
         raise BadJob(f"shaft_key: {T:g} N m twists a {d:g} mm shaft to {tau_s:.0f} MPa even without its keyway, over 0.577 Sy / {n:g} = {0.577 * sy_parts['shaft'] / n:.0f} MPa; use a thicker shaft or a stronger material")
     chosen = None
-    for L in LENGTHS:
+    for room, L in [(r, x) for r in (1.1, 1.0) for x in LENGTHS]:          # 1.1 times what is needed first (a choice made here), then a plain pass
         if L < float(req.get("min_key_length_mm", 0)):
             continue
         if L > hub:
-            break
+            continue
         tau, sig = stresses(T, d, b, h, L)
-        if 0.577 * mk["sy"] / tau >= n and sy_parts[weak] / sig >= n:
+        if 0.577 * mk["sy"] / tau >= n * room and sy_parts[weak] / sig >= n * room:
             chosen = L
             break
     if chosen is None:
@@ -77,8 +77,9 @@ def shaft_key(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     files = {}
     try:
-        from build123d import Box, export_step
-        export_step(Box(L, b, h), os.path.join(out, "key.step"))
+        from build123d import Box
+        from . import deliver as DL
+        DL.step(Box(L, b, h), os.path.join(out, "key.step"), "Key")
         files = {"key_step": os.path.join(out, "key.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])

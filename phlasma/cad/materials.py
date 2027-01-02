@@ -7,8 +7,8 @@ Units: strengths MPa, E GPa, alpha 1/K (mean, about 20 to 100 C), k W/(m K), rho
 MATERIALS = {
     "304_annealed": {"sut": 515.0, "sy": 205.0, "E": 193.0, "alpha": 17.3e-6, "k": 16.2, "rho": 8000.0, "c": 500.0, "steel": True,
                      "source": "SAE 304 stainless steel (https://en.wikipedia.org/wiki/SAE_304_stainless_steel); alpha 17.3 um/m K mean over 0-315 C from the Allegheny/Scribd 304 data bulletin (0-100 C value 16.9)", "checked": "read (strengths are typical; ASTM A276 minimums not re-read)"},
-    "1018_cold_drawn": {"sut": 440.0, "sy": 370.0, "E": 207.0, "alpha": 11.7e-6, "k": 51.9, "rho": 7870.0, "c": 486.0, "steel": True,
-                        "source": "Shigley's Mechanical Engineering Design 10th ed., Table A-20 (cold-drawn AISI 1018); alpha from Table A-5 (carbon steel 6.5 uin/in F); k, c from Incropera Table A.1", "checked": "textbook"},
+    "1018_cold_drawn": {"sut": 440.0, "sy": 370.0, "E": 207.0, "alpha": 11.7e-6, "k": 51.9, "rho": 7870.0, "c": 486.0, "steel": True, "hb": 126.0,
+                        "source": "Shigley's Mechanical Engineering Design 10th ed., Table A-20 (cold-drawn AISI 1018); alpha from Table A-5 (carbon steel 6.5 uin/in F); k, c from Incropera Table A.1; Brinell 126 from the AISI 1018 cold drawn data sheets (MatWeb, Elgin; read 1 Jan 2027)", "checked": "textbook"},
     "8.8_steel": {"sut": 800.0, "sy": 640.0, "sp": 600.0, "E": 207.0, "alpha": 11.7e-6, "k": 51.9, "rho": 7850.0, "c": 486.0, "steel": True,
                   "source": "ISO 898-1 property class 8.8 (d <= 16 mm): Rm 800, Rp0.2 640, proof stress 600 MPa as tabulated in Shigley 10th ed. Table 8-11 (SAE 5: Sp 85 ksi) and ISO 898-1; thermal and density as carbon steel",
                   "checked": "textbook"},

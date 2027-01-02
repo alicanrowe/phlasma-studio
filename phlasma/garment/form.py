@@ -68,6 +68,7 @@ class Form:
         C = [gaussian_filter1d(P(T[:, 0], T[:, i], extrapolate=True)(z), 6.0, mode="nearest") for i in range(1, 5)]
         self.z, self.A, self.Bf, self.Bb, self.N = z, C[0] * kk, C[1] * kk, C[2] * kk, C[3]
         self.kn, self.kc = k["neck"], k["chest"]
+        self.at_chest = float(np.interp(self.L["chest"], z, self.A))
 
     def field(self, p, arm_angle=None):
         """signed distance-like field, cm"""
@@ -80,16 +81,19 @@ class Form:
         d = -_smin(-d, self.z[-1] - 1.5 - z, 3.0)
         q = np.stack([x, p[..., 1], z], -1)
         h, m = self.half, self.who == "man"
-        r = 5.5 if m else 4.7
-        r = r * (0.5 + 0.5 * self.kc)
-        d = _smin(d, _round_cone(q, np.array([h - r - 1.2, -1.6, 142.6 if m else 143.2]), np.array([h - r - 0.2, -1.4, 138.6 if m else 139.6]), r, r * 0.95), 6.0)
+        r = (5.5 if m else 4.7) * (0.5 + 0.5 * self.kc)
+        zs = 141.8 if m else 142.6
+        cap = np.array([h - r - 0.6, -1.5, zs])
+        d = _smin(d, _round_cone(q, cap, np.array([0.60 * self.at_chest, -0.9, zs - 17.0]), r, 0.72 * r), 6.0)  # shoulder and the side under it in one line, as a form without arms has
         if not m:
             k = self.kc
             d = _smin(d, _round_cone(q, np.array([6.6 * k, 4.6 * k, 130.5]), np.array([8.0 * k, 6.6 * k, 127.3]), 6.4 * k, 6.2 * k), 6.0)
         neck = _round_cone(p, np.array([0, -2.6, 146.0]), np.array([0, -0.2, 166.0]), 6.2 * self.kn, 5.7 * self.kn)
         d = _smin(d, neck, 6.0)
         rr = 0.8  # rounded rims where the form is cut: neck, armholes, bottom
-        for cut in (z - TOP, BOTTOM - z, x - (h - 1.0)):
+        dn = np.maximum(zs + 2.0 - z, 0.0)
+        plate = (x - (h - 0.8) + 0.14 * dn - 0.07 * np.maximum(dn - 12.0, 0.0) ** 2) * 0.99  # the flat plate a form has where an arm would be: from the shoulder point 8 degrees inward going down to the armpit (by eye, ours)
+        for cut in (z - TOP, BOTTOM - z, plate):
             d = -_smin(-d, -cut, rr)
         return d * self.s
 

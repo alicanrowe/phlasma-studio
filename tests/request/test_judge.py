@@ -1,6 +1,7 @@
 """request/judge.py, measure.py, fem.py and matdb.py against closed forms and hand-made feature trees.
 
 `python tests/request/test_judge.py` prints the errors against the closed forms at both levels; judge.py's docstring holds those seen on 1 Jan 2027."""
+import importlib.util
 import math
 import time
 
@@ -8,7 +9,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("build123d")
-pytest.importorskip("netgen")
+if importlib.util.find_spec("netgen") is None:  # not imported: on macOS it can't be loaded beside build123d
+    pytest.skip("no netgen", allow_module_level=True)
 pytest.importorskip("skfem")
 
 from phlasma.cad import features as FT  # noqa: E402
@@ -439,8 +441,27 @@ def test_cg_and_the_direct_solve_agree_and_a_stall_falls_back(monkeypatch):
                 m.setattr(fem, a, b)
             f = J.judge(s, part)["detail"]["fea"]
             got[k] = (f["cases"]["main"]["deflection_mm"], f["meshes"][0]["solver"])
-    assert got["direct"][1] == "SuperLU" and "CG" in got["cg"][1] and got["stalled"][1] == "SuperLU, CG stalled"
+    assert got["direct"][1] == "block Cholesky" and "CG" in got["cg"][1] and got["stalled"][1] == "block Cholesky, CG stalled"
     assert all(abs(d / got["direct"][0] - 1) < 1e-5 for d, _ in got.values())
+
+
+def test_the_block_solve_is_superlus_answer_also_when_a_support_holds_one_direction(monkeypatch):
+    """a spring on the mean movement of a region ties its nodes together in one direction only; the block solve once read the links from another direction's row and missed them"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import splu
+    from phlasma.request.chol import Chol
+    from build123d import Box, Pos
+    f = fem.Fem(fem.mesh_part((Pos(30, 0, 5) * Box(60, 30, 10)).solid(), 8.0))
+    f.support(f.flat(np.array([-1.0, 0, 0]), 0.0), 1e3, ("end", 0))
+    g = np.where(f.X[:, 0] > 59.9, 1.0, 0.0)
+    at = np.nonzero(g)[0]
+    i, j = (x.ravel() for x in np.meshgrid(at, at))
+    K = f.stiffness(69000.0, 0.33)
+    for d in range(3):
+        A = (K + 1e-2 * abs(K).max() * coo_matrix((np.ones(len(i)) / len(at), (3 * i + d, 3 * j + d)), shape=K.shape) + 1e-3 * coo_matrix((np.ones(K.shape[0]), (range(K.shape[0]),) * 2))).tocsc()
+        b = np.random.default_rng(d).normal(size=(K.shape[0], 3))
+        x = Chol(A, f.X).solve(b)
+        assert np.abs(A @ x - b).max() < 1e-4 * np.abs(b).max() and np.allclose(x, splu(A).solve(b), rtol=1e-3, atol=1e-3 * np.abs(x).max())
 
 
 def test_wall_push_against_mortar_contact():

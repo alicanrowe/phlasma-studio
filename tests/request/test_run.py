@@ -52,7 +52,7 @@ def judge_final_is_worse(spec, cand, params, level="coarse"):
 
 
 def judge_dies(spec, cand, params, level="coarse"):
-    if params["t"] > 12:
+    if params["t"] > 10.5:                                         # the middle of the range and all above it: where the search looks first
         os._exit(11)                                              # what a segfault in the geometry kernel looks like from outside
     return judge(spec, cand, params, level)
 
@@ -88,10 +88,11 @@ def nofiles(monkeypatch):
 
 
 def brute(k=1.0):
+    """the lightest of every design on the search's own grid: whole millimetres"""
     ok = []
-    for i in range(37):
-        for j in range(61):
-            t, w = 2 + i / 2, 30 + j / 2
+    for i in range(19):
+        for j in range(31):
+            t, w = 2 + i, 30 + j
             rows, m = _rows(spec(), t, w, k)
             if all(r["ok"] for r in rows):
                 ok.append(m)
@@ -103,7 +104,7 @@ def test_the_lightest_grid_design_is_found_and_repeats(tmp_path, nofiles):
     assert a["status"] == "verified" and a["verified"]
     assert a["mass_g"] <= 1.02 * brute()
     assert a["params"] == b["params"] and a["judge_calls"]["coarse"] == b["judge_calls"]["coarse"]
-    assert all(abs(v / 0.5 - round(v / 0.5)) < 1e-9 for v in a["params"].values())
+    assert all(abs(v - round(v)) < 1e-9 for v in a["params"].values())
     assert a["judge_calls"]["coarse"] <= R.BUDGET
 
 
@@ -128,7 +129,7 @@ def test_the_lightest_topology_wins_and_the_others_say_why(tmp_path, nofiles):
 
 def test_a_crash_of_the_worker_costs_one_design(tmp_path, nofiles):
     d = go(tmp_path, j=judge_dies, isolate=True, budget=14)
-    assert d["status"] == "verified" and d["params"]["t"] <= 12
+    assert d["status"] == "verified" and d["params"]["t"] <= 10.5
     assert d["candidates"][0]["errors"] >= 1
 
 
@@ -424,3 +425,12 @@ def test_the_process_said_is_the_one_judged():
     d = {"assumed": [{"key": "process", "value": "cnc", "why": "none named"}]}
     R._made_by(d, {"detail": {"process": "laser", "process_notes": ["keyway is broached"]}})
     assert d["assumed"][0]["value"] == "laser" and "cnc" in d["assumed"][0]["why"] and d["assumed"][1]["value"] == "keyway is broached"
+
+
+def test_a_design_an_earlier_run_proved_is_found_again(tmp_path, nofiles):
+    """a change that run offered has to hold when it is chosen, however few designs the new search may judge"""
+    known = {"candidate": "plate", "params": go(tmp_path / "a")["params"]}
+    say = lambda *a, **k: None
+    J = R.Judge(judge, say, isolate=False)
+    tops = R.search_all(spec(), [cand()], J, say, 1, 0, start=[known, {"candidate": "plate", "params": {"t": 999}}])
+    assert tops[0].known[0]["params"] == known["params"] and len(tops[0].known) == 1 and R.finalists(tops, J, say)[1]["params"] == known["params"]

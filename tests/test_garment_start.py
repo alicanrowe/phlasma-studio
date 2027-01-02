@@ -206,3 +206,22 @@ def test_skipped_seams():
     assert skip_seams(names, None, a, b).tolist() == [False] * 3
     assert skip_seams(names, ["collar"], a, b).tolist() == [True, False, False]
     assert skip_seams(names, [["sleeve", "front"]], a, b).tolist() == [False, True, False]
+
+
+def test_creased_seam(monkeypatch, tmp_path):
+    """bend_seam_crease: a named seam rests that many degrees off flat, all of it to one side, as stiff as the flat seams"""
+    pytest.importorskip("warp")
+    from phlasma.garment import drape, fabric_calib as fc
+    seen = []
+    real = fc.SeamBending.__init__
+    monkeypatch.setattr(fc.SeamBending, "__init__", lambda self, *a, **k: (real(self, *a, **k), seen.append(self))[0])
+    f = lambda uv: np.c_[uv[:, 1] - 30, 300 + 0 * uv[:, 0], 1200 + uv[:, 0]]
+    g = lambda uv: np.c_[uv[:, 1] - 30, 300 + uv[:, 0] * 0.1, 1320 + uv[:, 0]]
+    a, b = (dict(job(start=strip_map(q))["patterns"][0], name=n) for q, n in ((f, "low"), (g, "high")))
+    j = dict(patterns=[a, b], seams=[dict(a=0, la=1, a0=0, a1=1, b=1, lb=3, b0=1, b1=0, kind="sew")])
+    rest = []
+    for crease in (None, [["low", "high", 90]], [["low", "sleeve", 90]]):
+        drape.drape(j, str(tmp_path), QUIET, h=0.012, sew_s=0.01, pose_s=0.0, settle_s=0.01, iters=2, render=False, bend_G=0.004, bend_seam_flat=0.004, bend_seam_crease=crease)
+        rest.append(np.degrees(seen[-1].phi0.numpy()))
+    assert np.allclose(np.abs(rest[0]), 180, atol=0.1) and np.allclose(np.abs(rest[2]), 180, atol=0.1)
+    assert np.allclose(np.abs(rest[1]), 90, atol=0.1) and len(set(np.sign(rest[1]))) == 1
