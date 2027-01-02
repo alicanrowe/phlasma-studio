@@ -184,7 +184,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .panel{flex:none;padding-right:var(--edge)}
 .roll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a4a4a #0000;scrollbar-gutter:stable;padding:0 calc(var(--edge) - 10px) 16px 0;margin-top:18px;--fb:0px;--ft:0px;mask-image:linear-gradient(#0000,#000 var(--ft),#000 calc(100% - var(--fb)),#0000)}
 .roll.more-below{--fb:22px}.roll.more-above{--ft:16px}
-.verdict{font:500 1.62rem/1.25 var(--display);letter-spacing:-.015em;display:flex;gap:.45em;align-items:baseline}
+.verdict{text-wrap:balance;font:500 1.62rem/1.25 var(--display);letter-spacing:-.015em;display:flex;gap:.45em;align-items:baseline}
 .verdict .mark{width:.8em;height:.8em;flex:none}
 .verdict.failed,.verdict.refused,.verdict.error{color:var(--fail)}
 .sub{color:var(--mid);margin-top:5px;text-wrap:balance}.tight:hover{color:#fff;text-decoration:underline;text-decoration-color:#777;text-underline-offset:.22em}
