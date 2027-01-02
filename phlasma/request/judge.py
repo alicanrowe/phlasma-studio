@@ -597,13 +597,15 @@ def _process(M, mat, process, spec, cand):
         ways = M.keyways([c for i, c in enumerate(ic) if i not in roots])
         ic = [c for i, c in enumerate(ic) if i not in roots and not any(c is k["corner"] for k in ways)]
         need = lambda c: max(c["depth"] / 12.0, 0.5)
+        if mat["family"] != "wood":                               # a wooden gusset is sawn and glued in, not cut out of a block
+            ic += M.pocket_corners()
         tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
         where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
         hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
         if ways:
             hob += f"; {len(ways)} corners of a {min(k['w'] for k in ways):.3g} mm groove along the whole {ways[0]['d']:.3g} mm bore are left out, a keyway is broached or wire cut"
         M.process_notes = [x for x in (f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
-        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
+        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach, each from the kindest side it can come from{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
         out.append(_rule("hole size", dmin, 2.0, ">=", "mm", "smallest round hole; ultimaker.com and Univ. Zurich FDM guides, 2 mm (extract)", "Will the holes print open?", asked))

@@ -178,3 +178,18 @@ def test_what_is_only_drawn_says_so(tmp_path):
     assert sum(os.path.getsize(tmp_path / p["glb"]) for p in P.values()) < 3e6
     assert P["screw"]["thread"]["pitch"] == 1.25 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 16 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
     json.dumps(P)
+
+
+def test_a_gears_key_runs_its_width_and_keeps_the_margin_asked_for():
+    """an 8 mm key sat in a 19 mm gear and was held to twice the load where the sentence said three times"""
+    from phlasma.cad import spur_gear as SG
+    w = SG.wheel("gear", 1.5, 84, 19.0, 15.0, 276.0, 3.0)
+    k = w["key"]
+    assert w["kind"] == "bore" and k["factor"] == 3.0 and k["L"] == 18 and k["crush"] == pytest.approx(4000 * 15 / (w["shaft_mm"] * k["h"] * 18)) and k["crush"] <= k["allow"]
+
+
+def test_a_turned_bar_is_bigger_than_the_finished_wheel():
+    from build123d import Cylinder
+    from phlasma.cad import deliver as DL
+    asked, turned = (DL.stock(Cylinder(22.5, 19), "1018_cold_drawn", turned=t)["say"] for t in (False, True))
+    assert asked.startswith("45 mm across") and turned.startswith("50 mm across")

@@ -178,10 +178,11 @@ def chart(s, unit):
                 q["values"] = [to(v) for v in q["values"]]
             if s.get("limit"):
                 s["limit"]["value"] = to(s["limit"]["value"])
-        if s.get("point"):
-            s["point"][ax] = to(s["point"][ax])
+        for q in (s.get("point"), s.get("fix")):
+            if q:
+                q[ax] = to(q[ax])
         s[ax]["unit"] = u if base != u else base
-    for q in [*s["series"], s.get("limit"), s.get("point")]:
+    for q in [*s["series"], s.get("limit"), s.get("point"), s.get("fix")]:
         if q and q.get("label"):
             q["label"] = say(q["label"], unit)
     s["note"] = say(s.get("note"), unit)

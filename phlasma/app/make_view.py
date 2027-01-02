@@ -225,6 +225,9 @@ def _face(r, N, iid, rest, yes):
             "head pull-through": ("Screw heads don\u2019t pull through", "Is it thick enough under the screw heads?", "The pull on the worst screw, over the ring its head would have to punch out."), "screw strength": ("Screws are strong enough", "Do the screws themselves hold?", "The pull and the side push on the worst screw, against the yield of a class 8.8 steel screw. Use that class or better.")}
     if rest in hand:
         n, ask, how = hand[rest]
+        pull = re.search(r"([\d.]+) N (?:pull\b|on a)", r.get("method") or "") if rest in ("screw strength", "head pull-through") else None
+        if pull:          # the same figure as the line above the checks and the report give, to the same two figures
+            how += f" That pull is {_two(float(pull[1]))} N."
         return {"name": n, "question": ask, "inputs": N.strong() + N.mine(iid, "screw", "count"), "say": how + " Worked out by hand, with the forces from the same calculation as the strength."}
     w = THING.get(f["kind"], "face")
     m = re.match(rf"{f['kind']} (\w+) error$", rest)

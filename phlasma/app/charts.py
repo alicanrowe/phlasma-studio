@@ -20,7 +20,7 @@ def _r(v):
 
 PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "heat": "Motor heat", "heat-x": "X motor heat", "heat-y": "Y motor heat", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
-DRAWN = 3             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
+DRAWN = 4             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
 
@@ -32,8 +32,8 @@ def lay(c):
     for q in (c["limit"], c["point"]):          # runs saved before the words changed
         if q:
             q["label"] = re.sub(r"(\d)x\b", "\\1\u00d7", q["label"]).replace("\u00d7 factor", "\u00d7 margin")
-    ys = [v for q in c["series"] for v in q["values"] if v is not None] + [q[k] for q, k in ((c["limit"], "value"), (c["point"], "y")) if q]
-    px = [c["point"]["x"]] if c["point"] else []
+    ys = [v for q in c["series"] for v in q["values"] if v is not None] + [q[k] for q, k in ((c["limit"], "value"), (c["point"], "y"), (c.get("fix"), "y")) if q]
+    px = [q["x"] for q in (c["point"], c.get("fix")) if q]
     if not ys:
         return c
     x0, x1, y0, y1 = min(X + px), max(X + px), min(0.0, *ys), max(ys)
@@ -103,11 +103,11 @@ def spare(point, limit, load=1):
     return f", {times((point[1] / limit[1] if limit[2] == 'above' else limit[1] / point[1]) ** load)} what's needed"
 
 
-def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1):
+def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1, fix=None):
     if point:
         point = (*point[:2], point[2] + spare(point, limit, load))
     return lay({"id": id_, "kind": "chart", "drawn": DRAWN, "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
-            "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note})
+            "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, **({"fix": {"x": _r(fix[0]), "y": _r(fix[1]), "label": fix[2]}} if fix else {}), "note": note})
 
 
 def _same(a, b, tol=0.02):
@@ -116,30 +116,33 @@ def _same(a, b, tol=0.02):
 
 
 # ---------------------------------------------------------------- clamp
-def _hand_force(job, screw=None):
+def _hand_force(job, screw=None, fix=None):
+    """`fix`: the hand torque that a fix beside the chart offers, which is marked too with the screw it comes out with"""
     from ..cad import clamp as C
-    F, T = float(job["force_n"]), float(job["hand_torque_nm"])
+    F, T, opening = float(job["force_n"]), float(job["hand_torque_nm"]), float(job.get("opening_mm") or 0)
     rows, need = [], []
     for name, d, pitch, At in C.ISO_COARSE:
-        tired, top = not C.lasts(F, At), C.hand_limit_n(d, pitch)          # two of the tests of clamp.pick_screw; whether it bows depends on the opening too
+        tired, top = not C.lasts(F, At), C.hand_limit_n(d, pitch)          # the tests of clamp.pick_screw: this, and the two in clamp.winds_to
         if (screw and name != screw["name"]) or (not screw and tired):
             continue
-        rows.append((name, d, top))
+        rows.append((name, d, pitch))
         if top >= F:
             need.append(F * C.K_TORQUE * d / 1000)
     if not rows:
         return None
-    xs = _xs(0, max(1.6 * T, 1.15 * min(need, default=T)))
-
-    def f(t, d, top):
-        v = t * 1000 / (C.K_TORQUE * d)
-        return v if v <= top else None
-    here = max((f(T, d, top) or 0.0 for _, d, top in rows), default=0.0)
+    def f(t, d, pitch):
+        return C.winds_to(d, pitch, t, opening)
+    mark = None
+    if fix:
+        s = C.pick_screw(F, fix, fatigue_force_n=F, opening_mm=opening)
+        mark = (fix, s["f_hand_n"], f"The fix: {fix:g} N m on an {s['name']} gives {s['f_hand_n']:.0f} N")
+    xs = _xs(0, max(1.6 * T, 1.15 * min(need, default=T), 1.15 * mark[0] if mark else 0))
+    here = max((f(T, d, pitch) or 0.0 for _, d, pitch in rows), default=0.0)
     if screw:
         _same(here, screw["f_hand_n"])
-    return chart("hand-force", "Clamp force your hand can make", ("Hand torque", "N m", xs), [(f"{n} screw", [f(t, d, top) for t in xs]) for n, d, top in rows], ("Clamp force", "N"),
+    return chart("hand-force", "Clamp force your hand can make", ("Hand torque", "N m", xs), [(f"{n} screw", [f(t, d, pitch) for t in xs]) for n, d, pitch in rows], ("Clamp force", "N"),
                  ("Force you asked for", F, "above"), (T, here, f"Your {T:g} N m gives {here:.0f} N") if here else None,
-                 "A line stops where the hand could overload that screw." + ("" if screw else " Screws that would crack from repeated use at this force are left out."))
+                 "A line stops where the hand could overload that screw or bow it." + ("" if screw else " Screws that would crack from repeated use at this force are left out."), fix=mark)
 
 
 def clamp(job, out, s):

@@ -346,15 +346,15 @@ def _hand(job):
     """(force, screw): the most this hand torque gives from any screw it would not overload and that would last at the force asked for, as the hand-force chart
     marks it; and the same without asking that it lasts"""
     from ..cad import clamp as C
-    T, F = float(job["hand_torque_nm"]) * 1000, float(job["force_n"])
-    got = [(T / (C.K_TORQUE * d), name, C.lasts(F, At)) for name, d, pitch, At in C.ISO_COARSE if T / (C.K_TORQUE * d) <= C.hand_limit_n(d, pitch)]
+    T, F = float(job["hand_torque_nm"]), float(job["force_n"])
+    got = [(f, name, C.lasts(F, At)) for name, d, pitch, At in C.ISO_COARSE for f in [C.winds_to(d, pitch, T, float(job.get("opening_mm") or 0))] if f]
     return max((g[:2] for g in got if g[2]), default=(0.0, None)), max((g[:2] for g in got), default=(0.0, None))
 
 
 def _clamp(job, m, say):
     F, (lasts, best) = float(job["force_n"]), _hand(job)
     if not best[1]:
-        return f"{say('hand_torque_nm')} of hand torque would overload every screw from M6 to M12.", ["hand_torque_nm", "force_n"], "hand-force"
+        return f"{say('hand_torque_nm')} of hand torque would overload or bow every screw from M6 to M12.", ["hand_torque_nm", "force_n"], "hand-force"
     if not lasts[1] or best[0] >= F:
         return f"The screws that turn {say('hand_torque_nm')} into {say('force_n')} would crack from being tightened again and again.", ["force_n", "hand_torque_nm"], "hand-force"
     return f"{say('hand_torque_nm')} of hand torque can't make {say('force_n')} of squeeze. With an {lasts[1]}, the smallest screw that would last at that force, it gives {num(lasts[0])} N.", ["force_n", "hand_torque_nm"], "hand-force"
@@ -500,6 +500,19 @@ def summary(verb, job, unit=None):
     return ", ".join(f"{i['label'].lower().split(',')[0]} {value_of(i, job.get(i['key'], i['default']), unit)}" for i in spec)
 
 
+def _biggest_drop(checks, was, rows):
+    """the check that lost the largest share of its margin, of those with less than ten times to spare now: "the biggest drop in margin is ..., 2.6\u00d7 \u2192 1.98\u00d7." Under a twentieth is not told"""
+    moved, got = {r["id"] for r in rows}, []
+    for c in checks:
+        r0, r1 = room(was[c["name"]]) if c["id"] in moved else None, room(c)
+        if r0 and r1 and r1 < 10 and r1 < 0.95 * r0 and not c.get("back"):
+            got.append((r1 / r0, c["name"], r0, r1))
+    if not got:
+        return ""
+    _, name, r0, r1 = min(got)
+    return f"the biggest drop in margin is {low(name)}, from {'over 10\u00d7' if r0 > 10 else times(r0)} to {times(r1)} what\u2019s needed."
+
+
 def compare(new, old, unit=None):
     """what the last change did to the answers: every check and result whose number moved, and one sentence. Both views dressed."""
     was = {c["name"]: c for c in old.get("checks", [])}
@@ -526,6 +539,9 @@ def compare(new, old, unit=None):
         say = f"{len(bad)} {'check still fails' if len(bad) == 1 else 'checks still fail'}."
     else:
         say = "Every check passes now." if fixed else "Every check still passes."
+    drop = None if fails else _biggest_drop(new["checks"], was, rows)
+    if drop:
+        say = f"{say[:-1]}; {drop}"
     if not fails and rows:
         tight = {c["id"]: room(c) for c in new["checks"]}
         r = min((r for r in rows if r not in fixed and tight[r["id"]] is not None), key=lambda r: tight[r["id"]], default=None)
@@ -742,7 +758,11 @@ def dress(v, root):
         if new:          # what is drawn now, in the charts' old place: a run may have other charts than it was saved with
             at = next(i for i, s in enumerate(v["sims"]) if s.get("kind") == "chart")
             v["sims"] = [*v["sims"][:at], *new, *(s for s in v["sims"][at:] if s.get("kind") != "chart")]
+    ways = (v.get("failure") or {}).get("fixes") or []
     for s in v.get("sims") or []:
+        harder = next((f["set"]["hand_torque_nm"] for f in ways if f.get("set", {}).get("hand_torque_nm")), None)
+        if s.get("id") == "hand-force" and v["status"] == "refused" and harder:          # the chart marks the very fix that is offered beside it
+            s.update(charts._hand_force(job, fix=harder))
         if s.get("kind") == "chart":
             charts.lay(units.chart(s, unit))
         elif s.get("note"):
