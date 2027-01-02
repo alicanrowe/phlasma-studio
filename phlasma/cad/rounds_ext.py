@@ -4,7 +4,8 @@
   an edge to leave out is a sketch name as in `fillet` ({"of", "cap", "lines"}, {"of", "side"}, {"of", "meets"}), {"of": feature} (edges whose two faces that feature made), {"face": face} (every edge of a face, named as in skin_ext) or {"at": [x, y, z]} (edges
   through that point). Edges where the surface already runs on smoothly are no edges.
 
-All are tried at once. When the kernel refuses, the list is halved, the refused ones tried again on the body as it then is, and inside and outside edges done one after the other (Rounder). What still
+All are tried at once. When the kernel refuses, the list is halved and the refused ones tried again on the body as it then is, each also by ball_ext, which rolls the ball itself; then those by the ball first
+and the rest after, and inside and outside edges one after the other (Rounder). `by_ball` in the history counts the edges done that way, and `why` beside a left edge is what the ball met there. What still
 cannot be done is never dropped quietly: the feature fails and lists them, or, with "allow_left", it is made without them and they stand in the history row under `left` with their position and length.
 The result is measured, not believed (and a radius larger than a wall beside the edge curves is refused): a ball of radius r in a corner of angle q leaves the old edge r / sin(q / 2) - r outside the new surface, and an excepted edge must still lie on it."""
 import math
@@ -139,6 +140,8 @@ class Rounder:
 
     def together(self, body, groups, before=()):
         """(body, done, left): the largest set that goes in at once, by halving, and then each refused one again beside it"""
+        if not groups:
+            return body, [], []
         flat = lambda gs: [x for g in gs for x in g]
 
         def split(gs, have, now):

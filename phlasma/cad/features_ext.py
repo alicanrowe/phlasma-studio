@@ -9,6 +9,7 @@
   loft     {"sections": [{"sketch", "outer"} or {"sketch", "circle"}, ...], "mode"}: flat (ruled) sides between parallel sketches. Line k of one outline meets line k of the next.
   fillet / chamfer   "edges": [{"of": feature, "cap": "start"|"end", "lines"|"arcs"|"circles": [names]}, {"of": feature, "side": [points]}], with "r" or "d".
            {"of": feature, "meets": feature} is every edge where the surfaces of those two meet (a boss on a plate, a hole through a curved wall), which no sketch draws.
+           {"at": [x, y, z]} is the one edge that runs through this point (1e-3), as `left` in the history names it; an edge that goes on smoothly into the next takes that along.
            "cap" is the sketch plane (start) or the far face (end) of that extrude. "side" is the edge a sketch point sweeps. With "hole": feature the names are taken from that feature's sketch
            instead: the rim a hole leaves in the cap. An edge is found again from its sketch, so it cannot drift to another one; if it is no longer on the body the rebuild stops.
 
