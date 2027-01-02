@@ -572,6 +572,8 @@ def stock_mm(material):
     read again on sendcutsend.com/materials/6061-aluminum on 1 Jan 2027: same sizes plus 0.100 in). Low-carbon steels use the vendor's A36 list."""
     rules = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cad", "buildable_rules.json")))
     m = str(material or "").lower()
+    if m == "birch_ply":
+        return list(timber.PLY), "a birch plywood mill's list, request/timber.py"
     k = next((v for p, v in _STOCK_KEY if p in m), None)
     lst = rules["sheet"]["stock_in"].get(k, [])
     return [round(x * 25.4, 3) for x in lst], f"SendCutSend {k} sheet list, cad/buildable_rules.json" if lst else None
@@ -591,7 +593,7 @@ def variables(cand, spec):
                 var.append(s)
             continue
         lo, hi = float(s["low"]), float(s["high"])
-        if name == flat_t and spec.get("process") in ("laser", "sheet"):
+        if name == flat_t and (spec.get("process") in ("laser", "sheet") or timber.plywood(spec)):
             lst, src = stock_mm(spec.get("material"))
             ch = [t for t in lst if lo - 1e-6 <= t <= hi + 1e-6]
             if ch:
@@ -1384,7 +1386,7 @@ def _moves(spec, tops):
             first = next((m for m, k in enumerate(big) if (tab[k]["washer"] / a["washer"]) ** 2 * (tab[k]["d"] / a["d"] if rows else 1) >= lack), len(big) - 1)
             if big:
                 out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
-        if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and (i.get("wood_screw") or i.get("screw") in tab and timber.solid(spec)):
+        if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and (i.get("wood_screw") or i.get("screw") in tab and timber.sawn(spec)):
             out += timber.moves(spec, n)
     for n, d in enumerate(spec.get("stated_dims") or []):
         if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
@@ -1408,7 +1410,7 @@ def _moves(spec, tops):
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
             put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
-    if timber.solid(spec):                                        # what was our own guess first, then what was asked for, and less load last of all
+    if timber.sawn(spec):                                        # what was our own guess first, then what was asked for, and less load last of all
         guess = lambda name: any(k in assumed for k in (name, re.sub(r"^interfaces\.(\d+)\.(\w+)$", lambda m: f"interfaces.{spec['interfaces'][int(m[1])]['id']}.{'screw' if m[2] == 'wood_screw' else m[2]}", name)))
         return sorted(out, key=lambda m: 2 if m[0].startswith("loads.") else 0 if guess(m[0]) else 1), (share, t, r)
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least

@@ -51,6 +51,8 @@ def _lacks(v, part):
         return ""
     got = [m for m in (re.match(r"(?:Drill|Bore) (?:(\d+) holes? |the )", str(t)) for t in v.get("todo") or [] if "right through, and tap" not in str(t)) if m]          # older lists say that of a hole the file does make
     n = sum(int(m[1] or 1) for m in got)
+    if n and n == sum(int(m[1] or 1) for m in got if " the file marks" in m.string):
+        return "One small hole is only marked with a cross: drill it after cutting." if n == 1 else f"{n} small holes are only marked with crosses: drill them after cutting."
     return "" if not n else "One hole isn\u2019t in it: drill it from the drawing." if n == 1 else f"{n} holes aren\u2019t in it: drill them from the drawing."
 
 

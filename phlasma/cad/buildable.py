@@ -22,7 +22,7 @@ def load_rules(path=RULES):
 
 
 UNIT_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 8: 2.54e-5, 9: 0.0254, 10: 914.4, 13: 0.001, 14: 100.0}      # $INSUNITS codes of the DXF reference
-NOT_CUT = ("BEND", "FOLD", "NOTE", "LABEL", "TEXT", "DIM", "CENTER", "HIDDEN", "SHEET", "ENGRAVE", "ETCH", "DEFPOINTS")      # layer names that start like this are never cut
+NOT_CUT = ("BEND", "FOLD", "NOTE", "LABEL", "TEXT", "DIM", "CENTER", "CENTRE", "HIDDEN", "SHEET", "ENGRAVE", "ETCH", "DEFPOINTS")      # layer names that start like this are never cut
 
 
 def _entities(layout):

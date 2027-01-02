@@ -30,11 +30,15 @@ CRIB_NOTE = "crib is assumed, not a maker's catalogue: diameters, flute and neck
 
 # ---------------------------------------------------------------- crib
 
-def default_crib():
+INCH = ((1 / 32, 1 / 16, 3 / 32, 1 / 8, 3 / 16, 1 / 4, 5 / 16, 3 / 8, 1 / 2, 5 / 8), (1 / 32, 1 / 16, 1 / 8, 3 / 16, 1 / 4, 3 / 8, 1 / 2))          # flats and balls of a shop that works in inches
+
+
+def default_crib(inch=False):
     """[tool dict]: flats and balls 0.5..16 mm, each with short flutes (2.5 d), long flutes (5 d under 3 mm, 6 d from there) and either extra long
-    ones (8 d, from 3 mm) or a long neck (under 3 mm: flutes 1.5 d, neck 0.94 d up to 10 d); drills 1..13 mm by 0.1, point 118 deg, flutes 12 d. All lengths are assumed round numbers, not read from a catalogue."""
+    ones (8 d, from 3 mm) or a long neck (under 3 mm: flutes 1.5 d, neck 0.94 d up to 10 d); drills 1..13 mm by 0.1, point 118 deg, flutes 12 d. All lengths are assumed round numbers, not read from a catalogue.
+    `inch`: the mills in fractions of an inch, and drills by the 64th beside the metric ones"""
     out = []
-    for kind, sizes in (("flat", (0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0)), ("ball", (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0))):
+    for kind, sizes in zip(("flat", "ball"), ([25.4 * d for d in q] for q in INCH)) if inch else (("flat", (0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0)), ("ball", (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0))):
         for d in sizes:
             sh = 4.0 if d < 3 else max(d, 6.0)
             fz = 0.008 * d if d < 6 else 0.05
@@ -44,8 +48,7 @@ def default_crib():
                 stick = max(z + 3.0, 15.0)
                 out.append({"name": f"{kind} {d:g}{name}", "d": d, "flutes": 2 if kind == "ball" or d < 3 else 3, "kind": kind, "vc_m_min": 200.0, "fz_mm": round(q * fz, 5),
                             "max_rpm": 24000.0, "flute_len": round(fl, 2), "shank_d": round(sd, 3), "holder": ([[z, stick, sh]] if sh > d else []) + [[stick, stick + HOLDER_L, HOLDER_D]]})
-    for k in range(10, 131):
-        d = k / 10
+    for d in sorted([k / 10 for k in range(10, 131)] + ([25.4 * k / 64 for k in range(4, 33)] if inch else [])):
         out.append({"name": f"drill {d:g}", "d": d, "flutes": 2, "kind": "drill", "point_deg": 118.0, "vc_m_min": 60.0, "fn_mm": round(0.02 * d, 3), "max_rpm": 18000.0,
                     "flute_len": 12.0 * d, "holder": [[12.0 * d + 3, 12.0 * d + 3 + HOLDER_L, HOLDER_D]]})
     return out

@@ -4,11 +4,13 @@ printed, or a refusal that names the spots no cutter gets at. Simulation only: n
 Job: {"run": a folder `phlasma cad make` wrote (make.json) } or {"step": file, "material": key of request/matdb.py, "process": "cnc"|"laser"|"sheet"|"fdm"}, and, if wanted, "controller" (cam_posts), "crib" (tools as in cam3d),
 "minutes" (time limit for the 3-axis plan, default 15), "k_factor" (bent sheet, default 0.4).
 Writes <out>/howto.json and the files it names; the part, its checks and its status are never touched:
-  {"result": "laser"|"bend"|"cnc3"|"print"|"refused", "headline", "why": [sentence], "machine": {"name", "source"}, "tools": [{"name", "source"}], "sources": [..], "assumes": [..], "by_hand": [what is left to do], "files": [{path, name, group, label, about}],
-   "spots": [{"text", "at": [x, y, z] in the STEP's frame, "needs_d_mm", "needs_reach_mm"}], "suggest": [..], "tried": [{"way", "ok", "why"}], "label"}
+  {"result": "laser"|"saw"|"turn"|"bend"|"cnc3"|"print"|"refused", "headline", "why": [sentence], "machine": {"name", "source"}, "tools": [{"name", "source"}], "sources": [..], "assumes": [..], "by_hand": [what is left to do], "files": [{path, name, group, label, about}],
+   "spots": [{"text", "at": [x, y, z] in the STEP's frame, "needs_d_mm", "needs_reach_mm"}], "suggest": [..],
+   "start": {"name", "spec"} the first row of the shopping list, "steps": [the run's own list of work, where the whole part is made by it], "setups": [see `setups`], "also": "cnc3" when a milling program can be asked for as a second choice ("way": "cnc3"), "tried": [{"way", "ok", "why"}], "label"}
 
-Order: a part asked for in a filament is printed. A bent one is unfolded (unfold.py) and cut flat. A flat one goes to the laser if the vendor rules in buildable_rules.json (metal) or the replay of laser_p3 (acrylic, plywood) pass. Everything
-else, and a flat one that no laser may cut (a countersink, a hole narrower than the sheet), goes to cam3d_auto.
+Order: a part asked for in a filament is printed. A bent one is unfolded (unfold.py) and cut flat. A flat one goes to the laser if the vendor rules in buildable_rules.json (metal) or the replay of laser_p3 (acrylic, plywood) pass; the
+holes a laser may not cut (narrower than the sheet is thick, countersunk, part way) are drilled after. Wood in one thickness is sawn and drilled, a round part is turned: both by the list of work that came with the part (todo.json), so there
+is one list. Everything else goes to cam3d_auto, without the round holes its cutters can't get to: those are drilled.
 "refused" has a `because`: "unreachable" (proved for this cutter set), "planner" (a program was tried and did not pass its own replay), "time", "no_data" (no cutting data with a source) or "shape" (a sheet part that will not unfold)."""
 from __future__ import annotations
 
@@ -45,7 +47,7 @@ NOT_STOCKED = ("no stock list for material", " is not stocked at ")       # chec
 MAX_SPOTS = 12
 
 
-def crib_for(material):
+def crib_for(material, inch=False):
     """(crib for cam3d_auto, share of the depth per pass, group, where the speeds come from) or None when no source gives speeds for this material"""
     from .cam3d_auto import default_crib
     g = GROUP.get(material)
@@ -54,7 +56,7 @@ def crib_for(material):
     if g == "wood":
         import numpy as np
         out = []
-        for t in default_crib():
+        for t in default_crib(inch):
             if t["kind"] == "drill":                                # no drill speed for wood with a source: the holes are milled
                 continue
             full = 0.008 * t["d"] if t["d"] < 6 else 0.05           # what default_crib gives a short cutter; a long one gets a share of it
@@ -63,7 +65,7 @@ def crib_for(material):
         return out, 1.0, g, ROUTER
     mill, drill, chip, share, src = CUT[g]
     out = []
-    for t in default_crib():
+    for t in default_crib(inch):
         t = dict(t)
         if t["kind"] == "drill":
             t["vc_m_min"] = round(min(t["vc_m_min"], drill * SFM), 1)
@@ -104,7 +106,7 @@ def read(job):
             except (OSError, ValueError):
                 th = []
         fits = [{"d": i.get("d_mm"), "fit": i["fit"]} for i in spec.get("interfaces") or [] if i.get("fit") in ("H7", "press")]
-        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True, "m": {"spec": spec},
+        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True, "m": {"spec": spec}, "root": root, "inch": spec.get("grid") == "in",
                 "asked": not any(a.get("key") == "process" for a in doc.get("assumed") or [] if isinstance(a, dict))}
     if not isinstance(job.get("step"), str):
         raise BadJob('howto: give "run", a folder of `phlasma cad make`, or "step" and "material"')
@@ -126,6 +128,33 @@ def _mm(v):
 
 def _file(path, out, group, label, about):
     return {"path": os.path.relpath(path, out), "name": os.path.basename(path), "group": group, "label": label, "about": about}
+
+
+def _shop_list(p, name):
+    """buy.json or todo.json as the run has it"""
+    try:
+        with open(os.path.join(p["root"], name + ".json"), encoding="utf-8") as f:
+            return json.load(f) or []
+    except (KeyError, OSError, ValueError):
+        return []
+
+
+def workshop(p, solid):
+    """(facts, stock, steps) of request/workshop.py, which writes the shopping list and the list of work of every run: one source for all three"""
+    from ..request import workshop as WS
+    from ..request.files import profile_axis
+    from ..request.matdb import MATERIALS
+    spec = {**((p.get("m") or {}).get("spec") or {"material": p["material"]}), "process": p["process"]}
+    cand, ax = {"design": {"features": []}}, profile_axis(solid)
+    q = WS.look(solid, spec, cand, solid.volume * MATERIALS[p["material"]]["rho"] / 1000.0, p["threads"], {"normal": ax} if ax else None)
+    got = WS.stock(solid, spec, q)
+    return q, got, lambda: WS.steps(spec, cand, q, got, [])
+
+
+def start(p, got):
+    """what the part is cut from: the first row of its shopping list"""
+    row = next(iter(_shop_list(p, "buy")), None)
+    return {"name": row["name"], "spec": row["spec"]} if row else {"name": f"{got['shape'].capitalize()}, {plain(p['material'])}", "spec": got["say"]}
 
 
 def after(p, way):
@@ -158,7 +187,7 @@ def by_printer(p, out):
 def grain(p):
     if GROUP.get(p["material"]) == "wood" and p["material"] != "birch_ply" and p.get("run"):
         from ..request import timber
-        return [f"Run the grain {timber.grain_words((p.get('m') or {}).get('spec') or {'material': p['material']})}. The strength check counted on that direction."]
+        return [f"Run the grain {timber.grain_words((p.get('m') or {}).get('spec') or {'material': p['material']})}." + (" The strength check counted on that direction." if ((p.get("m") or {}).get("spec") or {}).get("loads") else "")]
     if p["material"] == "birch_ply":
         return ["Cut it from a sheet or glued-up block of plywood with its layers flat on the table."]
     return []
@@ -177,8 +206,9 @@ def _shop(p, dxf, t, out, step=True):
     return bad, [x for x in r["problems"] if x not in bad], r["warnings"]
 
 
-def _sheet_cut(p, src, t, out, bent=None):
-    bad, lacks, warn = _shop(p, src, t, out, step=bent is None)
+def _sheet_cut(p, src, t, out, bent=None, whole=True):
+    """`whole`: the file makes every hole, so its area can be held against the solid's"""
+    bad, lacks, warn = _shop(p, src, t, out, step=bent is None and whole)
     if bad:
         return {"ok": False, "why": bad}
     dst = os.path.join(out, "cut.dxf")
@@ -192,21 +222,82 @@ def _sheet_cut(p, src, t, out, bent=None):
             "assumes": ass, "stock_checked": not lacks, "warnings": warn, "by_hand": after(p, "laser"), "files": [_file(dst, out, "cut", "DXF cutting file", "The outline at full size, in mm." + (" Bend lines are on their own layer and are not cut." if bent else ""))]}
 
 
+THICKEST = 25.4          # mm of metal this looks at a laser or a waterjet for (ours): the thickest sheet on the vendor's list is 19 mm
+
+
 def by_laser(p, out, solid):
-    from ..request.files import flat_dxf, profile_axis
-    ax = profile_axis(solid)
-    if ax is None:
+    from . import blank
+    size = dict(zip("xyz", (float(v) for v in solid.bounding_box().size)))
+    ax = min(size, key=size.get)
+    got = blank.of(solid, [ax]) if size[ax] < 0.999 * sorted(size.values())[1] else None
+    if got is None:
         return {"ok": False, "why": ["It is not one outline straight through the sheet."]}
-    t = float(tuple(solid.bounding_box().size)["xyz".index(ax)])
-    src = os.path.join(out, "outline.dxf")
-    flat_dxf(solid, ax, src)
-    if p["material"] in P3_MM:
-        return _by_p3(p, out, src, t)
-    if GROUP.get(p["material"]) in (None, "plastic"):
+    t, later = got["t"], blank.drilled(got, p["material"])
+    if p["material"] not in P3_MM and GROUP.get(p["material"]) in (None, "plastic", "wood"):
         return {"ok": False, "why": [f"There are no laser rules here for {plain(p['material'])}."]}
-    r = _sheet_cut(p, src, t, out)
-    os.remove(src)
+    if p["material"] not in P3_MM and t > THICKEST:
+        return {"ok": False, "why": [f"{_mm(t)} mm is thicker than this looks for a laser or a waterjet."]}
+    src = os.path.join(out, "outline.dxf")
+    blank.file(solid, ax, src, p["material"])
+    if p["material"] in P3_MM:
+        r = _by_p3(p, out, src, t)
+    else:
+        r = _sheet_cut(p, src, t, out, whole=not later)
+        os.remove(src)
+    if not r["ok"]:
+        return r
+    q, stock, steps = workshop(p, solid)
+    todo = [str(x) for x in _shop_list(p, "todo")]
+    small = [h for h in later if blank.along(h, ax) and h["through"]]
+    r.update(start=start(p, stock), steps=todo if todo and "Cut the outline" in " ".join(todo) and (not small or any(" the file marks" in x for x in todo)) else steps(), by_hand=[])
+    if later:
+        n = len(later)
+        ds = sorted({round(h["d"], 2) for h in later})
+        what = f"the {n} holes" if len(ds) > 1 and n > 1 else f"{n} holes of {_mm(ds[0])} mm" if n > 1 else f"the {_mm(ds[0])} mm hole"
+        r["headline"] = r["headline"].replace("Laser cut it from", "Laser cut the outline from").rstrip(".") + f", then drill {what}."
+        least = blank.least_hole(p["material"], t)
+        r["why"] = ([f"{'They are' if len(small) > 1 else 'It is'} narrower than the sheet is thick, and the cutting service cuts no hole under {_mm(least)} mm in a sheet {_mm(t)} mm thick."] if small and least else []) + ["A waterjet can cut the outline just as well."] * (p["material"] not in P3_MM)
+        if small and p["material"] not in P3_MM:
+            r["files"][0]["about"] += f" {'A cross marks' if len(small) == 1 else f'{len(small)} crosses mark'} where to drill. {'It is' if len(small) == 1 else 'They are'} on a layer of their own, which is not cut."
+    if GROUP.get(p["material"]) not in ("wood",) and p["material"] not in P3_MM:
+        r["also"] = "cnc3"
     return r
+
+
+DEEP_HOLE = 12.0          # hole diameters an ordinary drill reaches, as in cam3d_auto.default_crib
+
+
+def by_saw(p, out, solid):
+    """wood in one thickness: the run's own list of work, and its outline as a pattern"""
+    from . import blank
+    got = blank.of(solid)
+    if got is None:
+        return {"ok": False, "why": ["It is not one outline straight through a board: it has a pocket or a step."]}
+    q, stock, steps = workshop(p, solid)
+    dst = os.path.join(out, "pattern.dxf")
+    blank.pattern(solid, got, dst)
+    todo = [str(x) for x in _shop_list(p, "todo")]
+    ply, t = p["material"] == "birch_ply", got["t"]
+    far = [h for h in got["holes"] if h["len"] > DEEP_HOLE * h["d"]]
+    return {"ok": True, "result": "saw", "headline": f"Saw it from {'plywood' if ply else 'a board'}" + (", then drill the holes." if len(got["holes"]) > 1 else ", then drill the hole." if got["holes"] else "."),
+            "why": [f"It is one outline straight through {_mm(t)} mm of {_low(plain(p['material']))}."] + ([f"The hole{'s are' if len(far) > 1 else ' is'} {_mm(max(h['len'] for h in far))} mm deep. That takes a long drill bit, and a drill press or a guide to keep it straight."] if far else []),
+            "machine": None, "tools": [], "start": start(p, stock), "steps": todo or steps(), "by_hand": [], "assumes": ["The pattern is the finished size. Leave room for the saw beside the line."],
+            "files": [_file(dst, out, "cut", "DXF pattern", "The outline at full size, in mm, to print and stick on the wood as a pattern to saw along." + (" Dashed lines show where the holes run." if any(not blank.along(h, got["axis"]) for h in got["holes"]) else ""))]}
+
+
+def _low(t):
+    return t if t[:1].isdigit() or t[1:2].isupper() else t[:1].lower() + t[1:]
+
+
+def by_lathe(p, out, solid):
+    """a round part: the run's own list of work"""
+    q, stock, steps = workshop(p, solid)
+    if stock["shape"] != "round bar" or not q["round"]:
+        return {"ok": False, "why": ["It is not round all the way along."]}
+    dst = os.path.join(out, "part.step")
+    shutil.copyfile(p["step"], dst)
+    return {"ok": True, "result": "turn", "headline": "Turn it on a lathe from round bar.", "why": ["It is round all the way along."], "machine": None, "tools": [], "start": start(p, stock), "steps": [str(x) for x in _shop_list(p, "todo")] or steps(), "by_hand": [],
+            "assumes": ["No lathe program is made here. A shop works from the drawing and the solid."], "files": [_file(dst, out, "send", "STEP solid", "The part itself, in mm. Send it with the drawing.")]}
 
 
 def _by_p3(p, out, src, t):
@@ -387,7 +478,7 @@ def spots(rep, back, solid=None):
             need = f" It takes {_mm(c['needs_reach_mm'])} mm of reach with a cutter of at most {_mm(c['needs_d_mm'])} mm."
         elif c.get("needs_d_mm"):
             need = f" It takes a cutter of {_mm(c['needs_d_mm'])} mm or less; the thinnest here is {_mm(c['smallest_in_crib_mm'])} mm."
-        out.append({"kind": name, "feature": of, "at": at, "text": f"{name[:1].upper() + name[1:]}{' in a ' + of if of else ''} at x {_mm(at[0])}, y {_mm(at[1])}, z {_mm(at[2])} mm.{need}", "needs_d_mm": c.get("needs_d_mm"), "needs_reach_mm": c.get("needs_reach_mm")})
+        out.append({"kind": name, "feature": of, "at": at, "text": f"{name[:1].upper() + name[1:]}{' in a ' + of if of else ''}.{need}", "needs_d_mm": c.get("needs_d_mm"), "needs_reach_mm": c.get("needs_reach_mm")})
     return out
 
 
@@ -411,7 +502,26 @@ def _count(S):
 
 
 def by_mill(p, out, solid, controller, crib, minutes, log):
-    got = crib_for(p["material"])
+    """a 3-axis program; round holes its cutters can't get down are taken out of it and drilled by hand, never called out of reach"""
+    from . import blank, howto_setups as HS
+    from .drawing import holes
+    from .sheet import _stacks
+    hs = [h for h in _stacks([h for h in holes(solid) if h["kind"] == "hole"], solid) if h["d"] <= blank.CHUCK]
+    first = hs if GROUP.get(p["material"]) == "wood" else []          # no drill speed for wood with a source
+    for which in ([first, hs] if hs and not first else [first]):
+        filled, done = HS.plug(solid, which)
+        if which and not done:
+            break
+        r = _mill(p, out, filled, done, controller, crib, minutes, log)
+        if r["ok"] or not any("round hole" in (x.get("feature") or "") for x in r.get("spots") or []):
+            return r
+        log("progress", text="A hole is out of a cutter's reach. Leaving it to a drill, and trying again.")
+    return r
+
+
+def _mill(p, out, solid, drilled, controller, crib, minutes, log):
+    from . import howto_setups as HS
+    got = crib_for(p["material"], p.get("inch"))
     if got is None:
         return {"ok": False, "because": "no_data", "why": [f"There are no milling speeds with a source here for {plain(p['material'])}."]}
     tools, share, group, src = got
@@ -421,7 +531,16 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
         raise BadJob(f"howto: unknown controller {controller}; have {sorted(posts.CONTROLLERS)}")
     d = os.path.join(out, "mill")
     shutil.rmtree(d, ignore_errors=True)
-    r, err = _run_auto({"mesh": os.path.abspath(p["step"]), "controller": controller, "crib": crib or tools, "stepdown_share": share}, d, minutes, log)
+    q, stock, _ = workshop(p, solid)
+    step, stl = p["step"], p["stl"]
+    if drilled:
+        from build123d import export_step
+        from ._occ import write_stl
+        step, stl = os.path.join(out, "without-holes.step"), os.path.join(out, "without-holes.stl")
+        export_step(solid, step)
+        write_stl(solid, stl)
+    give = HS.stock_for({**stock, "_material": p["material"]}, solid, (q["flat"] or {}).get("normal"))
+    r, err = _run_auto({"mesh": os.path.abspath(step), "stock": give, "controller": controller, "crib": crib or tools, "stepdown_share": share}, d, minutes, log)
     if r is None:
         shutil.rmtree(d, ignore_errors=True)
         if err == "time":
@@ -432,11 +551,10 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
         rep = json.load(f)
     with open(o["job"]) as f:
         plan = json.load(f)
-    if not p["stl"]:
-        from build123d import import_step
+    if not stl:
         from ._occ import write_stl
-        p["stl"] = os.path.join(out, "part.stl")
-        write_stl(import_step(p["step"]), p["stl"])
+        stl = p["stl"] = os.path.join(out, "part.stl")
+        write_stl(solid, stl)
     if all(r["checks"].values()):
         nc = [v for k, v in sorted(o.items()) if isinstance(v, str) and os.path.splitext(v)[1].lower() in (".nc", ".ngc", ".tap", ".gcode", ".h", ".mpf", ".cnc", ".eia", ".min", ".txt", ".sbp") and os.path.isfile(v)]
         if not nc:
@@ -444,14 +562,23 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
         used = {str(k["tool"]) for s in plan["setups"] for k in s["ops"]}
         names = [n for i, n in rep["tools"].items() if str(i) in used] or list(rep["tools"].values())
         n = len(plan["setups"])
-        return {"ok": True, "result": "cnc3", "headline": f"Mill it on a 3-axis machine, in {n} setup{'s' * (n > 1)}.", "why": [f"The simulated cut leaves at most {plan['sim']['leftover_limit_mm']:g} mm extra and cuts at most {plan['sim']['gouge_tol_mm']:g} mm too deep."],
-                "machine": {"name": f"3-axis {'router' if wood else 'mill'}, {posts.CONTROLLERS[controller]['name']} code, spindle to {18000 if wood else 24000:,} rpm", "source": "assumed"}, "tools": [{"name": n_ if crib else tool_name(n_), "source": "given" if crib else "assumed"} for n_ in names], "by_hand": after(p, "cnc3") + grain(p), "setups": [{"up": s["up"]} for s in plan["setups"]], "warnings": [],
+        label = {str(i): (n_ if crib else tool_name(n_)) for i, n_ in rep["tools"].items()}
+        sets = HS.describe(plan, stl, {t["id"]: label.get(str(t["id"]), f"cutter {t['id']}") for t in plan["tools"]})
+        named = []
+        for i, v in enumerate(nc):                                # a program for each setup, under the name of its side
+            side = sets[i]["name"] if len(nc) == n else f"Program {i + 1}"
+            to = os.path.join(os.path.dirname(v), side.lower().replace(" ", "-") + os.path.splitext(v)[1])
+            os.replace(v, to)
+            named.append((side, to))
+        ends = f", then drill {'the hole' if len(drilled) == 1 else f'{len(drilled)} holes'}" if drilled else ""
+        return {"ok": True, "result": "cnc3", "headline": f"Mill it on a 3-axis machine, in {n} setup{'s' * (n > 1)}{ends}.", "why": [f"The simulated cut leaves at most {plan['sim']['leftover_limit_mm']:g} mm extra and cuts at most {plan['sim']['gouge_tol_mm']:g} mm too deep."],
+                "machine": {"name": f"3-axis {'router' if wood else 'mill'}, {posts.CONTROLLERS[controller]['name']} code, spindle to {18000 if wood else 24000:,} rpm", "source": "assumed"}, "tools": [{"name": n_ if crib else tool_name(n_), "source": "given" if crib else "assumed"} for n_ in names], "by_hand": HS.drill_lines(drilled) + after(p, "cnc3") + grain(p), "setups": sets, "start": start(p, stock), "warnings": [],
                 "assumes": ["The cutters are your own list." if crib else "The cutters, their lengths and the holder are assumed.", *([] if crib else [f"Speeds are for {group}, from a published chart. Start slower."]),
                             "Nothing holds the part in the simulation. Clamps, cutter bending and setting it up again between sides were not checked.", *(["Each pass takes half the depth used for aluminium, our own choice."] if share < 1 else [])],
                 "sources": [] if crib else [f"speeds for {group}: {src}"],
-                "files": [*(_file(v, out, "cut", "G-code toolpath" + (f", program {i}" if len(nc) > 1 else ""), f"For a 3-axis mill that reads {posts.CONTROLLERS[controller]['name']} code. Run it in your machine's own simulator first.") for i, v in enumerate(nc, 1)),
+                "files": [*(_file(v, out, "cut", f"{side}, G-code", f"For a 3-axis mill that reads {posts.CONTROLLERS[controller]['name']} code. Run it in your machine's own simulator first.") for side, v in named),
                           _file(o["job"], out, "more", "Milling plan", "Setups, cutters and passes, to change and run again with `phlasma cad cam3d`.")]}
-    S = spots(rep, _back(p["stl"], plan.get("rotate")), solid)
+    S = spots(rep, _back(stl, plan.get("rotate")), solid)
     for f in ([v for v in o.values() if isinstance(v, str) and os.path.isfile(v) and os.path.splitext(v)[1].lower() not in (".json",)]):
         os.remove(f)                                              # a program that did not pass is not left lying about
     if rep["result"] == "impossible" and S:
@@ -465,6 +592,8 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
 def suggest(p, last):
     """what to do instead of milling it"""
     plastic = p["material"] in ("delrin", "acrylic_cast")
+    if GROUP.get(p["material"]) == "wood":
+        return ["Ask for the part again in one thickness, with no pocket, so that it can be sawn from a board or a sheet.", "A joiner can make it from the drawing in several pieces, glued together. Each joint then has to be as strong as the wood round it, and that was not checked."]
     out = []
     if any(s["kind"] == "sharp inside corner" for s in last.get("spots") or []):
         out.append("Ask for the part again with rounded inside corners, if nothing square has to fit in them.")
@@ -477,7 +606,7 @@ def suggest(p, last):
 def howto(job, out, log, **opts):
     """verb: a finished part (a `cad make` folder, or a STEP and its material) -> how to make it: laser files for a flat or bent sheet part, a 3-axis program that passed its own replay, a print file, or a refusal that names the spots no cutter reaches (simulation only, nothing made)"""
     from .generator_contract import only_keys
-    only_keys("howto", job, {"run", "step", "material", "process", "controller", "crib", "minutes", "k_factor"})
+    only_keys("howto", job, {"way", "run", "step", "material", "process", "controller", "crib", "minutes", "k_factor"})
     from build123d import import_step
     t0, p = time.time(), read(job)
     os.makedirs(out, exist_ok=True)
@@ -496,10 +625,16 @@ def howto(job, out, log, **opts):
         ways = [("bend", lambda: by_bending(p, out, solid, float(job.get("k_factor", 0.4))))]
     else:
         ways = [("laser", lambda: by_laser(p, out, solid)), ("cnc3", lambda: by_mill(p, out, solid, job.get("controller", "linuxcnc"), job.get("crib"), minutes, log))]
-        if p["process"] == "cnc" and p["asked"]:                    # whoever asked for machining gets machining first
-            ways.reverse()
+        if job.get("way") == "cnc3":                                # asked for as the second choice
+            ways = ways[1:]
+        elif GROUP.get(p["material"]) == "wood":
+            ways.insert(1, ("saw", lambda: by_saw(p, out, solid)))
+        elif p["process"] == "cnc" and not job.get("crib"):
+            ways.insert(0, ("turn", lambda: by_lathe(p, out, solid)))
+        if p["process"] == "cnc" and p["asked"] and GROUP.get(p["material"]) != "wood":          # whoever asked for machining gets machining first
+            ways.sort(key=lambda w: w[0] == "laser")
     for way, go in ways:
-        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
+        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "turn": "Checking whether it can be turned from bar.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
         r = go()
         tried.append({"way": way, "ok": r["ok"], "why": r["why"]})
         if r["ok"]:
@@ -512,8 +647,11 @@ def howto(job, out, log, **opts):
         r = next((q for q in failed if q.get("because")), r)         # why it can't be milled says more than why it is no flat sheet
         S = r.get("spots") or []
         because = r.get("because", "shape")
+        wood = GROUP.get(p["material"]) == "wood"
         head = {"unreachable": f"It can't be milled: no straight cutter gets at {_count(S)}.", "fault": "", "planner": "No milling program that passes its own check was found.", "time": "No milling program was found in the time allowed.",
                 "no_data": "There is no milling data here for this material.", "shape": "It can't be cut and bent from one sheet as it is."}[because]
+        if wood:
+            head = "It can't be sawn from one board: it has a pocket or a step, and no router program for it was found."
         doc = {"result": "refused", "because": because, "headline": head, "why": r["why"], "machine": None, "tools": [], "assumes": ["The cutter set is assumed. A longer or thinner cutter could change the answer."] if because in ("unreachable", "planner") else [], "by_hand": [], "files": [],
                "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r)}
     doc.update(schema="phlasma.howto/1", tried=tried, label=LABEL, material=p["material"], seconds=round(time.time() - t0, 1))

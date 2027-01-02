@@ -13,6 +13,10 @@ HEAD = 2.0          # the head of a wood screw over its shank. MY CHOICE: a litt
 # what a board of each nominal thickness measures once planed, mm: hardwood, surfaced two sides, table 6-4; softwood, dressed dry, table 6-6 (chapter 6, research.fs.usda.gov/treesearch/62245, read 2 Jan 2027)
 HARD = (14.3, 20.6, 27.0, 33.3, 38.1, 44.5, 57.2, 69.9)          # 9/16, 13/16, 1 1/16, 1 5/16, 1 1/2, 1 3/4, 2 1/4, 2 3/4 in
 SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/4, 1 1/2, 2, 2 1/2 in
+# birch plywood: sheet thicknesses a mill lists, mm, and sheets glued face to face where one is too thin. Riga Ply data sheet 10/2025, "Standard thicknesses" (finieris.com/wp-content/uploads/2025/10/
+# Riga-Ply-datasheet-EN.pdf, read 2 Jan 2027); thinner and thicker ones are on the same list, but are seldom kept by a shop. At most three sheets, MY CHOICE
+PLY = (12.0, 15.0, 18.0, 21.0, 24.0, 27.0, 30.0)
+GLUED = {**{t: (t, 1) for t in PLY}, **{n * t: (t, n) for n in (2, 3) for t in PLY if 30 < n * t <= 72 and t >= 18}}
 SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
 STOCKY = 0.5        # and its back is at most this share of its reach thick. MY CHOICE
 SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
@@ -24,6 +28,7 @@ WHY = {"grain": "which way the grain runs is not stated: along the longest part 
        "flat": "which way the grain runs is not stated: along the longest side",
        "said": "the stated thickness is the board's: the bracket is sawn from it in one piece",
        "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
+       "sheet": "no thickness stated: the thinnest sheet, or two or three glued together, that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
        "dy": "hole spacing not stated: the screws follow the height of the back, about half the bracket's depth in all, MY CHOICE",
        "room": "hole spacing not stated: as far apart as the stated height leaves room for, MY CHOICE",
        "screw": "no screw size stated: a wood screw, MY CHOICE"}
@@ -36,8 +41,24 @@ def solid(spec):
     return bool((MATERIALS.get((spec or {}).get("material")) or {}).get("grain"))
 
 
+def plywood(spec):
+    return (spec or {}).get("material") == "birch_ply"
+
+
+def sawn(spec):
+    """is this part cut out of a board or a sheet, in one thickness?"""
+    return solid(spec) or plywood(spec)
+
+
+def sheets(t):
+    """(thickness of the sheet, how many are glued together) of a plywood part this thick; None when it is not sold so"""
+    return next((v for k, v in sorted(GLUED.items(), key=lambda q: q[1][1]) if abs(k - t) < 0.3), None)
+
+
 def board_list(spec):
-    """thicknesses in mm; the exact sixteenths of an inch where the request is in inches"""
+    """thicknesses in mm; the exact sixteenths of an inch where the request is in inches. Plywood is sold in mm everywhere"""
+    if plywood(spec):
+        return sorted(GLUED)
     row = SOFT if "pine" in str(spec["material"]) else HARD
     return [round(b / 1.5875) * 1.5875 for b in row] if spec.get("grid") == "in" else list(row)
 
@@ -101,6 +122,8 @@ def _back(spec, wide):
     from .matdb import MATERIALS
     m = MATERIALS[spec["material"]]
     F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
+    if plywood(spec):
+        return 1.5 * math.sqrt(6 * F * _reach(spec) / (wide * m["sy"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
     return 1.5 * math.sqrt(6 * F * _reach(spec) / (wide * m["grain"]["tension_across"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
 
 
@@ -109,10 +132,13 @@ def screw(spec, f, inch):
     from .grain import at_angle
     from .matdb import MATERIALS
     m = MATERIALS[spec["material"]]
-    g = m["grain"]
-    most = at_angle(g["crush"], g["crush_across"], AXES[spec["grain"]], AXES[f["normal"][1]]) / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])
     sf = (spec.get("limits") or {}).get("min_safety_factor") or m["sf"]
-    most = min(most, g["tension_across"] / sf / RIM)
+    if plywood(spec):          # no weak way in the plane of the sheet: one strength for the press of the head and the pull at its edge
+        most = m["sy"] / sf
+    else:
+        g = m["grain"]
+        most = at_angle(g["crush"], g["crush_across"], AXES[spec["grain"]], AXES[f["normal"][1]]) / sf
+        most = min(most, g["tension_across"] / sf / RIM)
     N = PRY * _pull(spec, f)
     return next((s for s in INCH if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), INCH[-1]) if inch else next((s for s in METRIC if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), METRIC[-1])
 
@@ -138,6 +164,18 @@ def grain_words(spec):
     size = {a: v.get("eq") or v.get("max") or 0 for a, v in (spec.get("size_mm") or {}).items()}
     big = sorted((a for a in size), key=lambda a: -size[a])
     return "along the length" if not g or not big or g == big[0] else "across the width" if len(big) > 1 and g == big[1] else "through the thickness"
+
+
+def glue_up(spec, t):
+    """(what to buy, what to do first) of a plywood part this thick, as sentences"""
+    got, f = sheets(t), lambda v: f"{v:.2f}".rstrip("0").rstrip(".")
+    if got is None:
+        near = sorted(GLUED, key=lambda b: abs(b - t))[:2]
+        return f"{f(t)} mm thick", f"{f(t)} mm is not a thickness birch plywood is usually sold in. The nearest are {f(min(near))} and {f(max(near))} mm: ask for the part again in one of them, or find a sheet that measures {f(t)} mm."
+    sheet, n = got
+    if n == 1:
+        return f"{f(sheet)} mm thick", ""
+    return f"{f(sheet)} mm thick, {n} pieces to glue together", f"Glue {n} pieces of {f(sheet)} mm plywood face to face with wood glue, clamp them all over and let the glue dry. Together they are {f(t)} mm thick."
 
 
 def season(spec, wide):
@@ -226,8 +264,8 @@ def spread(spec, f):
 
 def settle(spec, text=None, word=None):
     """the same spec with the open points of a part in solid wood filled in (in place). Nothing stated is touched, and another material is left alone"""
-    if not solid(spec) or spec.get("solid"):
-        return unsettle(spec) if spec.get("grain") and any(i.get("wood_screw") for i in spec.get("interfaces") or []) else spec
+    if not sawn(spec) or spec.get("solid"):
+        return unsettle(spec) if (spec.get("grain") or any(a.get("key") == "context.board" for a in spec.get("assumed") or [] if isinstance(a, dict))) and any(i.get("wood_screw") for i in spec.get("interfaces") or []) else spec
     told = spec.setdefault("assumed", [])
     why = {str(a.get("key")): a for a in told if isinstance(a, dict)}
     drop = lambda *keys: [told.remove(why.pop(k)) for k in keys if k in why]
@@ -239,7 +277,10 @@ def settle(spec, text=None, word=None):
     text = str(spec.get("text") or "") if text is None else text
     inch = spec.get("grid") == "in" or bool(re.search(r"\d\s*(?:in\b|inch|\"|\u201d)|#\s?\d", text))
     bracket, f = is_bracket(spec), _fixed(spec)
-    if word:
+    if plywood(spec):
+        spec["grain"] = None          # its layers run both ways
+        drop("grain")
+    elif word:
         spec["grain"] = way(spec, word)
         drop("grain")
     elif not spec.get("grain") or "grain" in why:
@@ -256,10 +297,11 @@ def settle(spec, text=None, word=None):
             assume("context.board", t["value"], WHY["said"])
         elif not t and ("y" not in size or "size_mm.y" in why):
             lst = board_list(spec)
-            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0 and _back(spec, b) <= STOCKY * _reach(spec)), lst[-1])
+            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= (18.0 if plywood(spec) else 19.0) and _back(spec, b) <= STOCKY * _reach(spec)), lst[-1])
             size["y"] = {"eq": v}
-            assume("size_mm.y", v, WHY["board"])
-            assume("context.board", v, WHY["board"])
+            reason = WHY["sheet" if plywood(spec) else "board"]
+            assume("size_mm.y", v, reason)
+            assume("context.board", v, reason)
     for i in rows:
         key, iid = f"interfaces.{i['id']}", i["id"]
         gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))

@@ -69,7 +69,7 @@ def _variants(spec):
         if rib:
             raise No("a bent sheet bracket has no rib")
         return out
-    if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("grain"):          # sawn in one piece from the board whose thickness this is: no gusset to glue in
+    if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood":          # sawn in one piece from the board or the sheet whose thickness this is: no gusset to glue in
         return out
     return out + [("angle_rib", "an L with one rib in the middle of its width, which carries bending at the corner with little metal", _ways(spec, 1)),
                   ("angle_gussets", "an L with a gusset along each side, the stiffest form, with the screws between them", _ways(spec, 2))]

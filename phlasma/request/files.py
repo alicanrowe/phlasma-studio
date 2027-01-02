@@ -93,30 +93,10 @@ def threads(cand, params):
     return list(merged.values())
 
 
-def flat_dxf(solid, normal, path):
-    """the cut outline of a flat part as true lines and arcs: the section with the most material near either face or at mid thickness (so a countersink does not widen its hole).
-    Returns the section area in mm2"""
-    from build123d import ExportDXF, Plane, Unit, section
-    i = "xyz".index(normal)
-    bb = solid.bounding_box()
-    lo, hi = tuple(bb.min)[i], tuple(bb.max)[i]
-    c = list(bb.center())
-    best = None
-    for f in (0.5, 0.02, 0.98):
-        o = list(c)
-        o[i] = lo + f * (hi - lo)
-        z = [0, 0, 0]
-        z[i] = 1
-        pl = Plane(origin=tuple(o), x_dir=(0, 1, 0) if i == 0 else (1, 0, 0), z_dir=tuple(z))
-        s = section(solid, section_by=pl)
-        if best is None or s.area > best[0].area * (1 + 1e-9):
-            best = (s, pl)
-    s, pl = best
-    ex = ExportDXF(unit=Unit.MM)
-    ex.add_layer("CUT")
-    ex.add_shape(pl.to_local_coords(s).edges(), layer="CUT")
-    ex.write(path)
-    return s.area
+def flat_dxf(solid, normal, path, material=None):
+    """the cut outline of a flat part as true lines and arcs, with a cross for every hole too small to cut in this material (cad/blank.py). Returns the area inside the cut lines in mm2"""
+    from ..cad import blank
+    return blank.file(solid, normal, path, material)
 
 
 def mesh_files(solid, stl, glb, material):
@@ -169,7 +149,7 @@ def write_all(spec, cand, params, fin, out, log):
     flat = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None)
     if flat:
         from ..cad.buildable import dxf_outline
-        area = flat_dxf(solid, flat["normal"], p(".dxf"))
+        area = flat_dxf(solid, flat["normal"], p(".dxf"), spec.get("material"))
         poly = dxf_outline(p(".dxf"))
         rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
                          "DXF opened again, closed loops found, area compared with the solid's section", "Does the DXF outline match the part?"))
