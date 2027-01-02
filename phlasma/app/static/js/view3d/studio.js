@@ -56,7 +56,7 @@ export function studioLight(renderer) {
 }
 
 /** extra lamps for cloth and leather, which are dark and have no mirror to catch the softboxes: two from behind for the outline, one from the side for the folds */
-export function rimLamps() { return [[-1.0, 0.75, 0.55, 3.0], [1.0, 0.6, 0.5, 2.6], [-0.75, -0.55, 0.75, 0.9]].map(([x, y, z, power]) => { const l = new DirectionalLight(0xffffff, power); l.userData.dir = [x, y, z]; l.visible = false; return l; }); }
+export function rimLamps() { return [[-1.0, 0.75, 0.55, 5.2], [1.0, 0.6, 0.5, 4.6], [-0.75, -0.55, 0.75, 0.9]].map(([x, y, z, power]) => { const l = new DirectionalLight(0xffffff, power); l.userData.dir = [x, y, z]; l.visible = false; return l; }); }
 /** three high lamps. Their overlapping shadows stand in for the soft dark where one part meets another. */
 export function lamps() {
   return [[-0.55, 0.5, 1.5, 0.34], [0.5, 0.1, 1.5, 0.16], [-0.05, -0.5, 1.5, 0.18]].map(([x, y, z, power]) => {
@@ -125,8 +125,8 @@ export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
   if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
-  const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker, cooler-looking of the two and takes a finer grain
-  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.62);
+  const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker of the two and takes a finer grain and a tighter shine; aluminium is pale and soft
+  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.36); const soft_ = steel && fin.id !== 'polished' ? 0.6 : !fin.color && /^(?:[2567]0\d\d|MIC6|alumin)/i.test(m?.id || '') ? 1.2 : 1; if (soft_ !== 1) fin = { ...fin, flat: fin.flat * soft_, side: fin.side * (soft_ < 1 ? 0.75 : 1.08) };
   if (fin.color) mat.color.setRGB(...fin.color); if (fin.id !== 'bronze') { const c = mat.color, lo = Math.min(c.r, c.g, c.b), hi = Math.max(c.r, c.g, c.b); if (hi - lo < 0.05 * hi) c.setRGB(...Array(3).fill((c.r + c.g + c.b) / 3)); } // grey metal is grey: no tint
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
@@ -187,6 +187,8 @@ float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() 
  #if PH_MODE == 1
  { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; reflectedLight.indirectSpecular *= clamp(1.04 + 1.15 * po.y - 0.90 * po.x, 0.30, 1.6) * mix(uEdge, 1.0, end); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
  #endif
+// a white card fills the dark side: inside a corner the metal is dim, never black
+ { vec3 fill = 0.030 + material.specularColor * (0.06 + 0.02 * vUp); fill *= clamp(1.0 + 2.6 * vPhO.z, 0.55, 1.5); reflectedLight.indirectSpecular += fill * exp(-reflectedLight.indirectSpecular / fill); }
 #ifdef PH_CUT
  if (cutF > 0.5) { // where the saw went: milled flat, fine lines at 45 degrees, the light falling off across it and the shade of what stands in front of it. Duller and more even than any face that is really there
    vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.60 - 0.42 * to.x + 0.34 * to.z, 0.16, 1.15), shade = mix(0.42, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
@@ -226,6 +228,7 @@ function hide(mat, wear = 1) {
       .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(0.7, 2.0, hw), 1.0);
         float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y) + 0.16 * (ph_n(hp * 0.045 + 2.0) - 0.5) + 0.10 * (ph_n(hp * 0.4) - 0.5) * hon.y, 0.2, 1.0);`)
       .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; float hb = hd_worn(hp, (1.0 - vRim) * 80.0), turn = smoothstep(0.12, 0.55, abs(dot(normalize(vViewPosition), normal))); vec2 wb = vec2(dFdx(hb), dFdy(hb)) * turn; wb /= 1.0 + length(wb) / (0.55 * hw); hg *= 0.4 + 0.6 * turn; /* seen edge on, a relief finer than the picture would only glitter */ normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))) + wb, faceDirection); }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n { float rimE = pow(1.0 - saturate(abs(dot(normalize(vNormal), normalize(vViewPosition)))), 3.0); reflectedLight.indirectSpecular += vec3(0.34 * rimE); } // a light from behind all round the outline: black leather on black`)
       // where the relief is as fine as the picture, its highlights spread into a sheen instead of glittering
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
  { vec3 nx = dFdx(normal), ny = dFdy(normal); float rough = min(0.30, 0.55 * (dot(nx, nx) + dot(ny, ny))); material.roughness = min(1.0, sqrt(material.roughness * material.roughness + rough)); material.clearcoatRoughness = min(1.0, sqrt(material.clearcoatRoughness * material.clearcoatRoughness + rough)); }`);
