@@ -90,6 +90,7 @@ DRIFT = 0.01                                                # share of the load 
 PRESS = 0.05                                                # share of a load that pushes a bolted part onto its base from which the base is not taken for granted. MY CHOICE
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
+WOOD_RINGS = (1.5, 0.75)                                    # elements at a wood screw, at the wall and under its head, over those at a washer: the head is where wood is worked hardest, the wall end only takes the load sideways. MY CHOICE
 WOOD_MESH = 1.5                                             # a wood screw has two ends where it loads the part, and a small head: for each of them so many times the elements before they are coarsened. MY CHOICE
 WOOD_EDGE = 1.5                                             # the same distance in wood: FPL-GTR-282 page 8-16, bolts at least 1.5 diameters from an edge; asked of wood screws too, MY CHOICE
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
@@ -875,7 +876,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                 for hl in found[iid]:
                     Rw = washer_d(w, hl["d"]) / 2
                     c = hl["at"] + w["n"] * (w["at"] @ w["n"] - hl["at"] @ w["n"])
-                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v) - w["n"] * s, target[2] * Rw) for s in ((0.0, hl["length"]) if w.get("wood_screw") else (0.0,)) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]          # a wood screw presses under its head as well
+                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v) - w["n"] * s, target[2] * Rw * g) for s, g in (((0.0, WOOD_RINGS[0]), (hl["length"], WOOD_RINGS[1])) if w.get("wood_screw") else ((0.0, 1.0),)) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]          # a wood screw presses under its head as well
     curved = [c for c in M.cyls if c["kind"] == "hole" and not any(np.linalg.norm(np.cross(c["at"] - x["at"], x["axis"])) < 0.02 and abs(c["axis"] @ x["axis"]) > 0.999 for x in under)]
     fine = [max(c["d"] / 2 / target[3], h / 6) for c in curved]
     spend = sum(math.radians(c["arc_deg"]) * c["d"] / 2 * c["length"] / e ** 2 for c, e in zip(curved, fine))
