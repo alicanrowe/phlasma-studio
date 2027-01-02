@@ -327,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
             if seg[3:] == ["cancel"]:
                 return self._send(200, {"cancelled": self.server.maker.stop(seg[1])})
             if len(seg) == 3:
-                return self._send(201, self.server.maker.start(seg[1], root, again=b.get("again") is True))
+                return self._send(201, self.server.maker.start(seg[1], root, again=b.get("again") is True, way=b.get("way")))
         if len(seg) == 3 and seg[0] == "runs" and seg[2] == "thumb" and runs.root_of(seg[1]):
             try:
                 data = base64.b64decode(str(b.get("image", "")).split(",", 1)[-1], validate=True)

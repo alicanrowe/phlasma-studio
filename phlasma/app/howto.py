@@ -119,14 +119,23 @@ def dress(doc, d, root, unit=None):
         if os.path.isabs(rel) or rel.split(os.sep)[0] == ".." or not os.path.isfile(p):
             continue
         files.append({"path": f"{at}/{rel.replace(os.sep, '/')}", "name": f["name"], "group": f["group"], "label": f["label"], "about": _sentence(f.get("about") or ""), "size": os.path.getsize(p)})
-    m = doc.get("machine") or {}
+    m, wood = doc.get("machine") or {}, _wooden(doc.get("material"))
+    work = lambda x: units.work(_sentence(x), unit)          # as the files window writes the same lines
+    sets = [{**{k: units.work(q[k], unit) for k in ("name", "stock", "zero", "up", "hold")}, "cutters": [_cutter(x, unit) for x in q["cutters"]], "move": q["move"], "block": q["block"]} for q in doc.get("setups") or [] if q.get("move")]
+    s0 = doc.get("start")
     return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in doc.get("why") or []],
-            "instead": [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and t.get("why") != doc.get("why")],
+            "instead": [] if doc["result"] in ("saw", "turn", "laser") else [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and not (wood and t["way"] == "laser") and t.get("why") != doc.get("why")],
             "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith("assumed") else f"Source: {m['source']}")} if m else None,
+            "start": {"name": s0["name"], "spec": units.work(s0["spec"], unit, up=True)} if s0 else None, "steps": [work(x) for x in doc.get("steps") or []], "setups": sets, "also": doc.get("also"), "second": bool(doc.get("second")),
             "tools": [{"name": _cutter(t["name"], unit), "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [_by_hand(_sentence(x), unit) for x in doc.get("by_hand") or []],          # a drill keeps the size it is sold in
             "assumes": [_say(x, unit) for x in [*(doc.get("assumes") or []), *(w for w in doc.get("warnings") or [] if not str(w).startswith(INSIDE))]], "sources": [_sentence(x) for x in doc.get("sources") or []],
             "files": files, "spots": [{"text": _say(s["text"], unit), "at": s["at"]} for s in doc.get("spots") or [] if s.get("at")], "more_spots": doc.get("more_spots") or 0, "suggest": [_say(x, unit) for x in doc.get("suggest") or []],
             "label": _sentence(doc.get("label") or "simulation only, nothing built"), "seconds": doc.get("seconds"), "again": doc.get("because") == "time"}
+
+
+def _wooden(material):
+    from ..request.matdb import MATERIALS
+    return (MATERIALS.get(material) or {}).get("family") == "wood"
 
 
 # ---------------------------------------------------------------- in the worker
@@ -134,7 +143,7 @@ def work(root):
     """ask the verb, in this process, writing down each step as it says it"""
     from ..cad.howto import howto
     path, d = _state(root), os.path.join(root, "howto")
-    st = {"state": "working", "started": _obj(path).get("started") or time.time(), "steps": []}
+    st = {"state": "working", "started": _obj(path).get("started") or time.time(), "steps": [], **({"way": w} if (w := _obj(path).get("way")) else {})}
 
     def log(ev, *a, **k):
         if ev == "progress" and k.get("text") and (not st["steps"] or st["steps"][-1]["text"] != k["text"]):
@@ -142,7 +151,8 @@ def work(root):
             _write(path, st)
     _write(path, st)
     try:
-        howto({"run": os.path.join(root, "out")}, d, log)
+        way = _obj(path).get("way")
+        howto({"run": os.path.join(root, "out"), **({"way": way} if way else {})}, d, log)
         st["state"] = "done"
     except Exception as e:  # noqa: BLE001 - it ends here: the part stands as it was
         st.update(state="error", detail=f"{type(e).__name__}: {e}")
@@ -176,12 +186,12 @@ class Maker:
             return {"state": state, "started": st.get("started"), "steps": [s["text"] for s in st.get("steps") or []]}
         return {"state": state or "none", **({"why": st.get("why") or BROKE} if state in ("stopped", "error") else {})}
 
-    def start(self, rid, root, again=False):
-        """ask, unless it is being worked out or known already; -> the same as get"""
+    def start(self, rid, root, again=False, way=None):
+        """ask, unless it is being worked out or known already; -> the same as get. `way` "cnc3": a milling program, where the first answer is another one"""
         with self.lock:
             if not self.closed and rid not in self.live and rid not in self.queue and (again or not folder(root)):
                 shutil.rmtree(os.path.join(root, "howto"), ignore_errors=True)
-                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": []})
+                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": [], **({"way": way} if way == "cnc3" else {})})
                 self.queue.append(rid)
                 self._next()
         return self.get(rid, root)

@@ -4,7 +4,7 @@ How to hold it is advice (ours): nothing holds the part in the simulation. Simul
 import math
 
 GRIP = 3.0          # mm: the least a vise can hold on to (ours)
-WORK = {"rough": "clears the bulk", "finish": "finishes", "drill": "drills", "slot": "cuts slots", "contour": "follows the outline", "pencil": "cleans the corners", "rest": "clears what is left"}
+WORK = {"rough": "clears the bulk", "finish": "finishes", "drill": "makes the holes", "slot": "cuts slots", "contour": "follows the outline", "pencil": "cleans the corners", "rest": "clears what is left"}
 
 
 def _mm(v):
@@ -85,10 +85,8 @@ def describe(plan, stl, names):
             up = f"Stand it up as in the picture. It now lies {across}, {_mm(size[2])} mm high."
         if grip >= GRIP:
             hold = (f"Hold it in a vise by its lowest {_mm(math.floor(grip * 2) / 2)} mm or less. The cutters stop there." if i == 0 else f"Hold it by the sides that are finished, in soft jaws, below the top {_mm(max(0.5, -floor))} mm. The cutters stop there.")
-        elif i == 0 and m >= 8:
-            hold = f"Screw or clamp the stock down by the {_mm(m)} mm rim round the part, on a flat board you can cut into. This side cuts the part free, so stick the part itself down too, with double-sided tape."
         else:
-            hold = "The cutters go right through to the bottom. Stick it down with double-sided tape or hold it on a vacuum plate, on a flat board you can cut into."
+            hold = "The cutters go right through and clear the stock all round the part, so no clamp can stay on it. Stick it down with double-sided tape or hold it on a vacuum plate, over a flat board you can cut into."
         order = {}
         for o in q["ops"]:
             order.setdefault(o["tool"], []).append(WORK.get(o["op"], "cuts"))

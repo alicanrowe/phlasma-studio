@@ -654,6 +654,8 @@ def howto(job, out, log, **opts):
             head = "It can't be sawn from one board: it has a pocket or a step, and no router program for it was found."
         doc = {"result": "refused", "because": because, "headline": head, "why": r["why"], "machine": None, "tools": [], "assumes": ["The cutter set is assumed. A longer or thinner cutter could change the answer."] if because in ("unreachable", "planner") else [], "by_hand": [], "files": [],
                "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r)}
+    if job.get("way"):
+        doc["second"] = True                                        # not what was answered first
     doc.update(schema="phlasma.howto/1", tried=tried, label=LABEL, material=p["material"], seconds=round(time.time() - t0, 1))
     for f in doc["files"]:
         if not os.path.getsize(os.path.join(out, f["path"])):
