@@ -1,8 +1,26 @@
 # Stinger r15: what to order, from whom, in which order
 
-# DO NOT ORDER YET
+# {{banner}}
 
-Wait until the recheck of the r15 CAD is released, and until `OPEN_ITEMS.md` shows no failing check. Nothing has been ordered. Nothing has been built or bench tested.
+Nothing has been bench tested. Most prices below are estimates or old quotes.
+
+## Measure these on arrival, before you cut, drill or order what depends on them
+
+| Measure first | Then release |
+|---|---|
+| The 20 drum discs, clamped in one stack | drum core (CNC), the two 5 mm rods, the six M6 rods |
+| Rails: first hole from the end, spacing. Blocks: pattern and thread depth | base plate, Y plate, cross plate, Z carriage plate; tapping any rail hole |
+| Lead screw nuts: flange, holes, barrel. Lead: 10 turns for 20 mm | Z nut block, `x_nut_block` print |
+| Reducer: output threads and depth, bore, key, mass. Motor flange: M5 threads or plain holes | reducer flange plate (CNC), right yoke arm, the four motor screws |
+| 6004, 6201 and 6002: outside diameter; inner corner of the 6002 | both yoke arms, cradle plates, trunnion drive shaft (CNC) |
+| LMK8UU: hole pattern, 16.97 mm square | X plate |
+| Load cell: hole pattern, which end is M4 | Z tongue, Z nut block |
+| Springs: free length 32.0, closed 8.3 or less | bed assembly |
+| One spring plunger in a reamed 8 H7 test hole | reaming the six guide wedges |
+| Your six chisels: width, thickness, length | guide faces, guide wedges, jaws (CNC). Last of all |
+| Pumps, relay board, servo, AS5600 board, float switches, Y idler | the prints that hold them |
+
+`MEASURE_ME.md` has the sizes and how far off each may be.
 
 Before you order anything, run this. It must say that the package matches its CAD:
 
@@ -18,11 +36,11 @@ python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --che
 
 ## The order of ordering
 
-**Wave 1. Things that decide sizes. Order, measure, then go on.** Rails and blocks, the lead screws with their nuts, the Y idler, the reducer, all five motors, the load cell, the bearings, LMK8UU, the spring plungers (one extra), springs, pumps, relay, the magnet and the cable chain. Also the 20 drum discs (`scs/drum_lamination_0.250in.dxf` x 6 and `scs/drum_lamination_open_0.250in.dxf` x 14), because the drum core's length follows their stack. Measure everything in `MEASURE_ME.md`. If a size differs from the CAD, change the CAD and make the package again before wave 2.
+**Wave 1. Things that decide sizes. Order, measure, then go on.** Rails and blocks, the lead screws with their nuts, the Y idler, the reducer, all five motors, the load cell, the bearings, LMK8UU, the spring plungers (one extra), springs, pumps, relay, the magnet and the cable chain. Ask for the six custom springs now: they take longest. Also the 20 drum discs (`scs/drum_lamination_0.250in.dxf` x 6 and `scs/drum_lamination_open_0.250in.dxf` x 14), because the drum core's length follows their stack. Measure everything in `MEASURE_ME.md`. If a size differs from the CAD, change the CAD and make the package again before wave 2.
 
 **Wave 2. Plates.** The rest of `scs/`. Ask SendCutSend's order review about each file; a person has not looked at them yet.
 
-**Wave 3. CNC.** Send `CNC_RFQ.md` for quotes now if you like: a quote costs nothing. Release the drum core only after the disc stack is measured. Release the six jaws last, after the chisel widths are settled.
+**Wave 3. CNC.** Send `CNC_RFQ.md` for quotes now if you like: a quote costs nothing. Release the drum core only after the disc stack is measured, and the drive shaft and the reducer flange plate only after the 6002 and the reducer are. Release the six jaws last, after the chisel widths are settled.
 
 **Wave 4. Electronics, water, screws, consumables.** No sizes depend on them, except the controller board stack.
 
@@ -32,7 +50,7 @@ python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --che
 
 ## Recommended, not required: a second e-stop at the front
 
-The e-stop sits in the lid of the controller box, at the back. Someone who loads chisels stands at the front and has to reach over the machine. A second latching button at the front, its NC contact **in series** with the first one in the relay's coil wire, costs about $12 with 2 m of cable. Its second contact goes in series with the sense line to DIAG7. It is not in the BOM total and not in the CAD.
+The e-stop sits in the lid of the controller box, at the back. Someone who loads chisels stands at the front and has to reach over the machine. A second latching button at the front, its NC contact **in series** with the first one in the relay's coil wire, costs about $12 with 2 m of cable. It is not in the BOM total and not in the CAD.
 
 ## Out of stock on 1 Jan 2027
 

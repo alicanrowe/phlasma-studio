@@ -322,6 +322,12 @@ def drawers_ok(stage, parts):
     return bad
 
 
+def poses_old(cad, fw):
+    """the positions and safe moves that the firmware carries have to come from this stinger.py"""
+    h = hashlib.sha256((cad / 'stinger.py').read_bytes()).hexdigest()[:16]
+    return [f'firmware/{n} was made from another stinger.py ({h} now): run tools/{t} again' for n, t in (('poses.json', 'make_poses.py'), ('safe_envelopes.json', 'firmware_sweep.py')) if h not in (fw / n).read_text()[:3000]]
+
+
 def whole(cad, keep=None, quick=False, dry=False):
     import package_bom, package_docs
     from phlasma.cad import package_lock
@@ -415,9 +421,10 @@ def whole(cad, keep=None, quick=False, dry=False):
     fm = (log / 'file_match.log').read_text()
     if re.search(r'\bFAIL\b', fm) or 'Traceback' in fm or not re.search(r'bad: 0\b', fm): fails += [f'file_match: {x.strip()[:200]}' for x in fm.splitlines() if 'FAIL' in x] or ['file_match.py did not finish clean']
     say('every file compared with its model part:', (re.findall(r'.*bad: .*', fm) or ['no result'])[-1][:120])
-    package_docs.finish(stage, ready, fails, notes, rep)
-    fails += bad
     if cad_sources(cad) != before: fails.append('the CAD changed while the package was being made: run again')
+    fails += poses_old(cad, PKG / 'firmware')
+    package_docs.finish(stage, ready, fails, notes, rep, time.strftime('%-d %b %Y'))
+    fails += bad
     if dry: print(*[f'FAIL: {x}' for x in fails], *[f'note: {x}' for x in notes], f'dry run, the package is in {stage}', sep='\n'); return 1 if fails else 0
     moved, new, changed = install(stage, PKG)
     package_lock.write(PKG, cad, entries(cad), WATCH, cad_sources=before, failed=fails, leave_out=sorted(OUTPUTS))

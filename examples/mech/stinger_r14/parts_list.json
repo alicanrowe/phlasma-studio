@@ -102,7 +102,7 @@
   "part": "trunnion idle shaft",
   "kind": "cnc",
   "process": "CNC lathe + mill",
-  "material": "416 stainless",
+  "material": "416 stainless, annealed or harder",
   "finish": "one piece: 6 h7 pilot, 40 flange with 4 x 5.5 on 28 PCD, 12 h6 seat (6201)",
   "note": "1",
   "file": "cnc/trunnion_idle_shaft.step"

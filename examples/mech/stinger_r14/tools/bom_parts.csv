@@ -19,8 +19,8 @@ Motion,MGN12H rail 400 mm + 2 blocks (X),2,Amazon / eBay / VXB,MGN12H-400,55,2,,
 Motion,MGN12H rail 350 mm + 2 blocks (Z),2,Amazon / eBay / VXB,MGN12H-350,50,2,,est.,,not read,,"A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED"
 Motion,"GT2 16T 5 mm motor pulley, 16T toothed idler with 5 mm bore (9 mm high), 6 mm belt 2 m (Y)",1,Amazon,GT2-6mm,15,1,,est.,,,,"buy a spare pulley. Measure the idler: 5 bore, 9 high is ASSUMED"
 Drive r8,"NEMA 17 stepper 59 N cm, 48 mm, 5 mm shaft (X shift)",1,STEPPERONLINE,17HS19-2004S1,9.62,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1,
-Drive r8,"Z motor: NEMA 17 stepper 76 N cm, 2.1 A, 42 x 42 x 60 mm, 5 mm D shaft x 24 long",1,STEPPERONLINE,17HS24-2104S,13.24,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s,500 mm leads without a plug: extend to 1.05 m. 12 mm longer than the motor before it
-Drive r8,"Tr8x2 lead screw 400 mm with flanged nut, cut to 375 mm (X) and 325 mm (Z)",2,Amazon / any,"Tr8x2, single start",18,2,,est.,,,,"2 mm LEAD (single start), not the common 8 mm. Nut: oil-filled bronze or PTFE lined, 22 flange, 4 x 3.5 holes on a 16 circle. A dry nut takes Z under its margin"
+Drive r8,"Z motor: NEMA 17 stepper 65 to 76 N cm (two maker's sheets), 2.1 A, 42 x 42 x 60 mm, 5 mm D shaft x 24 long",1,STEPPERONLINE,17HS24-2104S,13.24,1,,listed,2027-01-01,in stock,https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s,500 mm leads without a plug: extend to 1.05 m. 12 mm longer than the motor before it
+Drive r8,"Tr8x2 lead screw 400 mm with flanged plain bronze nut, cut to 375 mm (X) and 325 mm (Z)",2,Amazon / any,"Tr8x2, single start",18,2,,est.,,,,"2 mm LEAD (single start), not the common 8 mm. Nut: plain bronze ONLY, 22 flange, 4 x 3.5 holes on a 16 circle. A PTFE-lined nut lets the head run down when the power is off"
 Drive r8,"Flexible coupler 5 to 8 mm, 19 dia x 25 long",2,Amazon / any,D19L25 5-8,4,2,,est.,,,,
 Drive r8,"Set collar DIN 705 A 8 mm, 16 OD x 8 (screw ends)",4,Zoro (JW Winco),705-8-E-NI,5.69,4,,seen,2026-12-02,not read,https://www.zoro.com/jw-winco-set-screw-shaft-collars-705-8-e-ni/i/G122731988/,
 Drive r8,Shim washer DIN 988 8 x 14 x 1,4,McMaster-Carr / any,DIN 988 8x14x1,0.3,10,1 pack of 10,est.,,,,
@@ -28,8 +28,8 @@ Drive r8,608-2RS bearing (screw thrust ends),2,VXB / any,608-2RS,1.5,2,,est.,,,,
 Drive r8,Aluminium spacer 6 OD x 3.4 ID x 50 (Z motor),4,McMaster-Carr / any,"M3 clearance, 50 long",1.2,4,,est.,,,,
 Bed,"8 mm h6 rod 56 mm, one end tapped M4 x 14 deep (bed)",4,Misumi (or cut from 1 m of rod),stock/bed_rod.step,4,4,,est.,,,,
 Bed,"8 mm rod for the back tongue: 49.3 long, one end tapped M4 x 12 deep",2,Misumi (or cut from the same rod),stock/holder_rod.step,3,2,,est.,,,,
-Bed,LMK8UU square flange linear bearing 8 x 15 x 24,4,Amazon / any,LMK8UU,3.5,4,,est.,,not read,https://www.tuli.si/media/custom/upload/LMK-UU-Linear-Bearings.pdf,"25 x 25 flange, 4 x 3.4 holes on 18 mm: check before drilling the X plate"
-Bed,"Compression spring, 8.5 ID x 13 OD, free length 32.0 mm, about 1.6 N/mm (bed 4, tongue 2)",6,Lee Spring / McMaster-Carr,"ID 8.5, OD 13, L0 32, 1.6 N/mm",2.5,6,,est.,,,,not the 30.9 mm one of the r13 report: it would let the bed hang. Measure the free length of all six
+Bed,LMK8UU square flange linear bearing 8 x 15 x 24,4,Amazon / any,LMK8UU,3.5,4,,est.,,not read,https://www.tuli.si/media/custom/upload/LMK-UU-Linear-Bearings.pdf,"25 x 25 flange, 4 x 3.4 holes, 16.97 mm square (on a 24 mm circle): check before drilling the X plate"
+Bed,"Compression spring, custom: free length 32.0 mm, 1.6 N/mm, ID 8.5 or more (over an 8 mm rod), OD 13 or less, solid height 8.3 mm or less, works down to 8.5 mm (bed 4, tongue 2)",6,Lee Spring / MW Components (custom),"custom, by this specification",15,6,,est.,,,https://www.mwcomponents.com/shop/s-1467cs,"No catalogue part found on 2 Jan 2027. The nearest, Century S-1467CS in the link, fits in size (OD 11.1, ID 9.02, free 31.75, 1.75 N/mm, solid 7.87), but its maker allows 14.2 mm of travel; this machine uses 16 mm at rest and 23.5 mm at most. Do not buy it. Example to give the maker: 1.1 mm music wire, OD 13, about 5.4 active and 7.4 total coils, ends closed and ground, solid 8.1. That is about 970 MPa at full travel, high for music wire: ask the maker to confirm it. Small-lot price is a guess. Measure the free length of all six"
 Bed,"8 mm shaft collar, clamp type, 16 OD (top stops)",6,McMaster-Carr,8 mm clamp collar,4,6,,est.,,,,
 Bed,"3M VHB adhesive transfer tape F9473PC, 0.26 mm, 1 in wide (pan to bed plate)",1,Zoro,"F9473PC, 5 yd",29.45,2,1 pack of 2,seen,2027-01-01,not read,https://www.zoro.com/3m-transfertape-transparent-5ydl-1inw-pk2-3m-f9473pc/i/G5742974,"sold as a pack of two at $29.45 each, 1 in x 5 yd"
 Bed,Neutral-cure silicone sealant (four pan corners),1,hardware store,neutral cure,8,1,,est.,,,,
@@ -65,6 +65,7 @@ Sensing,24 V to 5 V regulator for the camera node,1,Pololu,2851 D24V50F5,32.95,1
 Electronics,"Raspberry Pi 4 Model B, 4 GB (Klipper host)",1,Adafruit,4296,120,1,,listed,2027-01-01,in stock,https://www.adafruit.com/product/4296,PiShop's $100 one is out of stock since 12 Dec
 Electronics,24 V to 5 V 5 A regulator for the Pi 4,1,Pololu,2851 D24V50F5,32.95,1,,listed,2027-01-01,"rationed, backorders allowed",https://www.pololu.com/product/2851,
 Electronics,"32 GB microSD card, class A1 (one for each Pi)",2,any,microSD 32 GB A1,9,2,,est.,,,,
+Electronics,"Small microSD card, 32 GB or less, FAT32 (flashes the Octopus)",1,any,"microSD, 8 to 32 GB",6,1,,est.,,,,"only needed once. If a larger card is all you find, make one FAT32 partition on it"
 Electronics,"BIGTREETECH Octopus V1.1 (STM32F446, 8 driver slots)",1,3DJake / BIQU,Octopus V1.1,58.21,1,,listed,2027-01-01,"2 left, without VAT and shipping",https://www.3djake.com/bigtreetech/octopus,
 Electronics,"TMC2209 driver modules with heatsink (X, Y, Geneva)",3,3DJake / BIQU,TMC2209 V1.3,6.17,3,,listed,2027-01-01,back on 11 Jan 2027,https://www.3djake.com/bigtreetech/stepper-motor-driver,
 Electronics,BIGTREETECH TMC5160T Pro V1.0 plug-in driver with heatsink (Z and pitch),2,3DJake / BIQU,TMC5160T Pro V1.0,22.05,2,,listed,2027-01-01,in stock,https://www.3djake.com/bigtreetech/stepper-motor-driver,BIQU lists $18.99
@@ -72,11 +73,10 @@ Electronics,"2.54 mm jumper caps for the driver sockets: 4 each at MOTOR2_1 and 
 Electronics,"Mean Well HLG-185H-24A supply, 24 V 7.8 A, IP65 (228 x 68 x 38.8, the same case as the HLG-150H that the CAD draws)",1,TRC Electronics,HLG-185H-24A,64.09,1,,seen,2027-01-01,"in stock (762, search result)",https://www.trcelectronics.com/products/mean-well-hlg-185h-24a,
 Electronics,"24 V coil 30 A relay module, 66 x 40 board, 4 holes (the e-stop contactor)",1,Amazon,SLA-24VDC-SL-C module,8,1,,est.,,,,hole pattern 59 x 33 was read off a photo: measure on arrival
 Electronics,"22 mm latching e-stop, 1 NC",1,Amazon / DigiKey,XB2-BS542 class,8,1,,est.,,,,
-Electronics,Second NC contact block for the e-stop button (sense to DIAG7),1,Amazon / DigiKey,"ZB2-BE102C class, same make as the button",4,1,,est.,,,,
 Electronics,M20 cable gland with multi-hole insert (4 x 4 to 5 mm),5,Amazon,"M20 multi-hole, IP67",3,5,,est.,,,,
 Electronics,"3-pole IP68 inline connector + fused, switched mains cord, 3.15 A slow-blow",1,Amazon,inline IP68 3P,16,1,,est.,,,,
 Electronics,"Inline blade fuse holder + 2 A fuse (Pi regulator feed, camera node feed)",2,Amazon,inline ATO + 2 A,3,2,,est.,,,,
-Electronics,"2-core 24 AWG cable, 8 m (end stops, floats, e-stop sense, fan)",1,Amazon,2 x 24 AWG,8,1,,est.,,,,
+Electronics,"2-core 24 AWG cable, 8 m (end stops, floats, fan)",1,Amazon,2 x 24 AWG,8,1,,est.,,,,
 Electronics,"2-core 20 AWG cable, 1 m (Pi regulator feed)",1,Amazon,2 x 20 AWG,2,1,,est.,,,,
 Electronics,"2-core 22 AWG cable, 6 m (pumps, camera node 24 V)",1,Amazon,2 x 22 AWG,7,1,,est.,,,,
 Electronics,"4-core 22 AWG shielded motor cable, 5 m (X, Y, Z, drum)",1,Amazon,4 x 22 AWG shielded,14,1,,est.,,,,
@@ -94,7 +94,8 @@ Water,24 V mini diaphragm air pump (edge dry),1,Amazon,24 V air pump,14,1,,est.,
 Water,"Brass flat-fan nozzle 1/8 NPT male, about 1 mm orifice",5,Amazon,1/8 NPT flat fan,4,5,,est.,,,,"3 mist, 1 rinse, 1 air"
 Water,"10-32 UNF x 3/32 in ID hose barb, brass or nickel, with gasket",9,Clippard,11752 class,0.9,10,1 pack of 10,est.,,,,"6 in the left leg, 1 manifold, 2 jets"
 Water,"Barb joiner, straight, for 2 mm bore tube (pump tube to suction line)",2,Amazon,2 mm barb joiner,0.5,10,1 pack of 10,est.,,,,
-Water,"silicone tube 2 x 4 mm, 5 m (mist, rinse, air, suction)",1,Amazon,2 x 4 mm,8,1,,est.,,,,
+Water,"silicone tube 2 x 4 mm, 10 m (mist, rinse, air, suction)",1,Amazon,2 x 4 mm,12,1,,est.,,,,
+Water,"Barb reducer 4 to 2 mm, with 0.1 m silicone tube 4 x 6 mm (air pump nipple to 2 x 4 tube)",1,Amazon,4 to 2 mm,6,1,,est.,,,,measure the nipple of the pump bought
 Water,"Silicone tube 5 x 8 mm, 0.8 m (pan drain)",1,Amazon,5 x 8 mm,4,1,,est.,,,,
 Water,"P-clip for 8 mm tube, nylon, 3.4 hole",2,Amazon,P-clip 8 mm,0.3,10,1 pack of 10,est.,,,,
 Laser,"Clear acrylic 1/8 in, 12 x 24 in (two drawers)",2,TAP Plastics / Amazon,acrylic 12x24x1/8,13,2,,est.,,,,measure it: 3.175 thick
@@ -137,12 +138,19 @@ Hardware,M3 x 60 socket head (Z motor),4,McMaster-Carr / any,A2 stainless,0.3,4,
 Hardware,M3 x 16 socket head (fan) + M3 nut,4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
 Hardware,M4 x 14 socket head + M4 nut (pump flanges),4,McMaster-Carr / any,A2 stainless,0.3,4,,est.,,,,
 Hardware,M5 x 30 socket head + M5 nyloc nut + 3 washers 10 OD x 1 + 1 washer 15 OD (Y idler),1,McMaster-Carr / any,A2 stainless,1.5,1,,est.,,,,
+Hardware,"M5 x 50 hex head screw DIN 933, threaded to the head, A2-70 (safety link across the load cell)",1,McMaster-Carr / any,DIN 933 M5 x 50 A2-70,0.6,2,1 and a spare,est.,,,,must be threaded all the way to the head: a socket head M5 x 50 has only 22 mm of thread
+Hardware,"M5 hex nut ISO 4032, A2 (clamps the safety screw to the tongue)",1,McMaster-Carr / any,A2 stainless,0.1,10,"in tens, with spares",est.,,,,
+Hardware,"M5 nyloc nut DIN 985, A2 (stops of the safety link)",2,McMaster-Carr / any,A2 stainless,0.15,10,"in tens, with spares",est.,,,,
+Hardware,"M5 washer ISO 7089 5.3 x 10 x 1, A2 (stops of the safety link)",2,McMaster-Carr / any,A2 stainless,0.05,10,"in tens, with spares",est.,,,,
 Consumables,"Loctite 638 retaining compound, 10 ml (6004 x 2, 6201, 6002, crank pin)",1,Amazon,638,20,1,,est.,,,,
 Consumables,"Loctite 243, 10 ml (metal threads)",1,Amazon,243,15,1,,est.,,,,"RS UK GBP 12.10, element14 AU 25.26 (1 Jan 2027)"
 Consumables,"Slow two-part epoxy, Devcon 2 Ton clear (guide faces, encoder magnet, Hall sensor, float switch brackets)",1,Amazon / hardware store,Devcon 2 Ton,9,1,,est.,,,,
 Consumables,"Isopropyl alcohol, lint-free wipes (every bond)",1,hardware store,IPA 99 %,8,1,,est.,,,,
+Consumables,"240 grit paper, one sheet (scuffing before glue)",1,hardware store,240 paper,1,1,,est.,,,,
+Consumables,"PTFE thread tape, 1/2 in roll (nozzles)",1,hardware store,PTFE tape,2,1,,est.,,,,for the pipe threads only
 Consumables,"Lapping film or 600 / 1000 wet paper on glass (crank, disc rim, jaw faces)",1,hardware store,wet paper,6,1,,est.,,,,
-Consumables,"Light machine oil and PTFE grease (lead screws, rails)",1,hardware store,"ISO 32 oil, PTFE grease",10,1,,est.,,,,
-Tools,"Spotting centre punch, cobalt drills 1.6, 2.5, 2.6, 3.3, 3.4, 4.2, 4.5, 5.0, 5.5 mm, 90 deg countersink, counterbores for M3 and M5",1,McMaster-Carr / any,tool kit,95,1,,est.,,,,
-Tools,"Taps M2, M3, M4, M5, M6, 10-32 UNF, 1/8 NPT",1,McMaster-Carr / any,taps,45,1,,est.,,,,
+Consumables,ISO 32 machine oil (lead screws) and lithium grease (rails),1,hardware store,"ISO 32 oil, lithium grease",10,1,,est.,,,,"no PTFE oil, grease or spray on the Z screw: the head could run down without power"
+Tools,"Spotting centre punch, cobalt drills 1.6, 2.5, 2.6, 3.3, 3.4, 4.2, 4.5, 5.0, 5.5, 5.8, 7.8 mm, 90 deg countersink, counterbores for M2.5 (5.0), M3 (6.5) and M5 (9.5)",1,McMaster-Carr / any,tool kit,110,1,,est.,,,,
+Tools,"Taps M2, M2.5, M3, M4, M5, M6, 10-32 UNF, 1/8 NPT",1,McMaster-Carr / any,taps,50,1,,est.,,,,
 Tools,"Hand reamer 8 H7 (crank pin hole, plunger bores) and 6 H7 (trunnion pilot holes)",1,McMaster-Carr / any,8 H7 + 6 H7,28,1,,est.,,,,
+Tools,Feeler gauge set 0.05 to 1.00 mm,1,Amazon,feeler gauges,8,1,,est.,,,,"safety link gaps, Geneva gap. 1.5 mm: lay 1.00 and 0.50 together"

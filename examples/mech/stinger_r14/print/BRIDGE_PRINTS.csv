@@ -10,10 +10,10 @@ rinse_nozzle_block.stl,1,ASA or PETG,28.8 x 45.5 x 79.8,"beam face down, support
 air_jet_block.stl,1,ASA or PETG,28.8 x 45.5 x 79.8,mirror of the rinse block
 mist_manifold.stl,1,ASA or PETG,208.0 x 20.0 x 19.0,"back face down, 5 walls; 208 long; tap 3 x 1/8 NPT and 1 x 10-32"
 manifold_strap.stl,2,ASA or PETG,32.0 x 52.0 x 27.0,"manifold-side flat face down, same file both sides; 2 x M4 inserts each"
-camera_node_box.stl,1,ASA or PETG,90.0 x 68.0 x 26.5,floor down; 4 x M3 inserts
+camera_node_box.stl,1,ASA or PETG,90.0 x 68.0 x 26.5,"floor down; 4 x M3 inserts; board posts: 4 x 2.05 for M2.5 x 6, 2 x 1.6 for M2 x 6, the screws cut their own thread"
 camera_node_lid.stl,1,ASA or PETG,94.8 x 72.8 x 7.5,top down
 x_motor_splash_guard.stl,1,ASA or PETG,19.0 x 64.0 x 46.5,standing on its feet
-controller_box.stl,1,ASA or PETG,180.0 x 220.0 x 69.0,"floor down; 180 x 220 x 69; 4 x M3 inserts in the corner posts, 2 x M3 self-tapping bosses for the hood"
+controller_box.stl,1,ASA or PETG,180.0 x 220.0 x 69.0,"floor down; 180 x 220 x 69; 4 x M3 inserts in the corner posts, 2 x M3 self-tapping bosses for the hood; board posts: 12 x 2.5 for M3 x 8 and 4 x 2.05 for M2.5 x 8, the screws cut their own thread"
 controller_lid.stl,1,ASA or PETG,186.8 x 226.8 x 12.0,top down
 controller_vent_hood.stl,1,ASA or PETG,74.0 x 16.0 x 51.0,top down
 pump_stand.stl,2,PETG,81.2 x 48.0 x 44.0,on the back of the upright plate

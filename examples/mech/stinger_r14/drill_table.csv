@@ -1,10 +1,11 @@
 part,x_mm_from_plate_lower_left,y_mm_from_plate_lower_left,drill_dia_mm,plate_t_mm,op,cut_dia_mm,fit,note
 Y_plate_0.250in,88.2,75.25,1.6,6.35,drill,,,jigs/
 Y_plate_0.250in,88.2,84.75,1.6,6.35,drill,,,jigs/
-Z_nut_block_0.313in,8.34,7.34,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
-Z_nut_block_0.313in,8.34,18.66,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
-Z_nut_block_0.313in,19.66,7.34,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
-Z_nut_block_0.313in,19.66,18.66,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
+Z_nut_block_0.313in,16.34,7.34,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
+Z_nut_block_0.313in,16.34,18.66,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
+Z_nut_block_0.313in,27.66,7.34,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
+Z_nut_block_0.313in,27.66,18.66,2.5,7.95,drill,,,"with the T8 nut as the jig on the 10.6 hole, then tap M3"
+Z_tongue_0.500in,5.6,5.2,5.5,12.7,drill,,,"through, for the M5 x 50 safety screw; too near the edge to laser"
 base_plate_0.250in,272.25,730.8,1.6,6.35,drill,,,jigs/
 base_plate_0.250in,281.75,730.8,1.6,6.35,drill,,,jigs/
 bridge_beam_0.500in,6.82,10.0,3.4,12.7,drill,,,jigs/

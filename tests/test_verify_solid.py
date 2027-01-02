@@ -376,10 +376,9 @@ def real(tmp_path_factory):
         bd.export_step(bd.Box(148, 110, t), str(d / f"plate_{t:g}.step"))
     good["modal"] = [{"name": "plate", "geometry": str(d / "plate_8.step"), "maxh_mm": 20, "refine": 12, "material": "6061_T6", "modes": 1, "min_hz": good["modal"][0]["min_hz"],
                       "fixes": [{"select": {"plane": "x", "at": x}} for x in (-74, 74)]}]
-    good["contact"][0]["bodies"]["jaw"]["maxh_mm"] = 3
     bad = json.loads(json.dumps(good))
     bad["modal"][0]["geometry"] = str(d / "plate_1.5.step")                       # thinned from 8 to 1.5 mm
-    bad["buckling"][0]["loads"][0]["force"] = [0, -100e3, 0]                      # 10 tonnes on the 20 mm axle
+    bad["buckling"][0]["loads"][0]["force"] = [0, 0, -100e3]                      # 10 tonnes on the 20 mm axle
     bad["contact"][0]["bodies"]["jaw"]["loads"].pop()                             # one of the jaw's two screws left loose
     return {"good": good, "bad": bad}
 

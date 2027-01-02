@@ -1,8 +1,26 @@
 # Stinger r15: what to order, from whom, in which order
 
-# DO NOT ORDER YET
+# Checked in CAD on 2 Jan 2027, not built. Nothing ordered. Get live quotes and alican's yes before ordering.
 
-Wait until the recheck of the r15 CAD is released, and until `OPEN_ITEMS.md` shows no failing check. Nothing has been ordered. Nothing has been built or bench tested.
+Nothing has been bench tested. Most prices below are estimates or old quotes.
+
+## Measure these on arrival, before you cut, drill or order what depends on them
+
+| Measure first | Then release |
+|---|---|
+| The 20 drum discs, clamped in one stack | drum core (CNC), the two 5 mm rods, the six M6 rods |
+| Rails: first hole from the end, spacing. Blocks: pattern and thread depth | base plate, Y plate, cross plate, Z carriage plate; tapping any rail hole |
+| Lead screw nuts: flange, holes, barrel. Lead: 10 turns for 20 mm | Z nut block, `x_nut_block` print |
+| Reducer: output threads and depth, bore, key, mass. Motor flange: M5 threads or plain holes | reducer flange plate (CNC), right yoke arm, the four motor screws |
+| 6004, 6201 and 6002: outside diameter; inner corner of the 6002 | both yoke arms, cradle plates, trunnion drive shaft (CNC) |
+| LMK8UU: hole pattern, 16.97 mm square | X plate |
+| Load cell: hole pattern, which end is M4 | Z tongue, Z nut block |
+| Springs: free length 32.0, closed 8.3 or less | bed assembly |
+| One spring plunger in a reamed 8 H7 test hole | reaming the six guide wedges |
+| Your six chisels: width, thickness, length | guide faces, guide wedges, jaws (CNC). Last of all |
+| Pumps, relay board, servo, AS5600 board, float switches, Y idler | the prints that hold them |
+
+`MEASURE_ME.md` has the sizes and how far off each may be.
 
 Before you order anything, run this. It must say that the package matches its CAD:
 
@@ -10,11 +28,11 @@ Before you order anything, run this. It must say that the package matches its CA
 python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --check
 ```
 
-**Money, as of 1 Jan 2027: $7,196.29** in 234 rows, without shipping, tax and duty. Most of it is not a firm price:
+**Money, as of 1 Jan 2027: $7,318.49** in 242 rows, without shipping, tax and duty. Most of it is not a firm price:
 
 | Price is | USD | Meaning |
 |---|---|---|
-| est. | $3,639.60 | estimate, nobody has quoted it |
+| est. | $3,761.80 | estimate, nobody has quoted it |
 | listed | $813.71 | price read on the seller's page |
 | quote | $2,075.45 | old quote, for an earlier shape: quote again |
 | seen | $667.53 | price seen in a search result or on an earlier day, not confirmed |
@@ -23,27 +41,27 @@ python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --che
 |---|---|
 | SendCutSend | $2,905.45 |
 | CNC shop | $1,440.00 |
-| Amazon | $704.40 |
-| McMaster-Carr | $377.70 |
+| Amazon | $718.40 |
+| McMaster-Carr | $401.90 |
 | Lie-Nielsen | $252.00 |
 | Adafruit | $233.85 |
 | Sharpening Supplies | $227.99 |
 | 3DJake | $120.82 |
 | STEPPERONLINE | $116.24 |
-| any | $109.00 |
+| any | $115.00 |
 | Kamoer | $108.00 |
 | Zoro | $91.44 |
+| Lee Spring | $90.00 |
 | TAP Plastics | $66.00 |
 | Pololu | $65.90 |
 | TRC Electronics | $64.09 |
 | DigiKey | $60.98 |
 | norelem USA | $45.50 |
 | SMKW | $43.99 |
+| hardware store | $41.00 |
 | Speedy Metals | $40.44 |
-| hardware store | $38.00 |
 | Misumi | $22.00 |
 | PiShop | $17.25 |
-| Lee Spring | $15.00 |
 | Clippard | $9.00 |
 | VXB | $8.99 |
 | eBay | $7.31 |
@@ -52,11 +70,11 @@ python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --che
 
 ## The order of ordering
 
-**Wave 1. Things that decide sizes. Order, measure, then go on.** Rails and blocks, the lead screws with their nuts, the Y idler, the reducer, all five motors, the load cell, the bearings, LMK8UU, the spring plungers (one extra), springs, pumps, relay, the magnet and the cable chain. Also the 20 drum discs (`scs/drum_lamination_0.250in.dxf` x 6 and `scs/drum_lamination_open_0.250in.dxf` x 14), because the drum core's length follows their stack. Measure everything in `MEASURE_ME.md`. If a size differs from the CAD, change the CAD and make the package again before wave 2.
+**Wave 1. Things that decide sizes. Order, measure, then go on.** Rails and blocks, the lead screws with their nuts, the Y idler, the reducer, all five motors, the load cell, the bearings, LMK8UU, the spring plungers (one extra), springs, pumps, relay, the magnet and the cable chain. Ask for the six custom springs now: they take longest. Also the 20 drum discs (`scs/drum_lamination_0.250in.dxf` x 6 and `scs/drum_lamination_open_0.250in.dxf` x 14), because the drum core's length follows their stack. Measure everything in `MEASURE_ME.md`. If a size differs from the CAD, change the CAD and make the package again before wave 2.
 
 **Wave 2. Plates.** The rest of `scs/`. Ask SendCutSend's order review about each file; a person has not looked at them yet.
 
-**Wave 3. CNC.** Send `CNC_RFQ.md` for quotes now if you like: a quote costs nothing. Release the drum core only after the disc stack is measured. Release the six jaws last, after the chisel widths are settled.
+**Wave 3. CNC.** Send `CNC_RFQ.md` for quotes now if you like: a quote costs nothing. Release the drum core only after the disc stack is measured, and the drive shaft and the reducer flange plate only after the 6002 and the reducer are. Release the six jaws last, after the chisel widths are settled.
 
 **Wave 4. Electronics, water, screws, consumables.** No sizes depend on them, except the controller board stack.
 
@@ -66,7 +84,7 @@ python3 examples/mech/stinger_r14/tools/make_package.py --cad <CAD folder> --che
 
 ## Recommended, not required: a second e-stop at the front
 
-The e-stop sits in the lid of the controller box, at the back. Someone who loads chisels stands at the front and has to reach over the machine. A second latching button at the front, its NC contact **in series** with the first one in the relay's coil wire, costs about $12 with 2 m of cable. Its second contact goes in series with the sense line to DIAG7. It is not in the BOM total and not in the CAD.
+The e-stop sits in the lid of the controller box, at the back. Someone who loads chisels stands at the front and has to reach over the machine. A second latching button at the front, its NC contact **in series** with the first one in the relay's coil wire, costs about $12 with 2 m of cable. It is not in the BOM total and not in the CAD.
 
 ## Out of stock on 1 Jan 2027
 
@@ -82,7 +100,7 @@ The e-stop sits in the lid of the controller box, at the back. Someone who loads
 
 ## SendCutSend: $2,905.45
 
-36 files, 60 pieces. **The CAD says 6061-T6 for every aluminium plate.** Most of the quotes of 3 Dec were for 5052-H32 and for older shapes, so **every line needs a new quote**. Upload the files as they are (millimetres). Order no tapping and no countersinking there: `DRILL_AND_TAP.md` has it all, and the holes that are missing in the files are meant to be missing (`drill_table.csv`, 36 holes).
+36 files, 60 pieces. **The CAD says 6061-T6 for every aluminium plate.** Most of the quotes of 3 Dec were for 5052-H32 and for older shapes, so **every line needs a new quote**. Upload the files as they are (millimetres). Order no tapping and no countersinking there: `DRILL_AND_TAP.md` has it all, and the holes that are missing in the files are meant to be missing (`drill_table.csv`, 37 holes).
 
 Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit.
 
@@ -94,8 +112,8 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | `scs/Y_plate_0.250in.dxf` | 1 | Y plate, 6061-T6 aluminium 0.250 in (400 x 160 mm) | $96.32 | $96.32 | SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6 |
 | `scs/Z_bearing_retainer_0.080in.dxf` | 1 | Z bearing retainer, 6061-T6 aluminium 0.080 in (24 x 36 mm) | $3.01 | $3.01 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
 | `scs/Z_carriage_plate_0.250in.dxf` | 1 | Z carriage plate, 6061-T6 aluminium 0.250 in (104 x 100 mm) | $36.69 | $36.69 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
-| `scs/Z_nut_block_0.313in.dxf` | 1 | Z nut block, 6061-T6 aluminium 0.313 in (108 x 44 mm) | $20.00 | $20.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/Z_tongue_0.500in.dxf` | 1 | Z tongue, 6061-T6 aluminium 0.500 in (30 x 43 mm) | $18.00 | $18.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/Z_nut_block_0.313in.dxf` | 1 | Z nut block, 6061-T6 aluminium 0.313 in (116 x 44 mm) | $20.00 | $20.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/Z_tongue_0.500in.dxf` | 1 | Z tongue, 6061-T6 aluminium 0.500 in (30 x 52 mm) | $18.00 | $18.00 | no quote: estimate of 1 Jan 2027 |
 | `scs/back_tongue_0.250in.dxf` | 1 | back tongue, 4130 steel 0.250 in (244 x 127 mm) | $45.38 | $45.38 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
 | `scs/base_plate_0.250in.dxf` | 1 | base plate, 6061-T6 aluminium 0.250 in (520 x 848 mm) | $259.58 | $259.58 | SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6 |
 | `scs/bed_plate_0.250in.dxf` | 1 | bed plate, 6061-T6 aluminium 0.250 in (300 x 435 mm) | $139.04 | $139.04 | SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6 |
@@ -112,12 +130,12 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | `scs/geneva_crank_0.250in.dxf` | 1 | geneva crank, 4130 steel 0.250 in (24 x 51 mm) | $8.48 | $8.48 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
 | `scs/geneva_locking_disc_0.250in.dxf` | 1 | geneva locking disc, 4130 steel 0.250 in (46 x 34 mm) | $10.36 | $10.36 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
 | `scs/geneva_wheel_0.250in.dxf` | 1 | geneva wheel, 4130 steel 0.250 in (110 x 103 mm) | $40.45 | $40.45 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
-| `scs/guide_face_0_0.060in.dxf` | 1 | guide face 0, 304 stainless 0.060 in (21 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/guide_face_1_0.060in.dxf` | 1 | guide face 1, 304 stainless 0.060 in (24 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/guide_face_2_0.060in.dxf` | 1 | guide face 2, 304 stainless 0.060 in (27 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/guide_face_3_0.060in.dxf` | 1 | guide face 3, 304 stainless 0.060 in (30 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/guide_face_4_0.060in.dxf` | 1 | guide face 4, 304 stainless 0.060 in (34 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
-| `scs/guide_face_5_0.060in.dxf` | 1 | guide face 5, 304 stainless 0.060 in (40 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_0_0.060in.dxf` | 1 | guide face 0, 304 stainless 0.060 in (18 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_1_0.060in.dxf` | 1 | guide face 1, 304 stainless 0.060 in (21 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_2_0.060in.dxf` | 1 | guide face 2, 304 stainless 0.060 in (24 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_3_0.060in.dxf` | 1 | guide face 3, 304 stainless 0.060 in (27 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_4_0.060in.dxf` | 1 | guide face 4, 304 stainless 0.060 in (31 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
+| `scs/guide_face_5_0.060in.dxf` | 1 | guide face 5, 304 stainless 0.060 in (37 x 36 mm) | $6.00 | $6.00 | no quote: estimate of 1 Jan 2027 |
 | `scs/stone_pan_304_0.048in.dxf` | 1 | stone pan, 304 stainless, four 90 degree bends 0.048 in | $55.00 | $55.00 | no quote: estimate of 1 Jan 2027 |
 | `scs/tower_cross_plate_0.313in.dxf` | 1 | tower cross plate, 6061-T6 aluminium 0.313 in (132 x 505 mm) | $139.15 | $139.15 | SendCutSend quote of 3 Dec 2026 for the r14 shape in 5052-H32; the CAD says 6061-T6 |
 | `scs/tower_upright_0.313in.dxf` | 2 | tower upright, 6061-T6 aluminium 0.313 in (154 x 505 mm) | $73.00 | $146.00 | SendCutSend quote of 3 Dec 2026 for the r14 shape |
@@ -145,13 +163,13 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | camera_cover.stl | 1 | ASA or PETG | front face down | none | 4 | 13.8 |  |
 | camera_focus_cover.stl | 1 | ASA or PETG | flat | none | 4 | 6.3 |  |
 | camera_housing.stl | 1 | ASA or PETG | front flange | in the servo pocket if needed | 4 | 88.7 | 4 x M3 and 4 x M4 inserts are in the joint table; tap the 2.5 holes M3 |
-| camera_node_box.stl | 1 | ASA or PETG | floor down; 4 x M3 inserts | none | 4 | 56.1 |  |
+| camera_node_box.stl | 1 | ASA or PETG | floor down; 4 x M3 inserts; board posts: 4 x 2.05 for M2.5 x 6, 2 x 1.6 for M2 x 6, the screws cut their own thread | none | 4 | 56.1 |  |
 | camera_node_box_pi4.stl | 0 | ASA or PETG | alternate, only if the Zero 2 W cannot be bought | none | 4 | 83.3 |  |
 | camera_node_lid.stl | 1 | ASA or PETG | top down | none | 4 | 26.0 |  |
 | camera_node_lid_pi4.stl | 0 | ASA or PETG | alternate | none | 4 | 36.9 |  |
 | camera_window_spacer.stl | 1 | ASA or PETG | holds the window on its lip, drops in behind it | none | 4 | 1.4 |  |
 | centre_cap.stl | 1 | PETG or ASA | bottom (-Z) face | none | 4 | 136.9 |  |
-| controller_box.stl | 1 | ASA or PETG | floor down; 180 x 220 x 69; 4 x M3 inserts in the corner posts, 2 x M3 self-tapping bosses for the hood | none | 4 | 366.8 |  |
+| controller_box.stl | 1 | ASA or PETG | floor down; 180 x 220 x 69; 4 x M3 inserts in the corner posts, 2 x M3 self-tapping bosses for the hood; board posts: 12 x 2.5 for M3 x 8 and 4 x 2.05 for M2.5 x 8, the screws cut their own thread | none | 4 | 366.8 |  |
 | controller_lid.stl | 1 | ASA or PETG | top down | none | 4 | 187.2 |  |
 | controller_vent_hood.stl | 1 | ASA or PETG | top down | none | 4 | 15.9 |  |
 | encoder_bracket.stl | 1 | PETG or ASA | bottom (-Z) face | under the sensor shelf if your printer needs it | 4 | 10.5 |  |
@@ -159,9 +177,9 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | foot.stl | 4 | PETG or ASA | bottom (-Z) face | none | 4 | 34.8 | tap the 5.0 hole M6 |
 | geneva_sensor_pad.stl | 1 | PETG or ASA | largest flat face, sensor pocket up | none | 4 | 0.5 |  |
 | guide_wedge_0.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 128.0 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
-| guide_wedge_1.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 128.9 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
+| guide_wedge_1.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 128.8 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
 | guide_wedge_2.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 129.3 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
-| guide_wedge_3.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 130.2 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
+| guide_wedge_3.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 130.1 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
 | guide_wedge_4.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 130.8 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
 | guide_wedge_5.stl | 1 | PETG or ASA | front (+Y) face, the one towards the stones' bridge, flat on the bed | only in the plunger's access hole | 4 | 131.2 | two short M4 inserts from the slot side; ream the plunger bore 8 H7; press the plunger in; bond the steel face last |
 | manifold_strap.stl | 2 | ASA or PETG | manifold-side flat face down, same file both sides; 2 x M4 inserts each | none | 4 | 18.9 |  |
@@ -184,7 +202,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 
 "listed" was read on the seller's page. "seen" comes from a search result or an earlier day. "est." is a guess. Screws are bought in tens with a few spare.
 
-### Amazon: $704.40
+### Amazon: $718.40
 
 | Item | Need | Order | Unit | Total | Price is | Part, link | Note |
 |---|---|---|---|---|---|---|---|
@@ -192,19 +210,18 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | MGN12H rail 400 mm + 2 blocks (X) | 2 | 2 | $55.00 | $110.00 | est. | [MGN12H-400](https://vxb.com/products/400mm-linear-rail-with-carriage-block-for-diy-3d-p) | not read; A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED |
 | MGN12H rail 350 mm + 2 blocks (Z) | 2 | 2 | $50.00 | $100.00 | est. | MGN12H-350 | not read; A rail sold with one block needs a second block: you need two per rail. Long block (MGN12H, 45.4 mm), not MGN12C. Measure the hole pattern before you tap: first hole 12.5 mm from the end is ASSUMED |
 | GT2 16T 5 mm motor pulley, 16T toothed idler with 5 mm bore (9 mm high), 6 mm belt 2 m (Y) | 1 | 1 | $15.00 | $15.00 | est. | GT2-6mm | buy a spare pulley. Measure the idler: 5 bore, 9 high is ASSUMED |
-| Tr8x2 lead screw 400 mm with flanged nut, cut to 375 mm (X) and 325 mm (Z) | 2 | 2 | $18.00 | $36.00 | est. | Tr8x2, single start | 2 mm LEAD (single start), not the common 8 mm. Nut: oil-filled bronze or PTFE lined, 22 flange, 4 x 3.5 holes on a 16 circle. A dry nut takes Z under its margin |
+| Tr8x2 lead screw 400 mm with flanged plain bronze nut, cut to 375 mm (X) and 325 mm (Z) | 2 | 2 | $18.00 | $36.00 | est. | Tr8x2, single start | 2 mm LEAD (single start), not the common 8 mm. Nut: plain bronze ONLY, 22 flange, 4 x 3.5 holes on a 16 circle. A PTFE-lined nut lets the head run down when the power is off |
 | Flexible coupler 5 to 8 mm, 19 dia x 25 long | 2 | 2 | $4.00 | $8.00 | est. | D19L25 5-8 |  |
-| LMK8UU square flange linear bearing 8 x 15 x 24 | 4 | 4 | $3.50 | $14.00 | est. | [LMK8UU](https://www.tuli.si/media/custom/upload/LMK-UU-Linear-Bearings.pdf) | not read; 25 x 25 flange, 4 x 3.4 holes on 18 mm: check before drilling the X plate |
+| LMK8UU square flange linear bearing 8 x 15 x 24 | 4 | 4 | $3.50 | $14.00 | est. | [LMK8UU](https://www.tuli.si/media/custom/upload/LMK-UU-Linear-Bearings.pdf) | not read; 25 x 25 flange, 4 x 3.4 holes, 16.97 mm square (on a 24 mm circle): check before drilling the X plate |
 | Straight bar load cell 50 kg, 80 x 12.7 x 12.7, 2 x M4 and 2 x M5 (TAL220 pattern) | 1 | 1 | $14.00 | $14.00 | est. | [TAL220-50KG](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/TAL220M4M5Update.pdf) | not read; SparkFun only sells the 10 kg one ($12.95), which is too weak: about 24 kg hangs on it. Check which end has the M4 holes |
 | Countersunk neodymium magnet 8 x 3 with M3 hole, south face to the sensor | 1 | 2 (buy 2) | $1.00 | $2.00 | est. | 8x3 csk M3 |  |
 | Vertical reed type, M10 stem with nut, closed while all is well: float switches | 2 | 2 | $4.00 | $8.00 | est. | vertical float switch | stem 36 mm or less under the shelf, float 17 mm or less: sizes ASSUMED, measure on arrival. Check with a meter; most can be turned over to change open to closed |
 | 24 V coil 30 A relay module, 66 x 40 board, 4 holes (the e-stop contactor) | 1 | 1 | $8.00 | $8.00 | est. | SLA-24VDC-SL-C module | hole pattern 59 x 33 was read off a photo: measure on arrival |
 | 22 mm latching e-stop, 1 NC | 1 | 1 | $8.00 | $8.00 | est. | XB2-BS542 class |  |
-| Second NC contact block for the e-stop button (sense to DIAG7) | 1 | 1 | $4.00 | $4.00 | est. | ZB2-BE102C class, same make as the button |  |
 | M20 cable gland with multi-hole insert (4 x 4 to 5 mm) | 5 | 5 | $3.00 | $15.00 | est. | M20 multi-hole, IP67 |  |
 | 3-pole IP68 inline connector + fused, switched mains cord, 3.15 A slow-blow | 1 | 1 | $16.00 | $16.00 | est. | inline IP68 3P |  |
 | Inline blade fuse holder + 2 A fuse (Pi regulator feed, camera node feed) | 2 | 2 | $3.00 | $6.00 | est. | inline ATO + 2 A |  |
-| 2-core 24 AWG cable, 8 m (end stops, floats, e-stop sense, fan) | 1 | 1 | $8.00 | $8.00 | est. | 2 x 24 AWG |  |
+| 2-core 24 AWG cable, 8 m (end stops, floats, fan) | 1 | 1 | $8.00 | $8.00 | est. | 2 x 24 AWG |  |
 | 2-core 20 AWG cable, 1 m (Pi regulator feed) | 1 | 1 | $2.00 | $2.00 | est. | 2 x 20 AWG |  |
 | 2-core 22 AWG cable, 6 m (pumps, camera node 24 V) | 1 | 1 | $7.00 | $7.00 | est. | 2 x 22 AWG |  |
 | 4-core 22 AWG shielded motor cable, 5 m (X, Y, Z, drum) | 1 | 1 | $14.00 | $14.00 | est. | 4 x 22 AWG shielded |  |
@@ -220,7 +237,8 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | 24 V mini diaphragm air pump (edge dry) | 1 | 1 | $14.00 | $14.00 | est. | 24 V air pump | the cradle is drawn for the can size in the CAD: measure |
 | Brass flat-fan nozzle 1/8 NPT male, about 1 mm orifice | 5 | 5 | $4.00 | $20.00 | est. | 1/8 NPT flat fan | 3 mist, 1 rinse, 1 air |
 | Barb joiner, straight, for 2 mm bore tube (pump tube to suction line) | 2 | 10 (1 pack of 10) | $0.50 | $5.00 | est. | 2 mm barb joiner |  |
-| silicone tube 2 x 4 mm, 5 m (mist, rinse, air, suction) | 1 | 1 | $8.00 | $8.00 | est. | 2 x 4 mm |  |
+| silicone tube 2 x 4 mm, 10 m (mist, rinse, air, suction) | 1 | 1 | $12.00 | $12.00 | est. | 2 x 4 mm |  |
+| Barb reducer 4 to 2 mm, with 0.1 m silicone tube 4 x 6 mm (air pump nipple to 2 x 4 tube) | 1 | 1 | $6.00 | $6.00 | est. | 4 to 2 mm | measure the nipple of the pump bought |
 | Silicone tube 5 x 8 mm, 0.8 m (pan drain) | 1 | 1 | $4.00 | $4.00 | est. | 5 x 8 mm |  |
 | P-clip for 8 mm tube, nylon, 3.4 hole | 2 | 10 (1 pack of 10) | $0.30 | $3.00 | est. | P-clip 8 mm |  |
 | Rubber bumper 20.6 x 20.6 x 7.6, 3M SJ5023 (under the printed feet) | 4 | 4 | $0.60 | $2.40 | est. | SJ5023 |  |
@@ -229,6 +247,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | Loctite 638 retaining compound, 10 ml (6004 x 2, 6201, 6002, crank pin) | 1 | 1 | $20.00 | $20.00 | est. | 638 |  |
 | Loctite 243, 10 ml (metal threads) | 1 | 1 | $15.00 | $15.00 | est. | 243 | RS UK GBP 12.10, element14 AU 25.26 (1 Jan 2027) |
 | Slow two-part epoxy, Devcon 2 Ton clear (guide faces, encoder magnet, Hall sensor, float switch brackets) | 1 | 1 | $9.00 | $9.00 | est. | Devcon 2 Ton |  |
+| Feeler gauge set 0.05 to 1.00 mm | 1 | 1 | $8.00 | $8.00 | est. | feeler gauges | safety link gaps, Geneva gap. 1.5 mm: lay 1.00 and 0.50 together |
 
 ### Lie-Nielsen: $252.00
 
@@ -274,7 +293,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | NEMA 23 stepper 1.9 N m, 2.8 A, 76.5 mm, 6.35 mm D shaft (tilt) | 1 | 1 | $18.26 | $18.26 | listed 2027-01-01 | [23HS30-2804S](https://www.omc-stepperonline.com/nema-23-bipolar-1-8deg-1-9nm-269oz-in-2-8a-3-2v-57x57x76mm-4-wires-23hs30-2804s) | in stock; weigh it on arrival: 1.2 kg assumed |
 | NEMA 17 stepper 59 N cm, 2 A, 48 mm (Y stroke) | 1 | 1 | $9.62 | $9.62 | listed 2027-01-01 | [17HS19-2004S1](https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1) | in stock |
 | NEMA 17 stepper 59 N cm, 48 mm, 5 mm shaft (X shift) | 1 | 1 | $9.62 | $9.62 | listed 2027-01-01 | [17HS19-2004S1](https://www.omc-stepperonline.com/nema-17-bipolar-59ncm-84oz-in-2a-42x48mm-4-wires-w-1m-cable-connector-17hs19-2004s1) | in stock |
-| Z motor: NEMA 17 stepper 76 N cm, 2.1 A, 42 x 42 x 60 mm, 5 mm D shaft x 24 long | 1 | 1 | $13.24 | $13.24 | listed 2027-01-01 | [17HS24-2104S](https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s) | in stock; 500 mm leads without a plug: extend to 1.05 m. 12 mm longer than the motor before it |
+| Z motor: NEMA 17 stepper 65 to 76 N cm (two maker's sheets), 2.1 A, 42 x 42 x 60 mm, 5 mm D shaft x 24 long | 1 | 1 | $13.24 | $13.24 | listed 2027-01-01 | [17HS24-2104S](https://www.omc-stepperonline.com/nema-17-bipolar-1-8deg-65ncm-92oz-in-2-1a-3-36v-42x42x60mm-4-wires-17hs24-2104s) | in stock; 500 mm leads without a plug: extend to 1.05 m. 12 mm longer than the motor before it |
 | Geared NEMA17, 5.18:1 planetary, 17HS15-1684S-PG5 (drum indexing) | 1 | 1 | $27.69 | $27.69 | listed 2027-01-01 | [17HS15-1684S-PG5](https://www.omc-stepperonline.com/nema-17-stepper-motor-bipolar-l-38mm-w-gear-ratio-5-1-planetary-gearbox-17hs15-1684s-pg5) | in stock |
 
 ### Kamoer: $108.00
@@ -290,6 +309,12 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | Set collar DIN 705 A 8 mm, 16 OD x 8 (screw ends) | 4 | 4 | $5.69 | $22.76 | seen 2026-12-02 | [705-8-E-NI](https://www.zoro.com/jw-winco-set-screw-shaft-collars-705-8-e-ni/i/G122731988/) | not read |
 | 3M VHB adhesive transfer tape F9473PC, 0.26 mm, 1 in wide (pan to bed plate) | 1 | 2 (1 pack of 2) | $29.45 | $58.90 | seen 2027-01-01 | [F9473PC, 5 yd](https://www.zoro.com/3m-transfertape-transparent-5ydl-1inw-pk2-3m-f9473pc/i/G5742974) | not read; sold as a pack of two at $29.45 each, 1 in x 5 yd |
 | 6004-2RS bearing 20 x 42 x 12 | 2 | 2 | $4.89 | $9.78 | seen 2026-12-02 | [6004-2RS](https://www.zoro.com/tritan-radial-ball-bearing-ps-20mm-6004-2rs-6004-2rsc3-prx/i/G0072740) | not read |
+
+### Lee Spring: $90.00
+
+| Item | Need | Order | Unit | Total | Price is | Part, link | Note |
+|---|---|---|---|---|---|---|---|
+| Compression spring, custom: free length 32.0 mm, 1.6 N/mm, ID 8.5 or more (over an 8 mm rod), OD 13 or less, solid height 8.3 mm or less, works down to 8.5 mm (bed 4, tongue 2) | 6 | 6 | $15.00 | $90.00 | est. | [custom, by this specification](https://www.mwcomponents.com/shop/s-1467cs) | No catalogue part found on 2 Jan 2027. The nearest, Century S-1467CS in the link, fits in size (OD 11.1, ID 9.02, free 31.75, 1.75 N/mm, solid 7.87), but its maker allows 14.2 mm of travel; this machine uses 16 mm at rest and 23.5 mm at most. Do not buy it. Example to give the maker: 1.1 mm music wire, OD 13, about 5.4 active and 7.4 total coils, ends closed and ground, solid 8.1. That is about 970 MPa at full travel, high for music wire: ask the maker to confirm it. Small-lot price is a guess. Measure the free length of all six |
 
 ### TAP Plastics: $66.00
 
@@ -332,13 +357,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 |---|---|---|---|---|---|---|---|
 | DMT Dia-Sharp 6 x 2 in extra-extra fine (backs, on the bridge tongue) | 1 | 1 | $43.99 | $43.99 | listed 2027-01-01 | [D6EE](https://smkw.com/dmt-6-in-dia-sharpr-bench-stone-extra-extra-fine) | in stock |
 
-### Speedy Metals: $40.44
-
-| Item | Need | Order | Unit | Total | Price is | Part, link | Note |
-|---|---|---|---|---|---|---|---|
-| 6061-T6 angle 1-1/2 x 1-1/2 x 1/4 in, 768 mm long (base edge stiffeners) | 2 | 2 | $20.22 | $40.44 | seen 2027-01-01 | [1.5 x 1.5 x 0.25, one 72 in length cuts both](https://speedymetals.com/p-2196-1-12-x-1-12-angle-6061-t6-aluminum-extruded.aspx) | not read; 72 in length $40.44, without shipping |
-
-### Hardware store: $38.00
+### Hardware store: $41.00
 
 | Item | Need | Order | Unit | Total | Price is | Part, link | Note |
 |---|---|---|---|---|---|---|---|
@@ -346,8 +365,16 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | 1 x 1 x 1/8 in 6061 angle, 16 mm long (chain bracket) | 1 | 1 | $2.00 | $2.00 | est. | 1x1x1/8 angle |  |
 | Cable tie 4.8 mm (air pump to cradle) and small ties | 1 | 1 | $4.00 | $4.00 | est. | pack |  |
 | Isopropyl alcohol, lint-free wipes (every bond) | 1 | 1 | $8.00 | $8.00 | est. | IPA 99 % |  |
+| 240 grit paper, one sheet (scuffing before glue) | 1 | 1 | $1.00 | $1.00 | est. | 240 paper |  |
+| PTFE thread tape, 1/2 in roll (nozzles) | 1 | 1 | $2.00 | $2.00 | est. | PTFE tape | for the pipe threads only |
 | Lapping film or 600 / 1000 wet paper on glass (crank, disc rim, jaw faces) | 1 | 1 | $6.00 | $6.00 | est. | wet paper |  |
-| Light machine oil and PTFE grease (lead screws, rails) | 1 | 1 | $10.00 | $10.00 | est. | ISO 32 oil, PTFE grease |  |
+| ISO 32 machine oil (lead screws) and lithium grease (rails) | 1 | 1 | $10.00 | $10.00 | est. | ISO 32 oil, lithium grease | no PTFE oil, grease or spray on the Z screw: the head could run down without power |
+
+### Speedy Metals: $40.44
+
+| Item | Need | Order | Unit | Total | Price is | Part, link | Note |
+|---|---|---|---|---|---|---|---|
+| 6061-T6 angle 1-1/2 x 1-1/2 x 1/4 in, 768 mm long (base edge stiffeners) | 2 | 2 | $20.22 | $40.44 | seen 2027-01-01 | [1.5 x 1.5 x 0.25, one 72 in length cuts both](https://speedymetals.com/p-2196-1-12-x-1-12-angle-6061-t6-aluminum-extruded.aspx) | not read; 72 in length $40.44, without shipping |
 
 ### Misumi: $22.00
 
@@ -361,12 +388,6 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | Item | Need | Order | Unit | Total | Price is | Part, link | Note |
 |---|---|---|---|---|---|---|---|
 | Raspberry Pi Zero 2 W (camera node on the bridge) | 1 | 1 | $17.25 | $17.25 | listed 2027-01-01 | [SC1146](https://www.pishop.us/product/raspberry-pi-zero-2-w/) | OUT OF STOCK; out of stock at Adafruit too ($19.80). Buy the one WITHOUT a soldered header. Fallback: Pi 4 and the _pi4 box and lid in print/ |
-
-### Lee Spring: $15.00
-
-| Item | Need | Order | Unit | Total | Price is | Part, link | Note |
-|---|---|---|---|---|---|---|---|
-| Compression spring, 8.5 ID x 13 OD, free length 32.0 mm, about 1.6 N/mm (bed 4, tongue 2) | 6 | 6 | $2.50 | $15.00 | est. | ID 8.5, OD 13, L0 32, 1.6 N/mm | not the 30.9 mm one of the r13 report: it would let the bed hang. Measure the free length of all six |
 
 ### Clippard: $9.00
 
@@ -399,7 +420,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 |---|---|---|---|---|---|---|---|
 | M1.2 horn screws, self-tapping (come in the servo's bag) | 2 | 0 | $0.00 | $0.00 | est. | in the bag | nothing to order |
 
-### McMaster-Carr or any: $398.70
+### McMaster-Carr or any: $428.90
 
 | Item | Need | Order | Unit | Total | Price is | Part, link | Note |
 |---|---|---|---|---|---|---|---|
@@ -419,6 +440,7 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | M5 washer 5.3 x 10 x 1.0 (Geneva shim) | 1 | 10 (buy 10 and pick one that measures 1.0 +-0.1) | $0.05 | $0.50 | est. | DIN 125 M5 |  |
 | Aluminium spacer M4 clearance, 10 OD x 8 long (load cell to Z nut block) | 2 | 2 | $0.80 | $1.60 | est. | M4 x 8 spacer |  |
 | 32 GB microSD card, class A1 (one for each Pi) | 2 | 2 | $9.00 | $18.00 | est. | microSD 32 GB A1 |  |
+| Small microSD card, 32 GB or less, FAT32 (flashes the Octopus) | 1 | 1 | $6.00 | $6.00 | est. | microSD, 8 to 32 GB | only needed once. If a larger card is all you find, make one FAT32 partition on it |
 | 2.54 mm jumper caps for the driver sockets: 4 each at MOTOR2_1 and MOTOR3 (SPI), 1 each at MOTOR0, 1, 4 (UART) | 11 | 11 | $0.00 | $0.00 | est. | 2.54 mm jumper | count them in the Octopus bag before you buy more |
 | Acrylic disc 66.8 dia x 2 mm (splash window; laser cut) | 1 | 1 | $3.00 | $3.00 | est. | clear acrylic 2 mm |  |
 | Aluminium spacer 10 OD x 4.5 ID x 8 (under the controller box) | 4 | 4 | $0.60 | $2.40 | est. | M4 x 8 spacer |  |
@@ -451,8 +473,12 @@ Anodising is optional. Their limit is 23 x 23 in, so the base plate does not fit
 | M3 x 16 socket head (fan) + M3 nut | 4 | 4 | $0.30 | $1.20 | est. | A2 stainless |  |
 | M4 x 14 socket head + M4 nut (pump flanges) | 4 | 4 | $0.30 | $1.20 | est. | A2 stainless |  |
 | M5 x 30 socket head + M5 nyloc nut + 3 washers 10 OD x 1 + 1 washer 15 OD (Y idler) | 1 | 1 | $1.50 | $1.50 | est. | A2 stainless |  |
-| Spotting centre punch, cobalt drills 1.6, 2.5, 2.6, 3.3, 3.4, 4.2, 4.5, 5.0, 5.5 mm, 90 deg countersink, counterbores for M3 and M5 | 1 | 1 | $95.00 | $95.00 | est. | tool kit |  |
-| Taps M2, M3, M4, M5, M6, 10-32 UNF, 1/8 NPT | 1 | 1 | $45.00 | $45.00 | est. | taps |  |
+| M5 x 50 hex head screw DIN 933, threaded to the head, A2-70 (safety link across the load cell) | 1 | 2 (1 and a spare) | $0.60 | $1.20 | est. | DIN 933 M5 x 50 A2-70 | must be threaded all the way to the head: a socket head M5 x 50 has only 22 mm of thread |
+| M5 hex nut ISO 4032, A2 (clamps the safety screw to the tongue) | 1 | 10 (in tens, with spares) | $0.10 | $1.00 | est. | A2 stainless |  |
+| M5 nyloc nut DIN 985, A2 (stops of the safety link) | 2 | 10 (in tens, with spares) | $0.15 | $1.50 | est. | A2 stainless |  |
+| M5 washer ISO 7089 5.3 x 10 x 1, A2 (stops of the safety link) | 2 | 10 (in tens, with spares) | $0.05 | $0.50 | est. | A2 stainless |  |
+| Spotting centre punch, cobalt drills 1.6, 2.5, 2.6, 3.3, 3.4, 4.2, 4.5, 5.0, 5.5, 5.8, 7.8 mm, 90 deg countersink, counterbores for M2.5 (5.0), M3 (6.5) and M5 (9.5) | 1 | 1 | $110.00 | $110.00 | est. | tool kit |  |
+| Taps M2, M2.5, M3, M4, M5, M6, 10-32 UNF, 1/8 NPT | 1 | 1 | $50.00 | $50.00 | est. | taps |  |
 | Hand reamer 8 H7 (crank pin hole, plunger bores) and 6 H7 (trunnion pilot holes) | 1 | 1 | $28.00 | $28.00 | est. | 8 H7 + 6 H7 |  |
 | M3 hex nut ISO 4032 (captive joints) | 8 | 10 (in tens, with spares) | $0.05 | $0.50 | est. | A2 stainless |  |
 | M4 hex nut ISO 4032 (captive joints) | 42 | 50 (in tens, with spares) | $0.05 | $2.50 | est. | A2 stainless |  |

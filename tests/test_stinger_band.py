@@ -91,6 +91,7 @@ def test_jaw_inserts_fit_the_printed_wedges():
     chisels = json.load(open(os.path.join(EX, "chisel_params.json")))["chisels"]
     room = json.load(open(os.path.join(EX, "chisel_band_spec.json")))["design"]["jaw_room_mm"]["value"]
     rec = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    below = [2.1, 2.1, 2.0, 1.7, 1.5, 1.45]          # jaw screw line under the chisel's back, chamber 0 first: JAW_V in the CAD's stinger.py
     for k in range(6):
         c = chisels[5 - k]          # chamber 0 holds the 1 in chisel
         w, t = c["width_mm"]["band"][1], c["thickness_shoulder_mm"]["band"][1]
@@ -110,7 +111,7 @@ def test_jaw_inserts_fit_the_printed_wedges():
             verts = np.stack([ca * x - sa * z, tri[..., 1], sa * x + ca * z + 58.0], -1)
             x0 = w / 2 + 10.2 + room
             y0 = verts[..., 1].max()          # wedge front face, u = 0
-            r = hits(verts, np.array([x0 + 2.5, y0 - 12.0, -t / 2]), np.array([0.0, 0.013, 1.0]))
+            r = hits(verts, np.array([x0 + 2.5, y0 - 12.0, -below[k]]), np.array([0.0, 0.013, 1.0]))
             if r and abs(r[0] - 2.8) < 0.03:
                 break
         else:
@@ -119,10 +120,10 @@ def test_jaw_inserts_fit_the_printed_wedges():
             for depth in (0.5, 2.5, 4.5):
                 for deg in range(3, 360, 15):
                     d = np.array([0.0, math.cos(math.radians(deg)), math.sin(math.radians(deg))])
-                    r = hits(verts, np.array([x0 + depth, y0 - u, -t / 2]), d)
+                    r = hits(verts, np.array([x0 + depth, y0 - u, -below[k]]), d)
                     assert abs(r[0] - 2.8) < 0.05 and r[1] - r[0] >= 2.4, (k, u, depth, deg, r[:2])
             for deg in range(3, 360, 30):
-                p = np.array([x0 + 1.0, y0 - u + 2.75 * math.cos(math.radians(deg)), -t / 2 + 2.75 * math.sin(math.radians(deg))])
+                p = np.array([x0 + 1.0, y0 - u + 2.75 * math.cos(math.radians(deg)), -below[k] + 2.75 * math.sin(math.radians(deg))])
                 r = hits(verts, p, np.array([1.0, 0.0, 0.0]))
                 assert len(r) > 1 and r[0] + 1.0 >= 4.0 + 1.0 - 0.02, (k, u, "pocket depth", r)
                 assert r[1] - r[0] >= 0.95, (k, u, "shoulder", r)

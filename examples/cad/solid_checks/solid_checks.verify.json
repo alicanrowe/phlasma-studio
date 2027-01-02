@@ -12,20 +12,20 @@
     "grading": 0.95,
     "material": "6061_T6",
     "fixes": [
-     {"select": {"box": [[-72.5, -442.5, 566.2], [-67.5, -437.5, 574.4]]}},
-     {"select": {"box": [[67.5, -442.5, 566.2], [72.5, -437.5, 574.4]]}},
-     {"select": {"box": [[-72.5, -394.5, 566.2], [-67.5, -389.5, 574.4]]}},
-     {"select": {"box": [[67.5, -394.5, 566.2], [72.5, -389.5, 574.4]]}},
-     {"select": {"box": [[-47.5, -386.5, 566.2], [-42.5, -381.5, 574.4]]}},
-     {"select": {"box": [[42.5, -386.5, 566.2], [47.5, -381.5, 574.4]]}}
+     {"select": {"box": [[1.5, 7.5, -0.1], [6.5, 12.5, 8.1]]}},
+     {"select": {"box": [[141.5, 7.5, -0.1], [146.5, 12.5, 8.1]]}},
+     {"select": {"box": [[1.5, 55.5, -0.1], [6.5, 60.5, 8.1]]}},
+     {"select": {"box": [[141.5, 55.5, -0.1], [146.5, 60.5, 8.1]]}},
+     {"select": {"box": [[26.5, 63.5, -0.1], [31.5, 68.5, 8.1]]}},
+     {"select": {"box": [[116.5, 63.5, -0.1], [121.5, 68.5, 8.1]]}}
     ],
     "masses": [
-     {"select": {"box": [[-21.2, -446.2, 574.2], [21.2, -403.8, 574.4]]}, "mass_kg": 0.4, "at": [0, -425, 598.3], "inertia_kg_mm2": [136, 136, 118]}
+     {"select": {"box": [[52.8, 3.8, 7.9], [95.2, 46.2, 8.1]]}, "mass_kg": 0.5, "at": [74, 25, 38], "inertia_kg_mm2": [224, 224, 147]}
     ],
     "modes": 4,
     "min_hz": 450,
     "avoid": [
-     {"hz": 1500, "margin": 0.1, "why": "the Z motor's full-step rate at top speed"}
+     {"hz": 1100, "margin": 0.1, "why": "the Z motor's full-step rate at top speed"}
     ]
    }
   ],
@@ -33,14 +33,14 @@
    {
     "name": "drum axle carrying the pitching assembly end-on",
     "geometry": "../../mech/stinger_r14/cnc/drum_axle.step",
-    "maxh_mm": 10,
-    "refine": 5,
+    "maxh_mm": 4,
+    "refine": 3,
     "material": "304_annealed",
     "fixes": [
-     {"select": {"plane": "y", "at": -372.3}}
+     {"select": {"plane": "z", "at": 0}}
     ],
     "loads": [
-     {"select": {"plane": "y", "at": -220.7}, "force": [0, -157.593, 0]}
+     {"select": {"plane": "z", "at": 156.5}, "force": [0, 0, -157.593]}
     ],
     "min_load_factor": 3
    }
@@ -51,20 +51,29 @@
     "bodies": {
      "jaw": {
       "geometry": "../../mech/stinger_r14/cnc/moving_jaw_0.step",
-      "maxh_mm": 2,
+      "maxh_mm": 3,
+      "grading": 0.9,
       "material": "304_annealed",
       "loads": [
-       {"select": {"box": [[21.1, -72.3, -5.9], [21.2, -67.9, -1.5]]}, "force": [-200, 0, 0]},
-       {"select": {"box": [[21.1, -52.3, -5.9], [21.2, -47.9, -1.5]]}, "force": [-200, 0, 0]}
+       {"select": {"box": [[8.149, 5.7, 3.4], [8.151, 10.3, 7.8]]}, "force": [-625, 0, 0]},
+       {"select": {"box": [[8.149, 25.7, 3.4], [8.151, 30.3, 7.8]]}, "force": [-625, 0, 0]}
       ]
+     },
+     "blade": {
+      "geometry": {"box": [[-6, 0.6, 3.0], [0, 39.4, 7.5]]},
+      "maxh_mm": 1.5,
+      "E_mpa": 205000,
+      "nu": 0.29,
+      "fixes": [{"select": {"plane": "x", "at": -6}}]
      }
     },
     "contacts": [
      {
       "name": "jaw face on blade edge",
-      "a": "jaw",
-      "select_a": {"plane": "x", "at": 13.0},
-      "rigid": {"plane": {"point": [13.0, 0, 0], "normal": [1, 0, 0]}},
+      "a": "blade",
+      "select_a": {"plane": "x", "at": 0},
+      "b": "jaw",
+      "select_b": {"plane": "x", "at": 0},
       "must_stay_closed": 0.8
      }
     ]

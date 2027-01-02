@@ -58,6 +58,7 @@ Generated from `fasten.py`. Which holes are laser cut and which are drilled by h
 | Z carriage plate | front (+Y) | countersink the laser-cut 4.5 hole, M4 | 2 |
 | Z carriage plate | front (+Y) | tap the 4.2 laser or drilled hole M5 | 4 |
 | Z nut block | bottom | drill 2.5 through with the T8 nut as the jig and tap M3 | 4 |
+| Z tongue | bottom | drill the 5.5 hole through (from drill_table.csv) for the M5 x 50 safety screw | 1 |
 | Z tongue | front (+Y) | drill 3.3 into the edge and tap M4 | 2 |
 | air jet holder | top | press an M4 heat-set insert into the 5.6 printed hole | 2 |
 | back tongue | bottom | countersink the laser-cut 4.5 hole, M4 | 2 |
@@ -73,15 +74,20 @@ Generated from `fasten.py`. Which holes are laser cut and which are drilled by h
 | bed plate | top | countersink the laser-cut 4.5 hole, M4 | 4 |
 | bed rod | top | tap the 3.3 laser or drilled hole M4 | 4 |
 | bridge beam | top | tap the 2.5 laser or drilled hole M3 | 4 |
+| camera back plate | inside face | 2.05 printed holes, M2.5 x 8 (HQ camera): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2.5) | 4 |
 | camera bezel | back (-Y), tilted 35 deg (camera and jet axes) | countersink the laser-cut 3.4 hole, M3 | 4 |
 | camera bracket | bottom, tilted 35 deg (camera and jet axes) | press an M4 heat-set insert into the 5.6 printed hole | 4 |
 | camera bracket | top | press an M4 heat-set insert into the 5.6 printed hole | 4 |
 | camera housing | back (-Y), tilted 35 deg (camera and jet axes) | tap the 2.5 laser or drilled hole M3 | 4 |
 | camera housing | front (+Y), tilted 35 deg (camera and jet axes) | press an M3 heat-set insert into the 4.0 printed hole | 4 |
 | camera housing | right (+X) | tap the 2.5 laser or drilled hole M3 | 2 |
+| camera housing | servo side | 1.6 printed holes, M2 x 6 (SG90 ears): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2) | 2 |
 | controller box | back (-Y) | tap the 2.5 laser or drilled hole M3 | 2 |
 | controller box | top | countersink the laser-cut 4.5 hole, M4 | 4 |
 | controller box | top | press an M3 heat-set insert into the 4.0 printed hole | 4 |
+| controller box | top, the floor posts | 1.6 printed holes, M2 x 6 (Pi regulator): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2) | 2 |
+| controller box | top, the floor posts | 2.05 printed holes, M2.5 x 8 (Raspberry Pi 4): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2.5) | 4 |
+| controller box | top, the floor posts | 2.5 printed holes, M3 x 8 (Octopus 4, relay 4, HX711 4): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M3) | 12 |
 | cradle cheek | left (-X) | 4.5 clearance hole, laser cut unless drill_table.csv lists it, M4 | 5 |
 | cradle cheek | outside | open the 5.5 hole to 5.8 and ream 6 H7 (trunnion shaft pilot) | 2 |
 | cradle cheek | outside | tap the 4.2 trunnion holes M5 (from drill_table.csv) | 8 |
@@ -89,6 +95,7 @@ Generated from `fasten.py`. Which holes are laser cut and which are drilled by h
 | cradle front plate | front (+Y) | tap the 2.5 hole M3 (Hall sensor pad) | 1 |
 | cradle rear plate | back (-Y) | tap the 4.2 laser or drilled hole M5 | 4 |
 | cradle rear plate | front (+Y) | drill 2.5 through and tap M3 (6004 retainer, 55 PCD) | 3 |
+| encoder bracket | outside, the four posts | 2.05 printed holes, M2.5 x 8 (AS5600): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2.5) | 4 |
 | flattening carrier | back (-Y) | counterbore the 5.5 hole (laser cut, or drilled from drill_table.csv) 9.5 x 5.2 deep, M5 | 10 |
 | foot | top | tap the 5.0 laser or drilled hole M6 | 4 |
 | geneva crank | front (+Y) | counterbore the 2.8 holes 5.0 x 2.7 deep (M2.5 heads must sit below it) | 2 |
@@ -101,6 +108,8 @@ Generated from `fasten.py`. Which holes are laser cut and which are drilled by h
 | mist manifold | front (+Y) | tap the 2.5 laser or drilled hole M3 | 4 |
 | mist pump stand | top | countersink the laser-cut 4.5 hole, M4 | 4 |
 | node box | top | press an M3 heat-set insert into the 4.0 printed hole | 4 |
+| node box | top, the floor posts | 1.6 printed holes, M2 x 6 (node regulator): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2) | 2 |
+| node box | top, the floor posts | 2.05 printed holes, M2.5 x 6 (Pi Zero): the screw cuts its own thread: drive it once by hand, straight, before the board goes on (or tap M2.5) | 4 |
 | rinse jet holder | top | press an M4 heat-set insert into the 5.6 printed hole | 2 |
 | rinse pump stand | top | countersink the laser-cut 4.5 hole, M4 | 4 |
 | sump drawer rail | bottom | countersink the laser-cut 3.4 hole, M3 | 6 |

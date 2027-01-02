@@ -21,10 +21,17 @@
  {"find": "Acrylic disc", "what": "camera window", "from": "bridge_bom.csv"},
  {"find": "P-clip", "what": "hose clips", "from": "stage_bom.csv"},
  {"find": "HLG-185H", "what": "supply", "from": "firmware_bom.csv"},
- {"find": "contact block", "what": "e-stop sense contact", "from": "firmware_bom.csv"},
  {"find": "fuse holder", "what": "regulator fuses", "from": "firmware_bom.csv"},
  {"find": "1-1/2 x 1-1/2", "what": "base stiffeners", "from": "joined_bom.csv"},
  {"find": "barb joiner", "what": "suction line joiner", "from": "joined2_bom.csv"},
  {"find": "VHB 5952", "what": "bonding tape", "from": "joined2_bom.csv"},
- {"find": "Devcon 2 Ton", "what": "slow epoxy", "from": "joined2_bom.csv"}
+ {"find": "Devcon 2 Ton", "what": "slow epoxy", "from": "joined2_bom.csv"},
+ {"find": "DIN 933", "what": "safety link screw", "from": "joined3_bom.csv"},
+ {"find": "M5 nyloc nut DIN 985", "what": "safety link stops", "from": "joined3_bom.csv"},
+ {"find": "Feeler gauge", "what": "feeler gauges", "from": "joined3_bom.csv"},
+ {"find": "5\\.8, 7\\.8", "what": "drills before the reamers", "from": "cold_stinger.csv S10"},
+ {"find": "PTFE thread tape", "what": "nozzle threads", "from": "cold_stinger.csv S10"},
+ {"find": "240 grit", "what": "scuffing paper", "from": "cold_stinger.csv S10"},
+ {"find": "flashes the Octopus", "what": "third card", "from": "cold_stinger.csv S10"},
+ {"find": "plain bronze nut", "what": "Z nut that holds", "from": "commissioning_steps.md"}
 ]

@@ -1,6 +1,6 @@
 # Stinger r15 order package: what is in this folder
 
-Read in this order: `OPEN_ITEMS.md`, `ORDER.md`, `MEASURE_ME.md`, `BUILD.md`. Nothing here has been ordered, built or bench tested. The folder keeps its old name, `stinger_r14`; the contents are r15.
+Read in this order: `OPEN_ITEMS.md`, `ORDER.md`, `MEASURE_ME.md`, `BUILD.md`. **{{banner}}** The folder keeps its old name, `stinger_r14`; the contents are r15.
 
 | What | Where | Goes to |
 |---|---|---|

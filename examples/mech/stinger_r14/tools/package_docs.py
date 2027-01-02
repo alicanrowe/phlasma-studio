@@ -7,7 +7,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KEY = {"socket head": {2: "1.5", 2.5: "2", 3: "2.5", 4: "3", 5: "4", 6: "5"}, "countersunk": {3: "2", 4: "2.5", 5: "3", 6: "4"}, "set screw": {3: "1.5", 4: "2", 5: "2.5"}, "low head": {4: "2.5"}}
+KEY = {"socket head": {2: "1.5", 2.5: "2", 3: "2.5", 4: "3", 5: "4", 6: "5"}, "countersunk": {3: "2", 4: "2.5", 5: "3", 6: "4"}, "set screw": {3: "1.5", 4: "2", 5: "2.5"}, "low head": {4: "2.5"}, "hex head": {5: "8"}}
+JAW = .5                                                            # N m: 625 N on each jaw screw. 0.8 would press about 93 MPa on the 1 mm of plastic behind the insert (CAD, clamp_proof.py)
 METAL = {2: .15, 2.5: .35, 3: .8, 4: 1.8, 5: 3.5, 6: 6.0}         # N m, A2-70 screw in tapped 6061 or a nut: ASSUMED, about half of what the screw stands
 PLASTIC = {2: .1, 2.5: .2, 3: .4, 4: .8, 5: 1.5, 6: 2.5}         # printed part in the joint, tapped print or heat-set insert: ASSUMED
 
@@ -27,14 +28,14 @@ def joints(asm):
         p = r["part"]; m = re.search(r"\[(.*)\]", p.id); size = p.name.split(" #")[0]
         if not m or not re.match(r"M[\d.]+x", size): continue
         t = r["s"]["type"]; d, L = re.match(r"M([\d.]+)x([\d.]+)", size).groups()
-        low = "moving jaw" in m[1]
-        head = "low head" if low else "set screw" if t == "grub" else "countersunk" if t == "csk" else "socket head"
+        low = bool(re.fullmatch(r"guide wedge \d( \+ moving jaw \d)?", m[1])); link = "safety screw" in p.id
+        head = "hex head" if link else "low head" if low else "set screw" if t == "grub" else "countersunk" if t == "csk" else "socket head"
         names = m[1].split(" + ")
         soft = any(kind.get(x) == "printed" or x.startswith("heat-set") or "chain|end piece" in x for x in names)
         g[(m[1], float(d), L, head, soft, p.id in nutted)] += 1
     out = []
     for (parts, d, L, head, soft, nut), n in sorted(g.items()):
-        q = (PLASTIC if soft else METAL).get(d)
+        q = JAW if head == "low head" else (PLASTIC if soft else METAL).get(d)
         out.append(dict(parts=tidy(parts), d=d, size=f"M{d:g} x {L}", head=head, n=n, nut=nut, torque=q, key=KEY[head].get(d, "?"), lock="" if soft else "Loctite 243", used=0))
     return out
 
@@ -43,7 +44,7 @@ def phrase(rs):
     """'8 x M4 x 20 socket head with nut (3 mm key, 1.8 N m, Loctite 243)'"""
     c = {}
     for r in rs: c.setdefault((r["size"], r["head"], r["nut"], r["key"], r["torque"], r["lock"]), [0])[0] += r["n"]
-    return " and ".join(f"**{n[0]} x {s} {h}**{' with nut' if nut else ''} ({k} mm key, {q:g} N m{', ' + l if l else ''})" for (s, h, nut, k, q, l), n in c.items())
+    return " and ".join(f"**{n[0]} x {s} {h}**{' with nut' if nut else ''} ({k} mm {'spanner' if h == 'hex head' else 'key'}, {q:g} N m{', ' + l if l else ''})" for (s, h, nut, k, q, l), n in c.items())
 
 
 def cfg(text, sec, key):
@@ -101,10 +102,12 @@ def make(stage, asm, bom, drill, summary, prints, stock, pkg, notes):
              y_travel=f"{cfg(conf, 'stepper_y', 'position_min')} to {cfg(conf, 'stepper_y', 'position_max')}", screws_n=sum(r["n"] for r in js), notes="\n".join(f"- {n}" for n in notes) or "- none",
              made_scs=", ".join(f"`scs/{n}`" for n, *_ in summary))
     V["bolt_table"] = table(["Joint", "Screws", "Key mm", "Torque N m", "Lock"], [[r["parts"], f"{r['n']} x {r['size']} {r['head']}{' + nut' if r['nut'] else ''}", r["key"], f"{r['torque']:g}", r["lock"] or "none"] for r in js])
-    V["checks"] = "@@CHECKS@@"
+    V["checks"] = "@@CHECKS@@"; V["banner"] = "@@BANNER@@"
     for n in ("BUILD.md", "ORDER.md", "OPEN_ITEMS.md", "MEASURE_ME.md", "CNC_RFQ.md", "PACKAGE_INDEX.md"):
         if n != "BUILD.md": js2 = [dict(r) for r in js]
         (stage / n).write_text(fill(n, V, js if n == "BUILD.md" else js2, conf, fails))
+    fw = " ".join(f.read_text(errors="replace") for f in sorted((pkg / "firmware").iterdir()) if f.suffix in (".py", ".cfg", ".json"))
+    fails += [f"BUILD.md: nothing in firmware/ reads `{w}`" for w in unread((stage / "BUILD.md").read_text(), fw) if not list(stage.glob(f"*/{w}*"))]
     for r in js:
         if r["used"] != 1: fails.append(f"BUILD.md: {r['n']} x {r['size']} of [{r['parts']}] {'is in no step' if not r['used'] else 'is in more than one step'}")
     return dict(fails=fails)
@@ -116,7 +119,25 @@ def shop(s):
     return {"McMaster-Carr": "McMaster-Carr or any", "any": "McMaster-Carr or any", "hardware store": "Hardware store"}.get(first, first)
 
 
-def finish(stage, ready, fails, notes, rep):
+BANNER = {True: "Checked in CAD on {day}, not built. Nothing ordered. Get live quotes and alican's yes before ordering.", False: "DO NOT ORDER. A check of this package fails: see `OPEN_ITEMS.md`."}
+
+
+def unread(text, firmware):
+    """words of the guide that are written like a firmware name (`name_with_underscore`, `--option`, `COMMAND_NAME`) and that no firmware file knows: an instruction nothing reads"""
+    out = []
+    for block in re.findall(r"`([^`\n]+)`", text):
+        for w in re.findall(r"(?<![\w./-])(?:--[a-z][a-z-]+|[a-z0-9]+(?:_[a-z0-9]+)+|[A-Z]{2,}(?:_[A-Z]+)+)(?![\w/]|\.\w)", block):
+            if w not in firmware and w not in KNOWN and w not in out: out.append(w)
+    return out
+
+
+# Klipper's own commands, and names of prints, jaws and packages
+KNOWN = {"FIRMWARE_RESTART", "LOAD_CELL_CALIBRATE", "LOAD_CELL_DIAGNOSTIC", "SAVE_CONFIG", "SAVE_VARIABLE", "QUERY_ENDSTOPS", "rpi_ws281x"}
+
+
+def finish(stage, ready, fails, notes, rep, day):
+    for n in ("BUILD.md", "ORDER.md", "OPEN_ITEMS.md", "CNC_RFQ.md", "PACKAGE_INDEX.md"):
+        f = stage / n; f.write_text(f.read_text().replace("@@BANNER@@", BANNER[not fails and all(r["ok"] for r in ready.values())].format(day=day)))
     ok = [i for i, r in ready.items() if r["ok"]]; no = [i for i, r in ready.items() if not r["ok"]]
     t = [f"PHLASMA build_ready on this package: **{len(ok)} of {len(ready)} rules pass**." + ("" if no else " That says the files, the model and the lists agree. It does not say that the machine works.")]
     if no: t.append(table(["Rule that fails", "Findings", "First finding"], [[f"{i}. {ready[i]['title']}", ready[i]["n"], first(rep["rules"].get(i) or rep["rules"][str(i)])] for i in no]))

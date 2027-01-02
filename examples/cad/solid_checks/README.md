@@ -11,32 +11,34 @@ Needs `pip install -e .[cad,fea,sign]`.
 
 | Stage | Part | Question | Numbers from the repo | ASSUMED |
 |---|---|---|---|---|
-| modal | `tower_top_plate.step`, 6061-T6 | Is the lowest frequency at least 450 Hz, and is none within 10 % of 1500 Hz? | The Z carriage moves at 15 mm/s on a 2 mm lead (`stinger_r14.verify.json`, drive `zcar`), so its motor turns 7.5 times a second. Motor body 42 x 48 mm (`phlasma/cad/materials.py`, 17HS19-2004S1) | 200 full steps a turn, so 1500 full steps/s and 375 electrical cycles/s; 450 Hz is 1.2 x 375; the 10 % margin; motor mass 0.4 kg, its inertia as a solid block, mounted on the top face; the six screw holes perfectly fixed |
+| modal | `tower_top_plate.step`, 6061-T6 | Is the lowest frequency at least 450 Hz, and is none within 10 % of 1100 Hz? | The Z carriage moves at 11 mm/s at most on a 2 mm lead (`printer.cfg`, `max_z_velocity`), so its motor turns 5.5 times a second. Motor body 42 x 60 mm, 0.50 kg (`phlasma/cad/materials.py`, 17HS24-2104S) | 200 full steps a turn, so 1100 full steps/s and 275 electrical cycles/s; 450 Hz (1.2 x 375, from the time when Z ran at 15 mm/s) was kept; the 10 % margin; the motor's inertia as a solid block, mounted straight on the top face (the machine has 50 mm spacers between them); the six screw holes perfectly fixed |
 | buckling | `drum_axle.step`, 20 mm shaft | Does it carry at least 3 times its load end-on? | 157.593 N, the weight of the 16.07 kg pitching assembly (`stinger_r14.verify.json`, `loads`; `BALANCE.md`) | The whole weight along the axle with the far end free, which is harsher than the machine at any angle; 304 annealed; the factor 3 |
-| contact | `moving_jaw_0.step`, 303 stainless (`CNC_RFQ.md`) | Does at least 80 % of the jaw's face stay on the blade edge when its two screws push? | Push screws act on the floors of the two blind pockets (`reports/chisel_band.md`) | 200 N per screw (no clamp force is written down anywhere); 304 in place of 303; the blade as a rigid flat plane touching the whole face; no friction; the 80 % |
+| contact | `moving_jaw_0.step`, 303 stainless (`CNC_RFQ.md`) | Does at least 80 % of the blade's edge stay on the jaw when its two screws push? | Push screws stand on the floors of the two slots; 625 N each, 0.5 N m on an M4 (`BUILD.md` step 15.11, nut factor 0.2) | the blade as a square steel block, 4.8 mm thick (the middle of the published 3.2 to 7.4 mm for a 1 in chisel), held at its far side; each screw's force spread over its slot floor; 304 in place of 303; no friction; the 80 % |
 
-There is no limit on the jaw's peak pressure. The peak sits on the edge of the jaw's chamfer and went up 10 to 19 % with every 1.5x refinement, so it is not a number to judge.
+There is no limit on the jaw's peak pressure. The peak sits on the edge of the contact and does not settle when the mesh is refined, so it is not a number to judge.
 
-## Result of the run on 1 Jan 2027
+## Result of the run on 2 Jan 2027, on the r15 files
 
-Run with the solver commits 20d9271 (modal), 2cca991 (buckling) and 1b6807d (contact) in a trial merge; 60 s in all. **The record is `failed`: 20 rows pass, 1
-fails.** The judged values are already lowered by what they moved between the two meshes.
+The STEP files of r15 stand in their own axes, not in the machine's, so every selector was written again. 90 s in all. **The record is `failed`: all rows pass but one.**
+The judged values are already lowered by what they moved between the two meshes.
 
 | Row | Value | Needed | |
 |---|---|---|---|
-| Plate, lowest frequency | 751 Hz | at least 450 Hz | pass |
-| Plate, distance from 1500 Hz | 6.3 % (mode 3, 1405 Hz) | at least 10 % | **fail** |
-| Plate, change on refining | 1.4 % | at most 5 % | pass |
-| Axle, elastic buckling factor | 1017 | at least 3 | pass |
-| Axle, factor allowing for yield | 334 | at least 3 | pass |
-| Axle, load at which the worst spot yields | 351 | at least 3 | pass |
-| Jaw, face in contact | 88 % | at least 80 % | pass |
+| Plate, lowest frequency | 590 Hz | at least 450 Hz | pass |
+| Plate, distance from 1100 Hz | 6.8 % (mode 3, 1187 Hz) | at least 10 % | **fail** |
+| Plate, change on refining | 2.6 % | at most 5 % | pass |
+| Axle, elastic buckling factor | 957 | at least 3 | pass |
+| Axle, factor allowing for yield | 329 | at least 3 | pass |
+| Axle, load at which the worst spot yields | 325 | at least 3 | pass |
+| Jaw, blade edge in contact | 83 % | at least 80 % | pass |
 
-The failing row is left as it came out; the limits were not moved to make it pass. It rests on the assumed motor mass and mounting: with the motor as a point mass
-instead of a block, mode 2 comes out at 1545 Hz, still inside the band. Weighing the motor is the first thing to do before acting on it.
+The failing row is left as it came out; no limit was moved. It rests on how the motor is mounted here. With the 0.4 kg, 48 mm motor of before, the same mode was at 1405 Hz, and
+the rate to avoid was 1500 Hz. The firmware's job moves run at 10 mm/s, 1000 full steps/s, 16 % below this mode.
 
-Hand check for the axle: Euler's formula for a shaft fixed at one end, pi^2 E I / (4 L^2) with E 193 GPa, d 20 mm, L 151.6 mm, gives 163 kN, or 1027 times the load (1023 on the finer mesh
-before the mesh allowance).
+The jaw was first judged over its whole face against an endless plane. That is a 7.7 mm thick blade, thicker than any 1 in chisel, and there only 46 % stays shut, because the r15 screws
+push near the chisel's back. The blade is now a block of a real thickness. Without friction or a seat under the jaw this is harsher than the machine.
+
+Hand check for the axle: Euler's formula for a shaft fixed at one end, pi^2 E I / (4 L^2) with E 193 GPa, d 20 mm, L 156.5 mm, gives 153 kN, or 969 times the load. The groove for the circlip lowers it to 957.
 
 ## The same checks on spoiled parts
 
