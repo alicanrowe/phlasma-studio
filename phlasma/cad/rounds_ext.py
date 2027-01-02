@@ -80,7 +80,7 @@ class Rounder:
             if _missed(new, [*xs, *before], self.spared, kind, r, gap):
                 return None, "the round is not where it should be"
             bad = KX.faults(new)
-            return (None, bad[0]) if bad else (new, "")
+            return (None, bad[0]) if bad else KX.settled(new)
         state, new, why = KX.guarded(work)
         if state in ("died", "slow"):
             self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]

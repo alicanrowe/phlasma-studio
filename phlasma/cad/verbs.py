@@ -882,13 +882,11 @@ def feature_tree(job, out, log, **opts):
     checks = {"history": {"pass": res["ok"], "error": res["error"], "features": len(res["history"])}}
     metrics = {}
     if res["ok"]:
-        from build123d import export_step
         from ._occ import write_stl
         name = job.get("name", "part")
         step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
-        export_step(res["solid"], step)
         from . import kernel_ext as KX
-        back, bad = KX.gate(step)          # the file is what others get, so the file is what is judged
+        back, bad, _ = KX.written(res["solid"], step)          # the file is what others get, so the file is what is judged
         checks["solid"] = {"pass": not bad, "faults": bad[:10], "rule": "the STEP file read back is a valid closed solid, and every face of it is valid by itself and takes a mesh, coarse and fine"}
         if bad:
             checks["solid"]["broken_by"], checks["solid"]["first_fault"] = KX.first_broken(res["states"])

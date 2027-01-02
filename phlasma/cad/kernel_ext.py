@@ -66,14 +66,54 @@ def gate(step):
     return s, faults(s, ((STL_MM, STL_RAD), (min(STL_MM / 2, max(.005, s.bounding_box().diagonal * 3e-5)), .1)))
 
 
-def sound_file(shape, step=None):
-    """faults of a shape once written to STEP and read again"""
-    from build123d import export_step
-    if step:
-        return gate(step)[1]
+def written(shape, step):
+    """(shape read back, faults, shape as written). When the file does not come back sound, the curves on its faces are made to agree with the edges in space (a round that runs out to nothing leaves them
+    0.04 mm apart, and the reader then loses the face) and it is written again; a repair counts only if it is sound and the volume is the same to 1e-6"""
+    import copy
+    from build123d import Compound, export_step
+    export_step(shape, step)
+    back, bad = gate(step)
+    if not bad:
+        return back, bad, shape
+
+    def agree():
+        s = copy.deepcopy(shape)
+        occ("BRepLib").BRepLib.SameParameter_s(s.wrapped, 1e-7, True)
+        return s
+
+    def healed():
+        f = occ("ShapeFix").ShapeFix_Shape(back.wrapped)
+        f.SetPrecision(1e-6)
+        f.SetMaxTolerance(1e-3)
+        f.Perform()
+        got = list(Compound([back.__class__.cast(f.Shape())]).solids())
+        return got[0] if len(got) == 1 else Compound(got)
+    for mend in (agree, healed):
+        try:
+            s = mend()
+            if abs(s.volume - shape.volume) > 1e-6 * shape.volume:
+                continue
+            export_step(s, step)
+            b, f = gate(step)
+            if not f:
+                return b, f, s
+        except Exception:          # no repair: the first file and its faults stand
+            continue
+    export_step(shape, step)
+    return back, bad, shape
+
+
+def settled(shape):
+    """(shape that survives being written to STEP and read, or None, the first fault)"""
     with tempfile.TemporaryDirectory() as d:
-        export_step(shape, os.path.join(d, "s.step"))
-        return gate(os.path.join(d, "s.step"))[1]
+        _, bad, s = written(shape, os.path.join(d, "s.step"))
+    return (None, bad[0]) if bad else (s, "")
+
+
+def sound_file(shape):
+    """faults of a shape once written to STEP and read again"""
+    with tempfile.TemporaryDirectory() as d:
+        return written(shape, os.path.join(d, "s.step"))[1]
 
 
 def first_broken(states):
