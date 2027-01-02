@@ -495,3 +495,10 @@ def test_the_leather_asked_for_covers_the_layout():
     from phlasma.garment import block_pattern as BP
     row = BP.shopping("vest", [], 10, 1500, 652, True, "x", "black", 0.598, 600, 9000, 0.8)[0]
     assert "at least 1.0 m\u00b2" in row["spec"] and "150.0 x 65.2 cm" in row["note"]
+
+
+def test_an_old_gear_run_reads_with_todays_name_and_keeps_its_working():
+    from phlasma.app import words, working, wrong
+    new = words.NEW["Teeth hand over smoothly"]
+    assert new == "Teeth overlap enough" and words.OLD[new] in working.SAY
+    assert wrong.SAYS[new] == wrong.SAYS[words.OLD[new]]

@@ -2,11 +2,11 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
-import { before, clockWords, ends, exact, larger, lengthIn, lengthUnit, low, mass, num, plural, regroup, scaleOf, seconds, setSystem, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
+import { before, clockWords, ends, exact, larger, lengthIn, lengthUnit, low, mass, masses, num, plural, regroup, scaleOf, seconds, setSystem, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { Howto } from './howto.js';
-import { partName, stageWords, uncovered } from './plain.js';
-import { Proof, figure, leading, summary, tightest } from './proof.js';
+import { brief, partName, stageWords, uncovered } from './plain.js';
+import { Proof, figure, leading, nearest, summary, tightest } from './proof.js';
 import { Sentence, judge } from './sentence.js';
 import { Stage } from './stage.js';
 import { createStore } from './store.js';
@@ -22,7 +22,7 @@ const get = store.get, set = store.set;
 // ---- the pieces
 const files = new Files((v) => (howto.of(v) ? howto : null)), wall = new Wall({ onOpen: (id) => go(`/run/${id}`) }), versions = new Versions({ onOpen: (id) => go(`/run/${id}`), onCompare: (id) => compare(id) });
 const home = new Home({ onStart: (body, inputs) => start(body, inputs), onOpen: (id) => go(`/run/${id}`) });
-const sentence = new Sentence({ onDraft: drafted, onCommit: () => solve(), onRelease: (k) => pin(k, null), onHeld: (x, el) => sizeBox({ label: x.label, unit: x.unit, show_unit: x.show_unit, value: x.value, pin: x.key }, el), onPeek: () => leader(), perch: (el, from) => stand(el, from, sentence.el) });
+const sentence = new Sentence({ onDraft: drafted, onCommit: () => solve(), onRelease: (k) => pin(k, null), onHeld: (x, el) => sizeBox({ label: x.label, unit: x.unit, show_unit: x.show_unit, value: x.value, pin: x.key }, el), onPeek: () => { if (!sentence.peekAt && !box) stage.makeRoom(null); leader(); }, perch: (el, from) => under(el, from) });
 const proof = new Proof({ onSelect: (id) => { howto.unmark(); set({ sel: id }); } });
 const howto = new Howto({ onMark: async (on) => { if (on && stage.tab !== 'part') await stage.pick('part'); requestAnimationFrame(() => { edges(); leader(); }); } });
 const stage = new Stage({ onPick: (d, el) => sizeBox(d, el), onFrame: () => { leader(); clear_(); } });
@@ -170,7 +170,13 @@ const written = () => [...[...stage.el.querySelectorAll('.dim,.caption>*,.stage-
 function stand(el, from, under) {
   if (innerWidth <= 900) { const r = from.getBoundingClientRect(); Object.assign(el.style, { left: `${Math.max(12, Math.min(innerWidth - el.offsetWidth - 12, r.left))}px`, top: `${Math.max(8, Math.min(innerHeight - el.offsetHeight - 12, r.bottom + 12))}px` }); return; }
   const S = stage.main.getBoundingClientRect(), top = Math.max(S.top + 4, under ? under.getBoundingClientRect().bottom - 2 : 0), P = stage.partBox(), walls = [S.left + 14, top, Math.min(innerWidth, side.getBoundingClientRect().left) - 14, S.bottom - 2];
-  const [x, y] = perch(el, rectOf(from), { walls, solid: written(), soft: P ? [P] : [] }); el.style.left = `${Math.round(x)}px`; el.style.top = `${Math.round(y)}px`;
+  const [x, y] = perch(el, rectOf(from), { walls, solid: written(), soft: P ? [P] : [], pull: 4 }); el.style.left = `${Math.round(x)}px`; el.style.top = `${Math.round(y)}px`;
+}
+/** the note of a number in the sentence opens right below that number, clear of the sentence, and the part makes room for it */
+function under(el, from) {
+  const r = from.getBoundingClientRect(), S = side.getBoundingClientRect(), y = sentence.el.getBoundingClientRect().bottom - 4; if (innerWidth <= 900) return stand(el, from);
+  const x = r.left + r.right < S.left ? r.right + 18 - el.offsetWidth : r.left - 18; // it spreads towards the nearer side, which leaves the part the larger one
+  Object.assign(el.style, { left: `${Math.round(Math.max(14, Math.min(S.left - 14 - el.offsetWidth, x)))}px`, top: `${Math.round(Math.min(innerHeight - el.offsetHeight - 12, y))}px` }); stage.makeRoom(rectOf(el), hides(el, rectOf(el), written()) > 40);
 }
 /** the picture moved under an open window: it steps aside once things are still, unless a slider is being dragged */
 let ct, held_ = false; addEventListener('pointerdown', () => { held_ = true; }, true); for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { held_ = false; clear_(); }, true);
@@ -354,8 +360,13 @@ function trial(d, inputs) {
 // ---- two versions against each other
 async function compare(id) {
   const now = get().view, other = await api.view(id).catch(() => null); if (!other || !now || get().view !== now) return;
-  const l = familyOf(get().runs, now.id), name = (v) => `Version ${l.findIndex((x) => x.id === v.id) + 1}`, says = (v) => versionName(l.find((x) => x.id === v.id) || v).replace(/^First version$/, 'The first one'), older = other.created < now.created ? [other, now] : [now, other];
-  stage.cmpNames = older.map(name); set({ cmp: { a: older[0], b: older[1], names: older.map(name), says: older.map(says), how: get().cmp?.how || 'over' }, sel: null }); roll.scrollTop = 0; await stage.compare(older[0], older[1], get().cmp.how);
+  const l = familyOf(get().runs, now.id), name = (v) => `Version ${l.findIndex((x) => x.id === v.id) + 1}`, older = other.created < now.created ? [other, now] : [now, other], says = apart(...older);
+  stage.cmpNames = older.map((v, k) => (says[k] ? says[k].charAt(0).toLowerCase() + says[k].slice(1) : name(v).toLowerCase())); set({ cmp: { a: older[0], b: older[1], names: older.map(name), says, how: get().cmp?.how || 'over' }, sel: null }); roll.scrollTop = 0; await stage.compare(older[0], older[1], get().cmp.how);
+}
+/** what sets two versions apart, each said by its own value: "opening 80 mm" and "opening 95 mm". Up to two of the values asked for, else the sizes that came out different */
+function apart(a, b) {
+  const d = differences(a, b), rows = (d.inputs.length ? d.inputs : d.sizes).slice(0, 2).map((li) => [...li.children].map((x) => x.textContent)), tail = (o, n) => (/[a-z%°]\s*$/i.test(o) ? '' : /[^\d.,/ ].*$/.exec(n)?.[0] || ''); if (!rows.length) return ['', ''];
+  return [rows.map(([k, o, n]) => `${low(k)} ${o}${tail(o, n)}`), rows.map(([k, , n]) => `${low(k)} ${n}`)].map((x) => { const t = x.join(', '); return t.charAt(0).toUpperCase() + t.slice(1); });
 }
 function how(k) { const c = get().cmp; set({ cmp: { ...c, how: k } }); stage.compare(c.a, c.b, k); }
 function uncompare() { const { view, prev } = get(); set({ cmp: null }); stage.show(view, prev, get().from || prev); }
@@ -388,7 +399,7 @@ function draw() {
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
   unitsOf(view); sentence.render({ verb: now.verb, title: now.title, inputs, held, was, from: against?.inputs, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
   sentence.el.inert = !!cmp; // two versions are looked at, not edited
-  stage.light(new Set(check?.inputs || [])); stage.follow(check || null); stage.el.classList.toggle('busy', !!live && !!view); stage.editing(!!live || n > 0 || stuck());
+  stage.light(new Set(check?.inputs || [])); stage.follow(check || null); stage.el.classList.toggle('busy', !!live && !!view); stage.editing(!!live || n > 0 || stuck()); stage.tabs.inert = !!live || n > 0 || stuck();
   work.classList.toggle('staged', (n > 0 || stuck()) && !live); stale.hidden = !((n || stuck()) && !live && !cmp && view?.checks?.length);
   if (live) running(live, view, n); else { clearInterval(tick); tick = 0; if (cmp) compared(cmp); else if (n || stuck()) notYet(view, n); else finished(s); } hint(view, n); ready(); tell.hidden = !!live || !!cmp || !view?.inputs?.length;
   if (view?.checks?.length && !cmp && !live) { proof.el.hidden = false; const k = [view.id, prev?.id, s.sel, !!live, n > 0 || stuck(), held.map((x) => x.key)].join(); if (k !== proof.key) { proof.key = k; proof.render(view, live || n || stuck() ? null : prev, live || n || stuck() ? null : s.sel, { held, sizes: view.dims?.filter((d) => d.pin && !held.some((x) => x.key === d.pin)) || [], tell: (key, isHeld, el) => { const x = isHeld && held.find((q) => q.key === key), d = !x && view.dims?.find((q) => q.pin === key); if (x || d) sizeBox({ label: (x || d).label, unit: (x || d).unit || 'mm', show_unit: (x || d).show_unit, value: (x || d).value, pin: key }, stage.labelOf(d?.id) || el); else sentence.focus(key); } }); } } else { proof.el.hidden = true; proof.key = ''; }
@@ -523,40 +534,42 @@ function roomier(v, c) {
   return d ? () => pin(d.pin, larger(d.value, d)) : null;
 }
 
+let aboutOpen = null; // the run whose fold is open: a redraw doesn't close it
 function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run; const broken = ['failed', 'refused', 'error'].includes(v.status);
   const kids = [h('h2', { class: `verdict ${v.status}` }, broken ? mark('fail') : v.status === 'verified' ? mark('pass') : null, headline(v))], top = tightest(v);
   const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, larger(pinned.value, pinned)) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
-  const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
-  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
-  const kg = v.status === 'verified' && weighs(v), kg0 = kg && prev?.verb === v.verb && weighs(prev); if (kg) kids.push(h('p', { class: 'weighs' }, `${kg.say} `, h('b', { text: kg.text }), kg0 && kg0.text !== kg.text && kg0.say === kg.say ? `, was ${kg0.text}.` : '.', v.weighs?.sag ? ` ${regroup(v.weighs.sag)}` : '', ...(v.lighter ? [' ', h('button', { type: 'button', class: 'link', onclick: () => run(v.lighter.set), text: regroup(v.lighter.text) })] : [])));
-  for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
-  if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })]), ...(v.taller ? [' ', h('button', { type: 'button', class: 'link', onclick: () => run(v.taller.set), text: regroup(v.taller.text) })] : []), ...(v.caveat_more ? [' ', h('button', { type: 'button', class: 'link', 'aria-expanded': 'false', onclick: (e) => { const b = e.currentTarget, q = b.closest('.caveat').nextElementSibling; q.hidden = !q.hidden; b.setAttribute('aria-expanded', String(!q.hidden)); b.textContent = q.hidden ? 'Why' : 'Hide'; }, text: 'Why' })] : [])));
-  if (v.caveat && v.caveat_more) kids.push(h('p', { class: 'caveat more dim-text', hidden: true, text: regroup(v.caveat_more) }));
+  const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '', spot = top && v.status === 'verified' && nearest(v);
+  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: spot || sub })) : h('p', { class: 'sub', text: sub }));
+  const kg = v.status === 'verified' && weighs(v), kg0 = kg && prev?.verb === v.verb && weighs(prev), gives = /([\d./ ]+ (?:mm|in)) under/.exec(kg?.sag || '')?.[1].trim(); if (kg) kids.push(h('p', { class: 'weighs' }, `${kg.say} `, h('b', { text: kg.text }), kg0 && kg0.text !== kg.text && kg0.say === kg.say ? `, was ${inUnit(kg0.text, kg.text)}` : '', gives ? `. Gives ${regroup(gives)} under the load.` : '.', kg.sag && !gives ? ` ${regroup(kg.sag)}` : ''));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
   if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Report' }));
   else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: v.files_say || 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = Math.max(fam.findIndex((r) => r.id === v.id), 0) || Math.max(0, fam.findIndex((r) => r.version === v.version));
   if (report) acts.push(h('button', { type: 'button', class: 'line', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: 'Files' }));
-  if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${v.version || at + 1} of ${fam.length}`));
-  if (!report && fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), 'aria-label': `Show version ${fam.length}, the newest`, text: 'Newest' }));
+  if (howto.of(v)) acts.push(howto.ask);
+  if (fam.length > 1) acts.push(h('button', { type: 'button', class: `quiet vers-open${at < fam.length - 1 ? ' old' : ''}`, title: at < fam.length - 1 ? `Version ${fam.length} is the newest` : null, 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${v.version || at + 1} of ${fam.length}`));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
   if (howto.of(v)) kids.push(howto.el);
   panel.replaceChildren(...kids);
-  const ch = changes(s.from || prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
+  const { must, open, rest } = brief(v), ways = [...(more ? [h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : []), ...[v.lighter, v.taller].filter(Boolean).map((q) => h('button', { type: 'button', class: 'link', onclick: () => run(q.set), text: regroup(q.text) })), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).map((q) => h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label }))];
+  const ch = changes(s.from || prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null, ways.length ? h('p', { class: 'ways' }, ways) : null, must ? h('p', { class: 'caveat', text: must }) : null].filter(Boolean));
 
   const mats = new Map(); for (const p of v.parts || []) if (!p.context && p.shown !== 'context' && p.material?.label && p.material.id !== 'motor' && !/\bmotor\b/i.test(p.name)) mats.set(p.material.label, [...(mats.get(p.material.label) || []), low(partName(p.name))]);
   const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? `Materials: ${[...mats.keys()].join(', ')}` : [...mats].map(([m, names]) => (mats.size === 1 ? `Made of ${m}` : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
   const said = (t, l, key = regroup) => (l?.length ? [h('h3', { text: t }), h('ul', { class: 'notes' }, l.map((x) => h('li', { text: key(x) })))] : []), loud = (v.notes || []).filter((q) => q.id === 'unmeasured'), soft = (v.notes || []).filter((q) => q.id !== 'unmeasured');
   // one link for everything that is good to know and isn't a verdict
-  about.replaceChildren(...loud.map((q) => h('details', { class: 'working', open: '' }, h('summary', { text: q.title }), h('ul', { class: 'notes' }, q.items.map((x) => h('li', { text: regroup(x) }))))), h('details', { class: 'working about-more' }, h('summary', { text: v.checks?.length ? 'About this part, and what isn’t checked' : 'About this part' }), ...[
+  about.replaceChildren(...loud.map((q) => h('details', { class: 'working', open: '' }, h('summary', { text: q.title }), h('ul', { class: 'notes' }, q.items.map((x) => h('li', { text: regroup(x) }))))), h('details', { class: 'working about-more', open: aboutOpen === v.id, ontoggle: (e) => { aboutOpen = e.currentTarget.open ? v.id : aboutOpen === v.id ? null : aboutOpen; } }, h('summary', { text: v.checks?.length ? open : 'About this part' }), ...[
+    ...rest.map((x) => h('p', { class: 'lead', text: x })), ...(v.asides || []).map((x) => h('p', { text: regroup(x) })),
     v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: regroup(own) })) : null, v.reader ? h('p', { text: v.reader }) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null,
     ...soft.flatMap((q) => said(q.title, q.items)), ...said('What these checks don’t cover', v.uncovered || v.record?.limits, uncovered),
     h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Designed'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}.` })].filter(Boolean)), h('p', { class: 'made', text: regroup(v.note || '') }));
 }
 
+/** a weight said in the unit of the one beside it: "7.71 oz" beside "1.09 lb" is 0.482 lb */
+const inUnit = (a, b) => { const G = { g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 }, [x, y] = [a, b].map((t) => /^([\d.,]+)\s*(\w+)$/.exec(t)); return x && y && x[2] !== y[2] && G[x[2]] && G[y[2]] ? withUnit(Number((Number(x[1].replace(/,/g, '')) * G[x[2]] / G[y[2]]).toPrecision(3)), y[2]) : a; };
 /** what the finished part weighs, in the words the generator gave it */
 const weighs = (v) => v.weighs;
 
@@ -573,7 +586,7 @@ function differences(a, b) {
   for (const i of b.inputs || []) { const o = (a.inputs || []).find((x) => x.key === i.key); if (o && o.value !== i.value) { seen.add(i.label); inputs.push(pair(i.label, i.type === 'choice' ? choiceLabel(i, o.value) : before(i, o.value, o), i.type === 'choice' ? choiceLabel(i, i.value) : sized(i))); } }
   const near = (x, y) => num(x) === num(y);
   for (const d of b.dims || []) { const o = (a.dims || []).find((x) => x.id === d.id); if (o && !d.input && !near(o.value, d.value) && !seen.has(d.label)) { seen.add(d.label); sizes.push(pair(d.label, (d.show_unit === 'in' ? inWriting(d, o.value) : num(shown(d, o.value))), sized(d))); } }
-  for (const r of b.results || []) { const o = (a.results || []).find((x) => x.label === r.label); if (o && !near(o.value, r.value) && !seen.has(r.label)) sizes.push(pair(r.label, r.show_unit ? inWriting(r, o.value) : num(o.value), sized(r))); }
+  for (const r of b.results || []) { const o = (a.results || []).find((x) => x.label === r.label), G = { g: 1, kg: 1000 }; if (G[r.unit] && G[o?.unit] && typeof r.value === 'number' && typeof o.value === 'number') { const [x, y] = [o.value * G[o.unit], r.value * G[r.unit]]; if (mass(x) !== mass(y)) sizes.push(pair(r.label, ...masses(x, y))); continue; } if (o && !near(o.value, r.value) && !seen.has(r.label)) sizes.push(pair(r.label, r.show_unit ? inWriting(r, o.value) : num(o.value), sized(r))); }
   return { inputs, sizes, g };
 }
 

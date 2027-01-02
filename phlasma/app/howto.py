@@ -76,7 +76,7 @@ def given(rid, root):
         return None
     m, one = way.get("machine"), i["verb"] == "make"
     start = [r for r in buy if str(r["name"]).lower().startswith(STOCK)][:1 if one else None]
-    return {"state": "done", "given": True, "result": way["way"], "because": None, "headline": _say(way["headline"], unit), "why": [_say(x, unit) for x in way.get("why") or []], "instead": [], "machine": {"name": m["name"], "source": f"Source: {m['source']}." if m.get("source") else ""} if m else None,
+    return {"state": "done", "given": True, "result": way["way"], "because": None, "headline": _head(way["headline"], unit), "why": [_say(x, unit) for x in way.get("why") or []], "instead": [], "machine": {"name": m["name"], "source": f"Source: {m['source']}." if m.get("source") else ""} if m else None,
             "start": [{"name": r["name"], "spec": r["spec"], "qty": r.get("qty", 1)} for r in start], "steps": steps, "setups": [], "also": way.get("also") if offered(rid, root) else None, "second": False, "tools": [], "by_hand": [], "assumes": [], "sources": [], "files": [], "spots": [], "more_spots": 0, "suggest": [], "label": "",
             "seconds": 0, "again": False}
 
@@ -99,6 +99,11 @@ def _sentence(s):
     s = re.sub(r"(\d+)\.0+(?= mm\b)", r"\1", re.sub(r"(\.\d*[1-9])0+(?= mm\b)", r"\1", s))          # 6.00 mm is 6 mm
     s = re.sub(r"\d+\.\d{5,}", lambda m: f"{float(m[0]):.4g}", s)
     return s and s[:1].upper() + s[1:] + ("" if s[-1] in ".!?" else ".")
+
+
+def _head(s, unit):
+    """what the part is made from and how, in one line: a bar sold in millimetres keeps them beside the inches"""
+    return units.work(_sentence(s), unit) if units.length_of(unit) == "in" and not INCHES.search(s) else _say(s, unit)
 
 
 def _say(s, unit):
@@ -147,7 +152,7 @@ def dress(doc, d, root, unit=None):
     work = lambda x: units.work(_sentence(x), unit)          # as the files window writes the same lines
     sets = [{**{k: units.work(q[k], unit) for k in ("name", "stock", "zero", "up", "hold")}, "cutters": [_cutter(x, unit) for x in q["cutters"]], "move": q["move"], "block": q["block"]} for q in doc.get("setups") or [] if q.get("move")]
     s0 = doc.get("start")
-    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in [*(doc.get("why") or []), *([f"The simulated cut takes about {max(1, round(doc['minutes_cutting']))} minutes."] if doc.get("minutes_cutting") else [])]],
+    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _head(doc["headline"], unit), "why": [_say(x, unit) for x in [*(doc.get("why") or []), *([f"The simulated cut takes about {max(1, round(doc['minutes_cutting']))} minutes."] if doc.get("minutes_cutting") else [])]],
             "instead": [] if doc["result"] in ("saw", "turn", "laser") else [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and not (wood and t["way"] == "laser") and t.get("why") != doc.get("why")],
             "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith(("assumed", "not on")) else f"Source: {m['source']}")} if m else None,
             "start": [{"name": s0["name"], "spec": units.work(s0["spec"], unit, up=True), "qty": 1}] if s0 else [], "steps": [work(x) for x in doc.get("steps") or []], "setups": sets, "also": doc.get("also"), "second": bool(doc.get("second") or _obj(_state(root)).get("way")),

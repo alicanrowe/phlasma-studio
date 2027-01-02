@@ -105,12 +105,17 @@ def tidy(x):
     return round(x, 2) if abs(x) >= 1 else float(f"{x:.3g}")
 
 
+def force(x):
+    """a load that was converted, as a person would say it: 2,000 N is 450 lb, not 449.62. One that was typed in this unit is exact to two places and stays as typed"""
+    return tidy(x) if abs(x) < 10 or abs(x - round(x, 2)) < 1e-7 * abs(x) else float(f"{x:.3g}")
+
+
 def shown(v, base, as_unit=None):
     """(value, unit) in the unit the person uses"""
     f = SCALE.get(base, {}).get(as_unit)
     if not f or as_unit == base or not isinstance(v, (int, float)):
         return v, base
-    return tidy(v / f), as_unit
+    return (force if base in ("N", "kg") else tidy)(v / f), as_unit
 
 
 def read(got, inputs, reads):
@@ -252,7 +257,7 @@ def length_of(unit):
     return pick(unit, "mm") or "mm"
 
 
-SOLD = re.compile(r" (?:thick|plate|sheet|round bar|bar|across)\b")
+SOLD = re.compile(r" (?:(?:[A-Z\d][\w-]* )?(?:steel|aluminium|stainless|brass|bronze) )?(?:thick|plate|sheet|round bar|flat bar|bar|across)\b")
 
 DRILL = re.compile(r"\b(?:drill|drilled|ream|tap)\b[^,.;]*$", re.I)
 
@@ -354,7 +359,7 @@ def say(text, unit):
             v, _ = shown(float(x[0].replace(",", "")), m[2], u)
             if u in ("psi", "lb"):          # a figure that was worked out isn't known to four places; a whole number may have been typed
                 return num(round(v)) if abs(v - round(v)) < 0.02 else num(float(f"{v:.3g}"))
-            return (inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, 1 if u == "in" and v < 0.01 else 3))
+            return (inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, (1 if v < 0.01 else 2 if v < 0.1 else 3) if u == "in" else 3))
         return m[0] if u == m[2] else re.sub(r" ?[\u00d7x] ?", " \u00d7 ", FIGURE.sub(fig, m[1])) + f" {SAID.get(u, u)}"
     return NUMBER.sub(one, text)
 

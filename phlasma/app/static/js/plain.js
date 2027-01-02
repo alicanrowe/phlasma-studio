@@ -80,7 +80,7 @@ const WHY = [
   // gears
   [/pinion lewis|^pinion teeth|^small gear.s teeth/i, 'One tooth can carry the whole load. It must not stay bent.'],
   [/gear lewis|^gear teeth|^large gear.s teeth/i, 'One tooth can carry the whole load. It must not stay bent.'],
-  [/contact ratio|teeth hand over|next teeth meet/i, 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
+  [/contact ratio|teeth hand over|teeth overlap|next teeth meet/i, 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
   [/outlines do not overlap|mesh without clash/i, 'The gears were turned through a full tooth and their shapes never cut into each other.'],
   [/tooth thickness|right thickness/i, 'Measured where the two gears roll on each other.'],
   [/at least 17 teeth|has enough teeth/i, 'Fewer than 17 teeth weakens each tooth at its root.'],
@@ -147,3 +147,14 @@ export const stageWords = (x) => STAGE[String(x || '').toLowerCase()] || nice(x)
 
 const PART = { ycar: 'Y carriage', xcar: 'X carriage', ymove: 'Y axis', xmove: 'X axis' };
 export const partName = (x) => PART[String(x).toLowerCase()] || nice(x);
+
+/** what the checks leave out, in one line that opens the rest. must: an instruction that stays in sight. open: the words on the fold. rest: the full sentences, for inside it */
+export function brief(v) {
+  const t = regroup(v.caveat), rest = [t, regroup(v.caveat_more)].filter(Boolean), [one] = t.match(/^.*?[.](?=\s|$)/) || [t], plug = /^Wall plugs aren’t checked: (.*?)[.]?$/.exec(one), q = (x) => ({ must: '', open: `Not checked: ${x}`, rest });
+  if (v.unchecked) return q(`${v.unchecked}, as no load was given`);
+  if (plug) return q(`wall plugs, ${plug[1].replace(/ \([^)]*\)$/, '').replace(/^each must hold (.*)$/, '$1 on each')}`);
+  if (/^Checked on flat work/.test(t)) return q('sloping or sliding work');
+  if (/twist only/.test(t) && /Cracks at the root/.test(t)) return q('shaft bending, tooth fatigue');
+  const must = /(?:^|\. )((?:Use|Test|The nut must)\b[^.]*(?:\.\d[^.]*)*\.)/.exec(t)?.[1] || one, not = /^Use #?[\w.]+ screws/.test(t) ? 'how sound your wall is' : /pressure vessel code/.test(t) ? 'to a pressure vessel code' : /plate and posts/.test(t) ? 'the plate and posts' : '';
+  return t ? { must, open: not ? `Not checked: ${not}` : 'What isn’t checked', rest } : { must: '', open: v.module === 'garment' ? 'Not checked: how it wears and moves' : 'What isn’t checked', rest };
+}

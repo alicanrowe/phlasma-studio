@@ -14,7 +14,7 @@ export class Howto extends Pane {
     this.ask = h('button', { type: 'button', class: 'link', 'aria-haspopup': 'dialog', onclick: () => this.open() }); this.gist = h('span', { class: 'howto-gist' }); this.says = h('span', {});
     this.next = h('button', { type: 'button', class: 'link', text: 'Next place', onclick: () => this.point((this.spot.n + 1) % this.a.spots.length) });
     this.at = h('div', { class: 'howto-at', hidden: true }, h('p', { role: 'status' }, this.says), h('p', { class: 'dim-text', text: 'The mark shows through the part. Turn the part to see where it sits.' }), h('p', { class: 'howto-ways' }, this.next, h('button', { type: 'button', class: 'link', text: 'Take the mark away', onclick: () => { this.unmark(); this.ask.focus(); } })));
-    this.el = h('div', { class: 'howto' }, h('p', {}, this.ask, this.gist), this.at);
+    this.el = h('div', { class: 'howto' }, this.line = h('p', { hidden: true }, this.gist), this.at); // the button itself stands beside the files
     this.told = h('p', { class: 'sr', role: 'status' }); this.d.append(this.told); // the page's own voice is silent behind an open window
     this.d.addEventListener('close', () => { clearInterval(this.tick); this.tick = 0; });
   }
@@ -23,13 +23,13 @@ export class Howto extends Pane {
   /** a finished version comes on screen, with what is known of how to make it */
   take(v) {
     if (this.id === v.id && this.d.open) return; this.unmark(); if (this.d.open) this.d.close();
-    this.el.classList.remove('held'); this.id = v.id; this.v = v; this.set(v.howto || null);
+    this.id = v.id; this.v = v; this.set(v.howto || null);
   }
   set(a) {
     const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
-    if (on(a)) this.el.classList.add('held'); this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
-    this.gist.textContent = a.state === 'done' && a.given && this.v.module === 'garment' ? 'has the sewing order.' : a.state === 'done' ? regroup(a.headline) : a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
-    this.gist.classList.toggle('on', /^has /.test(this.gist.textContent)); // one sentence with the link before it
+    this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
+    this.gist.textContent = a.state === 'done' && a.given && this.v.module === 'garment' ? 'It has the sewing order.' : a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
+    this.line.hidden = !this.gist.textContent;
     if (this.d.open) { this.draw(); if (done) this.told.textContent = a.state === 'done' ? regroup(a.headline) : a.why || ''; if (document.activeElement === document.body) this.d.querySelector('.dlg-head button').focus(); }
   }
   async look() {
