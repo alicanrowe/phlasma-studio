@@ -220,6 +220,8 @@ def candidates(verb, job, q, stated=None, unit=None):
     for k, label, base, now, lo, hi, step, ways, wrap in numbers:
         if base == "mm" and units.pick(unit, base, k) == "in":          # a size on the tape the person reads: sixteenths of an inch
             step = 25.4 / 16 if step <= 2 else 25.4 / 4
+        elif base == "N" and units.pick(unit, base, k) == "lb":          # and whole fives or tens of pounds
+            step = units.LBF * (1 if step < 10 else 5 if step < 50 else 10)
         moves, most = [], FAR if k in asked else UNASKED
         for room in (True, False):          # a cure that only just passes is offered only when none near the request has room to spare
             def ok(x):
@@ -387,7 +389,7 @@ def search(root):
         note = f"No single change cures this. {tried} designs were tried, and safety margins were left alone."
         if far:
             note = f"It would take a big change: {' or '.join(c['text'][:1].lower() + c['text'][1:] for c in far[:2])}. That is another part, so it isn't offered here."
-    note = f"{note} {_reach(app, found)}".strip()
+    note = f"{note} {units.say(_reach(app, found), units.of_run(app))}".strip()
     save("done")
     return 0
 
