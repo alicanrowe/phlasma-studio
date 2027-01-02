@@ -188,7 +188,8 @@ def _told(c, r):
         m = re.match(r"(?:M[\d.]+: )?([\d.]+ N .*?MPa.*?|two shear planes .*?MPa) against (?:0\.577 x |class [\d.]+ yield )?([\d.]+)", how)
         if m:
             said = re.sub(r"\s*\([^()]*\)", "", m[1])
-            out += f"<p>{T.prose(said[:1].upper() + said[1:].replace(' x ', ' \u00d7 ') + ', against ' + ('0.577 \u00d7 ' if '0.577 x' in how else '') + m[2] + ' MPa')[0]}.</p>"
+            said = said[:1].upper() + said[1:].replace(" x ", " \u00d7 ") + ", against " + ("0.577 \u00d7 " if "0.577 x" in how else "") + m[2] + " MPa"
+            out += f"<p>{T.prose(said)[0]}.</p>"
     cited = [f'<a href="{_e(s["url"])}">{_e(WHERE.get(s["title"], s["title"]))}</a>' if str(s.get("url") or "").startswith("https://") else _e(s["title"]) for s in told.get("sources") or []] if not src else [_e(src)]
     if src.startswith("our own"):
         return out + "<p>The limit is our own; no standard sets one.</p>"
