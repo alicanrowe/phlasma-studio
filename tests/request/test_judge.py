@@ -630,3 +630,23 @@ def test_a_face_that_stands_on_posts_is_not_held_all_over():
     r = go(False)
     assert "does not say where it touches" in r["detail"]["fea_skipped"] and not rows(r)["strength (main)"]["ok"]
     assert rows(go(True))["strength (main)"]["ok"] and "as if glued" in rows(go(None))["strength (main)"]["assumes"]
+
+
+def test_the_pull_on_wall_screws_is_a_moment_balance_about_the_edge_that_presses():
+    """by hand: 250 N at 100 mm out is 25 N m; screws 40 and 10 mm above the lower edge of the back: T = M d / sum d^2 = 25000 * 40 / 1700 = 588 N on the upper one"""
+    import numpy as np
+    from shapely.geometry import box
+    from phlasma.request import judge as J
+    n = np.array([-1.0, 0, 0])
+    u, v = J.basis(n)
+    at = np.array([0.0, 0, 25])
+    corners = [np.array([0.0, y, z]) for y in (-20, 20) for z in (0, 60)]
+    a, b = [c @ u for c in corners], [c @ v for c in corners]
+    M = type("M", (), {"planes": [{"n": n, "w": 0.0, "poly": box(min(a), min(b), max(a), max(b))}]})()
+    W = {"m": {"kind": "bolt_pattern", "n": n, "at": at, "screw": "M6"}, "l": {"kind": "pad", "n": np.array([0, 0, 1.0]), "at": np.array([100.0, 0, 60])}}
+    found = {"m": [{"at": np.array([0.0, 0, 10])}, {"at": np.array([0.0, 0, 40])}]}
+    p = J.pull(M, W, found, ["m"], {"main": [{"on": "l", "force_n": [0, 0, -250.0]}]})
+    assert abs(p["each_n"] - 25000 * 40 / 1700) < 0.1 and p["arm_mm"] == 40 and p["hardest"] == 1
+    W["l"]["at"] = np.array([100.0, 0, 30])
+    q = J.pull(M, W, found, ["m"], {"main": [{"on": "l", "force_n": [300.0, 0, 0]}]})          # pulled straight off, 5 mm above the middle of the screws: nothing presses, so 300 / 2 + 300 * 5 * 15 / (2 * 15^2) = 200
+    assert abs(q["each_n"] - 200) < 0.1

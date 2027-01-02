@@ -356,7 +356,8 @@ class Judge:
                 if "error" in r:
                     self.log("design_error", "warn", candidate=cand["id"], level=level, params=params, error=r["error"])
                 if self.watch:
-                    self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), of=self.plan or None, mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"), share=round(min(_loaded(r["rows"]).values()), 3) if _loaded(r.get("rows") or []) else None)
+                    self.log("judged", candidate=cand["id"], level=level, n=sum(self.calls[k] for k in ("coarse", "final")), of=self.plan or None, mass_g=r.get("mass_g"), failed=[w["name"] for w in r.get("rows") or [] if not w.get("ok")], error=r.get("error"), share=round(min(_loaded(r["rows"]).values()), 3) if _loaded(r.get("rows") or []) else None,
+                             design=hashlib.sha1(json.dumps([cand["id"], spec.get("material"), spec.get("process"), params], sort_keys=True, default=str).encode()).hexdigest()[:10])
                 self.cache[key] = r
                 if self.show and level == "coarse" and "error" not in r:
                     new = (any(not w["ok"] for w in r["rows"]), r["mass_g"])          # what passes before what does not, then the lighter

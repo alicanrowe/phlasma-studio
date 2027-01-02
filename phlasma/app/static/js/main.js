@@ -113,7 +113,7 @@ function blank(v) {
   const T = { refused: regroup(f?.reason) || 'No part can be made from these numbers.', error: 'This didn’t finish.', cancelled: 'You stopped this one.', done: 'This run has no part to show.' };
   stage.message(h('p', { class: `msg-main ${v.status}${stage.fig ? ' brief' : ''}`, text: T[v.status] || 'The part couldn’t be drawn.' }),
     v.status === 'refused' && !stage.fig ? h('p', { class: 'msg-why', text: 'Change a value in the sentence to try again.' }) : null,
-    v.status === 'refused' && !stage.fig ? h('figure', { class: 'like' }, h('img', { src: `/img/${v.verb}.webp`, alt: '', onerror: (e) => e.target.parentNode.remove() }), h('figcaption', { text: 'The kind of part you asked for, as an example. Yours can’t be drawn from these numbers.' })) : null,
+    v.status === 'refused' && !stage.fig && v.verb !== 'make' ? h('figure', { class: 'like' }, h('img', { src: `/img/${v.verb}.webp`, alt: '', onerror: (e) => e.target.parentNode.remove() }), h('figcaption', { text: 'The kind of part you asked for, as an example. Yours can’t be drawn from these numbers.' })) : null,
     bad ? h('p', { class: 'msg-why', text: 'Something inside Phlasma broke while designing this. Changing a value or trying again often gets past it.' }) : null,
     !T[v.status] ? h('p', { class: 'msg-why', text: 'Its checks and files are still here.' }) : null,
     bad && (f?.reason || v.error) ? h('details', { class: 'working' }, h('summary', { text: 'What it said' }), h('p', { text: f?.reason || v.error })) : null,
@@ -317,9 +317,9 @@ async function halt() {
 
 /** a made part's search: each design tried, by what it weighs and how much of the load it holds. The finer check of a design takes the place of the quick one */
 function weighed(q) {
-  const l = get().live; if (!l) return; const same = (x) => x.s === q.shape && Math.abs(x.g - q.mass_g) < 0.005;
+  const l = get().live; if (!l) return; const same = (x) => (x.id && q.design ? x.id === q.design : x.s === q.shape && Math.abs(x.g - q.mass_g) < 0.005);
   if (!q.final && l.tries.some((x) => same(x) && x.fine)) return;
-  set({ live: { ...l, tries: [...l.tries.filter((x) => !same(x)), { s: q.shape, g: q.mass_g, r: q.room, ok: q.passes, fine: q.final }] } });
+  set({ live: { ...l, tries: [...l.tries.filter((x) => !same(x)), { id: q.design, s: q.shape, g: q.mass_g, r: q.room, ok: q.passes, fine: q.final }] } });
 }
 
 /** the clamp's size search, watched: each frame it tries is drawn from the sizes it reports, and marked on a small plot */
@@ -419,11 +419,11 @@ function along(l, now) {
 /** every design of a made part tried so far, against the line it has to reach */
 function weights(tries) {
   const W = 420, H = 190, L = 44, B = 34, g = tries.map((x) => x.g), lo = Math.min(...g), hi = Math.max(...g), pad = (hi - lo || hi * 0.2) * 0.1, g0 = lo - pad, g1 = hi + pad, top = Math.max(1.5, Math.min(3, Math.max(...tries.map((x) => x.r)) * 1.1));
-  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), best = tries.filter((x) => x.ok).sort((a, b) => a.g - b.g)[0], n = new Set(tries.map((x) => x.s)).size, w = (v) => withUnit(v >= 10 ? Math.round(v) : Number(v.toFixed(1)), 'g');
+  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), sure = tries.filter((x) => x.ok && x.fine).at(-1), best = sure || tries.filter((x) => x.ok).sort((a, b) => a.g - b.g)[0], n = new Set(tries.map((x) => x.s)).size, w = (v) => withUnit(v >= 10 ? Math.round(v) : Number(v.toFixed(1)), 'g');
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} designs tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), svg('path', { class: 'ax need', d: `M${L} ${Y(1)}H${W - 4}` }), T(W - 6, Y(1) - 6, 'what’s needed', 'end'),
-    ...tries.map((q) => svg('circle', { cx: X(q.g), cy: Y(q.r), r: 3.6, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.g), cy: Y(best.r), r: 7.5, class: 'best' }) : null,
+    ...[...tries.filter((q) => q !== best), ...(best ? [best] : [])].map((q) => svg('circle', { cx: X(q.g), cy: Y(q.r), r: 3.6, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.g), cy: Y(best.r), r: 7.5, class: 'best' }) : null,
     T(L, H - 8, `Weight, ${w(lo)} to ${w(hi)}`), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, 'Strength')),
-  h('figcaption', { text: `${tries.length} designs tried in ${n} shape${n === 1 ? '' : 's'}. Full dots hold the load${best ? `; the lightest so far is ${w(best.g)}.` : '.'}` }));
+  h('figcaption', { text: `${tries.length} designs tried in ${n} shape${n === 1 ? '' : 's'}. Full dots hold the load${best ? (sure ? `; the one in the ring, ${w(best.g)}, passed the finer check too.` : `; the lightest so far is ${w(best.g)}.`) : '.'}` }));
 }
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */

@@ -299,3 +299,28 @@ def test_a_load_keeps_its_number_and_unit_when_something_else_is_changed(said, u
         now = load({**job, **ch})
         assert (now["value"], now["unit"], now["source"]) == (was["value"], unit, "stated"), ch
     assert load({**job, "load0": was["value"] / 2})["value"] == was["value"] / 2
+
+
+def test_cures_of_a_wooden_bracket_are_named_by_the_values_of_its_sentence(tmp_path):
+    job = parse.parse("An oak shelf bracket 200 mm deep and 20 mm thick that holds 40 kg, three M5 screws")["job"]
+    row = {**_row("strength (main)", 1.2, 3.0, ok=False), "margin": 0.4, "method": "FEA, 9 tets: highest von Mises 4.6 MPa outside the support zones at (0, 1.5, 24) against 5.5 MPa (beside the washer of screw 1 of mount, which carries 9 N)"}
+    w = [{"change": "interfaces.0.screw", "from": "M5", "to": "M10"}, {"change": "loads.0.force_n", "from": 392.266, "to": 98.0665}, {"change": "stated_dims.0.value", "from": 20.0, "to": 39.0, "also": {"change": "interfaces.0.screw", "from": "M5", "to": "M8"}},
+         {"change": "size_mm.x", "from": 200.0, "to": 150.0}]
+    m = {"status": "failed", "spec": R.defaults(job["spec"]), "rows": [row], "diagnosis": {"candidate": "angle_gussets", "params": {"t": 20.0}, "would_pass_with": w, "tried": ["interfaces.0.screw", "loads.0.force_n"]}}
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "make.json").write_text(json.dumps(m))
+    got, _ = make_view.cures(str(tmp_path), job)
+    sets = [f["set"] for f in got]
+    reach = now(job)["i1_reach"]
+    assert {"i0_screw": "M10"} in sets and {"load0": 10.0} in sets and {"dim_0": 39.0, "i0_screw": "M8"} in sets and {"size_x": 150.0, "i1_reach": reach - 50} in sets
+    assert all(f["result"] == "verified" for f in got) and all(make_spec.resolve({**job, **f["set"]})["edited"] for f in got)
+    why = make_view._weak(m)
+    assert why["text"] == "White oak splits along the grain beside a screw: 4.6 MPa there, and 1.8 MPa is the most this part may take."
+
+
+def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
+    pull = {"on": "mount", "case": "main", "each_n": 367.7, "total_n": 1103.0, "screws": 3, "hardest": 3, "arm_mm": 24.0, "moment_nmm": 26478.0, "screw": "M6", "by": "leverage", "taller": {"set": {"e_fixed": 70.0}, "by_mm": 54.0, "each_n": 113.2, "mass_g": 667.0, "params": {}}}
+    v = seen(pull=pull)
+    assert "Each screw is pulled out with about 370 N" in v["caveat"] and "54 mm taller it is about 110 N" in v["caveat"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
+    assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
+    assert "pulled" not in seen()["caveat"] and "taller" not in seen()
