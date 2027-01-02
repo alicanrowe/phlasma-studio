@@ -7,11 +7,11 @@ scored locally, on a fixed seeded sample, with the benchmark's own validity gate
 |---|---|
 | Benchmark | CADGenBench 0.1.0, commit `33304cf` (github.com/huggingface/cadgenbench), Apache-2.0 |
 | Inputs | HF dataset `HuggingAI4Engineering/cadgenbench-data`, revision `f76f9655`, ODC-BY. Downloaded by the script, not kept in this repo |
-| Samples | seed 20270101: 8 of 49 drawings, 8 of 32 edits. Seed 20270103: 8 and 8 more. 49 of 81 tasks not run |
+| Samples | seed 20270101: 8 of 49 drawings, 8 of 32 edits. Seed 20270103: 8 and 8 more. Seed 20270105: 8 more drawings. 41 of 81 tasks not run |
 | Who read the drawings | a Claude agent, which wrote each PHLASMA job by hand in `tools/bench_cadgenbench.py`. So this measures agent plus PHLASMA; the script replays the jobs |
 | Kernel | first run: build123d 0.12.0 / OCP 7.9.3.1. Second sample and repeat: build123d 0.14.0 / OCP 8.0.1.2, with the benchmark's gate run under OCP 7.9 (it breaks on 8.0) |
 | Why drawings were missed | [drawing_reading.md](drawing_reading.md): causes of the 13 misses, and a practice round |
-| Attempts | first sample: jobs were revised against PHLASMA's checks, the gate and the dimension list, several times for some ids. No ground truth was seen. It is not a one-shot score. Second sample: first attempts reported on their own |
+| Attempts | first sample: jobs were revised against PHLASMA's checks, the gate and the dimension list, several times for some ids. No ground truth was seen. It is not a one-shot score. Second sample: first attempts reported on their own. Third sample: one shot |
 
 Run it: `python tools/bench_cadgenbench.py --data DIR --cgb CADGENBENCH_CLONE --out OUT [--sample first/fresh/model3] [--attempt 1/2/3] [--gate-python PY] [--part gen edit fixtures planted] [--only 132]`, with PHLASMA and the clone's `src` on the path.
 `--gate-python` is the Python of an environment with OCP 7.9. Attempt 3 is the set written after the capabilities were built.
@@ -90,6 +90,33 @@ The headline is the first attempt. Nothing below it is blind.
 | 201, 249 | | | | | not made | the wall to move ends in fillets, and nothing moves a wall with its fillets |
 | 203 | | | | | not made | 7 blades to 5: nothing repeats or re-spaces an existing feature |
 | 212 | | | | | not made | fillet round an outline of 40 arcs; only full circles could be filleted |
+
+## Third sample, one shot
+
+Eight drawings nobody had opened, drawn with seed 20270105. **2 of 8 complete, 490 of 524 stated dimensions met.** Complete means every dimension the examiner was sure of is met, no stated feature is missing and the benchmark's gate is valid.
+
+| Drawing | Dimensions met | Gate | Complete | What missed |
+|---|---|---|---|---|
+| 103 sheet metal bracket | 88 / 88 | valid | **yes** | |
+| 119 small housing | 68 / 68 | valid | **yes** | |
+| 121 octagonal hub | 49 / 52 | valid | no | 15.08 was taken for the rib width; it belongs to a pocket. Small rounds left off |
+| 122 two-arm yoke | 109 / 120 | valid | no | recess end at 113 degrees for 120.3; ten sizes about 0.1 off because rounded chains were taken as exact |
+| 124 lever | 31 / 39 | **invalid** | no | 0.5 rounds left off; five pocket wall lengths 0.05 to 0.14 off; one face the gate cannot mesh |
+| 126 gearbox housing | 57 / 64 | valid | no | oval bosses built as an ellipse, the sheet gives arcs of R68.7 |
+| 131 bearing carrier | 59 / 63 | valid | no | one window 0.06 to 0.14 off; 64.45 short by 0.052 |
+| 149 flange ring | 29 / 30 | valid | no | 13.7 on a pocket corner; the sheet conflicts with itself there |
+
+**Who did what.** Two builder agents, four drawings each, with PHLASMA and its reading guide and no other help. They delivered once. A third agent examined. It wrote its list of dimensions from the sheets alone and fixed it before it looked at any
+answer, measured the STEP files with its own code on the bare kernel, and shared no code with PHLASMA or the builders. It read the builders' notes last, to name causes; no status changed.
+
+**Judgement calls by the examiner.** They could be made differently:
+
+- Tolerance is 0.05 mm, or half the last printed digit where that is coarser. At half the last printed digit throughout, 20 of the 486 lengths, radii and angles it passed would also miss (4 of them on 119, 1 on 103).
+- Counted as not met though the sheet contradicts itself: "R5" on pocket floors drawn at about 2.5 (124, twice), 13.7 (149), and the hole counts 21 and 33 where 22 and 32 are drawn (126, marked unsure).
+- 15.08 and 35.51 on 121 are "could not measure": their end points are not clear enough on the sheet to fail a part on. They still count in the 52.
+- Shape that is drawn but not printed is noted and does not count: missing R1 rounds on 121, the recess corner on 122, a chamfer on 149. So "complete" says nothing about sizes the sheet does not state. Thickness 2.0 on 103 is not printed either.
+
+**What was built because of it**, tested on these same eight drawings, so no longer blind: [drawing_reading.md](drawing_reading.md#after-the-third-sample).
 
 ## The first sample again (a repeat, not blind)
 

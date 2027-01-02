@@ -1399,6 +1399,11 @@ def picture(shapes, px=900.0):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
 
 
+def _zone(x):
+    """a tolerance zone in full: 0.005 must not be drawn as 0.01"""
+    return size(x) if abs(round(x, 2) - x) < 1e-9 else f"{x:g}"
+
+
 FACES = ("-x", "+x", "-y", "+y", "-z", "+z")
 
 
@@ -1629,7 +1634,7 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
         frames = []
         if spec and spec.get("position") is not None:
             mod = {"MMC": "M", "LMC": "L"}.get(spec.get("modifier"))
-            frames.append(("position", [(f"\u00d8{size(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
+            frames.append(("position", [(f"\u00d8{_zone(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
             facts["gdt"]["frames"].append({"feature": f"{len(g)} holes d={g[0]['d']}", "symbol": "position", "zone": spec["position"], "modifier": spec.get("modifier", "RFS"), "datums": spec.get("datums", []), "size_tol": list(spec.get("size_tol", [0.0, 0.0]))})
         ok &= Note(text, targets, frames, tag=_hole_tag(v, g)).place(pg, area)
     for v, r, at, where in [(v, r, [p[:2] for p in at], [p[2] for p in at]) for v, q in arcs.values() for r, at in sorted(q.items())]:
@@ -1654,7 +1659,7 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
         if sym not in spec:
             raise BadJob(f"gdt: face {spec['face']}: only flatness and parallelism can be drawn, got {sorted(set(spec) - {'face', 'datum'})}")
         v, spots = _on_edge(views, spec["face"])
-        cells = [(size(spec[sym]), None)] + ([(spec["datum"], None)] if sym == "parallelism" else [])
+        cells = [(_zone(spec[sym]), None)] + ([(spec["datum"], None)] if sym == "parallelism" else [])
         ok &= bool(spots) and Note("", spots, [(sym, cells)]).place(pg, area)
         facts["gdt"]["frames"].append({"feature": f"face {spec['face']}", "symbol": sym, "zone": spec[sym], "datum": spec.get("datum")})
     return ok

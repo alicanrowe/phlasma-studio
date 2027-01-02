@@ -82,3 +82,47 @@ Complete means every stated dimension met and the benchmark's gate valid. The li
 | 143, 145 | not built | not finished: not transcribed |
 
 **1 of 7.** Run: `tools/bench_cadgenbench.py --part gen --sample read3`. Building 129 also turned up a fault in `unfold.py`: a lug standing in a notch was unfolded back over its plate, so a good part was called unmakeable. Fixed, with a test.
+
+## After the third sample
+
+The [third sample](cadgenbench.md#third-sample-one-shot) was lost on a few kinds of slip: a number given to the wrong feature, small rounds left off, sizes 0.05 to 0.14 off. Both builders had written an overlay script by hand
+and said it found most of their mistakes. Now: `cad overlay_sheet`, the `dimension` requirement in `cad part_check`, and repairs in `read_sheet`. Everything below was measured on the same eight sheets, so it is not blind.
+
+**Does the overlay point at what the examiner listed?** The delivered parts, views placed by their scale:
+
+| Listed | Found | What it said |
+|---|---|---|
+| 121, missing R1 between rib and boss | yes | side view and A-A: lines up to 2.1 mm beside their edge, at the rib feet |
+| 121, rib 15.08 for about 16.5 | **not as a width** | it points at the same rib edges, but the missing round hides the 0.7 mm a side |
+| 122, recess end | yes | 0.38 mm beside at (81.8, 93.9), in all three views that show it |
+| 124, missing 0.5 rounds | yes | front view: the three pocket and bar edges 0.3 mm beside. Not every missing round is named |
+| 126, oval bosses | yes | side view: 2.0 to 2.3 mm beside at the corners of each oval (the examiner measured about 1.3 mm at most; the difference is not explained) |
+| 131, window 0.06 to 0.14 off | **no** | at most 0.4 px. Only measuring the STEP shows it |
+
+So 4 of 6. It also named R21 against the 25 drawn on 126, and the chamfer on 149, which the examiner had noted separately.
+124's isometric view was not placed (wrong viewing direction tried), and its largest detail was not run.
+
+**How often does it point at nothing?** On the two parts that are right, 2 of 8 views went over the limit: 2 small finds (4.5 mm) in one section of 119, none in its other six views; 10 finds (216 mm of 12,700 mm of edges) in the
+isometric view of 103, where sheet thickness is drawn as lines 2 to 3 px apart. Read a find in such a crowded place with doubt.
+
+**Does `dimension` see the small misses?** Spot check, not every dimension. 122's gap (64.1), slot wall (6.0) and the four corner heights (8.2395 twice, 11.338, 4.899), and the 2.4 floor round on 124 fail with the same values the
+examiner measured with separate code. 9 sizes that are right on 119, 122, 124 and 131 pass. The oval on 126 could not be measured this way: its walls are drafted and no cylinder.
+
+**`read_sheet`** with the builders' readings:
+
+| | Before | After |
+|---|---|---|
+| 131 | crashed (`math domain error`) | runs |
+| 126: 30 and 270 | neighbour's arrow; given by hand, and two spans ignored | fit without `exact`; the spans between are explained |
+| 131: 10.00 | tip on the wrong line; given by hand | found |
+| 121: front, side and detail in one box | one view | still one view: a split needs three fitting readings on each scale and a straight line between |
+| Last digits | only chains on shared lines | also sums you state across views, and pairs that measure alike but are printed differently |
+
+Planted cases (`tests/breakit/cases_draw4.py`, sheets and parts made by the test, frozen first):
+
+| Split | Bad / good | Wrong passed | Right failed, before -> after |
+|---|---|---|---|
+| dev | 10 / 8 | 0 | 7 -> 0 |
+| held out | 11 / 7 | 0 | 6 -> **1** |
+
+The one left: a 15 mm piece of a centre line between dashed hidden lines is called a drawn line without an edge. Before, two of the three things tested did not exist and everything was refused.

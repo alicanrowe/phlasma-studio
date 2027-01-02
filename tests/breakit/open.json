@@ -30,5 +30,6 @@
  "engineering/slender-strut": "solid_fea.py: compression on a slender part is judged on yield only; say buckling was not checked or call solid_buckling (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/yield-in-pa": "solid_fea.py material_props: no plausible range for yield_mpa (Pa taken as MPa) (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/zero-load": "solid_fea.py:313 zero load gives factor of safety infinite and ok; a zero or vanishing total load should be refused (owner: 'Add contact, buckling and vibration simulation')",
- "engineering/zero-pressure": "solid_fea.py:313 zero pressure: same as zero-load (owner: 'Add contact, buckling and vibration simulation')"
+ "engineering/zero-pressure": "solid_fea.py:313 zero pressure: same as zero-load (owner: 'Add contact, buckling and vibration simulation')",
+ "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to"
 }
