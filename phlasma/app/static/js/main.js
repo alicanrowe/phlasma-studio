@@ -4,6 +4,7 @@ import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
 import { before, clockWords, exact, lengthIn, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
+import { Howto } from './howto.js';
 import { partName, stageWords, uncovered } from './plain.js';
 import { Proof, figure, leading, summary, tightest } from './proof.js';
 import { Sentence, judge } from './sentence.js';
@@ -21,7 +22,8 @@ const get = store.get, set = store.set;
 const files = new Files(), wall = new Wall({ onOpen: (id) => go(`/run/${id}`) }), versions = new Versions({ onOpen: (id) => go(`/run/${id}`), onCompare: (id) => compare(id) });
 const home = new Home({ onStart: (body, inputs) => start(body, inputs), onOpen: (id) => go(`/run/${id}`) });
 const sentence = new Sentence({ onDraft: drafted, onCommit: () => solve(), onRelease: (k) => pin(k, null), onHeld: (x, el) => sizeBox({ label: x.label, unit: x.unit, show_unit: x.show_unit, value: x.value, pin: x.key }, el), onPeek: () => leader(), perch: (el, from) => stand(el, from, sentence.el) });
-const proof = new Proof({ onSelect: (id) => set({ sel: id }) });
+const proof = new Proof({ onSelect: (id) => { howto.unmark(); set({ sel: id }); } });
+const howto = new Howto({ onMark: async (on) => { if (on && stage.tab !== 'part') await stage.pick('part'); requestAnimationFrame(() => { edges(); leader(); }); } });
 const stage = new Stage({ onPick: (d, el) => sizeBox(d, el), onFrame: () => { leader(); clear_(); } });
 const tellIn = h('input', { id: 'tell', type: 'text', autocomplete: 'off', enterkeyhint: 'go', placeholder: 'Say a change, like “20 mm wider”' }), tellSay = h('div', { class: 'tell-say', role: 'status' }), tellGo = h('button', { class: 'line enter', type: 'submit', hidden: true, 'aria-label': 'Read this change' }, svg('svg', { viewBox: '0 0 20 16', width: 20, height: 16, 'aria-hidden': 'true' }, svg('path', { d: 'M17 2v6H4M8.5 3.5L4 8l4.5 4.5' })));
 const tell = h('form', { class: 'tell', onsubmit: (e) => { e.preventDefault(); told(); } }, tellSay, h('label', { class: 'sr', for: 'tell', text: 'Say a change in words' }), tellIn, tellGo); stage.el.lastChild.append(tell); tellIn.addEventListener('input', () => { tellSay.replaceChildren(); tellIn.removeAttribute('aria-invalid'); ready(); }); for (const k of ['focus', 'blur']) tellIn.addEventListener(k, () => leader());
@@ -44,7 +46,7 @@ function link(e) { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDe
 function go(path, replace) { if (location.pathname !== path || location.hash) history[replace ? 'replaceState' : 'pushState'](null, '', path); route(); }
 addEventListener('popstate', route);
 addEventListener('hashchange', route);
-addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]') || document.querySelector('.vers:popover-open')) return; if (get().cmp) uncompare(); else if (staged() || stuck()) discard(); else if (get().sel && !get().live) set({ sel: null }); });
+addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]') || document.querySelector('.vers:popover-open')) return; if (get().cmp) uncompare(); else if (staged() || stuck()) discard(); else if (howto.spot) howto.unmark(); else if (get().sel && !get().live) set({ sel: null }); });
 /** undo after a solve goes back a version, and redo goes forward again. In a field that is being typed in, the browser's own undo stands */
 const undone = [];
 addEventListener('keydown', (e) => {
@@ -90,7 +92,7 @@ async function route() {
 let known = null; // what to say when an answer that was already there is opened
 /** a finished version comes on screen */
 async function land(v, prev) {
-  sentence.settle(); sentence.el.hidden = side.hidden = false; clearTimeout(pt); ++ps;
+  sentence.settle(); sentence.el.hidden = side.hidden = false; clearTimeout(pt); ++ps; howto.take(v);
   const worst = (v.checks || []).some((c) => c.status === 'fail') ? tightest(v)?.c.id : null;
   const held = v.held || []; stage.inputs = v.inputs; stage.hold(new Set(held.map((x) => x.key)), {}); tellSay.replaceChildren();
   const from = prev; if (get().view && get().view.root !== v.root) fold(); const newest = familyOf(get().runs, v.id).at(-1); if (newest && newest.id !== v.id && newest.created > v.created) prev = null; // an older version is shown as it was, with nothing struck out
@@ -381,8 +383,8 @@ function edges() { const more = roll.scrollHeight - roll.clientHeight - roll.scr
 
 /** a line from the open check to the place on the part it is about: along the gutter between them, then straight across, round anything written. Gone while something is being changed */
 function leader() {
-  const s = get(), editing = box || sentence.peekAt || stuck() || document.activeElement === tellIn, c = !s.live && !s.cmp && !staged() && !editing && s.view?.checks?.find((x) => x.id === s.sel), at = c?.place?.at && stage.spot(c.place.at), named = at && roll.querySelector(`[data-check="${CSS.escape(c.id)}"] .check-name`), row = named?.closest('details:not([open])') ? roll.querySelector('.cause .check-name') : named; // a check folded under its cause is pointed at from the cause
-  const r = row?.getBoundingClientRect(), R = roll.getBoundingClientRect(), on = !!r && r.top > R.top && r.bottom < R.bottom && innerWidth > 900; line.style.display = on ? '' : 'none'; if (!on) return;
+  const s = get(), editing = box || sentence.peekAt || stuck() || document.activeElement === tellIn, clear = !s.live && !s.cmp && !staged() && !editing, made = clear && howto.of(s.view) && howto.spot, c = clear && (made ? { place: made } : s.view?.checks?.find((x) => x.id === s.sel)), at = c?.place?.at && stage.spot(c.place.at), named = made ? null : at && roll.querySelector(`[data-check="${CSS.escape(c.id)}"] .check-name`), row = named?.closest('details:not([open])') ? roll.querySelector('.cause .check-name') : made ? at && howto.says : named; // a check folded under its cause is pointed at from the cause
+  const r = row?.getBoundingClientRect(), R = roll.getBoundingClientRect(), on = !!r && (made || (r.top > R.top && r.bottom < R.bottom)) && innerWidth > 900; line.style.display = on ? '' : 'none'; if (!on) return;
   const o = work.getBoundingClientRect(), y = Math.round(r.top + r.height / 2 - o.top) + 0.5, x1 = R.left - o.left - 6, gx = Math.round(x1 - 16) + 0.5, px = at[0] - o.left, py = at[1] - o.top, S = stage.main.getBoundingClientRect(), top = S.top - o.top + 6, low = S.bottom - o.top - 10;
   const words = [...stage.el.querySelectorAll('.dim,.caption>*,.stage-top>*')].filter((q) => q.style.visibility !== 'hidden' && q.offsetWidth).map((q) => q.getBoundingClientRect()).map((q) => [q.left - o.left - 7, q.top - o.top - 5, q.right - o.left + 7, q.bottom - o.top + 5]);
   const hits = (p) => p.slice(1).reduce((n, b, k) => { const a = p[k]; return n + words.filter((w) => Math.max(a[0], b[0]) > w[0] && Math.min(a[0], b[0]) < w[2] && Math.max(a[1], b[1]) > w[1] && Math.min(a[1], b[1]) < w[3]).length; }, 0);
@@ -480,6 +482,7 @@ function finished(s) {
   if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${at + 1} of ${fam.length}`));
   if (!report && fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), 'aria-label': `Show version ${fam.length}, the newest`, text: 'Newest' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
+  if (howto.of(v)) kids.push(howto.el);
   panel.replaceChildren(...kids);
   const ch = changes(s.from || prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
 

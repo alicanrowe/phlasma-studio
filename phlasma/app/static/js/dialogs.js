@@ -21,28 +21,40 @@ class Sheet {
   }
   zoom(on, e) { const b = this.paper, r = this.img.getBoundingClientRect(), u = e?.clientX ? (e.clientX - r.left) / r.width : 0.5, v = e?.clientY ? (e.clientY - r.top) / r.height : 0.5; this.big = on; b.classList.toggle('big', on); b.setAttribute('aria-label', on ? 'Show the whole sheet' : 'Look closer'); if (on) { b.scrollLeft = u * b.scrollWidth - b.clientWidth / 2; b.scrollTop = v * b.scrollHeight - b.clientHeight / 2; } }
   show(n) {
-    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}`;
+    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}${f.says ? ` ${f.says}` : ''}`;
     Object.assign(this.save, { href: url, download: f.save_as || f.name }); this.save.textContent = `Save the ${k.ext}`; this.paper.hidden = false; this.no.hidden = true; this.img.src = src; this.img.alt = `${this.h1.textContent}, ${k.name}`; this.turn.hidden = l.length < 2; this.at.textContent = `${this.n + 1} of ${l.length}`; this.zoom(false);
   }
   open(list, f) { this.list = list; this.show(list.findIndex((x) => x.f === f)); this.d.showModal(); this.save.focus(); }
 }
 
-export class Files {
-  constructor() {
-    this.body = h('div', { class: 'dlg-body', onscroll: () => this.edge() }); this.top = h('h1', { id: 'files-t', text: 'Files for this part' });
-    const d = this.d = h('dialog', { id: 'files', class: 'dlg', closedby: 'any', 'aria-labelledby': 'files-t' }, h('div', { class: 'dlg-head' }, this.top, h('form', { method: 'dialog' }, h('button', { class: 'quiet', text: 'Close' }))), this.body);
+let sheet;
+/** the files of one run as a person meets them: each opens large when it can be looked at, and is saved at once when it can't. list: all of them, because a cutting file's picture may be another one. white: cutting files are drawn by the server, as on paper, whatever else lies beside them */
+export function shelf(id, list, white = false) {
+  const url = (f) => `${api.file(id, f.path)}?download`, have = new Set(list.map((f) => f.path)),
+    /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
+    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
+    link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
+  /** one file on a line of its own: what it is, then how big */
+  const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
+  return { link, row };
+}
+
+/** a window over the page: a heading, Close, and a body that fades where there is more to see */
+export class Pane {
+  constructor(id, title) {
+    this.body = h('div', { class: 'dlg-body', onscroll: () => this.edge() }); this.top = h('h1', { id: `${id}-t`, text: title });
+    const d = this.d = h('dialog', { id, class: 'dlg', closedby: 'any', 'aria-labelledby': `${id}-t` }, h('div', { class: 'dlg-head' }, this.top, h('form', { method: 'dialog' }, h('button', { class: 'quiet', text: 'Close' }))), this.body);
     if (!('closedBy' in HTMLDialogElement.prototype)) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
     document.body.append(d);
   }
   edge() { this.body.classList.toggle('more', this.body.scrollHeight - this.body.clientHeight - this.body.scrollTop > 6); }
+}
+
+export class Files extends Pane {
+  constructor() { super('files', 'Files for this part'); }
   open(view, saved = false) {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
-    const url = (f) => `${api.file(view.id, f.path)}?download`, have = new Set(view.files.map((f) => f.path)),
-      /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
-      src = (f) => { const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(view.id, twin) : /\.dxf$/.test(f.path) ? `${api.file(view.id, f.path)}?sheet` : ''; }, look = (f) => { const list = view.files.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (this.sheet ||= new Sheet()).open(list, f); },
-      link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
-    /** one file on a line of its own: what it is, then how big */
-    const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
+    const { link, row } = shelf(view.id, view.files);
     /** one part on a line, with its files side by side */
     const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => link(f, [kindOf(f).ext, h('span', { class: 'sr', text: `, ${p}, ${kindOf(f).name}` })], 'f-kind')))))); };
     const sec = (title, say, body) => h('section', {}, h('h2', { text: title }), say ? h('p', { class: 'f-say', text: say }) : null, body), cut = take('cut'), send = take('send'), print = take('print'), more = take('more'), proof = take('proof'), made = [];

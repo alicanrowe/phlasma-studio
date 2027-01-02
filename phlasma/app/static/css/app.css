@@ -270,6 +270,10 @@ summary:hover{color:#fff}
 .vers .vers-go{grid-template-columns:14px 1fr}.vers small,.wall details small{display:block;color:var(--mid);font-size:.86rem}.vers b,.wall details b{font-weight:550;color:#fff}
 .vers-at{color:var(--mid);font-size:.9rem}.vers .now .vers-go{font-weight:600}.vers .link{color:#d5d5d5;font-size:.93rem}.vers .mark:not(.mark-fail){color:var(--mid)}
 
+/* ---- how to make it: a line under the files, and the window it opens */
+.howto{margin-top:14px;color:var(--mid)}.howto .link{color:#e4e4e4}.howto-gist:not(:empty)::before{content:"";display:inline-block;width:.75em}.howto-at{margin-top:10px;padding-left:12px;border-left:2px solid #fff;color:#fff}.howto-ways{display:flex;gap:4px 20px;flex-wrap:wrap;margin-top:6px}
+.howto-head{font:500 1.24rem/1.35 var(--display);letter-spacing:-.01em;text-wrap:balance;margin-bottom:5px}.howto-spots li{padding:8px 0}.howto-spots .f-kind{flex:none}.howto-label{margin-top:28px}#howto .f-say+:is(ul,ol){margin-top:8px}#howto .run h2{font-size:1.24rem}
+
 /* ---- running */
 .run{color:var(--mid)}
 .run-head{display:flex;justify-content:space-between;align-items:baseline;gap:20px}
@@ -386,7 +390,7 @@ input[type=search]{width:100%;background:#000;border:1px solid #6e6e6e;border-ra
 @media (min-width:901px) and (max-width:1400px){.panel .acts{gap:10px}.panel .acts :is(.solid,.line){padding-left:13px;padding-right:13px}}
 @media (min-width:901px) and (max-height:760px){:root{--say:clamp(21px,1.75vw,30px)}.top{height:50px}.check-head{padding:4px 0 7px}}
 @media (max-width:900px){
-  .work{display:block}.stage-main{height:min(78vw,62dvh);min-height:340px}.leader{display:none}
+  .howto-spots .f-kind{display:none}.work{display:block}.stage-main{height:min(78vw,62dvh);min-height:340px}.leader{display:none}
   .acts.go{position:fixed;z-index:3;left:0;right:0;bottom:0;margin:0;padding:12px var(--edge) calc(12px + env(safe-area-inset-bottom));background:#000;border-top:1px solid #333}
   .proof{padding:20px var(--edge) 72px}.panel,.roll{padding-right:0;overflow:visible;mask:none}
   .stage-foot{grid-template-columns:1fr}.tell{grid-column:1;margin-top:10px}.ctl{align-items:flex-start}.slide{grid-template-columns:auto minmax(120px,1fr) 4.8em}.tabs{overflow-x:auto;scrollbar-width:none}

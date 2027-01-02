@@ -855,7 +855,7 @@ def record(out):
 
 def files(root, out, m):
     from . import view
-    fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search)/", f["path"])]
+    fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search|howto)/", f["path"])]
     return fs
 
 

@@ -1,0 +1,189 @@
+"""How to make a finished part: the right way is chosen, files are only handed over when they pass, and a refusal names the spot in the part's own coordinates"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("build123d")
+from build123d import Axis, Box, BuildPart, BuildSketch, Cylinder, Hole, Locations, Mode, Plane, Rectangle, export_step, extrude, fillet  # noqa: E402
+
+from phlasma.cad import howto as H  # noqa: E402
+from phlasma.core.jobs import BadJob  # noqa: E402
+
+QUIET = lambda *a, **k: None  # noqa: E731
+FEW = [{"kind": "flat", "d": 6.0, "flute_len": 20.0, "flutes": 3, "vc_m_min": 200.0, "fz_mm": 0.04, "name": "flat 6", "max_rpm": 24000.0},
+       {"kind": "flat", "d": 3.0, "flute_len": 12.0, "flutes": 2, "vc_m_min": 200.0, "fz_mm": 0.02, "name": "flat 3", "max_rpm": 24000.0}]
+
+
+def step(tmp_path, part, name="p"):
+    f = str(tmp_path / f"{name}.step")
+    export_step(part, f)
+    return f
+
+
+def ask(tmp_path, part, material, **job):
+    out = str(tmp_path / "out")
+    r = H.howto({"step": step(tmp_path, part), "material": material, **job}, out, QUIET)
+    with open(os.path.join(out, "howto.json")) as f:
+        d = json.load(f)
+    assert d["label"] == H.LABEL and "nothing has been cut" in d["label"]
+    assert all(os.path.getsize(os.path.join(out, f["path"])) for f in d["files"])
+    assert r["checks"]["a_way_to_make_it"]["pass"] == (d["result"] != "refused") == bool(d["files"])
+    return d
+
+
+def plate(t=6.0, hole=8.0, L=80, W=50):
+    with BuildPart() as b:
+        Box(L, W, t)
+        with Locations((-25, 0), (25, 0)):
+            Hole(hole / 2)
+    return b.part
+
+
+def test_steel_plate_goes_to_the_laser_and_says_who_stocks_it(tmp_path):
+    from phlasma.cad.buildable import dxf_outline
+    d = ask(tmp_path, plate(), "A36")
+    assert d["result"] == "laser" and d["machine"]["source"] and not d["stock_checked"] and any("does not list 6 mm" in a for a in d["assumes"])
+    assert dxf_outline(str(tmp_path / "out" / "cut.dxf")).area == pytest.approx(80 * 50 - 2 * np.pi * 16, rel=1e-3)
+    assert ask(tmp_path, plate(6.35), "A36")["stock_checked"]
+
+
+def test_plywood_goes_to_the_p3_and_thick_plywood_does_not(tmp_path):
+    d = ask(tmp_path, plate(), "birch_ply")
+    assert d["result"] == "laser" and d["files"][0]["name"].endswith(".svg") and any("0.2 mm wide" in a for a in d["assumes"])
+    from build123d import import_step
+    r = H.by_laser({"material": "birch_ply", "step": step(tmp_path, plate(24.0), "thick"), "threads": [], "fits": []}, str(tmp_path / "out"), import_step(str(tmp_path / "thick.step")))
+    assert not r["ok"] and "20 mm the maker claims" in r["why"][0]
+
+
+def test_a_hole_narrower_than_the_sheet_is_not_sent_to_the_laser(tmp_path):
+    from build123d import import_step
+    r = H.by_laser({"material": "A36", "step": step(tmp_path, plate(6.0, 3.0)), "threads": [], "fits": []}, str(tmp_path), import_step(str(tmp_path / "p.step")))
+    assert not r["ok"] and "narrower" in r["why"][0] and not os.path.exists(tmp_path / "cut.dxf")
+
+
+def angle(hole_at, r=3.0, t=3.0):
+    """two flanges of 40 mm, `hole_at` from the outer corner along the lower one"""
+    with BuildPart() as b:
+        with BuildSketch(Plane.XZ):
+            with Locations((20, t / 2)):
+                Rectangle(40, t)
+            with Locations((t / 2, 20)):
+                Rectangle(t, 40)
+        extrude(amount=30)
+        e = b.edges().filter_by(Axis.Y)
+        at = lambda x, z: [q for q in e if abs(q.center().X - x) < 1e-6 and abs(q.center().Z - z) < 1e-6]  # noqa: E731
+        fillet(at(t, t), r)
+        fillet(at(0, 0) or [q for q in b.edges().filter_by(Axis.Y) if abs(q.center().X) < 1e-6 and abs(q.center().Z) < 1e-6], r + t)
+        with Locations((hole_at, -15, 0)):
+            Cylinder(2.5, 20, mode=Mode.SUBTRACT)
+    return b.part
+
+
+def test_a_bent_part_is_unfolded_and_a_hole_in_the_bend_is_refused(tmp_path):
+    d = ask(tmp_path, angle(28), "304_annealed", process="sheet")
+    assert d["result"] == "bend" and "1 bend" in d["why"][1] and "90 degrees" in d["why"][1] and any("K-factor" in a for a in d["assumes"])
+    d = ask(tmp_path, angle(11), "304_annealed", process="sheet")
+    assert d["result"] == "refused" and d["because"] == "shape" and "from the start of bend 1" in d["why"][0] and not d["files"]
+
+
+def test_a_tight_bend_in_6061_is_refused(tmp_path):
+    d = ask(tmp_path, angle(28), "6061_T6", process="sheet")
+    assert d["result"] == "refused" and "inside radius" in d["why"][0]
+
+
+def test_a_small_part_is_milled_and_the_program_is_there(tmp_path):
+    with BuildPart() as b:
+        Box(24, 18, 6)
+        with Locations((0, 0, 3)):
+            Cylinder(5, 4, mode=Mode.SUBTRACT)
+    d = ask(tmp_path, b.part, "6061_T6", process="cnc", crib=FEW)
+    assert d["result"] == "cnc3" and d["machine"]["source"] == "assumed" and {t["source"] for t in d["tools"]} == {"given"}
+    assert [f for f in d["files"] if f["group"] == "cut"] and any("Nothing holds the part" in a for a in d["assumes"])
+
+
+def test_a_refusal_names_the_spot_in_the_coordinates_of_the_step(tmp_path):
+    """the planner turns a slanted part square first, so its own coordinates are not the part's"""
+    with BuildPart() as b:
+        Box(30, 30, 40)
+        with Locations((5, 0, 0)):
+            Cylinder(0.6, 36, mode=Mode.SUBTRACT)                   # closed in on all sides
+    turned = b.part.rotate(Axis.X, 30).rotate(Axis.Z, 20).moved(__import__("build123d").Location((100, -40, 7)))
+    d = ask(tmp_path, turned, "6061_T6", process="cnc")
+    assert d["result"] == "refused" and d["because"] == "unreachable" and d["spots"] and any("PETG" in s for s in d["suggest"])
+    from scipy.spatial.transform import Rotation
+    R = Rotation.from_euler("xz", [30, 20], degrees=True).as_matrix()
+    for s in d["spots"]:
+        q = R.T @ (np.array(s["at"]) - [100, -40, 7])
+        assert abs(np.hypot(q[0] - 5, q[1]) - 0.6) < 0.1 or abs(abs(q[2]) - 18) < 0.1, q
+
+
+def test_time_runs_out(tmp_path):
+    d = ask(tmp_path, angle(28), "6061_T6", process="cnc", minutes=0.02)
+    assert d["because"] == "time" and not d["files"]
+
+
+def test_what_is_left_to_do_by_hand():
+    p = {"threads": [{"thread": "M5", "d": 4.2, "count": 2, "depth": 12}], "fits": [{"d": 10, "fit": "H7"}]}
+    a = H.after(p, "cnc3")
+    assert a[0].startswith("Tap 2 holes M5, 12 mm deep") and "4.2 mm" in a[0] and "H7" in a[1] and "not proved" in a[1]
+
+
+@pytest.mark.parametrize("material, d, rpm, feed_per_tooth", [("A36", 6.0, 250 * 304.8 / (np.pi * 6), 0.05), ("304_annealed", 6.0, 200 * 304.8 / (np.pi * 6), 0.025), ("white_oak", 6.0, 18000, 0.22), ("6061_T6", 6.0, 600 * 304.8 / (np.pi * 6), 0.05)])
+def test_speeds_follow_the_charts(material, d, rpm, feed_per_tooth):
+    from phlasma.cad.cam3d_auto import _tool
+    crib, *_ = H.crib_for(material)
+    t = next(t for t in crib if t["name"] == f"flat {d:g}")
+    assert _tool(t).rpm == pytest.approx(rpm, rel=1e-3) and t["fz_mm"] == pytest.approx(feed_per_tooth, rel=1e-3)
+
+
+def test_every_material_has_speeds_or_is_printed_or_says_so():
+    from phlasma.request.matdb import MATERIALS
+    assert {k for k, v in MATERIALS.items() if v["family"] != "printed" and H.crib_for(k) is None} == {"cfrp_plate"}
+
+
+def test_for_make_never_raises_and_reads_the_record_it_is_given(tmp_path):
+    f = step(tmp_path, plate())
+    doc = {"status": "verified", "files": {"step": f}, "spec": {"material": "A36"}, "process": "cnc", "threads": [], "assumed": [{"key": "process", "value": "cnc"}]}
+    assert H.for_make(str(tmp_path), doc)["result"] == "laser"
+    assert H.for_make(str(tmp_path), {"status": "failed"})["because"] == "fault"
+    with pytest.raises(BadJob):
+        H.howto({"run": str(tmp_path)}, str(tmp_path / "o"), QUIET)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a parent's end cannot be seen this way there")
+def test_ending_it_leaves_no_planner_running_and_no_answer(tmp_path):
+    f, out = step(tmp_path, angle(28)), str(tmp_path / "o")
+    code = f"from phlasma.cad.howto import howto\nhowto({{'step': {f!r}, 'material': '6061_T6', 'process': 'cnc'}}, {out!r}, lambda *a, **k: None)"
+    q = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": os.getcwd()})
+    job = os.path.join(out, "mill", "auto_job.json")
+    for _ in range(300):
+        if os.path.exists(job):
+            break
+        time.sleep(0.1)
+    time.sleep(1.0)
+    q.kill()
+    q.wait()
+    for _ in range(60):
+        left = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        if job not in left:
+            break
+        time.sleep(0.1)
+    assert job not in left and not os.path.exists(os.path.join(out, "howto.json"))
+
+
+def test_the_examples_give_one_of_each_answer(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("howto_examples", os.path.join(os.path.dirname(__file__), "..", "tools", "howto_examples.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    for name, d in m.make(str(tmp_path)).items():
+        with open(os.path.join(d, "howto", "howto.json")) as f:
+            r = json.load(f)
+        assert r["result"] == name, r["why"]
+        assert r["machine"]["source"] if name != "refused" else r["spots"]
+        assert all(len(x) < 170 for x in [r["headline"], *r["why"], *r["assumes"], *r["suggest"], *(s["text"] for s in r["spots"])])

@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from . import catalog, fixes, garment_cues, handover, instance, parse, preview, progress, reader, runs, sims, units, words
+from . import catalog, fixes, garment_cues, handover, howto, instance, parse, preview, progress, reader, runs, sims, units, words
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOOP = ("127.0.0.1", "localhost", "[::1]", "::1")
@@ -227,6 +227,9 @@ class Handler(BaseHTTPRequestHandler):
                         v = view.working(words.dress(v, root), root)
                     if v.get("parts"):
                         self.server.preview.warm()
+                    make = self.server.maker.get(seg[1], root)
+                    if make:
+                        v["howto"] = make
                     return self._send(200, sims.settle(v))
                 if seg[2] == "thumb" and len(seg) == 3:
                     f = runs.thumb(root)
@@ -235,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._file(f, csp=CSP_RUN)
                 if seg[2] == "fixes":
                     return self._send(200, self.server.fixer.get(seg[1], root))
+                if seg[2] == "howto" and len(seg) == 3:
+                    return self._send(200, self._howto(seg[1], root))
                 if seg[2] == "events":
                     return self._events(seg[1], root)
                 if seg[2] == "job.json":
@@ -314,6 +319,13 @@ class Handler(BaseHTTPRequestHandler):
             if not ok and runs.info(seg[1])["status"] in runs.LIVE:
                 raise Problem(409, "An agent started this run, so it can only be stopped there.")
             return self._send(200, {"cancelled": ok})
+        if len(seg) in (3, 4) and seg[0] == "runs" and seg[2] == "howto" and runs.root_of(seg[1]):
+            root = runs.root_of(seg[1])
+            self._howto(seg[1], root)
+            if seg[3:] == ["cancel"]:
+                return self._send(200, {"cancelled": self.server.maker.stop(seg[1])})
+            if len(seg) == 3:
+                return self._send(201, self.server.maker.start(seg[1], root, again=b.get("again") is True))
         if len(seg) == 3 and seg[0] == "runs" and seg[2] == "thumb" and runs.root_of(seg[1]):
             try:
                 data = base64.b64decode(str(b.get("image", "")).split(",", 1)[-1], validate=True)
@@ -325,6 +337,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "send a png, jpg or webp")
             return self._send(201, {"thumb": True})
         raise Problem(404, "no such route")
+
+    def _howto(self, rid, root):
+        got = self.server.maker.get(rid, root)
+        if got is None:
+            raise Problem(409, "How to make it is only worked out for a part made from one piece that passes its checks.")
+        return got
 
     def _events(self, rid, root):
         """server-sent events: every log line of the run as it lands (and `progress`, the same in plain words), one `done` as soon as the verdict is in, then
@@ -424,6 +442,7 @@ class Server(ThreadingHTTPServer):
         self.key, self.instance, self.closing, self.pool = key, secrets.token_hex(8), False, runs.Pool(workers)
         self.preview = preview.Previewer()
         self.fixer = fixes.Fixer(self.pool._spawn)
+        self.maker = howto.Maker(self.pool._spawn)
 
     def server_bind(self):  # HTTPServer's own looks up the machine's name, which can take seconds on a Mac
         socketserver.TCPServer.server_bind(self)
@@ -437,6 +456,7 @@ class Server(ThreadingHTTPServer):
         self.closing = True
         self.shutdown()
         self.fixer.close()
+        self.maker.close()
         self.pool.close()
         self.preview.close()
         self.server_close()
@@ -502,6 +522,7 @@ def main(argv=None):
     finally:
         s.closing = True
         s.fixer.close()
+        s.maker.close()
         s.pool.close()
         s.preview.close()
         s.server_close()
