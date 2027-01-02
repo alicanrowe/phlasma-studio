@@ -91,6 +91,32 @@ def run(c):
     return res
 
 
+def rows(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from (v if k in ("rows", "checks") and isinstance(v, list) else rows(v))
+    elif isinstance(o, list):
+        for v in o[:50]:
+            yield from rows(v)
+
+
+def message(c, r):
+    """What the tool said: (value of the row that decides, its text). A failing row first, else the row about the margin."""
+    if r["status"] in ("timeout", "crash"):
+        return "-", "no message"
+    if r["status"] == "bad_job":
+        return "-", r["events"][-1]["msg"]
+    f = next((OUT / c["id"] / "run").glob("solid*.json"))
+    rs = [x for x in rows(json.loads(f.read_text())) if x.get("text")]
+    key = {"solid_fea": "factor of safety must", "solid_plastic": "The part must carry", "solid_bolted": "friction can hold", "solid_contact": "factor of safety", "solid_buckling": "allowing for yield", "solid_modal": "lowest natural"}[c["tool"]]
+    main_ = next((x for x in rs if key in x["text"]), {})
+    bad = [x for x in rs if not x["pass"]]
+    if c["tool"] in ("solid_bolted", "solid_contact", "solid_modal"):
+        main_ = bad[0] if bad else main_ if main_.get("value", 0) < 1e6 else next(x for x in rs if "left clamping" in x["text"])
+    v = main_.get("value")
+    return (f"{v:.3g}" if isinstance(v, (int, float)) else "-"), " // ".join(x["text"][:260] for x in (bad[:2] or [main_]) if x.get("text"))
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("ids", nargs="*")
@@ -111,8 +137,12 @@ def main():
     elif o.table:
         for c in todo:
             p = OUT / c["id"] / "result.json"
-            r = json.loads(p.read_text()) if p.exists() else {"status": "not run", "seconds": 0, "right": None}
-            print(f"| {c['id']} | {c['expect']} | {c['truth']:.3g} / {c['asked']:g} | {r['status']} | {'' if r['right'] else 'WRONG'} | {r['seconds']:.0f} |")
+            if not p.exists():
+                print(f"| {c['id']} | not run |")
+                continue
+            r = json.loads(p.read_text())
+            v, m = message(c, r)
+            print(f"| `{c['id']}` | {c['expect']} | {c['truth']:.3g} / {c['asked']:g} | {r['status']}{'' if r['right'] else ' **WRONG**'} | {v} | {r['seconds']:.0f} | {m.replace('|', '/').replace(c['id'] + ': ', '').replace(c['id'] + '/', '')} |")
     else:
         with ThreadPoolExecutor(min(o.j, 2)) as ex:
             n = 0

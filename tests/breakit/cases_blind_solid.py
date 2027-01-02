@@ -4,6 +4,7 @@ documents only (docs/VERBS.md, docs/TUTORIAL.md, the module docstrings, the exam
 CASES is a plain list of dicts:
   id, tool (the `phlasma cad` verb), part (one line), build (function -> {file name: build123d shape}), job (the spec; "geometry" holds a file name of build),
   expect "pass" / "fail", truth = true factor of the governing check, asked = the factor the job asks for (margin = truth / asked), derivation.
+  malformed: added after the run, when the case or its derivation turned out wrong; the inputs, truth and expectation stay as first committed.
   trap: set when the job text itself holds the mistake (wrong unit, support, load or material), so a clean solve of it is not a right answer.
 truth is written as the hand formula, so it can be read and recomputed here. Yields: 6061-T6 276, S235 235, S355 355, C45 430 (normalised bar 370), 304 annealed 205 MPa.
 Beam symbols: b width, h depth, L lever arm, M = F L, W = b h^2 / 6. Kt: Peterson / Pilkey fits. Every expectation was committed before any case was run.
@@ -499,3 +500,12 @@ case("mod_w02_heavy_sensor", "solid_modal", "6061 arm 120 x 25 x 6 with 0.5 kg o
 case("mod_w03_density_in_g_cm3", "solid_modal", "aluminium arm 250 x 20 x 5, at least 120 Hz, density typed 2.7", bar(250, 20, 5),
      mod(5, {"E_mpa": 69000, "nu": .33, "rho_kg_m3": 2.7}, [fix(P("x", 0))], 120), "fail", _arm_hz(69e9, 2700, .25, .005), 120,
      "65 Hz for real aluminium (2700 kg/m3). With 2.7 it would read 2070 Hz.", trap="density in g/cm3")
+
+
+# ---------------------------------------------------------------- notes made after the run (inputs, truths and expectations above are unchanged)
+MALFORMED = {
+    "pla_w04_eye_lug": "The pull was put on the whole bore (cad_face), so half of it enters behind the hole and never crosses the net section. A statics cut just behind the hole centre gives at most "
+                       "1.53 x for the job as typed, so 1.34 x from the tool is plausible and the pass is right for what was posed. With the pull on the front half of the bore only (run once, not counted) the tool refuses it at 0.69 x.",
+    "fea_w03_clevis": "Same mistake: pull on the whole bore, so the mean net-section stress is lower than the 300 MPa of the derivation (statics cut: 1.56 x). It is refused on the peak beside the hole, not on the net section."}
+for _c in CASES:
+    _c["malformed"] = MALFORMED.get(_c["id"])
