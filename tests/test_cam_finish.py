@@ -406,3 +406,55 @@ def test_rest_and_pencil_reach_the_corner():
     assert F.rest(same, grid_mesh(lambda x, y: 0 * x, 8, 4), sm, big)["loops"] == 0        # nothing to do on a plate
     with pytest.raises(ValueError):
         F.rest(p, tri, big, sm)
+
+
+def test_quick_searches_give_the_plain_answer():
+    """binned _useful, _serve and highest() against one look at every pair; z(most) against z(); squeeze() with a lower bound for the shank against without"""
+    from phlasma.cad.cam3d_core import HeightField
+    g = np.random.default_rng(0)
+    for t in range(40):
+        n, m, W, R = int(g.integers(1, 120)), int(g.integers(1, 400)), g.uniform(0.2, 20, 2), g.uniform(0.2, 6)
+        rc, grow = R * g.choice([0, 0.3, 1.0]), g.uniform(0, 0.1)
+        P, C, zc = g.random((n, 2)) * W, np.round(g.random((m, 2)) * W, 1), np.round(g.uniform(-3, 3, m), 1)        # rounded: equals occur
+        h = g.uniform(-2, 4, n)
+        need = h - g.uniform(-0.2, 2, n)
+        d = np.hypot(*(C[:, None] - P[None]).transpose(2, 0, 1))
+        f = lambda x: np.where(x <= R - rc, 0.0, rc - np.sqrt(np.maximum(rc ** 2 - np.maximum(x - R + rc, 0) ** 2, 0)))  # noqa: E731
+        e = np.maximum(d - grow, 0)
+        out = np.zeros(m, bool)
+        F._useful(*F._cells(P, need), C, zc, grow, R, rc, out)
+        assert np.array_equal(out, ((e <= R - F.RIM) & (zc[:, None] + f(e) <= need)).any(1))
+        H, pick, V = h.copy(), [], np.where(d <= R - F.RIM, zc[:, None] + f(d), np.inf)
+        for q in np.argsort(-h):
+            if H[q] > need[q] and V[:, q].min() < need[q] + 1e-9:
+                pick.append(int(V[:, q].argmin()))
+                H = np.minimum(H, V[pick[-1]])
+        got = h.copy()
+        assert F._serve(P, need, got, C, zc, R, rc).tolist() == pick and np.allclose(got, H, atol=1e-12)
+    z = np.round(np.cumsum(g.normal(size=(300, 260)), 1), 1)
+    hf, P = HeightField(0.0, 0.0, 0.1, z), g.uniform(-3, 30, (3000, 2))
+    for r in (1.5, 4.0):
+        a = np.empty(len(P))
+        F._highest(z, 0.0, 0.0, 0.1, P, r, a)
+        assert np.array_equal(F.highest(hf, P, r), a)
+    import trimesh
+    a, b = trimesh.creation.box((20, 16, 8)), trimesh.creation.box((6, 3.0, 6))
+    b.apply_translation([0, 0, 3])
+    sf = F.Surface(F.Mesh(trimesh.boolean.difference([a, b], engine="manifold").triangles), K.Tool3(1, 2.99, 1, "flat"))
+    P = g.uniform(-9, 9, (2000, 2))
+    w = sf.z(P)
+    for most in (np.full(2000, 3.0), w, w - 1e-6):
+        q = sf.z(P, most)
+        assert np.array_equal(q[w <= most], w[w <= most]) and (q[w > most] > most[w > most]).all()
+
+    def lift(p):
+        return np.where(p[:, 0] > 0.5, 2.0, -9.0)
+    X, Y = np.meshgrid(np.linspace(-2.9, 2.9, 20), np.linspace(-1.4, 1.4, 8))
+    P, h = np.column_stack([X.ravel(), Y.ravel()]), np.full(X.size, 4.0)
+    plain = F.squeeze(sf.mesh, sf.tool, P, h, h * 0 + 0.05, -4.0, lift)
+
+    def bounded(p):
+        return lift(p)
+    bounded.low = lambda p, d: np.where(p[:, 0] - d > 0.5, 2.0, -9.0)
+    quick = F.squeeze(sf.mesh, sf.tool, P, h, h * 0 + 0.05, -4.0, bounded)
+    assert len(plain[0]) and np.array_equal(plain[0], quick[0]) and np.array_equal(plain[1], quick[1]) and 0 < (plain[1] > 1).sum() < len(P)

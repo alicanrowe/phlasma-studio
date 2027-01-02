@@ -215,7 +215,7 @@ class _Part:
 # ---------------------------------------------------------------- the rows
 class _Checker:
     def __init__(self, M, facts, spec, cand, params, result):
-        self.P, self.M, self.facts, self.spec, self.cand, self.params, self.result = _Part(M), M, facts, spec or {}, cand or {}, params or {}, result
+        self.P, self.M, self.facts, self.spec, self.cand, self.params, self.result = _Part(M), M, facts, spec or {}, cand or {}, {**(((result or {}).get("detail") or {}).get("params") or {}), **(params or {})}, result          # the family's own fixed sizes too: where a load acts may be worked out from them
         self.rows = []
 
     def add(self, f, name, ok, value, limit, op, unit, method, plain, assumes=""):
@@ -838,20 +838,26 @@ class _Checker:
         target = (want if want is not None else float(tq)) * (1 - 0.005)
         arm, way = f.get("arm_mm"), str(f.get("direction") or "any")
 
+        def turned(L):
+            """a knock "at 25 mm height" is across the part wherever its feet are: level with the held face, and as far up as was said"""
+            way_ok = self._way(L, way)
+            return way_ok or (way == "across" and arm is not None and L["n"] is not None and size(L) > 0 and want is not None and abs(float(L["F"] @ L["n"])) < math.cos(math.radians(65)) * size(L)
+                              and abs(float(L["r"] @ L["n"])) >= float(arm) - FTOL) or way_ok
+
         def score(L):
             a = self._arm(L) if arm is not None else 0.0
-            return (size(L) >= target) + (arm is None or a >= arm - FTOL) + (self._way(L, way) is not False), float(size(L))
+            return (size(L) >= target) + (arm is None or a >= arm - FTOL) + (turned(L) is not False), float(size(L))
         L = max(Ls, key=score)
         self.add(f, "load applied", None, size(L), target, ">=", "N" if want is not None else "N mm",
                  f"largest fitting load in the spec: on {L['on']}, case {L['case']}, force {np.round(L['F'], 2).tolist()} N" + ("" if want is not None else f", moment about the held place {np.round(L['T'], 1).tolist()} N mm") + f"; 0.5 % less is allowed for rounding{ran}", "Was the whole load put on the part?")
         if arm is not None:
             self.add(f, "load arm", None, self._arm(L), float(arm) - FTOL, ">=", "mm", "distance from the centre of the held interfaces to the line of the force, as the judge applied it", "Does the load act as far out as asked?")
-        ok = self._way(L, way)
+        ok = turned(L)
         if way != "any":
             if ok is None:
                 raise Unmeasurable(f"no meaning for the direction {way!r} here")
             self.add(f, f"load direction {way}", ok, 1 if ok else 0, 1, ">=", "", {"down": "within 30 degrees of -Z, the contract's gravity", "up": "within 30 degrees of +Z", "horizontal": "within 25 degrees of level", "along": "within 25 degrees of the line from the held place to the load, or of the held face's normal",
-                     "across": "more than 65 degrees from that line; square to the held face when the load sits in the middle of what holds it", "pull": "away from the held place"}[way], "Does the load push the right way?")
+                     "across": "more than 65 degrees from that line; square to the held face when the load sits in the middle of what holds it, or level with that face at the height asked for", "pull": "away from the held place"}[way], "Does the load push the right way?")
 
     @staticmethod
     def _arm(L):

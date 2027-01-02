@@ -310,14 +310,24 @@ class Measured:
         return {"closed": False, **out, "round": None, "void": None, "centre": (c.x, c.y)}
 
     def slot_at(self, n, centre, along="u"):
-        """{"w", "l", "through", "off_mm"} of the slot open on the face with normal n at `centre`, or None"""
+        """{"w", "l", "through", "off_mm"} of the slot open on the face with normal n at `centre`, or None. along: "u", "v" or degrees from u towards v"""
         n, centre = np.asarray(n, float), np.asarray(centre, float)
         g = self.gap_at(n, float(centre @ n) - 0.05, centre)
         if g is None:
             return None
         u, v = basis(n)
         d, _ = self.rays([centre + n * 0.01], [-n])
-        w, l = (g["v"], g["u"]) if along == "u" else (g["u"], g["v"])
+        if along in ("u", "v"):
+            w, l = (g["v"], g["u"]) if along == "u" else (g["u"], g["v"])
+        elif g["void"] is None:                                  # open at a side: no outline of its own to turn
+            return None
+        else:
+            from shapely.affinity import rotate
+            b = rotate(g["void"], -float(along), origin=(float(centre @ u), float(centre @ v))).bounds
+            w, l = b[3] - b[1], b[2] - b[0]
+            c, s = math.cos(math.radians(along)), math.sin(math.radians(along))
+            x, y = (b[0] + b[2]) / 2 - centre @ u, (b[1] + b[3]) / 2 - centre @ v
+            g = {**g, "centre": (centre @ u + c * x - s * y, centre @ v + s * x + c * y)}
         # through: the ray leaves the part, or goes on past the thickness of the wall beside the opening (the side wall of a box has another wall behind it)
         return {"w": w, "l": l, "through": not math.isfinite(d[0]) or g["void"] is not None and d[0] - 0.01 > self._rim(n, centre, g["void"]) + 0.05, "off_mm": float(np.hypot(g["centre"][0] - centre @ u, g["centre"][1] - centre @ v)), "closed": g["closed"]}
 
