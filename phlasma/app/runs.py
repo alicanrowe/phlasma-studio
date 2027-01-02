@@ -231,7 +231,7 @@ def _family(rid, a):
         first, at = os.path.basename(up), b
     try:
         unit = units.of_run(a)
-        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
+        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit, units.of_run(_asked(parent))) if first != rid else []
         return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit), "system": units.system_of(unit), "again": _again(rid, a, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
         return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": "", "system": "mm"}

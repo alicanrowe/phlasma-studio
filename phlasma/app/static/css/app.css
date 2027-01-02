@@ -197,6 +197,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .verdict.failed,.verdict.refused,.verdict.error{color:var(--fail)}
 .sub{color:var(--mid);margin-top:5px;text-wrap:balance}.tight:hover{color:#fff;text-decoration:underline;text-decoration-color:#777;text-underline-offset:.22em}
 .two li{display:grid;grid-template-columns:5.2em 1fr}.two b{font-weight:550;color:#fff}
+.hint .can{display:block;margin-top:4px;color:#9a9a9a}
 .caveat{margin-top:10px;color:#e4e4e4;text-wrap:pretty}
 .flag{margin-top:12px;color:#fff;border-left:2px solid #fff;padding-left:12px}.flag.bad{border-color:var(--fail)}
 .mark path{fill:none;stroke:currentColor;stroke-width:2}

@@ -238,7 +238,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["yes_no"] or c["value"] is None:
         c["value_text"], c["limit_text"] = c["short"], ""
     else:
-        fine = max(abs(c["value"]), abs(c["limit"])) < 30          # a tolerance of a few millimetres reads as millimetres, whatever the garment is measured in
+        fine = unit != "in" and max(abs(c["value"]), abs(c["limit"])) < 30          # a tolerance of a few millimetres reads as millimetres, whatever the garment is measured in
         (v, u), (lim, _) = (shown(c[k], c["unit"], None if fine and (not isinstance(unit, units.Units) or c["unit"] == "mm" and max(abs(c["value"]), abs(c["limit"])) < 1) else unit) for k in ("value", "limit"))
         a, b = pair(v, lim) if u != "in" else pair(round(v, 2), round(lim, 2))
         if u[:1] == "%" and v < 10 and num(v, 2) != b:
@@ -480,8 +480,8 @@ def refusal(verb, job, error, inputs, unit=None):
 
 
 # ---------------------------------------------------------------- versions
-def changes(verb, old, new, unit=None):
-    """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
+def changes(verb, old, new, unit=None, was=None):
+    """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included. `was`: the units of the old one, for a number that is now given in another unit"""
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
     first = {i["key"]: i["default"] for i in catalog.inputs(verb, old)} if verb == "make" and (old or {}).get("spec") != (new or {}).get("spec") else {}          # a made part whose request was read again, with a load it didn't have: what it had then is its own
@@ -495,11 +495,12 @@ def changes(verb, old, new, unit=None):
             x = value_of(i, b if a is None else a, unit)
             out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
         elif a != b and (verb == "make" or a is not None and b is not None):
-            x, y = value_of(i, a, unit), value_of(i, b, unit)
+            ua = was if was is not None and i["type"] == "number" and units.pick(was, i["unit"], k) != units.pick(unit, i["unit"], k) and units.system_of(was) == units.system_of(unit) else unit
+            x, y = value_of(i, a, ua), value_of(i, b, unit)
             if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
                 u = with_unit("", units.shown(1, i["unit"], units.pick(unit, i["unit"], k))[1])
                 x = x[:-len(u)] if u and x.endswith(u) and y.endswith(u) else x
-            out.append({"key": k, "label": i["label"], "from": value_of(i, a, unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
+            out.append({"key": k, "label": i["label"], "from": value_of(i, a, ua), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
     was, now = ({h["key"]: h["value"] for h in held_sizes(j)} for j in (old, new))
     names = {h["key"]: h["label"] for j in (old, new) for h in held_sizes(j)}
     mm = lambda v: size(v, unit)

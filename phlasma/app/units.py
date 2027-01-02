@@ -318,7 +318,7 @@ def span(i, unit=None):
 
 def weight(g, unit=None):
     """{value, unit} of a weight in grams: grams or kilos, and ounces or pounds for a job in inches"""
-    if isinstance(unit, Units) and unit.system == "in":
+    if system_of(unit) == "in":
         oz = g / 1000 * G0 / LBF * 16
         return {"value": oz / 16, "unit": "lb"} if oz >= 16 else {"value": oz, "unit": "oz"}
     return {"value": g / 1000, "unit": "kg"} if g >= 1000 else {"value": g, "unit": "g"}
