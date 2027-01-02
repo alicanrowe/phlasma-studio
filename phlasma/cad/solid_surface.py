@@ -456,6 +456,45 @@ class _Free:
         return self.r[self.tree.query(x)[1]]
 
 
+def _walls(S):
+    """(places, side that a triangle on a round face may have there): where a wall is thin the flat triangles of its two skins must not cut through each other. The thickness is that of the
+    largest ball inside the part that touches the surface there and on the far side (shrinking balls, Ma et al. 2012)"""
+    from scipy.spatial import cKDTree
+    P = S.V[S.F]
+    side = np.linalg.norm(P - np.roll(P, -1, axis=1), axis=2).max(axis=1)
+    n = np.clip(np.ceil(side / np.maximum(2 * S.A / side, side / 12)), 1, 12).astype(int)
+    xs, own = [], []
+    for q in np.unique(n):
+        i, j = np.array([(i, j) for i in range(q) for j in range(q - i)]).T
+        b = np.stack([i + 1 / 3, j + 1 / 3, q - i - j - 2 / 3], axis=1) / q
+        k = np.nonzero(n == q)[0]
+        xs.append(np.einsum("bi,kij->kbj", b, P[k]).reshape(-1, 3))
+        own.append(np.repeat(k, len(b)))
+    x, own = np.vstack(xs), np.concatenate(own)
+    m, R = S.N[own], np.array([_radius(k) for k in S.kinds])[S.face[own]]
+    tree, hit = cKDTree(x), np.full(len(x), -1)
+    todo = np.nonzero(np.isfinite(R) | np.isin(S.face[own], [c for c, k in enumerate(S.kinds) if k[0] == "smooth"]))[0]
+    for c in np.unique(S.face[own[todo]]):
+        if S.kinds[c][0] == "smooth":
+            i = todo[S.face[own[todo]] == c]
+            R[i] = S.put[c].radius(x[i])
+    r = np.minimum(0.45 * R, 0.5 * S.size)  # a thicker wall sets no limit
+    for _ in range(25):
+        d, q = tree.query(x[todo] - r[todo, None] * m[todo])
+        go = (d < r[todo] * (1 - 1e-6)) & (q != todo)
+        todo, q = todo[go], q[go]
+        if not len(todo):
+            break
+        v = x[todo] - x[q]
+        r[todo] = (v ** 2).sum(axis=1) / np.maximum(2 * np.einsum("ij,ij->i", v, m[todo]), 1e-300)
+        hit[todo] = q
+    k = np.nonzero((hit >= 0) & np.isfinite(R) & (np.einsum("ij,ij->i", m, m[np.maximum(hit, 0)]) < -0.7))[0]
+    return x[k], np.sqrt(8 * R[k] * WALL_SAG * 2 * r[k])
+
+
+WALL_SAG = 0.15    # MY CHOICE: a flat triangle on a round face may cut at most this share of the wall thickness
+
+
 def _placers(S):
     return [(lambda x, k=k: _place(k, x)) if k[0] != "smooth" else _Free(S, c) for c, k in enumerate(S.kinds)]
 
@@ -502,6 +541,12 @@ def _turned_over(V, T, n):
     return np.einsum("ij,ij->i", c, n) <= 0.2 * np.linalg.norm(c, axis=1)
 
 
+def _shape(V, T):
+    """1 for an even-sided triangle, 0 for a flat one"""
+    P = V[T]
+    return 2 * 3 ** 0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) / np.maximum(((P - np.roll(P, 1, axis=1)) ** 2).sum(axis=(1, 2)), 1e-300)
+
+
 class Mesh:
     """V, T: triangles; face: group of each; put: see _placers"""
 
@@ -518,7 +563,7 @@ def _labels(T, face, nv, most=None):
 def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
     """new triangles on Surface S: sides about maxh, at most radius / curvature on round faces, and h round each ((x, y, z), h) of local, growing by `grading` per mm away from there.
     Returns (V, T, face of each triangle, {(i, j): middle of the side on the surface})."""
-    put = put or _placers(S)
+    put = S.put = put or getattr(S, "put", None) or _placers(S)
     V, T, face = S.V.copy(), S.F.copy(), S.face.copy()
     E, tr, _, _ = _edge_table(T, len(V))
     crease = face[tr[:, 0]] != face[tr[:, 1]]
@@ -537,6 +582,12 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
     rad = np.array([_radius(q) for q in S.kinds])
     free = [c for c, q in enumerate(S.kinds) if q[0] == "smooth"]
     least = 0.02 * maxh
+    if getattr(S, "walls", None) is None:
+        from scipy.spatial import cKDTree
+        x, side = _walls(S)
+        k = side < 0.5 * S.size
+        S.walls = cKDTree(x[k]) if k.any() else None, side[k]
+    walls, side = S.walls
 
     def sizes():
         h = np.full(len(V), float(maxh))
@@ -546,6 +597,9 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
             if len(i):
                 r[i] = np.minimum(r[i], put[c].radius(V[i]))
         h = np.minimum(h, np.maximum(r / curvature, least))
+        if walls is not None:
+            dist, i = walls.query(V)
+            h = np.minimum(h, side[i] + grading * dist)
         for s in range(0, len(at), 50):
             dist = np.linalg.norm(V[:, None] - at[None, s:s + 50], axis=2)
             h = np.minimum(h, (ah[s:s + 50] + grading * np.maximum(dist - ah[s:s + 50], 0)).min(axis=1))
@@ -558,6 +612,11 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
                 break
         return h
 
+    def per(h):
+        """1 / size along each side, for a size that grows evenly from one end to the other"""
+        a, b = np.minimum(h[E[:, 0]], h[E[:, 1]]), np.maximum(h[E[:, 0]], h[E[:, 1]])
+        return np.where(b > 1.001 * a, np.log(b / a) / np.maximum(b - a, 1e-300), 1 / a)
+
     def normals():
         n = np.zeros((len(T), 3))
         c = V[T].mean(axis=1)
@@ -567,19 +626,69 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
         m = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
         return n * np.where(np.einsum("ij,ij->i", n, m) < 0, -1.0, 1.0)[:, None]
     rng = np.random.default_rng(0)
+
+    def flips(n):
+        """the other diagonal of two triangles where that makes better angles"""
+        for _ in range(n):
+            E, tr, opp, key = _edge_table(T, len(V))
+            k = np.nonzero(face[tr[:, 0]] == face[tr[:, 1]])[0]
+            a, b, c, d = V[E[k, 0]], V[E[k, 1]], V[opp[k, 0]], V[opp[k, 1]]
+            ang = lambda p, q, r: np.arccos(np.clip(np.einsum("ij,ij->i", _unit(q - p), _unit(r - p)), -1, 1))  # noqa: E731
+            want = ang(c, a, b) + ang(d, a, b) > math.pi + 1e-3
+            k = k[want]
+            kn = np.minimum(opp[k, 0], opp[k, 1]) * len(V) + np.maximum(opp[k, 0], opp[k, 1])
+            pos = np.minimum(np.searchsorted(key, kn), len(key) - 1)
+            k = k[(key[pos] != kn) & (opp[k, 0] != opp[k, 1])]
+            if not len(k):
+                break
+            nn = normals()
+            t0, t1, e0, e1, c, d = tr[k, 0], tr[k, 1], E[k, 0].copy(), E[k, 1].copy(), opp[k, 0], opp[k, 1]
+            # triangle 0 runs e0 -> e1 -> c; else swap
+            q = T[t0]
+            i0 = (q == e0[:, None]).argmax(axis=1)
+            fwd = q[np.arange(len(k)), (i0 + 1) % 3] == e1
+            e0, e1 = np.where(fwd, e0, e1), np.where(fwd, e1, e0)
+            new0, new1 = np.stack([e0, d, c], axis=1), np.stack([e1, c, d], axis=1)
+            good = ~_turned_over(V, new0, nn[t0]) & ~_turned_over(V, new1, nn[t1]) & (np.minimum(_shape(V, new0), _shape(V, new1)) > np.minimum(0.05, np.minimum(_shape(V, T[t0]), _shape(V, T[t1]))))
+            val = rng.random(len(k))
+            val[~good] = np.inf
+            best = _low(len(T), np.r_[t0, t1], np.r_[val, val])
+            s = good & (best[t0] == val) & (best[t1] == val)
+            kn = np.minimum(c, d) * len(V) + np.maximum(c, d)
+            _, firsts = np.unique(np.where(s, kn, -1 - np.arange(len(kn))), return_index=True)
+            pick = np.zeros(len(k), bool)
+            pick[firsts] = True
+            s &= pick
+            if not s.any():
+                break
+            T[t0[s]], T[t1[s]] = new0[s], new1[s]
     for turn in range(rounds):
         # long sides in two
         for _ in range(40):
             E, tr, opp, key = _edge_table(T, len(V))
             lab, n = _labels(T, face, len(V))
             h = sizes()
-            L = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) / np.minimum(h[E[:, 0]], h[E[:, 1]])
+            L = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) * per(h)
             k = np.nonzero(L > 4 / 3)[0]
             if not len(k):
                 break
-            val = -L[k] + 1e-9 * rng.random(len(k))
-            best = _low(len(T), tr[k].ravel(), np.repeat(val, 2))
-            k = k[(best[tr[k]] == val[:, None]).all(axis=1)]
+            # only a side that is the longest of both its triangles is cut (Rivara 1997), or ever flatter triangles come out
+            length = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) * (1 + 1e-6 * rng.random(len(E)))
+            best = -_low(len(T), tr.ravel(), -np.repeat(length, 2))
+            top = np.zeros(len(T), np.int64)
+            for q in (0, 1):
+                m = np.nonzero(length == best[tr[:, q]])[0]
+                top[tr[m, q]] = m
+            want = np.zeros(len(T), bool)
+            want[tr[k]] = True
+            for _ in range(50):
+                more = want.copy()
+                more[tr[top[want]]] = True
+                if (more == want).all():
+                    break
+                want = more
+            k = np.unique(top[want])
+            k = k[(top[tr[k]] == k[:, None]).all(axis=1)]
             new = len(V) + np.arange(len(k))
             two = face[tr[k]]
             x = 0.5 * (V[E[k, 0]] + V[E[k, 1]])
@@ -594,6 +703,7 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
                 T[t] = a
                 face = np.r_[face, face[t]]
             T = np.vstack([T, *more])
+            flips(2)
             if len(T) > 400000:
                 raise ValueError("the surface mesh grows without end")
         # short sides away
@@ -601,7 +711,7 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
             E, tr, opp, key = _edge_table(T, len(V))
             lab, n = _labels(T, face, len(V))
             h = sizes()
-            L = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) / np.minimum(h[E[:, 0]], h[E[:, 1]])
+            L = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) * per(h)
             line = face[tr[:, 0]] != face[tr[:, 1]]
             on = n > 1
             k = np.nonzero(L < 0.7)[0]
@@ -627,10 +737,10 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
             q2 = np.where(q == a[who][:, None], b[who][:, None], q)
             nn = normals()
             bad = _turned_over(V, q2, nn[t])
-            c2 = np.cross(V[q2[:, 1]] - V[q2[:, 0]], V[q2[:, 2]] - V[q2[:, 0]])
+            new = _shape(V, q2)
             far = np.linalg.norm(V[q2] - V[b[who]][:, None], axis=2).max(axis=1) > 1.4 * np.maximum(h[b[who]], h[q].min(axis=1))
             long = np.linalg.norm(V[q] - V[a[who]][:, None], axis=2).max(axis=1) > 1.4 * h[b[who]]
-            bad |= far & ~long | (np.linalg.norm(c2, axis=1) < 1e-12 * S.size ** 2)
+            bad |= far & ~long | (new < 0.05) & (new < _shape(V, q))
             ok = (nb == 2) & (np.bincount(who, bad, minlength=len(a)) == 0)
             k, a, b = k[ok], a[ok], b[ok]
             if not len(k):
@@ -648,40 +758,7 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
             T, face = T[live], face[live]
             used, inv = np.unique(T, return_inverse=True)
             V, fixed, T = V[used], fixed[used], inv.reshape(-1, 3)
-        # other diagonal where that makes better angles
-        for _ in range(8):
-            E, tr, opp, key = _edge_table(T, len(V))
-            k = np.nonzero(face[tr[:, 0]] == face[tr[:, 1]])[0]
-            a, b, c, d = V[E[k, 0]], V[E[k, 1]], V[opp[k, 0]], V[opp[k, 1]]
-            ang = lambda p, q, r: np.arccos(np.clip(np.einsum("ij,ij->i", _unit(q - p), _unit(r - p)), -1, 1))  # noqa: E731
-            want = ang(c, a, b) + ang(d, a, b) > math.pi + 1e-3
-            k = k[want]
-            kn = np.minimum(opp[k, 0], opp[k, 1]) * len(V) + np.maximum(opp[k, 0], opp[k, 1])
-            pos = np.minimum(np.searchsorted(key, kn), len(key) - 1)
-            k = k[(key[pos] != kn) & (opp[k, 0] != opp[k, 1])]
-            if not len(k):
-                break
-            nn = normals()
-            t0, t1, e0, e1, c, d = tr[k, 0], tr[k, 1], E[k, 0].copy(), E[k, 1].copy(), opp[k, 0], opp[k, 1]
-            # triangle 0 runs e0 -> e1 -> c; else swap
-            q = T[t0]
-            i0 = (q == e0[:, None]).argmax(axis=1)
-            fwd = q[np.arange(len(k)), (i0 + 1) % 3] == e1
-            e0, e1 = np.where(fwd, e0, e1), np.where(fwd, e1, e0)
-            new0, new1 = np.stack([e0, d, c], axis=1), np.stack([e1, c, d], axis=1)
-            good = ~_turned_over(V, new0, nn[t0]) & ~_turned_over(V, new1, nn[t1])
-            val = rng.random(len(k))
-            val[~good] = np.inf
-            best = _low(len(T), np.r_[t0, t1], np.r_[val, val])
-            s = good & (best[t0] == val) & (best[t1] == val)
-            kn = np.minimum(c, d) * len(V) + np.maximum(c, d)
-            _, firsts = np.unique(np.where(s, kn, -1 - np.arange(len(kn))), return_index=True)
-            pick = np.zeros(len(k), bool)
-            pick[firsts] = True
-            s &= pick
-            if not s.any():
-                break
-            T[t0[s]], T[t1[s]] = new0[s], new1[s]
+        flips(8)
         # even out
         E, tr, opp, key = _edge_table(T, len(V))
         lab, n = _labels(T, face, len(V))
@@ -703,8 +780,10 @@ def remesh(S, maxh, curvature=2.0, grading=0.3, local=(), rounds=12, put=None):
             x = np.where(on[:, None], 0.5 * (x + V), x)
             i = np.nonzero(~fixed)[0]
             x[i] = _onto(put, x[i], lab[i])
+            was = _shape(V, T)
             for _ in range(10):
-                bad = _turned_over(x, T, nn)
+                new = _shape(x, T)
+                bad = _turned_over(x, T, nn) | (new < 0.05) & (new < was)
                 v = np.unique(T[bad])
                 if not len(v) or np.allclose(x[v], V[v]):
                     break
