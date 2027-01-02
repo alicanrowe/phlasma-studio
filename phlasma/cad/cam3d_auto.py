@@ -926,16 +926,45 @@ def proofs(P, share=0.05, mm2=50.0, most=8):
     return out
 
 
+def corner_proofs(P, most=8, look=24):
+    """[cause] of sharp inside edges that no cutter of the crib gets into from any direction, found without cutting anything: the middle of up to `look` edges, longest first and far from each
+    other, at the point as far off both faces as the limit allows, where the judge looks too. One such edge settles that no plan passes"""
+    m, lim, out = P.mesh, 1.0004 * P.opts["lim"], []
+    k = np.flatnonzero(~m.face_adjacency_convex & (m.face_adjacency_angles > math.radians(20)) & (m.face_adjacency_angles < math.radians(175)))
+    if not len(k):
+        return []
+    a, b = (m.vertices[m.face_adjacency_edges[k, i]] for i in (0, 1))
+    n1, n2 = (m.face_normals[m.face_adjacency[k, i]] for i in (0, 1))
+    mid, o = 0.5 * (a + b), (n1 + n2) / np.maximum(1 + (n1 * n2).sum(1), 0.05)[:, None]
+    q, long = mid + lim * o, np.linalg.norm(b - a, axis=1)
+    solid = S3.Solid(m, np.concatenate(m.bounds + [[-1], [1]]))
+    ok = (solid.dist(q, 1.0) > 1.0002 * P.opts["lim"]) & ~solid.inside(q) & (long > 4 * P.opts["lim"])
+    mid, o, q, long = mid[ok], o[ok], q[ok], long[ok]
+    far = np.full(len(q), np.inf)
+    for _ in range(min(look, len(q))):
+        i = int(np.argmax(np.minimum(far, 10.0) * np.minimum(long, 10.0)))
+        if far[i] <= 0:
+            break
+        n = o[i] / np.linalg.norm(o[i])
+        c = _trace(P, q[i], n)
+        if not c["possible"]:
+            out.append({**c, "at": [round(float(v), 3) for v in q[i]], "spot": [round(float(v), 4) for v in q[i]], "normal": [float(v) for v in n], "depth_mm": round(lim, 4), "area_mm2": None, "box": None})
+            if len(out) >= most:
+                break
+        far = np.minimum(far, np.linalg.norm(mid - mid[i], axis=1))
+    return out
+
+
 def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rounds=4, log=None, trial=False, **opts):
     """plan a part, try it, add what is missing, try again (at most `rounds` repairs). -> dict(result: "pass" | "impossible" | "fail", job, report, causes, rounds).
     "impossible": every check but leftover passes and at least one place left is one that nothing in the crib gets at from any direction tried (others that the planner
     left are in causes with possible = True). "fail": anything else, with the reason.
     A part of which over 5 % or 50 mm2 of the surface is out of reach (a cavity, a bore too deep) is called impossible on that proof alone, with no program tried and report None;
-    trial=True cuts what can be cut all the same."""
+    The same goes for a sharp inside edge that nothing gets into (corner_proofs). trial=True cuts what can be cut all the same."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
     tried, hist, orders = set(), [], set()
-    if not trial and (no := proofs(P)):
+    if not trial and (no := proofs(P) or corner_proofs(P)):
         say("cam3d_auto_proof", places=len(no))
         return {"result": "impossible", "job": P.job(), "report": None, "causes": no, "failed_checks": [], "rounds": [], "tools": {i: n for n, i in P.ids.items()}, "note": NOTE,
                 "crib": CRIB_NOTE, "plan": P}
@@ -1057,7 +1086,7 @@ def explain(res):
             f"{c['tool']['name']} gets there from ({', '.join(f'{v:.2f}' for v in c['up'])}), which is not among the setups")
         out.append(f"{t} [{c['cause']}; {'at least ' * (res['report'] is None)}{c['depth_mm']:.3f} mm left]")
     if res["report"] is None:
-        out.append("no program was tried: over 5 % or 50 mm2 of the surface is out of reach")
+        out.append("no program was tried: what is out of reach settles it")
     more = 0 if res["report"] is None else res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
     return [f"{res['result']}:"] + [f"check failed: {k}" for k in res["failed_checks"]] + out + ([f"and {more} more places"] if more > 0 else [])
 
