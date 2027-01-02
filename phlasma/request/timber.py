@@ -13,6 +13,13 @@ HEAD = 2.0          # the head of a wood screw over its shank. MY CHOICE: a litt
 # what a board of each nominal thickness measures once planed, mm: hardwood, surfaced two sides, table 6-4; softwood, dressed dry, table 6-6 (chapter 6, research.fs.usda.gov/treesearch/62245, read 2 Jan 2027)
 HARD = (14.3, 20.6, 27.0, 33.3, 38.1, 44.5, 57.2, 69.9)          # 9/16, 13/16, 1 1/16, 1 5/16, 1 1/2, 1 3/4, 2 1/4, 2 3/4 in
 SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/4, 1 1/2, 2, 2 1/2 in
+# what each of them starts from as it is sawn, mm (inches at the yard): hardwood from the same table 6-4, its 2 1/2 in by the same step; pine is sold planed already, so it has no entry
+SAWN = {14.3: 19.05, 20.6: 25.4, 27.0: 31.75, 33.3: 38.1, 38.1: 44.45, 44.5: 50.8, 57.2: 63.5, 69.9: 76.2}
+OVER_LONG, OVER_WIDE = (25.0, 25.4), (12.0, 12.7)          # mm to spare on a rough board, along the grain for split ends and across it for the saw and the plane, in a request in mm and in inches. MY CHOICE
+# lengths wood screws are sold in, mm. By gauge: Home Depot, flat head wood screws; 5 and 6 mm: Screwfix and TBS, Spax and TurboGold; 8 mm: IronmongeryDirect, Spax washer head (all read 2 Jan 2027)
+LENGTHS = {"#10": (50.8, 63.5, 76.2, 88.9), "#12": (50.8, 76.2, 88.9), "#14": (31.75, 38.1, 50.8, 63.5, 76.2, 88.9, 101.6), "5 mm": (40, 45, 50, 70, 80, 90, 100),
+           "6 mm": (60, 80, 100, 120, 140, 150, 180), "8 mm": (80, 100, 120, 140, 160)}
+BITE = 6.0          # shank diameters a wood screw goes into what is behind the part, at least. MY CHOICE: what holds there is not checked
 SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
 STOCKY = 0.5        # and its back is at most this share of its reach thick. MY CHOICE
 SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
@@ -26,7 +33,8 @@ WHY = {"grain": "which way the grain runs is not stated: along the longest part 
        "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
        "dy": "hole spacing not stated: the screws follow the height of the back, about half the bracket's depth in all, MY CHOICE",
        "room": "hole spacing not stated: as far apart as the stated height leaves room for, MY CHOICE",
-       "screw": "no screw size stated: a wood screw, MY CHOICE"}
+       "screw": "no screw size stated: a wood screw, MY CHOICE",
+       "pocket": "the back is thicker than the longest screw of this size can pass and still bite: its head is sunk in a counterbore, MY CHOICE"}
 GRAIN = re.compile(r"[,;]?\s*(?:\b(?:and|but|with|please|so)\s+)*(?:\b(?:run|running|have|keep|put|turn|make)\s+)?(?:\bthe\s+|\bits\s+)?\bgrain\b(?:\s+(?:running|runs?|to run|should run|goes|going|go|is|lies|laid))*"
                    r"\s+(?P<how>along|up and down|up|down|across|with|parallel to|in line with|over)?\s*(?:the\s+|its\s+)?(?P<what>arm|depth|shelf|reach|load|back|wall|height|length|width|long way|long side|longest side|short side|vertical(?:ly)?|horizontal(?:ly)?|upright|sideways)?\b", re.I)
 
@@ -129,6 +137,40 @@ def board(spec, ext):
     return next((b for b in board_list(spec) if b >= t - 0.2), math.ceil(t)), ext[g], w
 
 
+def tape(spec, v):
+    """up to the next whole millimetre, or the next sixteenth of an inch for a request in inches"""
+    return math.ceil(v / 1.5875 - 0.01) * 1.5875 if spec.get("grid") == "in" else math.ceil(v - 0.01)
+
+
+def rough(spec, ext):
+    """the board of a part, once for the list, the drawing and the steps, all mm: {"t", "long", "wide": planed and cut to size, "sawn": its thickness from the saw or None where it is sold planed,
+    "rough": (length, width) to buy}"""
+    t, long, wide = board(spec, ext)
+    row = {} if "pine" in str(spec["material"]) else SAWN
+    near = min(row, key=lambda k: abs(k - t), default=None)
+    sawn = tape(spec, row[near]) if near and abs(near - t) < 1.0 else tape(spec, t + 5.0) if row else None          # a thickness that is on no list: 5 mm to plane off, MY CHOICE
+    a, b = (q[spec.get("grid") == "in"] for q in (OVER_LONG, OVER_WIDE))
+    return {"t": t, "long": long, "wide": wide, "sawn": sawn, "over": (a, b), "rough": (tape(spec, long + a), tape(spec, wide + b))}
+
+
+def screw_length(name, grip):
+    """the shortest length in mm a wood screw is sold in that passes `grip` mm of the part and still bites, or None"""
+    d = SCREWS.get(name)
+    return next((x for x in LENGTHS.get(name, ()) if d and x >= grip + BITE * d - 0.5), None)
+
+
+def under_head(name):
+    """mm of wood the longest screw of this gauge can have under its head and still bite: a thicker back gets a counterbore"""
+    return LENGTHS[name][-1] - BITE * SCREWS[name] if name in LENGTHS else None
+
+
+def pocket(spec, name):
+    """(diameter of the counterbore of a wood screw, the wood left under its head), mm, both as a drill and a tape read them"""
+    inch = spec.get("grid") == "in"
+    step = 1.5875 if inch else 1.0
+    return math.ceil((HEAD * SCREWS[name] + 1.0) / step - 1e-6) * step, math.floor(under_head(name) / step + 1e-6) * step          # 1 mm of room round the head, MY CHOICE
+
+
 def grain_words(spec):
     """"along the arm": which way the grain runs, by the name of what it runs along"""
     g, f = spec.get("grain"), _fixed(spec)
@@ -143,7 +185,8 @@ def grain_words(spec):
 def season(spec, wide):
     """a sentence on how much the part moves with the seasons"""
     v = wide * SWELL.get(spec["material"], 0.0035) * POINTS
-    return f"Wood moves with the seasons: across its grain this part is about {v:.1f} mm wider in a damp summer than in a heated winter, and along its grain it hardly changes."
+    v = f"{max(1, round(v / 1.5875)) * 1.5875:g}" if spec.get("grid") == "in" else f"{v:.1f}"
+    return f"Wood moves with the seasons: across its grain this part is about {v} mm wider in a damp summer than in a heated winter, and along its grain it hardly changes."
 
 
 def moves(spec, n):
@@ -270,13 +313,19 @@ def settle(spec, text=None, word=None):
             if i.get("wood_screw") != said or i.get("d_mm") != SCREWS[said]:
                 i.update(wood_screw=said, screw=None, hole="plain", d_mm=SCREWS[said])
             drop(key + ".d_mm")
-        elif open_ and i.get("hole") != "tapped" and not i.get("counterbored") and not i.get("countersunk") and i.get("role") == "fixed":
+        elif open_ and i.get("hole") != "tapped" and (not i.get("counterbored") or key + ".counterbored" in why) and not i.get("countersunk") and i.get("role") == "fixed":
             s = screw(spec, i, inch)
             if i is f and wall and ours:          # under a stated height a large screw may leave the others no room: the largest that stays clear of its neighbour
                 row = INCH if inch else METRIC
                 s = next((q for q in reversed(row[:row.index(s) + 1]) if spread(spec, {**i, "d_mm": SCREWS[q]})[0] >= END * SCREWS[q]), row[0])
             i.update(wood_screw=s, screw=None, hole="plain", d_mm=SCREWS[s])
             assume(key + ".screw", s, WHY["screw"])
+        if i is f and wall and i.get("wood_screw") and not i.get("countersunk") and (not i.get("counterbored") or key + ".counterbored" in why):
+            most = under_head(i["wood_screw"])
+            i["counterbored"] = bool(most and _back(spec, spec["size_mm"]["y"].get("eq") or spec["size_mm"]["y"].get("max") or HARD[0]) > most) if "y" in spec["size_mm"] else False
+            drop(key + ".counterbored")
+            if i["counterbored"]:
+                assume(key + ".counterbored", True, WHY["pocket"])
         if ours:
             i["dy"], reason = spread(spec, i)
             assume(key + ".dy", i["dy"], reason)

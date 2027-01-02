@@ -54,11 +54,13 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None, rho=None, turned=False):
-    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger"""
+def stock(shape, material, thickness=None, rho=None, turned=False, sold=None):
+    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger.
+    `sold`: the thickness of the plate to buy, where the caller knows the list it is on"""
     from .drawing import holes
     from .materials import MATERIALS
-    from .sheet import look, size as fig
+    from .sheet import _plain, look
+    fig = lambda v: _plain(v, 2)          # always mm: the window puts a list into inches
     hs = holes(shape)
     bb = shape.bounding_box()
     ext = [bb.size.X, bb.size.Y, bb.size.Z]
@@ -67,7 +69,7 @@ def stock(shape, material, thickness=None, rho=None, turned=False):
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
-        t, sold = float(thickness), _sold(thickness, material)
+        t, sold = float(thickness), sold or _sold(thickness, material)
         w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
         return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"The size includes {SPARE:g} mm to spare all round for cutting, our choice."}
     for i in range(3):

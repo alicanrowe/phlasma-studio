@@ -1652,6 +1652,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     _read_all(gdt or {})
     meta = dict(meta or {})
+    blank = meta.pop("flat", None)
     meta["number"], meta["revision"] = number(shape, {"part": title, **meta})
     meta["free"] = bool(meta.get("free")) or not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape))
     tapped = {float(k): v for k, v in (tapped or {}).items()}
@@ -1676,6 +1677,10 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     M, top, right = views[0], T.get("Top"), T.get("Right")
     holes_ = _hole_rows(M.table) if M.table else []
     th, tw = (6.2 + HOLES_L * len(holes_) + 1.2 * len(M.table) + 2, HOLES_W) if holes_ else (6.0 * len(data or []), 60.0 if data else 0.0)
+    tabled = th
+    if blank:
+        blank = _laid(blank)
+        th, tw = th + blank["h"], max(tw, blank["w"])
     for face in (gdt or {}).get("datums", {}).values():
         if _at_point(face):
             continue
@@ -1764,9 +1769,11 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
                     N = [(*M.at(*M.flat(P)), *(float(np.dot(q["out"], M.V[k])) * sg for k, sg in (("x", 1), ("u", -1)))) for P in q["at"]]
                     ok = Note(q["text"], N, q.get("frames") or ()).place(pg, area) and ok
                 if holes_:
-                    ok = all([_holes_table(pg, holes_, x1 - HOLES_W, y1 - th), _letters(pg, M, s), ok])
+                    ok = all([_holes_table(pg, holes_, x1 - HOLES_W, y1 - tabled), _letters(pg, M, s), ok])
                 if data:
-                    ok = ok and _table(pg, data, x1 - 62, y1 - th - 2)
+                    ok = ok and _table(pg, data, x1 - 62, y1 - tabled - 2)
+                if blank:
+                    _flat_pattern(pg, blank, x1 - blank["w"], y1 - th)
                 for v in views:          # the name under its view, in line with the one beside it
                     row = [q for q in views if abs(q.py + h(q) - v.py - h(v)) < 0.01]
                     y = v.py + h(v) + max(q.low for q in row) + 3.4
@@ -2017,6 +2024,65 @@ def _letters(pg, v, s):
     if at:
         pg.text(at[0], at[1], "0", SMALL, at[2], bold=True)
     return ok and at is not None
+
+
+FLAT = (120.0, 62.0)          # mm of paper the flat pattern of a bent part may take, beside its views. MY CHOICE
+
+
+def _laid(r):
+    """the flat pattern of unfold.py turned so that its bend lines stand upright, its scale, and the paper it needs with its sizes: {"s", "w", "h", "rings", "round", "bends", "size"}"""
+    (a, b), (c, d) = r["bends"][0]["line"]
+    turn = abs(c - a) > abs(d - b)
+    x0, y0, x1, y1 = r["polygon"].bounds
+    at = (lambda p: (y1 - p[1], p[0] - x0)) if turn else (lambda p: (p[0] - x0, p[1] - y0))          # a quarter turn, never a mirror: up stays up
+    size_ = (y1 - y0, x1 - x0) if turn else (x1 - x0, y1 - y0)
+    s = next((s for s in SCALES if s <= 1 and size_[0] * s <= FLAT[0] and size_[1] * s <= FLAT[1]), SCALES[-1])
+    bends = [{**b, "line": [at(p) for p in b["line"]]} for b in r["bends"]]
+    round_ = [(*at((h["x"], h["y"])), h["d"] / 2) for h in r["holes"] if h["round"]]
+    inner = [[at(p) for p in q.coords] for q in r["polygon"].interiors]
+    inner = [q for q in inner if not any(math.hypot(np.mean([p[0] for p in q[:-1]]) - x, np.mean([p[1] for p in q[:-1]]) - y) < 0.1 for x, y, _ in round_)]
+    up = sorted((b for b in bends if abs(b["line"][0][0] - b["line"][1][0]) < 0.01), key=lambda b: b["line"][0][0])
+    return {"s": s, "w": max(size_[0] * s + 24, 62.0), "h": size_[1] * s + 4.2 * len(bends) + 34, "rings": [[at(p) for p in r["polygon"].simplify(0.005).exterior.coords], *inner], "round": round_, "bends": bends, "upright": up, "size": size_}
+
+
+def _flat_pattern(pg, q, x, y):
+    """the sheet before bending, with what the person at the brake needs: each bend line, which way it goes, how far and how tight, and where it lies from the left edge"""
+    s, (L, B) = q["s"], q["size"]
+    x0, top = x + (q["w"] - 12 - L * s) / 2, y + 4 + 4.2 * len(q["bends"])
+    at = lambda p: (x0 + p[0] * s, top + (B - p[1]) * s)
+    for ring in q["rings"]:
+        pg.line("v", [at(p) for p in ring])
+    for a, b, r in q["round"]:
+        pg.circle("v", *at((a, b)), r * s)
+    for n, b in enumerate(q["bends"]):
+        (ax, ay), (bx, by) = sorted((at(p) for p in b["line"]), key=lambda p: p[1])
+        high = y + 4.2 * (n + 1)
+        pg.line("c", [(ax, high + 1.2 if b in q["upright"] else ay), (bx, by + 2)])
+        words = f"Bend {b['dir']} {b['angle_deg']:.4g}\u00b0, R{size(b['r_inner'])} inside"
+        half = width(words, SMALL + 0.3) / 2
+        pg.text(min(max(ax, x + half), x + q["w"] - half), high if b in q["upright"] else ay - 1.2, words, SMALL + 0.3, "middle")
+    low = top + B * s
+
+    def along(a, b, yy):
+        pg.line("d", [(a, yy), (b, yy)]), arrow(pg, a, yy, -1, 0), arrow(pg, b, yy, 1, 0)
+    y_ = low
+    for b in q["upright"]:
+        y_ += 7
+        e = at(b["line"][0])[0]
+        pg.line("d", [(e, low + 2.5), (e, y_ + 1)])
+        along(x0, e, y_)
+        pg.text((x0 + e) / 2, y_ - 1, size(b["line"][0][0]), SMALL + 0.5, "middle")
+    y_ += 7
+    along(x0, x0 + L * s, y_)
+    pg.text(x0 + L * s / 2, y_ - 1, size(L), SMALL + 0.5, "middle")
+    for e in (x0, x0 + L * s):
+        pg.line("d", [(e, low + 1), (e, y_ + 1)])
+    e = x0 + L * s
+    pg.line("d", [(e + 6, top), (e + 6, low)]), arrow(pg, e + 6, top, 0, -1), arrow(pg, e + 6, low, 0, 1)
+    for v in (top, low):
+        pg.line("d", [(e + 1, v), (e + 7, v)])
+    pg.text(e + 5, (top + low) / 2, size(B), SMALL + 0.5, "middle", turn=True)
+    pg.text(x0 + L * s / 2, y_ + 5, f"Flat pattern, {scale_text(s)}", NAMED_H, "middle", grey=0.25)
 
 
 def _table(pg, data, x, y):

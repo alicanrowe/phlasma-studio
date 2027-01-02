@@ -10,13 +10,14 @@ import math
 
 from . import _shared as SH
 from ..schema import turn
-from ..timber import END, HEAD
+from ..timber import END, HEAD, pocket as wood_pocket
 from ._shared import No
 
 AX = "xyz"
 UV = {0: (1, 2), 1: (0, 2), 2: (0, 1)}          # face axes of CONTRACT.md by normal axis
 FAR = 500.0          # mm, "without end" for the space of a mating part
 CLR = 0.5          # mm between a screw head or driver and the next wall. MY CHOICE: ISO 2768-m is +-0.2 on a 6-30 mm size, both sides, rounded up
+SHALLOW = 3.175          # mm, the least a wood screw's head is sunk where it gets a counterbore: an eighth of an inch. MY CHOICE
 DRIVER = lambda d: _f(3.4 * d + 13)          # mm of free space behind a screw's seat: its head plus the short arm of a hex key. MY CHOICE (34 mm for M6)
 MILL_R = 2.0          # mm, the smallest root radius offered on a milled part: what a 4 mm cutter leaves, and the judge asks for depth / 12. MY CHOICE
 ARC = 32          # segments per quarter circle in the 2D check
@@ -558,7 +559,9 @@ class Face:
         self.tap = i["hole"] == "tapped"
         self.pts = [tuple(q) for q in SH.points(i, p)]
         self.fill.update(d_mm=self.d, points=[list(q) for q in self.pts], screw=sc or i.get("screw"))
-        sunk, D, h = SH.head_of(i, self.d, sc, p)
+        under = i.get("wood_screw") if i.get("counterbored") else None          # a wood screw in a thick back: its counterbore is as deep as its length asks for, so it follows the thickness (make)
+        D, self.under = wood_pocket(p.spec, under) if under else (0.0, None)
+        sunk, D, h = ({"cbore": {"d": D, "depth": 0.0}}, D, 0.0) if under else SH.head_of(i, self.d, sc, p)
         self.sunk = {k: v for k, v in sunk.items() if v}
         row = SH.SCREWS.get(sc)
         self.head = 0.0 if self.tap or self.role == "free" else _f(max(row["washer"] if row else 1.8 * self.d, D) + 2 * CLR)
@@ -649,6 +652,9 @@ class Face:
                 else:          # drilled from the back, where the head sits; 1 mm past the face
                     f = {"type": "hole_at", "at": self._on(q, S(self.f, K(-self.s, t))), "axis": self._dir(self.s), "d": self.d, "depth": S(t, 1.0)}
                     f.update(getattr(self, "sunk", {}))
+                    if getattr(self, "under", None):
+                        left = S(t, -self.under)
+                        f["cbore"] = {"d": f["cbore"]["d"], "depth": f"max({SHALLOW}, {left})" if isinstance(left, str) else max(SHALLOW, left)}
                 p.cut(f, pr, self.id)
                 if pocket is not None and self.head and not self.blind:          # the head goes down an open pocket, from the part's far side to its seat
                     f["at"], w = self._on(q, S(self.f, K(-self.s, pocket))), self.out(N(pocket), N(t))
@@ -813,7 +819,7 @@ def family(name, variants):
         return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
-        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain")}, sort_keys=True))
+        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain", "grid")}, sort_keys=True))
 
     def match(spec):
         out, why = go(spec)

@@ -49,7 +49,8 @@ export function compose(verb, title, inputs) {
     const name = title || 'Part';
     return { main: [{ text: `${/^[aeiou]/i.test(name) ? 'An' : 'A'} ${low(name)}` }, ...listed(lead, ' with ')], tail: tail.length ? listed(tail, 'With ') : [] };
   }
-  const main = split(t.main), tail = split(t.tail);
+  const hide = by.get('material')?.value === 'leather'; // leather is bought by the hide, cloth off a roll
+  const main = split(t.main), tail = split(hide ? t.tail.replace('cut from a {width_mm} width', 'laid out on hides {width_mm} wide') : t.tail);
   const ok = (toks) => toks.every((k) => !k.key || by.has(k.key));
   if (!ok(main)) return compose(null, title, inputs);
   const shown = new Set([...main, ...tail].map((k) => k.key));

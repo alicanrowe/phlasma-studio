@@ -56,6 +56,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"size_mm\.y$", r"planed board", lambda v, m, k: ""),
     (r"\.d[xy]$", r"follow the height of the back", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. Screws farther apart pull less, so they follow the height of the back."),
     (r"\.d[xy]$", r"stated height leaves room", lambda v, m, k: f"Space between the screws: {_mm(v)}, as far apart as the height you gave leaves room for."),
+    (r"\.counterbored$", r"longest screw", lambda v, m, k: "Screw heads: sunk in a counterbore, because the back is thicker than the longest screw of this size can pass and still bite."),
     (r"\.screw$", r"a wood screw", lambda v, m, k: f"Screws: {v} wood screws, because you didn\u2019t name a size."),
     (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one." + _spaced(v, k) if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
     (r"\.edge$", r"", lambda v, m, k: f"Holes to the edge: {_mm(v)}, because you didn\u2019t say. That is twice the hole\u2019s width."),

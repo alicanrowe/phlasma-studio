@@ -183,12 +183,20 @@ def write_all(spec, cand, params, fin, out, log):
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
         say = WS.note(spec, q)
+        if q.get("blank"):          # a bent part is cut flat first: its cutting file, and the same flat pattern on the sheet
+            from ..cad.buildable import dxf_outline
+            from ..cad.unfold import write_flat
+            write_flat(q["blank"], p(".dxf"), name=WS.title(spec))
+            poly, area = dxf_outline(p(".dxf")), q["blank"]["flat_area"]
+            rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
+                             "DXF opened again, closed loops found, area compared with the solid unfolded", "Does the DXF outline match the part?"))
+            files["dxf"] = p(".dxf")
         for t in th:          # a thread the holes themselves can't tell is said in words
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
         for t in spec.get("outside_threads") or []:
             say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
-        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}."}
+        meta = {**({"flat": q["blank"]} if q.get("blank") else {}), **({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": WS.finish(spec, q), "note": say + f" Weighs {_grams(fin['mass_g'])}."}
         draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = SC.check(solid, p(".drawing.svg")), []
