@@ -132,6 +132,58 @@ def test_sheet_is_clean_and_complete(name, tmp_path):
     assert (tmp_path / "s.pdf").read_bytes().startswith(b"%PDF-1.4")
 
 
+def bracket(rib=7.0, gussets=False):
+    """an L bracket as the request search builds it: two legs, an inside fillet, and a rib in the middle or a gusset along each side"""
+    w = 30.0
+    s = Pos(0, 0, 0) * Box(5, 2 * w, 60, align=(Align.MIN, Align.CENTER, Align.MIN)) + Pos(0, 0, 54) * Box(90, 2 * w, 6, align=(Align.MIN, Align.CENTER, Align.MIN))
+    s = fillet([e for e in s.edges() if abs(e.center().X - 5) < 1e-6 and abs(e.center().Z - 54) < 1e-6], 4)
+    for y in (-w, w - rib) if gussets else (-rib / 2,):
+        s += Pos(0, y + rib, 0) * extrude(Rot(90, 0, 0) * make_face(Polyline((2.5, 57), (2.5, 18), (62, 57), close=True)), rib)
+    for y in (-20, 20) if not gussets else (0,):
+        s -= Pos(0, y, 20) * Rot(0, 90, 0) * Cylinder(3.3, 20)
+    return s
+
+
+def csk_plate():
+    from build123d import Cone
+    s = Box(80, 40, 8)
+    return s - Pos(-25, 0, 0) * Cylinder(2.75, 8) - Pos(-25, 0, 4 - 2.85 / 2) * Cone(2.75, 5.6, 2.85) - Pos(25, 0, 0) * Cylinder(2.1, 8)
+
+
+def tray():
+    return Box(100, 60, 40) - Pos(0, 0, 3) * Box(94, 54, 40)
+
+
+WHOLE = {"rib": bracket, "gussets": lambda: bracket(3.0, True), "countersink": csk_plate, "tray": tray, "clamp": clamp, "housing": housing, "stage plate": plate, "shaft": shaft, "cap": cap}
+
+
+@pytest.mark.parametrize("name", WHOLE)
+def test_the_part_can_be_made_from_the_sheet_and_no_size_can_be_taken_away(name, tmp_path):
+    """read back from the file: every face follows from what is printed; with any one size, radius, hole note or place gone, something no longer does, unless that size was said to be for reference"""
+    from phlasma.cad import sheet_check as SC
+    s, path = WHOLE[name](), tmp_path / "s.svg"
+    DR.sheet(s, name, str(path))
+    got = SC.check(s, str(path))
+    assert got["faces"] == len(s.faces()) == got["fixed"] and not got["missing"] and not got["wrong"], got
+    svg = path.read_text(encoding="utf-8")
+    fs, sizes = SC.faces(s), re.findall(r"<text [^>]*data-(?:size|holes|arcs|bevels)=[^>]*>[^<]*</text>", svg)
+    assert len(sizes) >= 3
+    for t in sizes:
+        words = re.search(r">([^<]*)<", t)[1]
+        assert SC.missing(s, SC.read(svg.replace(t, "", 1)), fs) or words.startswith("("), f"{words} was taken off the sheet and nothing missed it"
+
+
+def test_a_misprinted_size_is_found(tmp_path):
+    from phlasma.cad import sheet_check as SC
+    s, path = bracket(), tmp_path / "s.svg"
+    DR.sheet(s, "L bracket", str(path))
+    svg = path.read_text(encoding="utf-8")
+    assert ">57.42</text>" in svg and ">40.36</text>" in svg          # where the rib ends on each leg
+    path.write_text(svg.replace(">57.42</text>", ">58.42</text>"), encoding="utf-8")
+    got = SC.check(s, str(path))
+    assert got["wrong"] == ["58.42"] and len(got["missing"]) == 1 and "sloped" in got["missing"][0]
+
+
 def test_driving_sizes_are_drawn_once_and_replace_what_they_imply(tmp_path):
     make, kw, _ = CASES["clamp frame"]
     r = DR.sheet(make(), "c", str(tmp_path / "s.svg"), **kw)

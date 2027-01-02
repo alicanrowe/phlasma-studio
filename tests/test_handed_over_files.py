@@ -101,14 +101,41 @@ def test_the_copy_shop_sheets_hold_whole_pieces_apart(verb, job):
 
 
 def test_type_is_as_wide_as_the_font_says():
-    """the widths of Helvetica as matplotlib ships them (Adobe Core 14 AFM)"""
+    """measured in the two font files that go into the PDF"""
     import os
-    matplotlib = pytest.importorskip("matplotlib")
+    ttf = pytest.importorskip("fontTools.ttLib")
 
+    from phlasma.cad import sheet as S
     from phlasma.garment import block_pattern as BP
-    afm = open(os.path.join(matplotlib.get_data_path(), "fonts", "pdfcorefonts", "Helvetica.afm")).read()
-    w = {int(m[1]): int(m[2]) for m in re.finditer(r"^C (\d+) ; WX (\d+)", afm, re.M)}
-    assert all(w[c] == BP.AFM[c - 32] for c in range(32, 127) if c not in (39, 96))          # those two are other characters in the font's own order
+    for key, kind in (("R", str), ("B", BP.Name)):
+        f = ttf.TTFont(os.path.join(S.FONTS, S.TTF[key]))
+        cmap, adv, em = f.getBestCmap(), f["hmtx"], f["head"].unitsPerEm
+        for t in ("Front left", "Cut 2 in leather, grain along the arrow", "100 \u00d7 100 mm"):
+            assert BP.wide(kind(t), 5.0) == pytest.approx(sum(adv[cmap[ord(c)]][0] for c in t) / em * 1.35 * 5.0, rel=0.005)
+
+
+@pytest.mark.parametrize("unit", ["cm", "in"])
+@pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760})])
+def test_the_pattern_is_in_our_type_and_no_sheets_name_lies_on_a_line(tmp_path, verb, job, unit):
+    from shapely.geometry import LineString, Polygon, box
+
+    from phlasma.garment import block_print as PR
+    BP, *_, drawn, _ = _pattern(verb, job)
+    PR.write_pdf(tmp_path / "a.pdf", drawn, "Title", ["One"], unit=unit)
+    PR.write_large(tmp_path / "b.pdf", drawn, "Title", unit)
+    for f in ("a.pdf", "b.pdf"):
+        raw = (tmp_path / f).read_bytes()
+        assert b"DMSans" in raw and b"SpaceGrotesk" in raw and raw.count(b"/FontFile2") == 2 and b"Helvetica" not in raw
+    tile = PR.PAPER[unit]["tile"]
+    place, tiles = PR.nest([Polygon(L[0][1]) for L, _, _ in drawn], tile)
+    cuts = [PR.turn(L[0][1], a) + [x, y] for (L, _, _), (a, x, y) in zip(drawn, place)]
+    k = 0.055
+    got = PR._labels(tiles, tile, cuts, k, np.zeros(2))
+    assert [g[0] for g in got] == [f"{chr(65 + r)}{c + 1}" for r, c, *_ in tiles]
+    lines = [LineString(np.vstack([P, P[:1]]) * k) for P in cuts]
+    for w, at, h in got:
+        half = BP.wide(w, h) / 2
+        assert not any(box(at[0] - half, at[1] - h / 2, at[0] + half, at[1] + h / 2).intersects(q) for q in lines), w
 
 
 def test_a_pattern_in_inches_says_inches(tmp_path):
@@ -188,7 +215,7 @@ def test_report_says_what_the_window_says_tightest_first():
 def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
     from phlasma.cad import gear_profile as GP, spur_gear as SG
     k, W = SG.span(m, N)
-    P = np.array(GP.tooth_outline(m, N))
+    P = np.array(GP.cut_outline(m, N))
     a, half = np.degrees(np.arctan2(P[:, 1], P[:, 0])), 180.0 / N
     R = np.hypot(*P.T)
     tooth = float(a[(R > R.max() - 1e-6) & (np.abs(a) <= half + 1e-6)].mean()) if ((R > R.max() - 1e-6) & (np.abs(a) <= half + 1e-6)).any() else half          # the middle of a tooth
@@ -196,6 +223,20 @@ def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
     u = (np.degrees(np.arctan2(P @ [-np.sin(mid), np.cos(mid)], P @ [np.cos(mid), np.sin(mid)])))
     across = (P @ [-np.sin(mid), np.cos(mid)])[(np.abs(u) <= k * half) & (R > m * (N / 2 - 1))]
     assert np.ptp(across) == pytest.approx(W, abs=0.01)
+
+
+@pytest.mark.parametrize("m,a,b", [(1.0, 17, 51), (2.0, 20, 40), (5.0, 18, 90)])
+def test_a_pair_of_gears_has_the_play_its_sheet_states(m, a, b):
+    """0.04 modules on average, 0.03 to 0.05: Jones and Ryffel, Gear Design Simplified, 3rd ed., p. 20, as quoted in https://en.wikipedia.org/wiki/Backlash_(engineering)"""
+    from phlasma.cad import gear_profile as GP, spur_gear as SG
+    from phlasma.cad.sheet import width
+    assert (GP.BACKLASH_LEAST, GP.BACKLASH, GP.BACKLASH_MOST) == (0.03, 0.04, 0.05)
+    got = SG.mesh_check(m, a, b)
+    assert got["backlash_mm"] == pytest.approx(0.04 * m, abs=0.004 * m) and got["max_overlap_fraction"] == 0          # the chords of the drawn flanks add a little
+    assert got["thickness_ratio"] == pytest.approx(1, abs=0.003)
+    said = dict(SG.tooth_table(m, a, b))
+    assert said["Backlash of the pair"] == f"{0.04 * m:.3g} mm" and said["Backlash allowed"] == f"{0.03 * m:.3g} to {0.05 * m:.3g} mm"
+    assert all(width(str(v), 3.0) < 29 for v in said.values())          # the table's second column on the sheet
 
 
 def test_folders_in_the_export_are_numbered_without_a_gap():
@@ -210,8 +251,10 @@ def test_plate_stock_has_room_to_cut_and_its_cutting_file_shows_the_holes(tmp_pa
     got = DL.stock(s, "6061_T6", 10)
     assert got["say"] == "10 mm thick, 120 x 80 mm" and "our choice" in got["spare"]
     path = DL.cut_file(str(tmp_path / "cut" / "p.dxf"), [([(-50, -30), (50, -30), (50, 30), (-50, 30)], "CUT_OUTER")])
-    assert DL.hole_marks(path, s) == 2
-    m = ezdxf.readfile(path).modelspace()
+    guide = str(tmp_path / "p.holes.dxf")
+    assert DL.hole_marks(path, s, guide) == 2
+    assert {e.dxf.layer for e in ezdxf.readfile(path).modelspace()} == {"CUT_OUTER"}          # nothing in the cutting file that isn't cut
+    m = ezdxf.readfile(guide).modelspace()
     c = m.query('CIRCLE[layer=="DRILL"]')
     assert len(c) == 1 and c[0].dxf.radius == pytest.approx(2.5) and tuple(c[0].dxf.center)[:2] == pytest.approx((20, 10)) and len(m.query('LINE[layer=="CENTRE"]')) == 3
     assert len(m.query('*[layer=="CUT_OUTER"]')) == 1

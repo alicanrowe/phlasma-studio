@@ -79,20 +79,21 @@ class Progress:
             n = len(e.get("ids") or [])
             return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
         if ev == "finals":
-            return say("Checking the lightest on a finer mesh", f"{_weight(e['mass_g'])}. This is the slow part", 62)
+            return say("Checking the lightest again, in more detail", f"{_weight(e['mass_g'])}. This is the slow part", 62)
         if ev == "judged":
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))
             m = e.get("mass_g")
+            trial = {"trial": {"mass_g": m, "room": e["share"], "passes": not e.get("failed"), "final": e.get("level") == "final", "shape": e.get("candidate")}} if m and e.get("share") and not e.get("error") and not self.relaxing else {}          # one dot of the chart
             at = min(60, 5 + int(55 * self.tried / e["of"])) if e.get("of") and not self.relaxing else None
             if e.get("level") == "final":
                 self.finals += 1
-                return say("Checking the lightest on a finer mesh", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried)
+                return say("Checking the lightest again, in more detail", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried, **trial)
             if m and not e.get("failed") and not e.get("error") and not self.relaxing:
                 self.best = min(m, self.best or m)
             if self.relaxing:
                 return say("Looking for what would make it pass", f"{self.tried} designs tried", tried=self.tried)
-            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), at, tried=self.tried)
+            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), at, tried=self.tried, **trial)
         if ev == "grade" and not e.get("passes"):
             self.best = None
             return say("Trying a stronger grade", "The more common one doesn't hold")

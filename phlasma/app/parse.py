@@ -102,19 +102,25 @@ def parse(text):
     if g:
         return g
     mine, real = adapter(text), None
+    from . import understand
+    plain = understand.bar(str(text)) if mine.get("verb") == "shaft_bearing" else None
+    if plain:          # a round bar with no load, speed or bearing: nothing about a pair of bearings is made up for it
+        return {**_refuse(plain[0]), "can": [], "unclear": [list(p) for p in plain[1]], "rest": plain[2]}
     if mine.get("verb") and not aside(text):
         return mine
     try:
         from ..request.parse import parse as read
         from . import make_spec
-        r = read(text)
-        if r.get("verb") == "make" and "make" in CATALOG and isinstance(r.get("job"), dict):
-            if not r.get("refused"):
-                return make_spec.reading(r, text)
-            real = make_spec.unread(r, text)
+        r = understand.request(text, read) if "make" in CATALOG else None
+        if r and not r.get("refused"):
+            return r
+        raw = None if r else read(text)
+        real = r or (make_spec.unread(raw, text) if raw.get("verb") == "make" and raw.get("refused") and "make" in CATALOG else None)
     except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
-    out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real["say"] or mine["refused"], "make")
+    if real and real.get("part") and real.get("refused") and not (mine.get("verb") or OTHER_KIND.search(mine.get("refused") or "")):          # the part is known and one thing about it isn't
+        return {**_refuse(real["refused"], "make"), "can": [], "unclear": real.get("unclear") or [], "rest": real.get("rest"), "near": [] if real.get("rest") else make_spec.near(text)}
+    out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real.get("say") or real.get("refused") or mine["refused"], "make")
     if out.get("refused"):
         from . import make_spec
         out["near"] = make_spec.near(text)
@@ -584,6 +590,9 @@ def edit(text, verb, job, units=None):
     used = set(put)
     left, sized = _bare(left, verb, spec, now, used, key_near, compared, re.search(r"\d", t))
     kept = sized.pop("refused", "") or (_no_less(lower, verb, spec[words.MARGIN[verb]], now) if lower and verb in words.MARGIN else "")
+    ask = sized.pop("ask", None)
+    if ask and not put and len(sized) == 1 and not kept and not unread:
+        return how_much(verb, CATALOG[verb]["module"], job, ask, now[ask], spec[ask]["max"])
     metal = only_in(_clean(text), verb, True)
     if kept and held_now(job) and not put:          # a size someone fixed is the one thing that can keep it heavier than it needs to be
         put.update(dict.fromkeys(held_now(job)))
@@ -623,6 +632,15 @@ def _no_less(word, verb, i, now):
     if word in ("weaker", "lower"):
         return f"{keep} To change it, say the number you want."
     return f"It's already the lightest that holds what you asked for. To go lighter, ask for a smaller {joined(ask)}{other}. {keep}".replace(" and ", " or ", 1)
+
+
+def how_much(verb, module, job, k, was, most):
+    """the answer to "stronger" alone: three margins to pick from, none of them guessed: 2.5, 3 and 4 where it is 2"""
+    from .words import num
+    steps = sorted({min(most, math.ceil(was * f * 2 - 1e-9) / 2) for f in BY[True]})
+    steps = [int(v) if v == int(v) else v for v in steps if v > was]
+    return {"edit": True, "verb": verb, "module": module, "set": {}, "job": {q: v for q, v in job.items() if v is not None}, "changes": [], "understood": "", "assumed": [], "missing": [], "unread": [], "unread_say": "", "units": {},
+            "refused": f"How much stronger? It's built to hold {num(was)} times its load now." if steps else f"It's already built to hold {num(was)} times its load, the most there is here.", "offers": [{"text": f"{num(v)} times", "set": {k: v}} for v in steps]}
 
 
 def offers(verb, job, units=None):
@@ -674,6 +692,8 @@ def _bare(left, verb, spec, now, used, key_near, compared, numbers):
         left = blank
         used.add(k)
         out[k] = to, "no number in the text, so this is a guess to start from"
+        if margin and not m[1]:          # how much stronger is the person's to say
+            out["ask"] = k
     return left, out
 
 

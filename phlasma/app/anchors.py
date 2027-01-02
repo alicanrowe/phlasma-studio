@@ -104,9 +104,9 @@ def spur_gear(job, s, n, parts):
     (d1, d2), C, F, m = s["pitch_diameters_mm"], float(s["centre_distance_mm"]), float(s["face_width_mm"]), float(s["module_mm"])
     r1, r2 = d1 / 2 + m, d2 / 2 + m
     g = span(C + r1 + r2)
-    dims = [dim("centres", "Centre distance", C, (0, 0, F), (C, 0, F), (0, -max(r1, r2) - g, 0)), dim("pinion", "Pinion pitch", d1, (0, -d1 / 2, F), (0, d1 / 2, F), (-r1 - g, 0, 0), kind="diameter"), dim("gear", "Gear pitch", d2, (C, -d2 / 2, F), (C, d2 / 2, F), (r2 + g, 0, 0), kind="diameter"),
+    dims = [dim("centres", "Centre distance", C, (0, 0, F), (C, 0, F), (0, -max(r1, r2) - g, 0)), dim("pinion", "Small gear, mid-tooth", d1, (0, -d1 / 2, F), (0, d1 / 2, F), (-r1 - g, 0, 0), kind="diameter"), dim("gear", "Large gear, mid-tooth", d2, (C, -d2 / 2, F), (C, d2 / 2, F), (r2 + g, 0, 0), kind="diameter"),
             dim("face", "Face width", F, (C, r2, 0), (C, r2, F), (0, g, 0))]
-    return dims, [res("Teeth", f"{s['pinion_teeth']} and {s['gear_teeth']}"), res("Module", m, "mm"), res("Ratio", s["ratio"], "to 1"), res("Gear torque, no losses", float(job["torque_nm"]) * s["ratio"], "N m"), res("Gear speed", float(job["pinion_rpm"]) / s["ratio"], "rpm"), res("Force between teeth", s["tangential_load_n"], "N")]
+    return dims, [res("Teeth", f"{s['pinion_teeth']} and {s['gear_teeth']}"), res("Module", m, "mm"), res("Ratio", s["ratio"], "to 1"), res("Large gear torque, no losses", float(job["torque_nm"]) * s["ratio"], "N m"), res("Large gear speed", float(job["pinion_rpm"]) / s["ratio"], "rpm"), res("Force between teeth", s["tangential_load_n"], "N")]
 
 
 def pressure_vessel(job, s, n, parts):
@@ -239,7 +239,7 @@ def _spur_gear_places(job, s, n, P):
             return small if k == "pinion" else big
         r, turn = w["shaft_mm"] / 2, 0.0 if k == "pinion" else math.pi - math.pi / int(s["gear_teeth"])
         return _p(f"{k}_key" if out else f"{k}_shaft", c - out * r * math.sin(turn), out * r * math.cos(turn), F + w["hub_l"] + past * r)
-    return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth aren't too fast": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Pinion has enough teeth": small,
+    return {"Pinion teeth are strong enough": small, "Gear teeth are strong enough": big, "Tooth faces don't pit": mesh, "Teeth aren't too fast": mesh, "Teeth hand over smoothly": mesh, "Teeth mesh without clashing": mesh, "Teeth are the right thickness": small, "Teeth have room to turn": mesh, "Teeth are not too loose": mesh, "Pinion has enough teeth": small,
             **{f"{k.capitalize()} {q}": p for k, c, w in (("pinion", 0.0, small), ("gear", C, big)) for q, p in (("shaft is strong enough", seat(k, c, 0, 0.9)), ("key holds", seat(k, c, 1, 0)), ("has enough metal under its teeth", w))},
             "Gears are wide enough": face, "Gears are not too wide": face, "Ratio is what you asked for": big}
 

@@ -146,6 +146,36 @@ def test_a_bore_is_drawn_where_the_search_put_it():
     assert make_view.settle(spec, solid)["interfaces"][0]["at"] == pytest.approx([12, 0, 3]) and spec["interfaces"][0]["at"][0] is None
 
 
+def test_more_room_says_what_it_comes_to_and_goes_once_it_is_there(seen):
+    v = seen(roomier={"params": {"t": 5.0}, "set": {"t": 5.0}, "mass_g": 96.2, "room": 1.3})
+    assert v["closest"]["more"] == {"set": {"hold_t": [5.0, 5.0]}, "text": "Give it more room: thickness 5 mm, about 96 g", "run": True}
+    assert not (seen(roomier=None)["closest"]["more"] or {}).get("run") and "wall" in v["caveat"]
+
+
+def test_every_size_that_can_be_fixed_has_a_name():
+    assert [make_spec.hold_label(f"hold_{k}") for k in ("t", "r", "wide", "t_shelf")] == ["Thickness", "Inside corner radius", "Width", "Shelf thickness"]
+
+
+def _row(name, value=0.0, limit=0.05, ok=True):
+    return {"name": name, "value": value, "limit": limit, "op": "<=", "unit": "mm", "ok": ok, "margin": None, "required": 1.0, "source": "stated", "method": "", "assumes": "", "plain": ""}
+
+
+def test_a_boxs_sizes_are_one_line_and_its_inside_is_named_as_its_outside():
+    spec = parse.parse("A box 100 by 60 by 40 mm, 3 mm walls, printed in PLA")["job"]["spec"]
+    N = make_view.Names(spec, make_spec.inputs({"spec": spec}))
+    rows = [_row("inside: cavity width error"), _row("inside: cavity length error"), _row("size x error"), _row("size y error")]
+    one = make_view.checks({"rows": rows}, N, {})
+    assert [c["name"] for c in one] == ["All sizes as asked"] and one[0]["said"]["asked"] == "Length 100 mm, width 60 mm, inside length 94 mm, inside width 54 mm"
+    rows[2] = _row("size x error", 0.4, ok=False)
+    assert {(c["name"], c["status"]) for c in make_view.checks({"rows": rows}, N, {})} == {("The other sizes are as asked", "pass"), ("Length is as asked", "fail")}
+
+
+def test_a_design_tried_is_a_dot_of_the_chart():
+    p = progress.Progress("make")
+    e = p._make("judged", {"candidate": "a", "level": "coarse", "n": 3, "mass_g": 80.2, "failed": ["x"], "share": 0.8})
+    assert e["trial"] == {"mass_g": 80.2, "room": 0.8, "passes": False, "final": False, "shape": "a"} and "trial" not in p._make("judged", {"candidate": "a", "n": 4, "mass_g": 80.2, "failed": []})
+
+
 def test_progress_says_what_is_being_tried():
     p = progress.Progress("make") if hasattr(progress, "Progress") else None
     if p is None:
@@ -255,3 +285,17 @@ def test_a_reader_that_answers_nonsense_or_not_at_all_is_a_plain_refusal(monkeyp
     assert r["verb"] is None and r["refused"].startswith("A language model read this too")
     monkeypatch.setenv(reader.ENV, "/nowhere/at-all")
     assert reader.ENV in reader.read(TEXT)["refused"]
+
+
+@pytest.mark.parametrize("said, unit, value", [("40 kg", "kg", 40), ("88 lb", "kg", None), ("400 N", "N", 400), ("0.4 kN", "N", 400)])
+def test_a_load_keeps_its_number_and_unit_when_something_else_is_changed(said, unit, value):
+    """a fix that changed only the material showed 40 kg as 392.266 kg (2 Jan 2027)"""
+    from phlasma.app import make_spec, parse
+    job = parse.parse(f"An L bracket 200 mm deep that holds {said}, three M5 screws, in steel")["job"]
+    load = lambda j: next(i for i in make_spec.inputs(j) if i["key"] == "load0")          # noqa: E731
+    was = load(job)
+    assert was["unit"] == unit and was["source"] == "stated" and (value is None or was["value"] == value)
+    for ch in ({"material": "6061_T6"}, {"size_x": 180}, {"material": "birch_ply", "size_x": 210}):
+        now = load({**job, **ch})
+        assert (now["value"], now["unit"], now["source"]) == (was["value"], unit, "stated"), ch
+    assert load({**job, "load0": was["value"] / 2})["value"] == was["value"] / 2

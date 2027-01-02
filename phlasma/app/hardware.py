@@ -471,7 +471,7 @@ def cage(d, D, B):
 
 
 def snap_ring(D, groove, t):
-    """an internal retaining ring (DIN 472) about Z, centred, sitting in its groove: open at the bottom, with its two lugs. Its depth and lugs have no size in the run."""
+    """an internal retaining ring (DIN 472) about Z, centred, sitting in its groove: open towards -Y, with its two lugs. Its depth and lugs have no size in the run."""
     R, r, gap = groove / 2 - 0.05, D / 2 - 0.07 * D, 0.16
     a0, a1 = -math.pi / 2 + gap, 1.5 * math.pi - gap
     ring = lathe([(r, -t / 2), (R, -t / 2), (R, t / 2), (r, t / 2)], 72, a0, a1, closed=True)

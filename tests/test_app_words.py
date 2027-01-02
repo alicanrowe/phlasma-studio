@@ -176,7 +176,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it has 0.81 of the 2 asked for, which is 0.41\u00d7 what's needed."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it has 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
     assert server.words is W
 
 
@@ -290,6 +290,12 @@ def test_versions_are_numbered(tmp_path, monkeypatch):
 def test_nothing_in_a_change_is_dropped_in_silence(text, put, unread):
     r = parse.edit(text, "clamp", CLAMP)
     assert r["set"] == put and r["unread"] == unread and bool(r["unread_say"]) == bool(unread)
+
+
+def test_stronger_alone_asks_how_much_and_never_guesses():
+    r = parse.edit("make it stronger", "clamp", CLAMP)
+    assert r["set"] == {} and [o["set"] for o in r["offers"]] == [{"n_frame": 2.5}, {"n_frame": 3}, {"n_frame": 4}] and r["refused"].startswith("How much stronger?")
+    assert parse.edit("20 mm deeper and stronger", "clamp", CLAMP)["set"] == {"throat_mm": 80, "n_frame": 3}          # with another change it is staged beside it, and said to be a guess
 
 
 @pytest.mark.parametrize("key, text, want", [("opening_mm", "4 in", 101.6), ("opening_mm", "80+15", 95), ("opening_mm", "3 1/2 in", 88.9), ("opening_mm", "(80+15)/2", 47.5), ("force_n", "2 kN", 2000), ("opening_mm", "9000", None), ("opening_mm", "2 kN", None), ("opening_mm", "80 +", None), ("opening_mm", "__import__", None), ("opening_mm", "(" * 5000, None)])

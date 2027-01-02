@@ -2,6 +2,8 @@
 
 Topologies: solid (rectangular outline), hull (the outline wraps the interfaces; only when no outline size is stated), pocketed (thin web, rim and ribs, closed),
 frame (open windows between rim and bars). The last two are offered only when a load justifies them and the request leaves the thickness or the outline open."""
+import math
+
 from . import _shared as S
 from ._shared import No
 
@@ -64,6 +66,11 @@ def plan(spec):
     if full and st.regions:
         ask.assume("outline_centre", [round(c, 4) for c in ctr], "the stated outline is centred on the interfaces")
     ext = st.extent(key) if st.regions else (0, 0, 0, 0)
+    ext = [*ext]
+    for j in (0, 1) if st.regions else ():                 # an outline the request leaves open is a whole number of millimetres
+        more = math.ceil(ext[j + 2] - ext[j] - 1e-6) - (ext[j + 2] - ext[j])
+        if not ("eq" in size[j] or more > size[j].get("max", 1e9) - (ext[j + 2] - ext[j])):
+            ext[j], ext[j + 2] = ext[j] - more / 2, ext[j + 2] + more / 2
     ctr = [(ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2]
     radius, cham = S.outline_rounding(ask)
     rib = ask.feature("rib")

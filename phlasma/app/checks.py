@@ -11,7 +11,8 @@ from .runs import _read
 MECH = {"constraints": ("Parts are connected", "Is every part held by a joint?"), "mobility": ("Moves only where it should", "Does it move only in the ways it is meant to?"),
         "solids": ("Every part is a whole solid", "Is every part closed all round, with nothing missing?"), "motion": ("Nothing collides through the travel", "Do the parts stay clear of each other all the way through the travel?"), "limits": ("Reaches both ends of travel", "Can it get to both ends of its travel?"),
         "function": ("Does its job at both ends", "Does it do its job at both ends of its travel?"), "fits": ("Fits have the right clearance", "Is the gap in every fit what it should be?"),
-        "walls": ("No wall too thin", "Is every wall thick enough to make?"), "purchasable": ("Bought parts are named", "Does every bought part have a part number, a seller and a price?")}
+        "walls": ("No wall too thin", "Is every wall thick enough to make?"), "assembly": ("Parts go together", "Can every part that fits into another be slid in, in a straight line?"),
+        "purchasable": ("Bought parts are named", "Does every bought part have a part number, a seller and a price?")}
 MECH_INPUTS = {"motion": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "limits": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "function": {"clamp": ["opening_mm"]}, "fits": {"clamp": ["force_n", "hand_torque_nm"]}}
 
 HOLDS = {"function": "checks", "fits": "fits", "walls": "parts", "purchasable": "parts"}        # where each of these keeps the things it looked at
@@ -55,12 +56,13 @@ ROWS = {
                       (r"shoulder fillet", "Shaft step survives turning", "Does the step at the bearing last through every turn?", [*SHAFT, "torque_nm", "shaft_material"])],
     "screw_jack": [(r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
                    (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication", "margin"]), (r"critical \(whip\) speed|critical +speed of the screw", "Screw turns without whipping", "Does the screw stay straight as it spins?", ["speed_mm_s", "stroke_mm", "end_condition", "load_n", "strength_factor", "screw_material"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
-    "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format(w), GEAR) for w in ("pinion", "gear") for rx, name, q in (
+    "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format({'pinion': 'small gear', 'gear': 'large gear'}[w]), GEAR) for w in ("pinion", "gear") for rx, name, q in (
                       ("shaft is strong", "shaft is strong enough", "Does the {0} shaft carry the twist?"), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
-                      ("has enough metal", "has enough metal under its teeth", "Does the bore leave enough metal under the {0}'s teeth?"))],
+                      ("has enough metal", "has enough metal under its teeth", "Does the hole for the shaft leave enough metal under the {0}'s teeth?"))],
                   (r"^pinion lewis", "Pinion teeth are strong enough", "Do the small gear's teeth hold?", GEAR), (r"^gear lewis", "Gear teeth are strong enough", "Do the large gear's teeth hold?", GEAR),
                   (r"hertz contact", "Tooth faces don't pit", "Do the tooth surfaces last?", GEAR), (r"pitch-line speed", "Teeth aren't too fast", "Is the speed right for teeth cut this way?", GEAR), (r"contact ratio", "Teeth hand over smoothly", "Is the next pair of teeth always in touch before the last one lets go?", GEAR),
-                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", GEAR), (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
+                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", GEAR), (r"is enough to run", "Teeth have room to turn", "Is there enough play between the teeth?", GEAR), (r"no more than usual", "Teeth are not too loose", "Is the play between the teeth no more than it should be?", GEAR),
+                  (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
                   (r"at least 17 teeth", "Pinion has enough teeth", "Are there enough teeth to keep their roots full?", GEAR), (r"face width at least", "Gears are wide enough", "Is the face wide enough for the tooth size?", GEAR), (r"face width at most", "Gears are not too wide", "Is the face narrow enough to share the load?", GEAR),
                   (r"tooth ratio", "Ratio is what you asked for", "Is the tooth count close enough to the ratio?", ["ratio"])],
     "pressure_vessel": [(r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
@@ -76,7 +78,7 @@ SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], 
 # what a row's text may name -> how the window says it (None = the words as they stand)
 CITES = [(r"Shigley(?:'s)?(?: 10th ed\.| 8th ed\.)?(?:,?\s*(?:ch\.|eq\.|[Tt]able|fig\.) ?[\dA-Z][\w-]*)?", None), (r"ISO 898-1", None), (r"ISO 281", None), (r"DIN \d[\d-]*", None), (r"ASTM A\d+", None), (r"VDI 2230", None), (r"Roark", None), (r"Timoshenko", None),
          (r"Lame thick-wall", "Lam\u00e9 thick-wall equations"), (r"P_cr = pi\^2 E I", "Euler column formula"), (r"HIWIN", "HIWIN catalogue G99TE24-2410"), (r"NSK", "NSK bearing data"), (r"StepperOnline|omc-stepperonline\.com", "StepperOnline motor data"),
-         (r"Aluminum Association", "Aluminum Association typical values"), (r"vendor's own speed-torque chart", "The motor maker's speed and torque chart"), (r"Palmgren-Miner", None), (r"Zimmerli", None), (r"self-lock|pi mu' d2", "Power-screw equations"), (r"[Dd]istortion[ -]energy|von Mises", "Distortion energy theory"),
+         (r"Aluminum Association", "Aluminum Association typical values"), (r"vendor's own speed-torque chart", "The motor maker's speed and torque chart"), (r"Palmgren-Miner", None), (r"Jones and Ryffel", None), (r"Zimmerli", None), (r"self-lock|pi mu' d2", "Power-screw equations"), (r"[Dd]istortion[ -]energy|von Mises", "Distortion energy theory"),
          (r"k = G d\^4|soft end of the band|stiff end of the band", "Spring rate formula, with two published values for the wire's stiffness"), (r"Lewis", "Lewis bending"), (r"simply supported beam", "Beam bending formula"), (r"lead / driver pulses", "Screw lead over the driver's steps per turn"), (r"moment-area", "Beam bending formula")]
 CHOSEN = r"my choice|\bchosen\b|rule of thumb|stated layout rule|not a standard|used by the sketch verb"
 LABELS = {"1018_cold_drawn": "1018 steel, cold drawn", "304_annealed": "304 stainless", "6061_T6": "6061-T6", "8.8_steel": "class 8.8 steel", "flat_flat": "two flat plates", "pivot_flat": "one pivot, one flat", "free_flat": "one free end"}
@@ -185,6 +187,12 @@ def _restate(verb, text, row, summary):
     if verb == "spur_gear" and re.search("do not overlap", text) and "mesh_overlap_fraction" in summary:
         from ..cad.spur_gear import OVERLAP_LIMIT
         row.update(value=100 * summary["mesh_overlap_fraction"], limit=100 * OVERLAP_LIMIT, op="<=", unit="% of a tooth")
+    elif verb == "spur_gear" and re.search("play between the teeth", text) and "backlash_mm" in summary:
+        from ..cad.gear_profile import BACKLASH_LEAST, BACKLASH_MOST
+        most = "no more than usual" in text
+        row.update(value=summary["backlash_mm"], limit=(BACKLASH_MOST if most else BACKLASH_LEAST) * float(summary["module_mm"]), op="<=" if most else ">=", unit="mm")
+        row["margin"] = round(row["limit"] / row["value"] if most else row["value"] / row["limit"], 3)
+        return
     elif verb == "spur_gear" and re.search("tooth ratio", text) and "ratio" in summary:
         want = float(summary["requirements"]["ratio"])
         row.update(value=100 * abs(summary["ratio"] - want) / want, limit=100 * float(summary["requirements"].get("ratio_tolerance", 0.03)), op="<=", unit="% off")
@@ -241,7 +249,8 @@ def load(out, verb, summary):
     for r in rec["requirements"]:
         res, st, text = r.get("result") or {}, r["status"], r.get("text", r["id"])
         m = re.search(r"'([^']+)' passes", text)
-        if m and m[1] in HOLDS and m[1] in mech and not mech[m[1]].get(HOLDS[m[1]]) and st.startswith("verified"):
+        looked = "fits" if m and m[1] == "assembly" else m and m[1]          # the fits are the pairs the assembly check slides together
+        if looked in HOLDS and looked in mech and not mech[looked].get(HOLDS[looked]) and st.startswith("verified"):
             skipped.append(MECH[m[1]][0])                    # a pass with nothing to look at (no fit declared, no bought part listed) is not shown as a check
             continue
         expr, why = split_method(r.get("method"))

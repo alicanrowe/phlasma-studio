@@ -88,7 +88,7 @@ def _from_text(verb, text):
     if verb == "make":          # its values have keys of their own: one unit for each kind of number, when the words use only one
         found = {}
         for q in parse._numbers(parse._clean(text)):
-            for base, kinds in (("mm", ("length",)), ("N", ("force", "pounds"))):
+            for base, kinds in (("mm", ("length",)), ("N", ("force", "pounds")), ("kg", ("mass", "pounds"))):
                 if q["kind"] in kinds and q.get("f"):
                     found.setdefault(base, set()).add(named(base, q["f"] * parse.READS[base][q["kind"]][0]))
         return {}, {b: next(iter(u)) for b, u in found.items() if len(u) == 1 and None not in u}

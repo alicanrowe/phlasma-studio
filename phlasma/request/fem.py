@@ -24,7 +24,7 @@ from scipy.sparse.linalg import splu
 from ..cad import solid_fea as S
 from .chol import Chol
 
-DIRECT_MAX = 75000           # unknowns up to which the direct solve is simply taken; above it CG is tried first and judged by its own progress. MY CHOICE from timings, 2027-01-01: with the block Cholesky of chol.py a bulky pillow block of 47 k took 7 s against 11 s for CG, 29 k 4 s against 9 s
+DIRECT_MAX = 110000          # unknowns up to which the direct solve is simply taken. MY CHOICE from timings, 2 Jan 2027: a plain L bracket of 79 k, one element through its thickness in places, took the block Cholesky of chol.py 11 s and 1.4 GB, and CG 84 s (375 steps) on the same machine; 47 k in a bulky pillow block 7 s against 11 s, 29 k 4 s against 9 s
 THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
@@ -438,7 +438,8 @@ class Fem:
             raw = max(raw, float(_vm(s).max()))
             for i in range(6):
                 sig[i] += np.bincount(self.conn[:, k], s[i], self.nv)
-        return _vm(sig / cnt), raw
+        self.sig = sig / cnt                                                     # kept for the picture (app/sims.between)
+        return _vm(self.sig), raw
 
 
 def _vm(s):

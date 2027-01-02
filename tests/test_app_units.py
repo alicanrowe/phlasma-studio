@@ -52,3 +52,11 @@ def test_one_ranking_strength_first_then_rules_then_what_was_asked(order):
     got = words.rank([c("rule", 1.0, rule=True), c("strong", 1.8), c("tight", 1.1), c("asked", 1.0, kind="match"), c("broken", 0.6, status="fail")][::order])
     assert [x["name"] for x in got] == ["broken", "tight", "strong", "rule", "asked"]
     assert [x["group"] for x in got] == ["limit", "limit", "limit", "rule", "asked"]
+
+
+def test_a_bracket_asked_for_in_pounds_stays_in_pounds():
+    from phlasma.app import units
+    a = {"verb": "make", "request": "An L bracket 8 in deep that holds 88 lb, three M5 screws, in steel", "job": {}}
+    u = units.of_run(a)
+    assert (u.common("mm"), u.common("kg"), units.shown(39.916128, "kg", u.common("kg"))) == ("in", "lb", (88, "lb"))
+    assert units.of_run({**a, "request": a["request"].replace("88 lb", "40 kg")}).common("kg") is None

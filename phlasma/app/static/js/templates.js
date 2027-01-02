@@ -24,9 +24,11 @@ export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
 const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
+/** small counts are words, so "four 5 mm holes" never reads as 45 */
+export const inWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 /** what an amount feels like, said right after it in the sentence */
 const LOADS = ['force_n', 'radial_load_n', 'load_n'];
-export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : LOADS.includes(k) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
+export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {
@@ -83,14 +85,14 @@ export function choiceLabel(input, v) {
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
   const say = (t) => { if (t.text) return t.text; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
-    const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
+    const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || (i.count && inWords[i.value]) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('').replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
 }
 
 /** what a word or a unit means, said where it is used: on hover, and in the note under a value */
 const MEANS = {
   throat_mm: 'How far in from the edge of the work the clamp can reach.', opening_mm: 'The widest thing that fits between the jaws.', force_n: '', span_mm: 'The distance between the two bearings.',
-  hand_torque_nm: 'How hard you turn the handle.', pinion_rpm: 'The pinion is the smaller of the two gears, the one that’s driven.', torque_nm: 'How hard it’s turned.', ratio: 'How many turns of the small gear make one turn of the large one.',
+  hand_torque_nm: 'How hard you turn the handle.', pinion_rpm: 'The small gear is the one that’s driven.', torque_nm: 'How hard it’s turned.', ratio: 'How many turns of the small gear make one turn of the large one.',
   process_force_n: 'Any push against the moving plate, like a cutter or a pen.', resolution_mm: 'The smallest move it has to be able to make.', min_id_mm: 'Room left up the middle of the spring.', load_position: 'Where the load sits between the two bearings: 0.5 is halfway.',
   form: 'The shape of the tailor\u2019s form it is cut for and hung on: straight, or curved at the bust and hips. Every size stays as given.',
   ease_mm: 'How much bigger the piece is than the body inside it.', waist_ease_mm: 'How much bigger the waist is than the body inside it.', allowance_mm: 'The strip outside the stitch line on every edge.', flare_mm: 'Extra width added at the hem.', neck_drop_mm: 'How far down the front the neckline goes.',

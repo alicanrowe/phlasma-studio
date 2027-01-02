@@ -14,9 +14,11 @@ from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
     "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
-    "Gears are not too wide": "Gear width suits the tooth size", "Teeth hand over smoothly": "The next teeth meet in time"}
+    "Fits have the right clearance": "Fits have the right gap", "Gears are not too wide": "Gear width suits the tooth size",
+    **{f"{a} {x}": f"{b} {x}" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear")) for x in ("shaft is strong enough", "key holds", "has enough metal under its teeth", "has enough teeth")},
+    "Pinion teeth are strong enough": "Small gear\u2019s teeth are strong enough", "Gear teeth are strong enough": "Large gear\u2019s teeth are strong enough"}
 OLD = {v: k for k, v in NEW.items()}
-RULES = {"Enough metal beside the screw hole", "Frame wide enough to cut", "Bolts have room", "Gears are wide enough", "Gear width suits the tooth size", "Pinion has enough teeth", "Pinion has enough metal under its teeth", "Gear has enough metal under its teeth"}          # rules of thumb about shape: meeting one exactly is what is meant. Everything else with a number is about strength or about doing its job
+RULES = {"Enough metal beside the screw hole", "Frame wide enough to cut", "Bolts have room", "Gears are wide enough", "Gear width suits the tooth size", "Small gear has enough teeth", "Small gear has enough metal under its teeth", "Large gear has enough metal under its teeth", "Teeth have room to turn", "Teeth are not too loose"}          # rules of thumb about shape: meeting one exactly is what is meant. Everything else with a number is about strength or about doing its job
 TIGHT, MORE = 1.03, 1.25          # a pass with less than this is called what it is; a pass with less than this can be given more margin in one click
 MARGIN = {"clamp": "n_frame", "stage": "required_margin", "screw_jack": "strength_factor", "spur_gear": "design_factor", "pressure_vessel": "yield_factor", "shaft_key": "safety_factor"}      # the input that is a kind of part's safety margin
 HELD = {"a_mm": "Frame width", "t_mm": "Plate thickness"}      # sizes a generator chooses, which a job can hold as [v, v]
@@ -222,9 +224,9 @@ def _check(c, job, unit, verb=None, asked=None):
         c.update(actual_text=said["actual"], asked_text=said["asked"], short=said["actual"])
     r = room(c)
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
-        c["scale_text"] = f"{c['value_text'].removesuffix(chr(0xd7))} of the {num(c['limit'])} asked for, which is {times(r)} what's needed"
+        c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = "met exactly" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = "right on the rule" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -298,7 +300,7 @@ def _whole(v):
 
 def closest(checks, verb=None, job=None):
     """the passing check with the least room, as a sentence: {id, text, tight, more}; None when nothing measured is near anything"""
-    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and room(c) not in (None, math.inf)]
+    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and not c.get("back") and room(c) not in (None, math.inf)]
     if not near:
         return None
     r, c = min(near, key=lambda q: q[0])
@@ -310,7 +312,7 @@ def closest(checks, verb=None, job=None):
 
 def group(c):
     """where a check stands in every list: "limit" (strength and function, which is what "closest to its limit" is about), "rule" (a rule of thumb about shape), "asked" (being as asked), "yes" (yes or no)"""
-    return "yes" if c.get("yes_no") or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
+    return "yes" if c.get("yes_no") or c.get("back") and c["status"] == "pass" or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
 
 
 def rank(checks):
@@ -378,13 +380,13 @@ REFUSE = {  # verb -> [(words in the engine's own message, (job, match, say) -> 
     "clamp": [(r"no M6-M12 screw", _clamp), (r"no frame with arm", _frame)],
     "stage": [(r"base plate sags more than (\S+) mm", _base), (r"drives the (\w)_?\w* axis", lambda j, m, say: (f"No motor and lead screw in the list can move {say('payload_kg')} along {m[1].upper()} at {say('max_speed_mm_s')} with {say('required_margin')} the torque to spare.", ["max_speed_mm_s", "payload_kg", "accel_mm_s2", "process_force_n"], None))],
     "spring": [(r"no music-wire spring", lambda j, m, say: (f"No spring that fits inside {say('max_od_mm')} pushes {say('force_n')} at {say('deflection_mm')} without the wire giving way or the spring bowing sideways.", ["max_od_mm", "force_n", "deflection_mm"], None))],
-    "shaft_bearing": [(r"no listed bearing", lambda j, m, say: (f"None of the bearings here, 10 to 20 mm bore, lasts {say('required_life_h')} under {say('radial_load_n')} at {say('rpm')}.", ["required_life_h", "radial_load_n", "rpm"], None)),
+    "shaft_bearing": [(r"no listed bearing", lambda j, m, say: (f"None of the bearings here, for shafts of 10 to 20 mm, lasts {say('required_life_h')} under {say('radial_load_n')} at {say('rpm')}.", ["required_life_h", "radial_load_n", "rpm"], None)),
                       (r"but no shaft the size", lambda j, m, say: (f"The bearings would last, but a shaft thin enough to fit them bends too much under {say('radial_load_n')} across {say('span_mm')}.", ["radial_load_n", "span_mm"], None))],
     "screw_jack": [(r"would whip", lambda j, m, say: (f"Every screw that is strong enough would spin so fast for {say('speed_mm_s')} that it whips like a skipping rope over {say('stroke_mm')}.", ["speed_mm_s", "stroke_mm"], None)), (r"no listed screw", lambda j, m, say: (f"No screw in the list, 10 to 24 mm across, pushes {say('load_n')} over {say('stroke_mm')} without bowing, and stays put when the power is off.", ["load_n", "stroke_mm"], None)),
                    (r"no listed motor", _jack)],
     "spur_gear": [(r"even the smallest pinion runs at (\S+) m/s", lambda j, m, say: (f"At {say('pinion_rpm')} even the smallest gear here passes its teeth at {m[1]} m/s, which is too fast for teeth cut this way.", ["pinion_rpm"], None)), (r"no module up to", _gear)],
-    "pressure_vessel": [(r"no wall within", lambda j, m, say: (f"No sensible wall holds {say('pressure_mpa')} in a {say('inner_diameter_mm')} bore in this material.", ["pressure_mpa", "inner_diameter_mm", "material"], None)),
-                        (r"no bolt count", lambda j, m, say: (f"Even 32 bolts can't hold the caps on at {say('pressure_mpa')} across a {say('inner_diameter_mm')} bore.", ["pressure_mpa", "inner_diameter_mm"], None))],
+    "pressure_vessel": [(r"no wall within", lambda j, m, say: (f"No sensible wall holds {say('pressure_mpa')} in a tube {say('inner_diameter_mm')} inside in this material.", ["pressure_mpa", "inner_diameter_mm", "material"], None)),
+                        (r"no bolt count", lambda j, m, say: (f"Even 32 bolts can't hold the caps on at {say('pressure_mpa')} in a tube {say('inner_diameter_mm')} inside.", ["pressure_mpa", "inner_diameter_mm"], None))],
     "shaft_key": [(r"twists a (\S+) mm shaft", lambda j, m, say: (f"{say('torque_nm')} would twist a {say('shaft_diameter_mm')} shaft out of shape before the key gave way.", ["torque_nm", "shaft_diameter_mm", "safety_factor"], None)), (r"no key of (\S+) x (\S+) mm", lambda j, m, say: (f"The key that fits a {say('shaft_diameter_mm')} shaft is {m[1]} by {m[2]} mm, and even as long as the {say('hub_length_mm')} hub it can't carry {say('torque_nm')}.", ["torque_nm", "hub_length_mm", "shaft_diameter_mm"], None)),
                   (r"no key size listed", lambda j, m, say: (f"The key standard has no size for a {say('shaft_diameter_mm')} shaft. It covers shafts over 6 and up to 58 mm.", ["shaft_diameter_mm"], None))],
     "vest": [(r"close at the waist", lambda j, m, say: (None, ["waist_mm", "chest_mm", "ease_mm"], None)), (r"no hip panel", lambda j, m, say: (None, ["hip_mm", "chest_mm"], None)), (r"cm shoulder", lambda j, m, say: (None, ["shoulder_mm", "chest_mm"], None)),
@@ -537,6 +539,9 @@ def files(v):
 def asides(a):
     """what was asked for and not used, kept with the whole family of versions: "You asked for stainless. This spring can only be made in music wire.\""""
     from . import parse, runs
+    if a.get("verb") == "make":
+        from . import understand
+        return understand.asides(a)
     if a.get("verb") not in FULL:
         return []
     for _ in range(200):
@@ -648,6 +653,8 @@ def dress(v, root):
         if "place" not in c and here:
             c["place"] = here
     v["closest"] = closest(v.get("checks") or [], verb, job)
+    if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
+        v["closest"]["more"] = v["roomier"]
     v["caveat"] = caveat(v)
     thread_sizes(v)
     if v.get("checks"):
@@ -658,6 +665,9 @@ def dress(v, root):
             r.update(limits=v["uncovered"], skipped=[])
     if v["status"] not in ("failed", "refused", "error"):
         v["todo"], v["shopping"] = to_do(root)
+    if any(s.get("kind") == "chart" and s.get("drawn") != charts.DRAWN for s in v.get("sims") or []):          # saved before charts were drawn against what's needed
+        new = {c["id"]: c for c in charts.build(verb, job, os.path.join(root, "nearest" if v.get("nearest") else "out"))}
+        v["sims"] = [new.get(s["id"], s) if s.get("kind") == "chart" else s for s in v["sims"]]
     for s in v.get("sims") or []:
         if s.get("kind") == "chart":
             charts.lay(units.chart(s, unit))

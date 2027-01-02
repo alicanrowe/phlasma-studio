@@ -90,13 +90,35 @@ def soft_steel_strength(hb):
 
 
 OVERLAP_LIMIT = 0.01
+TOOTH = math.pi / 2 - GP.BACKLASH / 2          # tooth thickness on the pitch circle as cut, in modules
+THINNER = (TOOTH / (math.pi / 2)) ** 2         # Lewis's stress goes with 1 / thickness^2 (sigma = 6 W l / (F t^2)); the same mm off the wider root is a smaller share, so this is on the safe side
+
+
+def play(m, N1, N2, steps=8):
+    """least circumferential backlash, mm, measured on the two outlines: how far the pinion turns from touching one flank to touching the other, over one pitch"""
+    from shapely import affinity
+    from shapely.geometry import Polygon
+    g1, g2, C, r = Polygon(GP.cut_outline(m, N1)), Polygon(GP.cut_outline(m, N2)), m * (N1 + N2) / 2.0, m * N1 / 2.0
+    least = math.inf
+    for k in range(steps):
+        th = 2 * math.pi / N1 * k / steps
+        b = affinity.translate(affinity.rotate(g2, math.pi - math.pi / N2 - th * N1 / N2, origin=(0, 0), use_radians=True), C, 0)
+        total = 0.0
+        for way in (1, -1):
+            lo, hi = 0.0, 0.5 * m / r
+            for _ in range(20):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if affinity.rotate(g1, th + way * mid, origin=(0, 0), use_radians=True).intersects(b) else (mid, hi)
+            total += lo * r
+        least = min(least, total)
+    return least
 
 
 def mesh_check(m, N1, N2, steps=40):
     """overlap of the two drawn outlines over one pinion pitch at the standard centre distance, tooth thickness on the pitch circle, contact ratio"""
     from shapely.geometry import Polygon, LineString
     from shapely import affinity
-    g1, g2 = Polygon(GP.tooth_outline(m, N1)), Polygon(GP.tooth_outline(m, N2))
+    g1, g2 = Polygon(GP.cut_outline(m, N1)), Polygon(GP.cut_outline(m, N2))
     C = m * (N1 + N2) / 2.0
     worst = 0.0
     for k in range(steps):
@@ -107,7 +129,7 @@ def mesh_check(m, N1, N2, steps=40):
     r = m * N1 / 2.0
     ring = LineString([(r * math.cos(t / 2000.0 * 2 * math.pi / N1 - math.pi / N1), r * math.sin(t / 2000.0 * 2 * math.pi / N1 - math.pi / N1)) for t in range(2001)])
     arc = ring.intersection(g1).length
-    return {"max_overlap_fraction": worst / (g1.area / N1), "thickness_ratio": arc / (math.pi * m / 2.0), "contact_ratio": GP.contact_ratio(m, N1, N2)}
+    return {"max_overlap_fraction": worst / (g1.area / N1), "thickness_ratio": arc / (TOOTH * m), "backlash_mm": play(m, N1, N2), "contact_ratio": GP.contact_ratio(m, N1, N2)}
 
 
 STOCK = [8, 10, 12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 28, 30, 32, 35, 38, 40, 42, 45, 48, 50, 55, 58]
@@ -161,7 +183,7 @@ def wheel_solid(w, m, F, teeth=True):
     """the gear from z = 0 to F, a boss above it; `teeth=False`: the plain blank at the outside diameter, as a gear drawing shows it"""
     from build123d import Align, Box, Cylinder, Polyline, Pos, extrude, make_face
     low = (Align.CENTER, Align.CENTER, Align.MIN)
-    s = extrude(make_face(Polyline(*GP.tooth_outline(m, w["teeth"]), close=True)), amount=F) if teeth else Cylinder(m * (w["teeth"] / 2 + 1), F, align=low)
+    s = extrude(make_face(Polyline(*GP.cut_outline(m, w["teeth"]), close=True)), amount=F) if teeth else Cylinder(m * (w["teeth"] / 2 + 1), F, align=low)
     d = w["shaft_mm"]
     if w["kind"] == "shaft":
         return s + Pos(0, 0, -w["stub"]) * Cylinder(d / 2, F + 2 * w["stub"], align=low)
@@ -172,23 +194,25 @@ def wheel_solid(w, m, F, teeth=True):
 
 
 def span(m, N, phi_deg=20.0):
-    """(teeth, mm) between a disc micrometer's flat faces over that many teeth: k - 1 base pitches and one base tooth thickness, W = m cos(phi) (pi (k - 1/2) + N inv(phi))
+    """(teeth, mm) between a disc micrometer's flat faces over that many teeth: k - 1 base pitches and one base tooth thickness, W = m cos(phi) (pi (k - 1/2) + N inv(phi)),
+    less the thinning, which shortens the base thickness by cos(phi) of itself
     (KHK gear technical reference, tooth thickness, table 5.10, for no profile shift; the test measures it on the drawn outline)"""
     k = max(2, round(N * phi_deg / 180.0 + 0.5))
-    return k, m * math.cos(math.radians(phi_deg)) * (math.pi * (k - 0.5) + N * GP.inv(math.radians(phi_deg)))
+    return k, m * math.cos(math.radians(phi_deg)) * (math.pi * (k - 0.5) + N * GP.inv(math.radians(phi_deg)) - GP.BACKLASH / 2)
 
 
 def tooth_table(m, N, mate=None):
     """what a gear cutter reads off the sheet"""
     k, W = span(m, N)
     return [("Teeth", f"{N}"), ("Module", f"{m:g} mm"), ("Pressure angle", "20\u00b0"), ("Tooth form", "full depth, no shift"), ("Pitch diameter", f"{m * N:g} mm"), ("Root diameter", f"{m * (N - 2.5):g} mm"), ("Tooth depth", f"{2.25 * m:g} mm"),
-            (f"Across {k} teeth", f"{W:.3f} mm"), *([("Mating gear", f"{mate} teeth"), ("Centre distance", f"{m * (N + mate) / 2:g} mm")] if mate else []), ("Backlash", "none, as drawn"), ("Accuracy class", "none asked for")]
+            (f"Across {k} teeth", f"{W:.3f} mm"), *([("Mating gear", f"{mate} teeth"), ("Centre distance", f"{m * (N + mate) / 2:g} mm")] if mate else []), ("Backlash of the pair", f"{GP.BACKLASH * m:.3g} mm"), ("Backlash allowed", f"{GP.BACKLASH_LEAST * m:.3g} to {GP.BACKLASH_MOST * m:.3g} mm"), ("Tooth on pitch circle", f"{TOOTH * m:.3f} mm"), ("Accuracy class", "none asked for")]
 
 
 def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
-    pts, N, S = GP.tooth_outline(m, w["teeth"]), w["teeth"], DL.size
+    pts, N, S = GP.cut_outline(m, w["teeth"]), w["teeth"], DL.size
     d, ra = w["shaft_mm"], m * (w["teeth"] / 2 + 1)
     data = "Tooth outline: see the cutting file and the solid. The views show the blank, with its pitch circle (chain line) and root circle (thin line)."
+    data += f" The teeth are {GP.BACKLASH / 2 * m:.3g} mm thinner than standard on the pitch circle, half of the pair's backlash."
     dims = [S("Outside", 2 * ra, (-ra, 0, face), (ra, 0, face), "diameter"), S("Face", face, (ra, 0, 0), (ra, 0, face), "right")]
     if w["kind"] == "shaft":
         z = w["stub"]
@@ -239,7 +263,7 @@ def _lists(req, W, p, mat):
             todo.append(f"Cut the matching key seat in the {tag}'s {w['shaft_mm']:g} mm shaft, and keep the {tag} from sliding along it.")
         else:
             todo.append(f"The {tag} is one piece with its {w['shaft_mm']:g} mm shaft, because a bore would leave too little metal under the teeth. Turn the shaft's ends to suit your bearings.")
-    return buy, [*todo, f"Set the two shafts {(p['d1'] + p['d2']) / 2:g} mm apart, plus the backlash you want: the teeth are drawn with none.", "Check the shafts for bending once you know where the bearings go."]
+    return buy, [*todo, f"Set the two shafts {(p['d1'] + p['d2']) / 2:g} mm apart. The teeth are cut {GP.BACKLASH / 2 * p['m']:.3g} mm thin on each gear, so the pair then has {GP.BACKLASH * p['m']:.3g} mm of play; check it with a feeler gauge before you fix the bearings.", "Check the shafts for bending once you know where the bearings go."]
 
 
 def spur_gear(job, out, log, **opts):
@@ -292,8 +316,8 @@ def spur_gear(job, out, log, **opts):
                     if F < 3 * cp:
                         continue
                     tried += 1
-                    s1 = bending_stress(Wt, F, m, lewis_y(Np), V, a)
-                    s2 = bending_stress(Wt, F, m, lewis_y(Ng), V, a)
+                    s1 = bending_stress(Wt, F, m, lewis_y(Np) * THINNER, V, a)
+                    s2 = bending_stress(Wt, F, m, lewis_y(Ng) * THINNER, V, a)
                     sigc = contact_stress(Wt, F, d1, d2, (a + V) / a, Cp) if sc is not None else None
                     if max(s1, s2) * room <= allow and (sc is None or (sc / sigc) ** 2 >= wear * room):
                         pick = dict(sigc=sigc, m=m, Np=Np, Ng=Ng, F=F, k=k, d1=d1, d2=d2, V=V, Wt=Wt, s1=s1, s2=s2, Y1=lewis_y(Np), Y2=lewis_y(Ng))
@@ -317,9 +341,9 @@ def spur_gear(job, out, log, **opts):
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "pinion Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s1']}", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"sigma = Kv Wt / (F m Y), Wt {p['Wt']:.0f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y1']:.3f} ({p['Np']} teeth, Shigley table 14-2), V {p['V']:.2f} m/s, Kv {(a + p['V']) / a:.3f} ({prof}); Sy {sy:g} MPa over {nd:g}"},
+                "source": f"sigma = Kv Wt / (F m Y), Wt {p['Wt']:.0f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y1']:.3f} ({p['Np']} teeth, Shigley table 14-2) x {THINNER:.3f} for the thinner tooth, V {p['V']:.2f} m/s, Kv {(a + p['V']) / a:.3f} ({prof}); Sy {sy:g} MPa over {nd:g}"},
                {"name": "gear Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s2']}", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f}"},
+                "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f} x {THINNER:.3f}"},
                *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {wear}", "limit": 1.0, "op": ">=", "unit": "x",
                    "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:.4g} MPa {sc_from} (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
                {"name": "pitch-line speed within the range of the tooth quality", "expr": f"{vmax} / {p['V']}", "limit": 1.0, "op": ">=", "unit": "x",
@@ -327,9 +351,12 @@ def spur_gear(job, out, log, **opts):
                {"name": "contact ratio at least the chosen minimum", "expr": f"{mesh['contact_ratio']} / {MIN_CONTACT_RATIO}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": "mc = (sqrt(ra1^2 - rb1^2) + sqrt(ra2^2 - rb2^2) - C sin phi) / (pi m cos phi), Shigley; the minimum 1.2 is my choice"},
                {"name": "meshed outlines do not overlap over one tooth pitch", "expr": f"{OVERLAP_LIMIT} / max({mesh['max_overlap_fraction']}, 1e-12)", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"40 steps of the drawn involute outlines at the standard centre distance, worst overlap area as a fraction of one tooth's area {mesh['max_overlap_fraction']:.2e}, polygon (not exact curve), no backlash, no root fillet drawn"},
-               {"name": "pitch-circle tooth thickness against pi m / 2", "expr": f"{mesh['thickness_ratio']}", "limit": 0.995, "op": ">=", "unit": "x",
-                "source": "arc length of the pinion tooth outline on its pitch circle over pi m / 2 (should be 1.000 within the polygon's sampling)"},
+                "source": f"40 steps of the drawn involute outlines at the standard centre distance, worst overlap area as a fraction of one tooth's area {mesh['max_overlap_fraction']:.2e}, polygon (not exact curve), no root fillet drawn"},
+               {"name": "play between the teeth is enough to run", "expr": f"{mesh['backlash_mm']} / {GP.BACKLASH_LEAST * p['m']}", "limit": 1.0, "op": ">=", "unit": "x",
+                "source": f"{mesh['backlash_mm']:.3f} mm along the pitch circle, measured on the two drawn outlines at the centre distance; 0.03 to 0.05 modules, Jones and Ryffel, Gear Design Simplified, p. 20, as quoted by Wikipedia's Backlash page"},
+               {"name": "play between the teeth is no more than usual", "expr": f"{GP.BACKLASH_MOST * p['m']} / {mesh['backlash_mm']}", "limit": 1.0, "op": ">=", "unit": "x", "source": "the same outlines; 0.05 modules at most, Jones and Ryffel, Gear Design Simplified, p. 20, as quoted by Wikipedia's Backlash page"},
+               {"name": "pitch-circle tooth thickness against the size on the drawing", "expr": f"{mesh['thickness_ratio']}", "limit": 0.995, "op": ">=", "unit": "x",
+                "source": "arc length of the pinion tooth outline on its pitch circle over pi m / 2 - 0.02 m (should be 1.000 within the polygon's sampling)"},
                {"name": "pinion at least 17 teeth (no undercut at 20 degrees)", "expr": f"{p['Np']} / 17", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: 17 teeth is the 20 degree full-depth undercut limit"},
                {"name": "face width at least 3 circular pitches", "expr": f"{p['F']} / {3 * p_cp}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
                {"name": "face width at most 5 circular pitches", "expr": f"{5 * p_cp} / {p['F']}", "limit": 1.0, "op": ">=", "unit": "x", "source": "Shigley: F between 3 p and 5 p as a general rule"},
@@ -339,7 +366,7 @@ def spur_gear(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     summary = {"requirements": req, "module_mm": p["m"], "pinion_teeth": p["Np"], "gear_teeth": p["Ng"], "face_width_mm": p["F"], "face_in_circular_pitches": p["F"] / (math.pi * p["m"]),
                "pitch_diameters_mm": [p["d1"], p["d2"]], "centre_distance_mm": (p["d1"] + p["d2"]) / 2, "pitch_line_speed_ms": p["V"], "tangential_load_n": p["Wt"],
-               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_load_factor": wear if sc is not None else None, "contact_ratio": mesh["contact_ratio"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"], "wheels": W,
+               "bending_stress_mpa": [p["s1"], p["s2"]], "contact_stress_mpa": p["sigc"], "surface_strength_mpa": sc, "contact_load_factor": wear if sc is not None else None, "contact_ratio": mesh["contact_ratio"], "backlash_mm": mesh["backlash_mm"], "mesh_overlap_fraction": mesh["max_overlap_fraction"], "allowable_mpa": allow, "velocity_factor": (a + p["V"]) / a, "ratio": p["Ng"] / p["Np"], "wheels": W,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spur_gear.json"), "w"), indent=1, default=float)
     files = {}

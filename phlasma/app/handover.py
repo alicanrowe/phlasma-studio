@@ -63,7 +63,10 @@ def files(v):
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
             part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
-            group, label, about = ("cut", "DXF tooth outline", "The true teeth and bore at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router. " + ("The screw hole's centre line is on the CENTRE layer: don't cut it." if v["verb"] == "clamp" else "Cut the CUT layers only: DRILL and CENTRE show where the holes go."))
+            group, label, about = ("cut", "DXF tooth outline", "The true teeth and hole at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router." + (" The holes aren't in it: drill them from the drawing." if v["verb"] in ("clamp", "stage") else ""))
+        elif stem.endswith(".holes"):
+            part = NAMES.get(stem[:-6], _nice(stem[:-6]))
+            label, about = "DXF hole guide", "The outline with every drill size and centre line, for marking out. Not a cutting file."
         elif f["name"] == f"{v.get('verb')}.json":
             part, group, label, about = "Proof", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
         if failed and group in ("cut", "send", "buy"):
