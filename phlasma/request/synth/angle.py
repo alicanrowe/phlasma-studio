@@ -17,6 +17,7 @@ SLIM = 6.0             # a bracket is at least its reach over this wide, and WID
 WIDE = 20.0
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
 
 
@@ -161,7 +162,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     stands = abs(now(_far(A, b, qa, 0.0)) - now(pb))
     eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", 0.0, max(6.0, 0.6 * reach))
     ew = 0.0 if "eq" in size.get(AX[w], {}) else p.var("e_width", 0.0, max(20.0, width, 2 * hi))
-    p.lean = {"e_fixed": max(0.0, math.ceil(DROP * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
+    p.lean = {"e_fixed": max(0.0, math.ceil((DROP_LIGHT if (spec.get("limits") or {}).get("max_mass_g") else DROP) * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
     tg = None
     if ribs:
         if not inside:

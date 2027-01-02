@@ -36,7 +36,7 @@ FACTS = {          # fact -> (its keys, [groups of which one key at least is nee
 }
 DEFAULT = {"which": "any", "pattern": None, "direction": "any"}
 # What a distance may go from and to. "pattern M3" is the centre of a group of equal holes
-ENDS = re.compile(r"(?:the )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
+ENDS = re.compile(r"(?:the )?(?:(?:threaded|tapped|clearance) )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
 GROUP = re.compile(r"\b(?:pattern|group|set|block)s?\b", re.I)
 _UNIT = {"force_n": "FK", "mass_kg": "K", "torque_nmm": "T", "mass_g": "K"}
 
@@ -85,6 +85,9 @@ def _fact(f, n, text, q):
             continue
         elif keys[k] == "i":          # "each leg", three prongs with two gaps: a count often follows from the words, and the solid is counted anyway
             how = "doubt"
+        elif k.endswith(("_min", "_max")) and out.get(k[:-3] + "min") and out.get(k[:-3] + "max") and any(
+                out[k[:-3] + "min"] - 1e-6 <= x <= out[k[:-3] + "max"] + 1e-6 and out[k[:-3] + "max"] - out[k[:-3] + "min"] <= 1 + 0.05 * x for t in mine if t["k"] not in "FKTP" for x in t["vals"]):
+            how, says = "doubt", says + ", and the range is that size with some play"          # a hole for a 10 mm magnet given as 10 to 11. MY CHOICE: a millimetre and a twentieth
         else:
             how, says = S.fair(v, out["quote"], at, q) if at or k != "count" else ("doubt", says)
         if how == "error" or k.endswith(("_min", "_max")) and "a limit that it keeps" in says:          # the fact is the limit itself
@@ -140,6 +143,10 @@ def validate(facts, text, doubts=None):
     c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": [], "unmeasured": []}
     for n, f in enumerate(S._list(facts, "facts")):
         with c:
+            if isinstance(f, dict) and f.get("fact") == "slot" and f.get("quote") and all(f.get(k) is None for k in FACTS["slot"][1][0]) \
+                    and not any(t["k"] in "LS" and S._in(t, S.spans(str(f["quote"]), text)) for t in q) and S.spans(str(f["quote"]), text):          # "ten straight fins": slots with no size in the quoted words are listed as not checked
+                out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": "the slots have no stated size to measure"})
+                continue
             g = _fact(f, n, text, q)
             odd = g.pop("_odd", [])
             if doubts is not None:

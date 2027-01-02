@@ -2164,6 +2164,9 @@ def _make(spec, doc, out, log, stages, judge, opts):
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["process"], doc["material"], doc["flat"] = (fin.get("detail") or {}).get("process"), (fin.get("detail") or {}).get("material"), bool(win.cand.get("flat"))
     doc["threads"] = F.threads(win.cand, rec["params"])
+    for t in spec.get("outside_threads") or []:
+        doc["threads"].append({"thread": t["thread"], "d": t["major_mm"], "count": 1, "depth": None, "outside": True})
+        doc["warnings"].append(f"the {t['thread']} outside thread is a plain {t['major_mm']:g} mm round in the files: cut it with a die or on a lathe" + (". The strength was worked out for the plain round, which is stronger than the thread's core" if spec.get("loads") else ""))
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
