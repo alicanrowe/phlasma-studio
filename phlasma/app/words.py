@@ -364,12 +364,39 @@ def group(c):
     return "yes" if c.get("yes_no") or c.get("back") and c["status"] == "pass" or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
 
 
+# the program's checks of its own work (is the file the part, is the sum fine enough): worth doing, but they say nothing of the part, so they stand apart and aren't counted with the checks that do
+SELF = re.compile(r"^(?:Files are the part that was checked|Drawing (?:matches the part|gives every size)|.* figure (?:is good enough to go by|can be trusted)|The (?:material|threads?) (?:is|are) the ones? you named)$")
+WORDED = {"material": ("The material is the one you named", "Is it the grade, temper and filling your words name?"), "threads": ("The threads are the ones you named", "Do the threads have the pitch your words name?")}
+
+
+def worded(v):
+    """the rows that hold the part against the request's own words, under a name; out with the ones of older runs whose words named nothing to look for"""
+    from ..request.words import names_grade, names_thread
+    out = []
+    for c in v.get("checks") or []:
+        k = next((k for k in WORDED if c["name"].endswith(f"request's own words: {k}") or c["name"].endswith(f"request\u2019s own words: {k}")), None)
+        if k and c["status"] == "pass" and not {"material": names_grade, "threads": names_thread}[k](str(v.get("request") or "")):
+            continue
+        if k:
+            c.update(name=WORDED[k][0], question=WORDED[k][1], yes_no=True)
+        out.append(c)
+    if "checks" in v:
+        v["checks"] = out
+
+
+def counted(checks):
+    """the checks a headline counts: those about the part, and any other that does not pass"""
+    return [c for c in checks if not SELF.search(c["name"]) or c["status"] != "pass"]
+
+
 def rank(checks):
     """the one order for the window and the report: what fails, then strength and function with the closest to its limit first, rules of thumb, what was asked for, and the yes or no. Says each one's `group`"""
     for c in checks:
         c["group"] = group(c)
+        if SELF.search(c["name"]):
+            c["self"] = True
     order = ("limit", "rule", "asked", "yes")
-    checks.sort(key=lambda c: (c["status"] != "fail", order.index(c["group"]), room(c) if c["group"] in ("limit", "rule") else 0))          # the sort keeps the record's own order among equals
+    checks.sort(key=lambda c: (c["status"] != "fail", bool(c.get("self")), order.index(c["group"]), room(c) if c["group"] in ("limit", "rule") else 0))          # the sort keeps the record's own order among equals
     return checks
 
 
@@ -835,6 +862,7 @@ def dress(v, root):
     a = _obj(os.path.join(root, "app.json"))
     verb, job = v.get("verb"), a.get("job") or {}
     unit = units.of_run({**a, "verb": verb, "request": v.get("request") or a.get("request")})
+    worded(v)
     _say_checks(v, job, unit)
     v["held"] = held_sizes(job)
     for h in v["held"]:
@@ -861,7 +889,9 @@ def dress(v, root):
         for i in v.get("inputs") or []:
             if i["key"] == "torque_nm":
                 i["placed"] = bool(re.search(r"\b(?:small(?:er)?|large[r]?|big(?:ger)?|driv(?:ing|en)|input|output) (?:gear|shaft|wheel)|\bpinion\b", str(v.get("request") or a.get("request") or ""), re.I))
-    bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
+    bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(counted(v.get("checks") or []))
+    if v.get("status") == "verified" and n and not bad and all(c["status"] == "pass" for c in v["checks"]):
+        v["headline"] = ("The one check passes" if n == 1 else f"All {n} checks pass") + (f", {v['unchecked']} not checked" if v.get("unchecked") else "")
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
         v["headline"] = headline(bad, n, sum(c["status"] == "open" for c in v["checks"]))
     for q in v.get("notes") or []:

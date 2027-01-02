@@ -2329,6 +2329,8 @@ def own_words(doc, spec):
     out = []
     for name, bad, plain in (("the request's own words: material", W.material(text, spec.get("material")), "Is it the grade, temper and filling the request names?"),
                              ("the request's own words: threads", W.threads(text, [t["thread"] for t in doc.get("threads") or []], [*(spec.get("solid") or []), *(spec.get("interfaces") or [])]), "Do the threads have the pitch the request names?")):
+        if not bad and not (W.names_grade if name.endswith("material") else W.names_thread)(text):
+            continue                                              # the words name neither: a row that looked at nothing is no check
         out.append(row(name, len(bad), 0, "<=", "mismatches", "words", "; ".join(bad) or "the words of the request, read by rule and without a language model, against the finished part", "", plain))
     return out
 

@@ -89,9 +89,9 @@ BOOK = "Shigley's Mechanical Engineering Design"
 ALU = "https://www.aerospacemetals.com/wp-content/uploads/2023/06/Aluminum-6061-T6-6061-T651.pdf"
 TITLES = [  # (what a cited name looks like, title, page). A page is given only where the engine's own source notes name it.
     (r"Aluminum Association", "Aluminum Association, typical values for 6061-T6", ALU), (r"SAE 304", "SAE 304 stainless steel, Wikipedia", "https://en.wikipedia.org/wiki/SAE_304_stainless_steel"), (r"HIWIN", "HIWIN linear guideway catalogue, G99TE24-2410", None),
-    (r"motor maker's speed|StepperOnline", None, None), (r"NSK", None, None), (r"drape engine's own", "The limit PHLASMA's cloth simulation warns at", None), (r"ISO 898-1", "ISO 898-1, strength of steel bolts and screws", None), (r"ISO 281", "ISO 281, rated life of rolling bearings", None), (r"VDI 2230", "VDI 2230, bolted joints", None),
+    (r"motor maker's speed|StepperOnline", None, None), (r"E728g", "NSK Technical Report E728g, section 2.9, misalignment of deep groove ball bearings", "https://www.nsk.com/content/dam/nsk/common/catalogs/ctrgPdf/bearings/e728.pdf"), (r"NSK", None, None), (r"drape engine's own", "The limit PHLASMA's cloth simulation warns at", None), (r"ISO 898-1", "ISO 898-1, strength of steel bolts and screws", None), (r"ISO 281", "ISO 281, rated life of rolling bearings", None), (r"VDI 2230", "VDI 2230, bolted joints", None),
     (r"ASTM A228", "ASTM A228, music wire", None), (r"Palmgren-Miner", "Palmgren-Miner rule for adding up wear from repeated loads", None), (r"EN 13402", "EN 13402, clothing sizes, Wikipedia", "https://en.wikipedia.org/wiki/EN_13402"),
-    (r"Jones and Ryffel", "Jones and Ryffel, Gear Design Simplified, p. 20, as quoted by Wikipedia", "https://en.wikipedia.org/wiki/Backlash_(engineering)"),
+    (r"Backlash \(eng|Jones and Ryffel", "Wikipedia, Backlash (engineering), a rule of thumb it takes from Jones and Ryffel", "https://en.wikipedia.org/wiki/Backlash_(engineering)"),
     (r"J\. Eng\. Studies", "Journal of Engineering Studies and Research 29 (2023), no. 1, flat ring flanges", "https://jesr.ub.ro/1/article/download/365/345"), (r"ASME III", "ASME III, appendix A-2000, cylinders bent at their edge, as copied at MIT", "https://ocw.mit.edu/courses/22-314j-structural-mechanics-in-nuclear-power-technology-fall-2006/c9f2e8fc045450dffd352495c2301509_article_a_2000.pdf"),
     (r"Garrett Leather", "Garrett Leather, average dimensions of a typical cowhide", "https://garrettleather.com/media/wysiwyg/cmspage/Hide-Sizes-Pdf-1.pdf"), (r"The geometry itself", "Measured on the 3D model", None), (r"Stress is force over area", "Stress is force over area", None)]
 METHODS = [  # words in the record -> what the method is called, for a row that names no book (the formulas themselves are in the record)
@@ -113,6 +113,8 @@ def _shigley(s):
 def sources(text, cited):
     """the titles behind a check: [{title, url}], from the names checks.cite() found and the recorded text; and whether the limit was chosen here, and read at second hand"""
     out, chosen, second = [], False, False
+    for rx, now in ((r"Shigley table 7-2", "NSK Technical Report E728g"), (r"Shigley table 10-4", "Shigley solutions manual ch. 10, table 10-4"), (r"Shigley Table 8-17", "Shigley solutions manual ch. 8, table 8-17"), (r"; quoted at second hand", "")):          # a run saved before these were read at their source
+        cited = re.sub(rx, now, str(cited or ""))
     for s in [x.strip() for x in str(cited or "").split(";") if x.strip()]:
         if re.search(r"chosen here", s):
             chosen = True
@@ -121,7 +123,8 @@ def sources(text, cited):
             second = True
             continue
         hit = next((q for q in TITLES if re.search(q[0], s)), None)
-        title, url = (_shigley(s), None) if s.startswith("Shigley") else (hit[1], hit[2]) if hit else (s, None)
+        manual = re.match(r"Shigley solutions manual ch\. (\d+), table ([\d-]+)", s)
+        title, url = (f"{BOOK}, 11th edition, solutions manual, chapter {manual[1]}, which uses table {manual[2]}", f"https://www.secs.oakland.edu/~latcha/ME4300/SM_PDF/CH{manual[1]}.pdf") if manual else (_shigley(s), None) if s.startswith("Shigley") else (hit[1], hit[2]) if hit else (s, None)
         if "E1102m" in s:
             title, url = "NSK Rolling Bearings, catalogue E1102m, table 5.8", None
         elif hit and hit[1] is None and "NSK" in s and re.search(r"\b51[12]0\d\b", text):

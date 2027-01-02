@@ -58,7 +58,7 @@ class Names:
     """what the rows, holes and sizes of one spec are called, and the inputs that move them"""
 
     def __init__(self, spec, ins):
-        self.spec, self.ins = spec, ins
+        self.spec, self.ins, self.m = spec, ins, {}          # m: the run's own answer, for the rows that read more than their own text
         self.fs = {f["id"]: (n, f) for n, f in enumerate(spec.get("interfaces") or [])}
         self.axes = make_spec._axes(spec) if spec.get("size_mm") or self.fs else {"x": "Length", "y": "Width", "z": "Height"}
         self.keys = [i["key"] for i in ins]
@@ -279,13 +279,27 @@ def _face(r, N, iid, rest, yes):
     return {"name": make_spec._nice(rest), "question": r.get("plain") or "", "inputs": N.mine(iid), "say": say}
 
 
+def _took(r, t, N, took):
+    """`t`, in words that don't claim the person asked for a size this program assumed"""
+    ax, at = re.match(r"size (\w) error$", str(r["name"])), re.match(r"([\w.-]+): hole position error$", str(r["name"]))
+    if ax and f"size_mm.{ax[1]}" in took and t.get("size"):
+        lab, want = t.pop("size")
+        t.pop("one", None)
+        t.update(name=f"{lab} is as assumed", said={**t["said"], "asked": re.sub("^asked", "assumed", t["said"]["asked"])})
+    elif at and t.get("said") and any(k.startswith(f"interfaces.{at[1]}.{x}") for k in took for x in ("dx", "dy", "bcd_mm")):
+        t.update(question="Is every hole where the drawing has it?", said={**t["said"], "asked": re.sub("^as asked", "spacing assumed", t["said"]["asked"])}, say="The largest distance of any hole from its place in the design, on the finished model. You gave no spacing, so it was assumed.")
+    else:
+        return t
+    return {**t, "assumed": True}
+
+
 def checks(m, N, spots):
     """every row, in order, as the window's checks. `id` is the record's own number for it"""
-    out, used, sizes = [], {}, []
+    out, used, sizes, took = [], {}, [], {str(a.get("key")) for a in [*(m.get("assumed") or []), *(N.spec.get("assumed") or [])] if isinstance(a, dict)}
     for n, r in enumerate(m.get("rows") or [], 1):
         if _free(r) and r.get("ok"):
             continue
-        t = told(r, N)
+        t = _took(r, told(r, N), N, took)
         ok = None if str(r.get("method") or "").startswith("not run") else r.get("ok")          # not reached, because something before it failed: it is not a failure of its own
         if t.get("one") and t["name"] in used:          # the same said of each file: one line for all of them, which fails when one does
             c = next(c for c in out if c["name"] == t["name"])
@@ -296,7 +310,7 @@ def checks(m, N, spots):
         val, lim = t.get("value", r.get("value")), t.get("limit", r.get("limit"))
         num = isinstance(val, (int, float)) and isinstance(lim, (int, float)) and not isinstance(val, bool)
         c = {"id": f"R{n}", "name": nm, "question": t["question"], "status": "open" if ok is None else "pass" if ok else "fail", "value": val if num else None, "limit": lim if num else None, "op": r.get("op") or ">=", "unit": (t.get("unit") or r.get("unit") or "").replace("mm2", "mm\u00b2").replace("x need", "x").replace("x d", "hole widths"),
-             "margin": r.get("margin"), "yes_no": bool(t.get("yes_no")) or not num, "method": r.get("method") or "", "source": {"stated": "what you asked for", "fact": "what you asked for", "assumed": "assumed, not asked for", "rule": "a design rule"}.get(r.get("source"), ""), "assumes": r.get("assumes") or "",
+             "margin": r.get("margin"), "yes_no": bool(t.get("yes_no")) or not num, "method": r.get("method") or "", "source": "assumed, not asked for" if t.get("assumed") else {"stated": "what you asked for", "fact": "what you asked for", "assumed": "assumed, not asked for", "rule": "a design rule"}.get(r.get("source"), ""), "assumes": r.get("assumes") or "",
              "inputs": list(dict.fromkeys(k for k in t["inputs"] if k in N.keys or k in N.holds))}
         given = make_spec.plain(r.get("assumes") or "")
         c["told"] = {"method": t.get("say") or "", "sources": _sources(r), "assumes": given[:1].upper() + given[1:] + ("" if not given or given.endswith(".") else ".")}
@@ -341,6 +355,11 @@ def _sources(r):
     if m:
         u = m[1].rstrip(".")
         got.append({"title": re.sub(r"^www\.", "", u.split("/")[0]), "url": "https://" + u})
+    if not got:          # worked out by hand: the formula's own book, as the report names it
+        from ..assure.report import BASIS
+        said = next((s for rx, _, s in BASIS if re.search(rx, r.get("method") or "")), "")
+        if said and said != "our own limit":
+            got.append({"title": said[:1].upper() + said[1:], "url": None})
     return got
 
 
@@ -718,6 +737,7 @@ def build(root, a, run):
     spec, error, parts, ds, cs, results, sims = m.get("spec") or job.get("spec") or {}, None, [], [], [], [], []
     name = make_spec.title(spec or job.get("spec") or {})
     N, low = Names(spec, ins), False
+    N.m = m
     params = m.get("params") if status == "verified" else (m.get("diagnosis") or {}).get("params")
     if status in ("verified", "failed"):
         places, design, free = {}, {}, {}
@@ -1096,7 +1116,6 @@ def _drawn(root, spec, c, params, sub, ins):
     spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
     spec = settle(spec, solid)
     N = Names(spec, ins)
-    N.m = m
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
 
 

@@ -77,16 +77,23 @@ SOLVED = ["force_n", "throat_mm", "opening_mm", "frame_material", "n_frame"]
 SYMBOLS = {"clamp": {"O": ["opening_mm"], "T": ["throat_mm"], "F": ["force_n"], "Th": ["hand_torque_nm"], "Sy_frame": ["frame_material"], "a": SOLVED, "t": SOLVED, "d": ["force_n", "hand_torque_nm"], "At": ["force_n", "hand_torque_nm"], "D1": ["force_n", "hand_torque_nm"], "d3": ["force_n", "hand_torque_nm", "opening_mm"]}}
 
 # what a row's text may name -> how the window says it (None = the words as they stand)
-CITES = [(r"Shigley(?:'s)?(?: 10th ed\.| 8th ed\.)?(?:,?\s*(?:ch\.|eq\.|[Tt]able|fig\.) ?[\dA-Z][\w-]*)?", None), (r"ISO 898-1", None), (r"ISO 281", None), (r"DIN \d[\d-]*", None), (r"ASTM A\d+", None), (r"VDI 2230", None), (r"Roark", None), (r"Timoshenko", None),
+CITES = [(r"NSK Technical Report E728g", None), (r"Shigley solutions manual ch\. \d+, table [\d-]+", None), (r"Wikipedia, Backlash \(engineering\)", None), (r"Shigley(?:'s)?(?: 10th ed\.| 8th ed\.)?(?:,?\s*(?:ch\.|eq\.|[Tt]able|fig\.) ?[\dA-Z][\w-]*)?", None), (r"ISO 898-1", None), (r"ISO 281", None), (r"DIN \d[\d-]*", None), (r"ASTM A\d+", None), (r"VDI 2230", None), (r"Roark", None), (r"Timoshenko", None),
          (r"Lame thick-wall", "Lam\u00e9 thick-wall equations"), (r"P_cr = pi\^2 E I", "Euler column formula"), (r"HIWIN", "HIWIN catalogue G99TE24-2410"), (r"NSK", "NSK bearing data"), (r"catalogue E1102m", "NSK catalogue E1102m, static load factor"), (r"J\. Eng\. Studies[^,;)]*", None), (r"ASME III[^;:)]*", None), (r"StepperOnline|omc-stepperonline\.com", "StepperOnline motor data"),
-         (r"Aluminum Association", "Aluminum Association typical values"), (r"vendor's own speed-torque chart", "The motor maker's speed and torque chart"), (r"Palmgren-Miner", None), (r"Jones and Ryffel", None), (r"Zimmerli", None), (r"self-lock|pi mu' d2", "Power-screw equations"), (r"[Dd]istortion[ -]energy|von Mises", "Distortion energy theory"),
+         (r"Aluminum Association", "Aluminum Association typical values"), (r"vendor's own speed-torque chart", "The motor maker's speed and torque chart"), (r"Palmgren-Miner", None), (r"Zimmerli", None), (r"self-lock|pi mu' d2", "Power-screw equations"), (r"[Dd]istortion[ -]energy|von Mises", "Distortion energy theory"),
          (r"k = G d\^4|soft end of the band|stiff end of the band", "Spring rate formula, with two published values for the wire's stiffness"), (r"Lewis", "Lewis bending"), (r"simply supported beam", "Beam bending formula"), (r"lead / driver pulses", "Screw lead over the driver's steps per turn"), (r"moment-area", "Beam bending formula")]
 CHOSEN = r"my choice|\bchosen\b|rule of thumb|stated layout rule|not a standard|used by the sketch verb"
 LABELS = {"1018_cold_drawn": "1018 steel, cold drawn", "304_annealed": "304 stainless", "6061_T6": "6061-T6", "8.8_steel": "class 8.8 steel", "flat_flat": "two flat plates", "pivot_flat": "one pivot, one flat", "free_flat": "one free end"}
 
 
+SINCE = [  # what a record made before 2 Jan 2027 says, where the same number has since been read at its source, or its source is now named for what was really opened
+    (r"limit 0\.001 rad = tightest of .*?table not read", "limit 0.001 rad = my choice, inside the range of NSK Technical Report E728g, section 2.9"), (r"Jones and Ryffel, Gear Design Simplified, p\. 20, as quoted by Wikipedia's Backlash page", "Wikipedia, Backlash (engineering)"),
+    (r"Shigley table 10-4 as quoted", "Shigley solutions manual ch. 10, table 10-4"), (r"Shigley Table 8-17; the 129 MPa.*?was not opened", "Shigley solutions manual ch. 8, table 8-17")]
+
+
 def cite(text):
     """the books, standards and makers that a row's own text names, in the order it names them; "" when it names none"""
+    for rx, now in SINCE:
+        text = re.sub(rx, now, text)
     found = sorted((m.start(), said or m[0].replace("Shigley's", "Shigley").strip(" ,.")) for rx, said in CITES for m in re.finditer(rx, text))
     out = []
     for _, c in found:

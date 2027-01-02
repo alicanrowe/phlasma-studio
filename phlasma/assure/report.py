@@ -233,6 +233,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     rows, skipped = (list(rows), []) if rows else _rows(rec, run)
     if not all("group" in c for c in rows):          # the window's rows come in its own order (app/words.py rank), which this page keeps
         rows.sort(key=lambda c: (c["status"] != "fail", _room(c)))
+    own, rows = [c for c in rows if c.get("self") and c["status"] == "pass"], [c for c in rows if not (c.get("self") and c["status"] == "pass")]          # the program's checks of its own work stand apart and aren't counted
     done, open_ = [c for c in rows if c["status"] != "open"], [c for c in rows if c["status"] == "open"]
     bad = [c for c in done if c["status"] == "fail"]
     verdict = ("No check has been run." if not done else f"All {len(done)} checks pass." if not bad and len(done) > 1 else "The check passes." if not bad else f"{_s(len(bad), 'check')} of {len(done)} {'fails' if len(bad) == 1 else 'fail'}: {'; '.join(c['name'] for c in bad)}.")
@@ -274,9 +275,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     trust += [_e(w["text"]) + (f" Accepted because: {_e(w['override'])}." if w.get("override") else "") for w in rec.get("rule_warnings", [])]
     facts = [("Record", f"{d.get('name') or ''} {d.get('revision') or ''}, {d.get('date') or ''}".strip(" ,")), ("Supersedes", d.get("supersedes")), ("Result", str(rec.get("status") or "").replace("_", " ")), ("Kind of data", None if dh.get("declared_class") in (None, "public-unclassified") else dh["declared_class"]), ("Code", tr.get("code_commit")),
              ("Libraries", ", ".join(f"{k} {v}" for k, v in (tr.get("libraries") or {}).items()) if isinstance(tr.get("libraries"), dict) else tr.get("libraries"))]
-    checked = ""
-    if cal.get("still_assumed"):
-        checked = "<p>Assumed by the solvers, not measured, whether or not this design uses it: " + _e(re.sub(r"\bpeak_nm and hold_s\b", "a peak torque and a time to hold it", "; ".join(what.get(k, k) for k in cal["still_assumed"]))) + ".</p>"
+    checked = ""          # what the solvers assume whether or not this design uses it stays in the record file: on this page every assumption stands beside the check that rests on it
     if findings is not None:
         wrong = [f for f in findings if not f["ok"]]
         checked += (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong))
@@ -291,6 +290,7 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
 {f'<div class="shot{" both" if lines else ""}"><img alt="{_e(title)}" src="{picture}"></div>' if picture else ''}{f'<div class="lines">{lines}</div>' if lines else ''}
 {f'<div class="fig"><img alt="The design, seen from outside" src="{image}">{"".join(marks)}</div>' if image else ''}
 <h2>{_s(len(done), 'check')}</h2><p class="mid">{"Strength and function come first, the tightest of them at the top, then rules of thumb. " if any(c.get("group") == "rule" for c in done) else "The tightest comes first. " if len(done) > 1 else ""}The line on each bar is the limit. A bar that reaches past it passes, and longer is safer.</p><ol>{''.join(items)}</ol>
+{'<h2>Checks of the files and the calculation</h2><p class="mid">The program checks its own work too. These say nothing about the part, so they are not counted above.</p><ul>' + ''.join(f'<li>{_e(c["name"])}: {_e(re.sub(r"^Yes: ", "", _answer(c)).lower() if _answer(c) == "Yes" else re.sub(r"^Yes: ", "", _answer(c)))}.</li>' for c in own) + '</ul>' if own else ''}
 {f'<p class="small">Not counted, because this design has nothing for them to look at: {_e("; ".join(skipped))}.</p>' if skipped else ''}
 {'<h2>Still open</h2><ul>' + ''.join(f'<li><h3>{_e(c["name"])}</h3><p class="mid">{_e((reqs[c["id"]].get("result") or {}).get("why") or c.get("question") or "Calculation alone cannot settle this.")}</p>{"".join(f"<p class=mid>{_e(x)}</p>" for x in _given(reqs[c["id"]]))}</li>' for c in open_) + '</ul>' if open_ else ''}
 <h2>The working and its sources</h2><ol class="work">{working}</ol>

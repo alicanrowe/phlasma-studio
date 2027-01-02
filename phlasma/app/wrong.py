@@ -39,7 +39,7 @@ RULES = [  # families of names -> the same
     (r"Gear has enough metal under its teeth", "Too little metal under the gear's teeth"),
     (r"(Small|Large) gear has enough metal under its teeth", lambda m: f"Too little metal under the {m[1].lower()} gear's teeth"),
     (r"(.+) doesn't (crush|tear) (.*)", lambda m: f"The {_low(m[1])} {m[2]}{'es' if m[2] == 'crush' else 's'} {m[3]}"), (r"(.+) is long enough", lambda m: f"The {_low(m[1])} is too short"), (r"(.+) stays (under|over) the limit", lambda m: f"The {_low(m[1])} is {'over' if m[2] == 'under' else 'under'} the limit"),
-    (r"(.+) are far enough from the edge", lambda m: f"The {_low(m[1])} are too near the edge"), (r"(?:The )?(.+) (is|are) (as asked|right|the right size|in the right places?)", lambda m: f"The {_low(m[1])} {m[2]}n't " + ("what you asked for" if m[3] == "as asked" else m[3]))]
+    (r"(.+) are far enough from the edge", lambda m: f"The {_low(m[1])} are too near the edge"), (r"(?:The )?(.+) (is|are) (as asked|as assumed|right|the right size|in the right places?)", lambda m: f"The {_low(m[1])} {m[2]}n't " + ("what you asked for" if m[3] == "as asked" else "what was assumed" if m[3] == "as assumed" else m[3]))]
 
 
 def _low(s):
@@ -74,7 +74,7 @@ def answer(c):
     came = CAME.get(a) or (f"All {n[1]} are as asked" if n else f"It has {a}" if a.endswith("to spare") else f"They are {a}" if a.endswith(" apart") else f"{a[:1].upper()}{a[1:-7]} is inside" if a.endswith(" inside") else f"It\u2019s {a}")
     if not b:
         return f"{came}."
-    rules = ((r"asked (.*)", "You asked for {0}."), (r"aimed for (.*)", "Phlasma aimed for {0}."), (r"as asked, (within .*)", "It has to be {0} of where you asked for it."), (r"(at (?:most|least)) (.*)", lambda m: f"{m[1].capitalize()} {m[2]} is {'allowed' if m[1] == 'at most' else 'needed'}."), (r"(within .*)", "It has to be {0}."),
+    rules = ((r"asked (.*)", "You asked for {0}."), (r"aimed for (.*)", "Phlasma aimed for {0}."), (r"assumed (.*)", "You gave none, so {0} was assumed."), (r"spacing assumed, (within .*)", "It has to be {0} of its place. You gave no spacing, so it was assumed."), (r"as asked, (within .*)", "It has to be {0} of where you asked for it."), (r"(at (?:most|least)) (.*)", lambda m: f"{m[1].capitalize()} {m[2]} is {'allowed' if m[1] == 'at most' else 'needed'}."), (r"(within .*)", "It has to be {0}."),
              (r"lets (\S+) slide through, (within .*)", "The right size lets an {0} screw slide through, {1}."), (r"(the size to drill .*)", "It has to be {0}."), (r"still (.*)", "The part still has {0}."), (r"(.* is asked for)", "{0}."), (r"(in the .*)", "It has to fit {0}."))
     for rx, say in rules:
         m = re.fullmatch(rx, b)
