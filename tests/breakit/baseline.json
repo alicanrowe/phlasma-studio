@@ -10043,6 +10043,24 @@
   "detail": "ok ",
   "commit": "cb11e95c"
  },
+ "verdict6b/bracket-tone-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['unprinted_shape']",
+  "commit": "affe764a"
+ },
+ "verdict6b/bracket-tone-window": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['unprinted_shape']",
+  "commit": "affe764a"
+ },
  "verdict6b/conflict-chain": {
   "area": "part_check",
   "truth": "good",
@@ -10276,6 +10294,24 @@
   "result": "correct",
   "detail": "check_failed ['views_laid_over', 'coverage']",
   "commit": "99851dfc"
+ },
+ "verdict6b/tone-groove-missing": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['unprinted_shape']",
+  "commit": "affe764a"
+ },
+ "verdict6b/tone-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['unprinted_shape']",
+  "commit": "affe764a"
  },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
