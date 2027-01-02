@@ -71,7 +71,7 @@ def test_wide_cylinder_is_meshed_finer_by_angle(tmp_path, monkeypatch):
         assert m.is_watertight and sag <= tol and m.metadata["step_measured_mm"] == pytest.approx(sag, abs=2e-4)
     with pytest.raises(M.BadJob, match="over step_tol_mm"):
         monkeypatch.setattr(Q, "_off_surface", lambda *a: 0.021)                        # never good enough: refused, not taken as it is
-        Q.load_step(p, 0.02)
+        Q.load_step(p, 0.019)
 
 
 def test_holes_are_found_and_bosses_slots_and_cross_holes_are_not(tmp_path):
