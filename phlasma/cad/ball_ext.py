@@ -7,9 +7,12 @@ At every station along the edge the ball's middle is the point r away from both 
 surface is ever intersected with one it is tangent to, which is where the kernel gives up. Then the faces are rebuilt on their own surfaces with new outlines: a wall ends at the line of touch, and the face the
 edge ran into (a boss, a step, a flat end) gets the curve where the round meets it. Handled at an end of the edge:
   fades out   the two walls are one smooth surface there (a web's round tip flush with a bore): both lines of touch end in the corner itself
-  one face    whatever its angle, also where it is tangent to a wall (a pocket corner that touches a boss), or stands on one side only (a step): the round stops flat against it
+  a face      whatever its angle, also tangent to a wall (a pocket corner that touches a boss), on one side only (a step), or several in a row: the round stops flat against them
+  a touch     the wall beside the edge ends because another only touches it there (a web's tip on the bore): the run is done in stretches that each end at the line of touch
+  closed      an edge that runs once round
+Along the way the walls may change where they go on smoothly, and a wall may be just as wide as the round: then it is gone, in parts, or cut in two.
 Straight and circular rounds are true cylinders and tori; the rest are cubic in the run and true circles across, good to FIT_MM.
-Not handled, and said so: an edge that closes on itself, an end where three or more other faces meet, a round wider than a face beside it."""
+Not handled, and said so: a round wider than a strip beside it in the middle of the run, an edge in a wall rounder than the ball, a wall that changes just where the round ends."""
 import math
 
 import numpy as np
@@ -28,7 +31,11 @@ class NoRoll(ValueError):
 
 
 class _Cut(NoRoll):
-    """a closed run was cut at a bad place: the next one is tried"""
+    """a closed run was cut at a bad place: the next one is tried, or the share of its longest edge named here"""
+
+    def __init__(self, say, share=None):
+        super().__init__(say)
+        self.share = share
 
 
 class _Break(NoRoll):
@@ -292,6 +299,19 @@ class _Roll:
             L = occ("GCPnts").GCPnts_AbscissaPoint.Length_s(c.c)
             self.curves.append((c, f, L))
             self.sigma.append(self.sigma[-1] + L)
+
+    def share(self, edge):
+        """where the plane square to the run's first edge holds the first corner of another edge, as a share of it; None when it does not"""
+        c = _Curve(edge)
+        p = c.at(c.a)[0]
+        f = lambda k: (lambda q: (float((p - q[0]) @ q[1]), float(np.linalg.norm(p - q[0]))))(self.along(self.sigma[1] * k))
+        k = min(np.linspace(0, 1, 101), key=lambda k: f(k)[1])
+        for _ in range(40):
+            d = f(k)[0] / self.sigma[1]
+            k += d
+            if abs(d) < 1e-14:
+                break
+        return float(k) if 1e-6 < k < 1 - 1e-6 else None
 
     def along(self, s):
         """(point, way of travel, edge, its parameter) at s"""
@@ -1142,13 +1162,18 @@ class _Maker:
     def parted(self, edge, v, first):
         """an edge cut in two at corner v: the half the round runs along (the first, or the second, in the edge's own way)"""
         k, c, ends = self.net.key(edge), _Curve(edge), self.net.ends(edge)
-        if k in self.split:
-            raise NoRoll("two rounds end beside one edge")
+        if k in self.split:          # the other half, for the stretch on the other side of a cut
+            two, stays, at = self.split[k]
+            if not at.IsSame(v) or stays != (0 if first else 1):
+                raise _Cut("an edge beside the round would be cut twice", self.R.share(edge))
+            self.split[k] = (two, None, at)
+            self.half[self.net.key(two[stays])] = k
+            return two[stays].Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD)
         t = c.near(self.at(v), (c.a + c.b) / 2)
         if not c.a < t < c.b:
             raise NoRoll("the round ends beside an edge, but not on it")
-        two = [self.part(edge, ends[0], t, v), self.part(edge, ends[1], t, v)]
-        self.split[k] = (two, 1 if first else 0)
+        two = [self.part(edge, ends[0], t, v, True), self.part(edge, ends[1], t, v, False)]
+        self.split[k] = (two, 1 if first else 0, v)
         self.half[self.net.key(two[0 if first else 1])] = k
         return two[0 if first else 1].Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD)
 
@@ -1158,11 +1183,11 @@ class _Maker:
     def corner(self, e, first):
         return self.net.ends(e)[0 if first else 1]
 
-    def part(self, edge, corner, t, v):
+    def part(self, edge, corner, t, v, first=None):
         """the stretch of an edge from its corner to v at parameter t, as an edge of its own that is walked as the old one is"""
         T = occ("TopAbs").TopAbs_Orientation
         ends, c = self.net.ends(edge), _Curve(edge)
-        first = ends[0] is not None and ends[0].IsSame(corner)
+        first = ends[0] is not None and ends[0].IsSame(corner) if first is None else first          # (a closed edge has one corner at both its ends)
         n = self.net.as_edge(edge.Oriented(T.TopAbs_FORWARD).EmptyCopied())
         self.B.Add(n, (corner if first else v).Oriented(T.TopAbs_FORWARD))
         self.B.Add(n, (v if first else corner).Oriented(T.TopAbs_REVERSED))
@@ -1343,10 +1368,13 @@ def roll(solid, edges, r):
 def _run(solid, edges, r, breaks=()):
     """(new solid, {"volume": change of volume the ball's path asks for, "faces": how many}); NoRoll says why not"""
     try:
-        for cut in CUTS:
+        cuts, why = list(CUTS), None
+        while cuts:
             try:
-                return _roll(solid, edges, float(r), cut, breaks)
+                return _roll(solid, edges, float(r), cuts.pop(0), breaks)
             except _Cut as e:
+                if why is None and e.share is not None:
+                    cuts.insert(0, e.share)
                 why = e
         raise why
     except NoRoll:
@@ -1444,7 +1472,7 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
                 short = e is not None and (sa < s0 - 1e-6, sb > s1 + 1e-6)          # only part of that edge: the round ends beside it, and it is parted there
                 if short and any(short):
                     if all(short):
-                        raise NoRoll("the round lies in the middle of an edge beside it")
+                        raise _Cut("the round lies in the middle of an edge beside it", R.share(e))
                     sa, sb = max(sa, s0), min(sb, s1)
                     e = M.parted(e, (b if short[1] else a)[k], first=short[1] == along)
                 vb = b[k] if e is None else M.corner(e, along)
@@ -1508,7 +1536,7 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
                 if k in M.split:
                     if k in cut or k in gone:
                         raise NoRoll("two rounds end beside one edge")
-                    two, stays = M.split[k]
+                    two, stays, _ = M.split[k]
                     two = [net.as_edge(z.Oriented(e.Orientation())) for z in two]
                     two = [None if k in lost and n != stays else z for n, z in enumerate(two)]
                     ring += two if e.Orientation() == FWD else two[::-1]
@@ -1572,18 +1600,23 @@ def _shared(R, piece, k, s0, s1, gone):
         if e in gone or not any(i == f for i, _ in uses):
             continue
         c = _Curve(uses[0][1])
-        P = [c.at(c.a + (c.b - c.a) * q)[0] for q in (0, .5, 1, *np.linspace(0, 1, 25)[1:-1])]
+        P = [c.at(c.a + (c.b - c.a) * q)[0] for q in np.linspace(0, 1, 25)]
         if all((p < lo).any() or (p > hi).any() for p in P):
             continue
         S = [station(p) for p in P]
+        if R.round:          # one way along the edge, from a point that lies on this piece, and not a turn of the run further
+            i, turn = next((i for i, q in enumerate(S[1:-1], 1) if s0 - 1e-6 <= q <= s1 + 1e-6), None), R.sigma[-2]
+            if i is None:
+                continue
+            for way in (1, -1):
+                for j in range(i + way, 25 if way > 0 else -1, way):
+                    S[j] += turn * round((S[j - way] - S[j]) / turn)
         over = min(S) < s0 - 1e-6 or max(S) > s1 + 1e-6
         if min(S) > s1 - 1e-6 or max(S) < s0 + 1e-6:
             continue
         on = [(s, p) for s, p in zip(S, P) if s0 - 1e-6 <= s <= s1 + 1e-6][:: 1 if over else 5]
         if len(on) > 2 and all(float(np.linalg.norm(R.ball(s, *piece.walls, _ahead(piece, s, piece.rows[min(piece.rows, key=lambda y: abs(y - s))], 1))[2 + k] - p)) < 1e-6 for s, p in on):
-            if over and any("name" in n or n.get("cross") == [] for n in (piece.lo, piece.hi)):
-                raise _Cut("the run is cut beside an edge that the line of touch follows")
-            out.append((min(S[0], S[2]), max(S[0], S[2]), R.net.as_edge(e).Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD), S[0] < S[2]))
+            out.append((min(S[0], S[-1]), max(S[0], S[-1]), R.net.as_edge(e).Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD), S[0] < S[-1]))
     return sorted(((a, b, R.net.as_edge(e), w) for a, b, e, w in out), key=lambda q: q[0])
 
 
