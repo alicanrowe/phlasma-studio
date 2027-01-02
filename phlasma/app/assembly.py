@@ -87,7 +87,7 @@ def notes(verb, job, s):
         solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
         return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a hole for a shaft would leave too little metal. The shafts are sized for twist only.")
     return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. How the caps pry on the bolts isn't checked.",
-            "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The collar, the plate and posts over the motor, the coupling and the top support are drawn to show how it goes together; they aren't checked. Neither is wear of the nut.",
+            "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The collar, the plate and posts over the motor, the coupling and the top support are drawn to show how it goes together; they aren't checked. The see-through frame stands for whatever holds the top support in your machine: it isn't designed here. Wear of the nut isn't checked either.",
             "shaft_bearing": "The bearings' hole, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
@@ -286,6 +286,9 @@ def screw_jack(job, s, man, get):
     if job.get("end_condition", "pinned") != "fixed_free":
         top = long - f["below"] - SJ.END + 1.2
         parts += [hardware("top_support", "Support at the top", H.end_plate(d, D, room), "6061_T6", at(z=top), finish="plate", grain=[1, 0, 0]), hardware("top_bearing", "Bearing in the top support", H.bearing(d, D, room - 0.6), "bearing_steel", at(z=top + room / 2), finish="polished")]
+        if m:          # what holds the top end up is the machine's own, and nobody has designed it: four corner posts and a plate, drawn see-through so that nothing hangs in the air
+            rod, high, far = 0.07 * frame, 0.09 * frame, half - 0.075 * frame
+            parts.append(part("guide_frame", "Frame round the screw, not designed here", H.join(*[H.move(H.lathe([(0, 0), (rod / 2, 0), (rod / 2, top + room - 0.02), (0, top + room - 0.02)], 32), x * far, y * far) for x in (-1, 1) for y in (-1, 1)], H.move(H.sheet(square, [H.slot(0, 0, 0.55 * D, n=32)], high), 0, 0, top + room)), "6061_T6", at(z=0.02), context=True, finish="plate", grain=[1, 0, 0]))
     turn = joint("turn", "Screw", "revolute", "screw", (0, 0, 0), (0, 0, -1), 0, 360 * L / P, ratio_of={"joint": "travel", "ratio": 360.0 / P})
     return parts, [joint("travel", "Nut travel", "prismatic", "nut", (0, 0, low), (0, 0, 1), 0, L), turn, *(rides(n + "_turn", n, turn) for n in ("collar", "coupling") if any(p["id"] == n for p in parts))]
 

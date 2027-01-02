@@ -152,7 +152,8 @@ def told(r, N):
         of = f", {make_spec._nice(m[2]).lower()}" if many else ""
         if m[1] == "strength":
             s = re.search(r"von Mises ([\d.]+) MPa.*? against ([\d.]+) MPa", r.get("method") or "")
-            basis = " Close around the screws the figure is left out, because the washers there carry the load into the part, and that is checked by itself."
+            wide = sorted({_ring(i) for i in N.spec.get("interfaces") or [] if i.get("role") == "fixed" or i.get("id") in {w.get("on") for w in N.spec.get("loads") or []}} - {None})
+            basis = f" Close around the screws{f', in a ring {_mm(wide[0])} across,' if len(wide) == 1 else ''} the figure is left out, because the washers there carry the load into the part, and that is checked by itself."
             return {"name": "Holds the load" + of, "question": "Is it strong enough for the load?", "inputs": N.strong(),
                     "say": (f"The part is cut into small blocks on the computer, stiff along the grain and soft across it, and loaded as you asked. Where it is worked hardest, the wood has as much to take as from a pull of {float(s[1]):.3g} MPa across the grain, and {material(N.spec.get('material'))} splits at {float(s[2]):.3g} MPa." if s and timber.solid(N.spec) else f"The part is cut into small blocks on the computer and loaded as you asked. The highest stress found is {float(s[1]):.3g} MPa, and {material(N.spec.get('material'))} gives way at {float(s[2]):.3g} MPa." if s else "The part is cut into small blocks on the computer and loaded as you asked.") + basis}
         return {"name": "Doesn\u2019t bend too much" + of, "question": "Does it move less than you allow under the load?", "inputs": ["limit_max_deflection_mm", *N.strong()], "say": "The furthest any point moves, in the same calculation as the strength."}
@@ -348,16 +349,20 @@ def _world(f):
 
 def settle(spec, solid):
     """the spec with the places the search chose: a bore that was asked for without saying how far out is where the finished part has it"""
-    if solid is None or not any(f.get("kind") == "bore" and None in (f.get("at") or []) for f in spec.get("interfaces") or []):
+    if solid is None or not any(f.get("kind") in ("bore", "bolt_pattern") and None in (f.get("at") or []) for f in spec.get("interfaces") or []):
         return spec
     from build123d import GeomType
     holes = []
     for f in solid.faces().filter_by(GeomType.CYLINDER):
         ax = f.axis_of_rotation
-        holes.append((float(f.radius), list(ax.position), [abs(x) for x in ax.direction]))
+        b = f.bounding_box()
+        holes.append((float(f.radius), list(ax.position), [abs(x) for x in ax.direction], list(b.min), list(b.max)))
     out = {**spec, "interfaces": [dict(f) for f in spec["interfaces"]]}
     for f in out["interfaces"]:
         at = list(f.get("at") or [])
+        if f.get("kind") == "bolt_pattern" and None in at:
+            f["at"] = _holes_at(f, at, holes)
+            continue
         if f.get("kind") != "bore" or None not in at or not isinstance(f.get("d_mm"), (int, float)):
             continue
         k = "xyz".index(f["normal"][1])
@@ -366,6 +371,21 @@ def settle(spec, solid):
             c = min(fit, key=lambda h: abs(2 * h[0] - f["d_mm"]))[1]
             f["at"] = [(c[q] if x is None and q != k else x) for q, x in enumerate(at)]
     return out
+
+
+def _holes_at(f, at, holes):
+    """where the finished part has a hole pattern whose place was left open: the one shift that puts every hole of it on a hole of the part. `at` itself if none does."""
+    try:
+        off, d, k, up = _world(f)[1], float(f.get("d_mm") or str(f.get("screw"))[1:]), "xyz".index(f["normal"][1]), f["normal"][0] == "+"
+    except (KeyError, TypeError, ValueError, IndexError):
+        return at
+    fit = [h for h in holes if h[2][k] > 0.999 and -0.01 <= 2 * h[0] - d <= 0.35 * d]      # a screw's loosest clearance hole is no wider than that (ISO 273)
+    free = [q for q in range(3) if at[q] is None and q != k]
+    for h in sorted(fit, key=lambda h: h[0]) if off else []:
+        step = [h[1][q] - off[0][q] if q in free else 0.0 for q in range(3)]
+        if all(any(all(abs(g[1][q] - o[q] - step[q]) < 0.05 for q in range(3) if q != k) for g in fit) for o in off):
+            return [round(float(step[q] if q in free else (h[4] if up else h[3])[k]), 4) if x is None else x for q, x in enumerate(at)]
+    return at
 
 
 def spots(spec, design, params, box):
@@ -1115,6 +1135,17 @@ def _sims(root, m, spec, N, drawn):
     return [{"id": "stress", "kind": "stress", "title": "Stress", "part": "part", "state": "running", "started": time.time()}]
 
 
+def _ring(i):
+    """how wide the ring is round each screw of a hole pattern in which the judge leaves the stress out (judge._zones), in mm, or None"""
+    from ..request.judge import washer_d
+    if i.get("kind") != "bolt_pattern":
+        return None
+    try:
+        return round(float(washer_d(i, i.get("d_mm") or 0.0)), 1) or None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def pictures(root, f, m, spec):
     """one Sim for each load case kept in `f`"""
     import numpy as np
@@ -1144,11 +1175,15 @@ def pictures(root, f, m, spec):
                 out_ = np.append(out_, out_[a] | out_[b])
             vm = np.where(out_, np.minimum(vm, seen), vm)
         write_glb(os.path.join(root, url), p, tri, vm, u)
-        loads, fixed = [], []
+        loads, fixed, rings, more = [], [], set(), []          # more: the rings round the screws a load hangs on, where the stress is left out as well
         for w in spec.get("loads") or []:
             if w.get("case", "main") != case and len(cases) > 1:
                 continue
-            at = _world(fs[w["on"]])[0].tolist()
+            at, holes, n_, *_ = _world(fs[w["on"]])
+            at, ring = at.tolist(), _ring(fs[w["on"]])
+            if ring:
+                rings.add(ring)
+                more += [{"at": h.tolist(), "ring": ring, "axis": [float(x) for x in n_]} for h in holes]
             if w.get("force_n"):
                 loads.append({"at": at, "vec": [float(x) for x in w["force_n"]], "label": f"{anchors.res('', math.hypot(*w['force_n']))['value']} N"})
             elif w.get("moment_nmm"):
@@ -1157,15 +1192,17 @@ def pictures(root, f, m, spec):
                 loads.append({"at": at, "vec": [-float(x) for x in _world(fs[w["on"]])[2]], "label": f"{w['pressure_mpa']:g} MPa", "kind": "pressure"})
         for i in fs.values():
             if i.get("role") == "fixed":
-                at, holes, *_ = _world(i)
-                fixed += [{"at": h.tolist(), "label": "screwed down"} for h in holes] or [{"at": at.tolist(), "label": "held"}]
+                at, holes, n_, *_ = _world(i)
+                ring = _ring(i)
+                rings |= {ring} - {None}
+                fixed += [{"at": h.tolist(), "label": "screwed down", **({"ring": ring, "axis": [float(x) for x in n_]} if ring else {})} for h in holes] or [{"at": at.tolist(), "label": "held"}]
         way = {"yield": "gives way", "break": "breaks"}.get(str(mat.get("basis")).split(" ")[0], "gives way")
         solid_wood = timber.solid(spec)
         top = check if seen > peak else peak
-        note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {top:.3g} MPa. " if solid_wood else f"The highest stress is {top:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so it could take {sy / max(top, 1e-9):.3g} times this, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
+        note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {top:.3g} MPa. " if solid_wood else f"The highest stress is {top:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so it could take {sy / max(top, 1e-9):.3g} times this, and {sf:g} times is asked. {'Inside the thin ring drawn round each screw' + (f', {min(rings):g} mm across,' if len(rings) == 1 else '') if rings else 'Right beside the screws'} the picture is held at that figure: the {'heads' if any(i.get('wood_screw') for i in fs.values()) else 'washers'} carry the load into the part there, and that is checked by itself."
         out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(seen, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "breaks": solid_wood or mat.get("basis") == "break",
                     **({"governs": {"mpa": round(check, 2), "from": "check", "reason": "This is the check's number: it was worked out more than once, with the part cut into small blocks of different sizes, and the check keeps the highest it found beside a screw."}} if check and check > 1.02 * seen else {}), "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
-                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or top <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
+                    "loads": loads, "fixed": fixed, **({"rings": more} if more else {}), "compare": None, "note": note if row is None or row.get("ok") or top <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
     return out
 
 

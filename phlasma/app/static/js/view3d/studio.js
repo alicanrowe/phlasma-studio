@@ -127,7 +127,7 @@ export function surface(m, cloth = false, fin = null) {
   if (cloth) { mat.metalness = 0; mat.roughness = m?.double_sided ? m.roughness ?? 0.9 : 0.92; if (m?.double_sided && (m.id === 'leather' || /leather/i.test(m.label || ''))) return hide(mat); if (m?.double_sided && mat.roughness < 0.75) { mat.sheen = 0; return mat; } mat.sheen = 0.5; mat.sheenRoughness = 0.6; mat.sheenColor = new Color(0.35, 0.35, 0.35); return mat; }
   if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
   const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker of the two and takes a finer grain and a tighter shine; aluminium is pale and soft
-  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.22); const soft_ = steel && fin.id !== 'polished' ? 0.6 : !fin.color && /^(?:[2567]0\d\d|MIC6|alumin)/i.test(m?.id || '') ? 1.2 : 1; if (soft_ !== 1) fin = { ...fin, flat: fin.flat * soft_, side: fin.side * (soft_ < 1 ? 0.75 : 1.08) };
+  if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.28); const soft_ = steel && fin.id !== 'polished' ? 0.6 : !fin.color && /^(?:[2567]0\d\d|MIC6|alumin)/i.test(m?.id || '') ? 1.2 : 1; if (soft_ !== 1) fin = { ...fin, flat: fin.flat * soft_, side: fin.side * (soft_ < 1 ? 0.75 : 1.08) };
   if (fin.color) mat.color.setRGB(...fin.color); if (fin.id !== 'bronze') { const c = mat.color, lo = Math.min(c.r, c.g, c.b), hi = Math.max(c.r, c.g, c.b); if (hi - lo < 0.05 * hi) c.setRGB(...Array(3).fill((c.r + c.g + c.b) / 3)); } // grey metal is grey: no tint
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
