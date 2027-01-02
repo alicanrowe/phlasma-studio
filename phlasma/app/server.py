@@ -384,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
             if changed and state in runs.LIVE:
                 self._ev("state", i)
                 if told is None:
-                    told = progress.Progress(i["verb"])
+                    told = progress.Progress(i["verb"], units.of_run(runs._obj(os.path.join(root, "app.json"))))
                     self._ev("progress", told.start())
             if os.path.exists(log):
                 with open(log, "rb") as f:

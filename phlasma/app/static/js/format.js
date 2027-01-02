@@ -51,14 +51,14 @@ const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
 export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : typeof v === 'number' && v && Math.abs(v) < 0.01 ? String(Number(v.toPrecision(1))) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
 /** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
-const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665, oz: LBF / 9.80665 / 16 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
+const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665, oz: LBF / 9.80665 / 16 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 }, 'mm/s²': { 'mm/s²': 1, 'in/s²': 25.4 } };
 export const scaleOf = (i) => SCALE[i?.unit]?.[i.show_unit] || 1;
 /** the unit that is worth this much of the engine's one */
 const unitWorth = (base, k) => Object.entries(SCALE[base] || {}).find(([, f]) => Math.abs(f / k - 1) < 1e-4)?.[0];
 /** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
 export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
 /** a job is in inches or in millimetres, and everything said about it is in that system (units.py Units.system). What no input holds, such as a stress or the weight of a design being tried, goes by this */
-const US = { mm: 'in', N: 'lb', 'N m': 'lb in', MPa: 'psi', kg: 'lb', 'mm/s': 'in/s' }, OTHER = ['in', 'ft', 'lb', 'oz', 'lb in', 'lb ft', 'psi', 'in/s', 'in/min']; let inches_ = false;
+const US = { mm: 'in', N: 'lb', 'N m': 'lb in', MPa: 'psi', kg: 'lb', 'mm/s': 'in/s', 'mm/s²': 'in/s²' }, OTHER = ['in', 'ft', 'lb', 'oz', 'lb in', 'lb ft', 'psi', 'in/s', 'in/min', 'in/s²']; let inches_ = false;
 export const setSystem = (x) => { inches_ = x === 'in'; };
 /** is this unit from the other system than this input is shown in? */
 export const foreign = (u, i) => OTHER.includes(u) !== OTHER.includes(shownUnit(i));
@@ -76,8 +76,8 @@ export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? N
 export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
 /** the same as text: inches the way a tape reads them */
 export const inWriting = (i, v) => (typeof v === 'number' && i?.unit === 'mm' && i.show_unit === 'in' ? inches(shown(i, v)) : exact(shown(i, v)));
-/** an older value said beside a new one: in the unit of the new one, so the two can be compared */
-export const before = (i, v) => inWriting(i, v);
+/** an older value said beside a new one. It is the number that was on screen, so with its own unit when that was another one (o: the input as it was) */
+export const before = (i, v, o) => (o && typeof v === 'number' && shownUnit(o) !== shownUnit(i) ? sized({ ...o, value: v }) : inWriting(i, v));
 /** the two ends of an input's range, as someone would say them in the unit it is shown in, rounded inwards: 10 to 300 mm is 1/2 to 11 3/4 in (units.py ends) */
 export function ends(i) {
   const f = scaleOf(i), u = shownUnit(i); if (f === 1) return [num(i.min), withUnit(i.max, u)];

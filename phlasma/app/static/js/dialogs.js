@@ -85,7 +85,7 @@ export const SHAPE = { verified: 'pass', failed: 'fail', refused: 'fail', error:
 export function family(runs) {
   const out = new Map(), first = new Map(), lead = new Map(), same = (r) => (r.request && r.origin !== 'agent' ? `${r.verb} ${r.request.toLowerCase().replace(/[^a-z0-9.,]+/g, ' ').trim()}` : r.root);
   for (const r of [...runs].sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1))) if (r.id === r.root || !lead.has(r.root)) { const k = same(r); if (!first.has(k)) first.set(k, r.root); if (!lead.has(r.root)) lead.set(r.root, first.get(k)); }
-  for (const r of runs) { const k = lead.get(r.root); out.set(k, [...(out.get(k) || []), k !== r.root && r.label === 'First version' ? { ...r, label: 'Asked for again' } : r]); }
+  for (const r of runs) { const k = lead.get(r.root); out.set(k, [...(out.get(k) || []), k !== r.root && r.label === 'First version' ? { ...r, label: r.again || 'The same request, worked out again' } : r]); }
   for (const l of out.values()) l.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
   return out;
 }

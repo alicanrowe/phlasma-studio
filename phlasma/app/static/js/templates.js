@@ -12,8 +12,8 @@ const T = {
   screw_jack: { main: 'A screw jack that lifts {load_n} {~load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
   spur_gear: { main: 'A {ratio} gear pair for {torque_nm} {?torque_nm:on the small gear} at {pinion_rpm}', tail: 'Built so the teeth, keys and shafts hold {design_factor} that torque, in {material}' },
   pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
-  vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} seams cut from a {width_mm} width' },
-  skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} seams cut from a {width_mm} width' },
+  vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} of seam allowance. Cut from cloth {width_mm} wide' },
+  skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} of seam allowance. Cut from cloth {width_mm} wide' },
   shaft_key: { main: 'A key for a {shaft_diameter_mm} shaft, carrying {torque_nm} in a {hub_length_mm} hub', tail: 'Built for {safety_factor} the load, with a key {min_key_length_mm}' },
 };
 
@@ -50,7 +50,7 @@ export function compose(verb, title, inputs) {
     return { main: [{ text: `${/^[aeiou]/i.test(name) ? 'An' : 'A'} ${low(name)}` }, ...listed(lead, ' with ')], tail: tail.length ? listed(tail, 'With ') : [] };
   }
   const hide = by.get('material')?.value === 'leather'; // leather is bought by the hide, cloth off a roll
-  const main = split(t.main), tail = split(hide ? t.tail.replace('cut from a {width_mm} width', 'laid out on hides {width_mm} wide') : t.tail);
+  const main = split(t.main), tail = split(hide ? t.tail.replace('Cut from cloth', 'Cut from hides') : t.tail);
   const ok = (toks) => toks.every((k) => !k.key || by.has(k.key));
   if (!ok(main)) return compose(null, title, inputs);
   const shown = new Set([...main, ...tail].map((k) => k.key));

@@ -40,7 +40,7 @@ export class Home {
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.' }); }
+  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change. Phlasma makes single parts, like brackets, plates, boxes and holders, and the kinds shown below. It can’t make furniture or a whole machine from scratch.' }); }
   /** a number never parts from its unit at the end of a line: the space between them is swapped for one that holds, as it is typed. insertText keeps the browser's own undo */
   join(e) {
     if (this.joining || e?.isComposing || /^history/.test(e?.inputType || '')) return; const ta = this.ta, was = ta.value, now = glue(was); if (now === was) return;

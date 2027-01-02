@@ -72,6 +72,7 @@ def spring(job, s, n, parts):
 
 
 def shaft_bearing(job, s, n, parts):
+    from ..cad.shaft_bearing import design_cr
     b, d, L, a = s["bearing_data"], float(s["shaft_diameter_mm"]), float(job["span_mm"]), float(job.get("load_position", 0.5))
     D, B = float(b["D"]), float(b["B"])
     end, k = (L + 2 * B + 10) / 2, s["housing"]
@@ -80,7 +81,7 @@ def shaft_bearing(job, s, n, parts):
     dims = [dim("span", "Between bearings", L, (-L / 2, -w, low), (L / 2, -w, low), (0, -g, 0), "span_mm"), dim("length", "Shaft length", 2 * end, (-end, -d / 2, 0), (end, -d / 2, 0), (0, -2.6 * g - w, low)),
             dim("shaft", "Shaft", d, (-end, -d / 2, 0), (-end, d / 2, 0), (-g, 0, 0), "min_bore_mm", kind="diameter", at_least=True), dim("load", "Bearing to load", a * L, (-L / 2, 0, h), (-L / 2 + a * L, 0, h), (0, 0, g)),
             dim("bearing", "Bearing", D, (L / 2, -D / 2, h), (L / 2, D / 2, h), (0, 0, 2.2 * g), kind="diameter")]
-    return dims, [res("Bearings", f"two {s['bearing']}"), res("Bearing life", s["L10h"], "h", -2), res("Sag at the load", s["deflection_mm"], "mm"), res("Load on bearing 1", s["reactions_n"][0], "N"), res("Load on bearing 2", s["reactions_n"][1], "N"), res("Peak bending stress", s["bending_stress_mpa"], "MPa")]
+    return dims, [res("Bearings", f"two {s['bearing']}"), res("Bearing life, about", s["L10h"], "h", -3 if s["L10h"] >= 10000 else -2), res("Load rating of each, by NSK" if s["bearing_data"]["Cr"] == design_cr(s['bearing']) else "Load rating of each, by SKF", design_cr(s['bearing']), "N"), res("Sag at the load", s["deflection_mm"], "mm"), res("Load on bearing 1", s["reactions_n"][0], "N"), res("Load on bearing 2", s["reactions_n"][1], "N"), res("Peak bending stress", s["bending_stress_mpa"], "MPa")]
 
 
 def screw_jack(job, s, n, parts):

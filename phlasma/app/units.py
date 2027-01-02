@@ -17,7 +17,8 @@ SCALE = {  # the engine's unit -> what else it can be shown in, and how many of 
     "N m": {"N m": 1.0, "N cm": 0.01, "lb in": LBF * 0.0254, "lb ft": LBF * 0.3048},
     "MPa": {"MPa": 1.0, "bar": 0.1, "psi": 0.00689475729, "kPa": 0.001},
     "kg": {"kg": 1.0, "g": 0.001, "lb": LBF / G0, "oz": LBF / G0 / 16},
-    "mm/s": {"mm/s": 1.0, "cm/s": 10.0, "m/s": 1000.0, "in/s": 25.4, "mm/min": 1 / 60, "m/min": 1000 / 60, "in/min": 25.4 / 60}}
+    "mm/s": {"mm/s": 1.0, "cm/s": 10.0, "m/s": 1000.0, "in/s": 25.4, "mm/min": 1 / 60, "m/min": 1000 / 60, "in/min": 25.4 / 60},
+    "mm/s\u00b2": {"mm/s\u00b2": 1.0, "in/s\u00b2": 25.4}}
 
 
 def named(base, factor):
@@ -25,9 +26,9 @@ def named(base, factor):
     return next((u for u, f in SCALE.get(base, {}).items() if abs(f / factor - 1) < 1e-4), None) if factor else None
 
 
-US = {"mm": "in", "N": "lb", "N m": "lb in", "MPa": "psi", "kg": "lb", "mm/s": "in/s"}          # what each of the engine's units is said in for a job in inches
+US = {"mm": "in", "N": "lb", "N m": "lb in", "MPa": "psi", "kg": "lb", "mm/s": "in/s", "mm/s\u00b2": "in/s\u00b2"}          # what each of the engine's units is said in for a job in inches
 SAID = {"lb in": "in-lb", "lb ft": "ft-lb"}          # how a unit is written out: "44 lb in gives" would read as a preposition
-OTHER = {"in", "ft", "lb", "oz", "lb in", "lb ft", "psi", "in/s", "in/min"}
+OTHER = {"in", "ft", "lb", "oz", "lb in", "lb ft", "psi", "in/s", "in/min", "in/s\u00b2"}
 
 
 def system(unit):
@@ -363,7 +364,7 @@ def chart(s, unit):
         u = unit.common(s[ax].get("unit"))
         if not u:
             continue
-        base, to = s[ax]["unit"], lambda v, base=s[ax]["unit"], u=u: shown(v, base, u)[0]
+        base, to = s[ax]["unit"], lambda v, f=SCALE[s[ax]["unit"]][u]: v if v is None else float(f"{v / f:.5g}")          # not to the nearest 64th: that puts kinks in a line
         if ax == "x":
             s["x"]["values"] = [to(v) for v in s["x"]["values"]]
         else:

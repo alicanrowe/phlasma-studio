@@ -2,7 +2,7 @@
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { api } from './api.js';
 import { h, say } from './dom.js';
-import { before, ends, exact, foreign, inches, inWriting, measure, scaleOf, shown, shownUnit, sized, stepOf, unit, withUnit } from './format.js';
+import { before, ends, exact, foreign, inches, inWriting, measure, scaleOf, shown, shownUnit, regroup, sized, stepOf, unit, withUnit } from './format.js';
 import { compose, choiceLabel, feel, inWords, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
@@ -50,7 +50,7 @@ export class Sentence {
     this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, this.wear(i)]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
-    for (const el of this.el.querySelectorAll('.feel')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
+    for (const el of this.el.querySelectorAll('.feel[data-feel]')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
     const assumed = model.inputs.some((i) => (['assumed', 'default'].includes(i.source) || i.type === 'choice' && inPart(i, choiceLabel(i, i.value))) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
@@ -107,13 +107,13 @@ export class Sentence {
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = (bad || b.typing) && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
     if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
-    b.typed.textContent = i.typed && !bad ? ` (${i.typed})` : '';
+    b.typed.textContent = i.typed && !bad ? `\u00a0(${regroup(i.typed)})` : '';
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
     b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft);
     const some = d === undefined && inPart(i, text); b.el.classList.toggle('partly', !!some); b.part.replaceChildren(...(some || []).map(([t, own]) => h('span', { class: own ? 'own' : null, text: t }))); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
-    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : before(i, was)) : '';
+    b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : before(i, was, this.model.from?.find((q) => q.key === k))) : '';
   }
 
   wire(k, b) {

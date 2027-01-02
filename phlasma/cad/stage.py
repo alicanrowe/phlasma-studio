@@ -138,7 +138,7 @@ def stage(job, out, log, **opts):
         design = build_design(req)
         mech, built = DS.build_design(design)
         m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
-    # base plate thickness: smallest of 15, 20, 25, 30 mm whose sag (simply supported on its long edges, see below) is within the limit; the load does not include the base's own weight, so the choice does not depend on it
+    # base plate thickness: smallest of 15, 20, 25, 30 mm whose sag (simply supported on its long edges, see below) is within the limit; a first guess, without the base's own weight; the row below counts it and may pick a thicker one
     from . import materials as MAT0
     E0 = MAT0.MATERIALS["6061_T6"]["E"] * 1000.0
     Fp0 = float(req.get("process_force_n", 0.0))
@@ -250,16 +250,18 @@ def stage(job, out, log, **opts):
     b_ = SP.BRACKET[lay["y"]["frame"]]
     seat = b_["foot"] - b_["gap"] + 1 if bw >= bd else b_["wide"] + 2
     width_at = lambda t: _beam(wide, seat, t)
-    sag_at = lambda t: Wb * span ** 3 / (48 * E_mpa * (width_at(t) * t ** 3 / 12))
+    own = lambda t: bw * bd * t * 1e-9 * MAT.MATERIALS["6061_T6"]["rho"] * 9.81
+    mid = lambda t: Wb + 0.625 * own(t)          # a weight W spread evenly over a beam sags it 5 W L^3 / (384 E I), five eighths of what W does in the middle (the two beam formulas in any handbook)
+    sag_at = lambda t: mid(t) * span ** 3 / (48 * E_mpa * (width_at(t) * t ** 3 / 12))
     sizes = [t for t in (15.0, 20.0, 25.0, 30.0) if t >= bt0 and sag_at(t) <= dmax]
     bt = next((t for t in sizes if sag_at(t) <= 0.9 * dmax), sizes[-1] if sizes else None)          # a plate's loose corners dip a little further than a beam's middle: keep a tenth in hand where the list allows
     if bt is None:
-        raise BadJob(f"stage: even a 30 mm base plate sags more than {dmax:g} mm between its edges under {Wb:.0f} N; shorten the travels, lower the payload or allow more with max_plate_deflection_mm")
+        raise BadJob(f"stage: even a 30 mm base plate sags more than {dmax:g} mm between its edges under {Wb:.0f} N and its own weight; shorten the travels, lower the payload or allow more with max_plate_deflection_mm")
     req = {**req, "_base_thickness_mm": bt}
     lay = layout(req, rails, names, bt)
     width = round(width_at(bt), 2)
-    formulas.append({"name": "base plate sag under carriages, payload and process force", "expr": f"{Wb} * {span} ** 3 / (48 * {E_mpa} * ({width} * {bt} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
-                     "source": f"simply supported beam, centre load {Wb:.1f} N (both carriages with their rails, motor and brackets, the payload and the process force), 6061-T6, span {span:g} mm, width {width:g} mm, thickness {bt:g} mm; the base stands on two bars under its edges"})
+    formulas.append({"name": "base plate sag under carriages, payload and process force", "expr": f"{mid(bt)} * {span} ** 3 / (48 * {E_mpa} * ({width} * {bt} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
+                     "source": f"simply supported beam, centre load {mid(bt):.1f} N (both carriages with their rails, motor and brackets, the payload and the process force, and 5/8 of the plate's own {own(bt):.1f} N, spread evenly), 6061-T6, span {span:g} mm, width {width:g} mm, thickness {bt:g} mm; the base stands on two bars under its edges"})
     # linear guide blocks: two rails with two blocks each on both axes (the rails are not drawn); smallest HIWIN MG block whose static rating covers the load times the chosen factor.
     # Load per block = (weight carried + process force) / 4, no moment (the force's height above the rail is not known here), so this is a screen, not a guide selection.
     for ax, carried in (("x", (m_x + hx + payload) * 9.81 + Fp), ("y", (m_x + m_y + hx + hy + payload) * 9.81 + Fp)):
@@ -324,7 +326,7 @@ def stage(job, out, log, **opts):
         files.update(f)
     files.update(DL.lists(out, SP.buy(lay, chosen), SP.todo(lay)))
     ok = bool(ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"])
-    summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "rail_blocks": rails, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload, "hardware_x": round(hx, 3), "hardware_y": round(hy, 3)}, "base_beam_width_mm": width, "screw_height_mm": {a: lay[a]["axis"] for a in "xy"}, "fit": fits,
+    summary = {"requirements": req, "chosen": {a: {k: v for k, v in c.items() if k != "spec"} for a, c in chosen.items()}, "rail_blocks": rails, "masses_kg": {"xcar": round(m_x, 3), "ycar": round(m_y, 3), "payload": payload, "hardware_x": round(hx, 3), "hardware_y": round(hy, 3)}, "base_beam_width_mm": width, "base_own_weight_n": own(bt), "screw_height_mm": {a: lay[a]["axis"] for a in "xy"}, "fit": fits,
                "verified": ok, "files": files, "verify_outputs": ver["outputs"], "candidates": len(table)}
     json.dump(summary, open(os.path.join(out, "stage.json"), "w"), indent=1, default=float)
     return {"outputs": {"summary": os.path.join(out, "stage.json"), "candidates": os.path.join(out, "stage_candidates.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},

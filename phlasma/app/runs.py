@@ -192,6 +192,32 @@ def _asked(root):
     return _ask(p, st.st_mtime_ns, st.st_size)
 
 
+def _words(a):
+    """a request as the window compares two of them (family in dialogs.js)"""
+    return (a.get("verb"), re.sub(r"[^a-z0-9.,]+", " ", a["request"].lower()).strip()) if a.get("request") and a.get("origin") != "agent" else None
+
+
+@functools.lru_cache(2)
+def _first_asked(top, mtime_ns, answered):
+    """request -> the first run that was made from it and not from another run"""
+    got = {}
+    for d in sorted(os.listdir(top)):
+        a = _asked(root_of(d)) if root_of(d) else {}
+        if _words(a) and not a.get("parent") and a.get("origin") != "fix":
+            got.setdefault(_words(a), d)
+    return got
+
+
+def _again(rid, a, unit):
+    """what sets a run apart from the first one with the same request, in words; "" for that first one"""
+    from . import words
+    one = _first_asked(*_counted()).get(_words(a)) if _words(a) and not a.get("parent") else None
+    if not one or one == rid:
+        return ""
+    diff = words.changes(a["verb"], _asked(root_of(one)).get("job") or {}, a.get("job") or {}, unit)
+    return words.label(diff) if diff else "The same request, worked out again"
+
+
 def _family(rid, a):
     """{root, label, changes, summary}: the first run of the family this one belongs to, and what it changed in the run it came from"""
     from . import units, words
@@ -206,7 +232,7 @@ def _family(rid, a):
     try:
         unit = units.of_run(a)
         diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
-        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit), "system": units.system_of(unit)}
+        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit), "system": units.system_of(unit), "again": _again(rid, a, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
         return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": "", "system": "mm"}
 

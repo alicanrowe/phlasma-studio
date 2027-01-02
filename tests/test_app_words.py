@@ -115,7 +115,7 @@ def test_what_changed_names_the_biggest_drop_in_margin():
             W._check(c, {}, None)
         return out
     said = W.compare(v(1.98, 2.2), v(2.6, 2.4))["sentence"]
-    assert said.startswith("Every check still passes; the biggest drop in margin is screw stays straight, from 2.60\u00d7 to 1.98\u00d7 what\u2019s needed.")
+    assert said.startswith("Every check still passes; the screw\u2019s resistance to bowing fell most, from 2.60\u00d7 to 1.98\u00d7 what\u2019s needed.")
     assert "drop" not in W.compare(v(2.6, 2.4), v(1.98, 2.2))["sentence"]
 
 

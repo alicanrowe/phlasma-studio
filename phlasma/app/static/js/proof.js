@@ -97,7 +97,7 @@ export function summary(view) {
   if (view.closest?.unsure && m.c.status !== 'fail') return regroup(view.closest.text);
   if (view.failure?.bends) return [c ? regroup(c.text) : '', regroup(view.failure.bends)].filter(Boolean).join(' ');
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
-  if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
+  if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit${view.checks.some((c) => c.rule && c.status === 'pass' && (ratio(c) ?? 9) < m.r) ? ', rules of thumb aside' : ''}: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
   return c ? `${regroup(c.text)} The worst check ${is}.` : `${m.c.wrong ? regroup(m.c.wrong) : `${regroup(m.c.name)}: no`}${far ? `${m.c.wrong ? ':' : ','} ${far}` : ''}.`;
 }
