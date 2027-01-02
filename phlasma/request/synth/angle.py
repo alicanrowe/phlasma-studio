@@ -290,7 +290,8 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
     if fill:
         if not inside:
             raise No("the slope in its corner would stand where one of the mating parts sits")
-        out_ = p.var("corner", *(v * reach for v in SLOPE))
+        deep = min([10.0 * f.sunk["cbore"]["d"] + f.under for f in A if getattr(f, "under", None)] or [FAR])          # as far as a bit still reaches through the slope: the judge's ten diameters (judge.py, "hole depth")
+        out_ = p.var("corner", SLOPE[0] * reach, max(1.2 * SLOPE[0] * reach, min(SLOPE[1] * reach, deep - p.params[tA])))
         x0, y0 = S(pa, K(-sa, tA)), S(pb, K(-sb, tB))
         pts = [[S(pa, K(-sa / 2, tA)), far_a], [x0, far_a], [S(x0, K(-sa, out_)), y0], [S(x0, K(-sa, out_)), S(pb, K(-sb / 2, tB))], [S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))]]
         p.poly("corner", w, pts if a < b else [[y, x] for x, y in pts], (wlo, whi))
