@@ -101,7 +101,7 @@ async function land(v, prev) {
   if (v.status === 'failed' || v.status === 'refused') watchFixes(v.id);
   awaitSims(v);
   say(`${v.title}. ${headline(v)}.`);
-  await stage.show(v, prev);
+  await stage.show(v, prev, from);
   if (!v.parts?.length && get().view === v) blank(v);
 }
 
@@ -339,7 +339,7 @@ async function compare(id) {
   stage.cmpNames = older.map(name); set({ cmp: { a: older[0], b: older[1], names: older.map(name), says: older.map(says), how: get().cmp?.how || 'over' }, sel: null }); roll.scrollTop = 0; await stage.compare(older[0], older[1], get().cmp.how);
 }
 function how(k) { const c = get().cmp; set({ cmp: { ...c, how: k } }); stage.compare(c.a, c.b, k); }
-function uncompare() { const { view, prev } = get(); set({ cmp: null }); stage.show(view, prev); }
+function uncompare() { const { view, prev } = get(); set({ cmp: null }); stage.show(view, prev, get().from || prev); }
 
 let ft;
 function watchFixes(id) {

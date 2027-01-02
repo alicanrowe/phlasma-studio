@@ -50,7 +50,7 @@ def stage(job, s, n, parts):
     foot = BAR[1] if any(p["id"] == "base_bars" for p in parts) else 0.0          # the bars under the base
     dims = [dim("x_travel", "X travel", tx, (-tx / 2, -bd / 2, bt), (tx / 2, -bd / 2, bt), (0, -g, 0), "x_travel_mm"), dim("y_travel", "Y travel", ty, (bw / 2, -ty / 2, bt), (bw / 2, ty / 2, bt), (g, 0, 0), "y_travel_mm"),
             dim("width", "Width", bw, (-bw / 2, -bd / 2, 0), (bw / 2, -bd / 2, 0), (0, -2.2 * g, 0)), dim("depth", "Depth", bd, (bw / 2, -bd / 2, 0), (bw / 2, bd / 2, 0), (2.2 * g, 0, 0)),
-            dim("height", "Height", top + foot, (-bw / 2, -bd / 2, -foot), (-bw / 2, -bd / 2, top), (-g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
+            dim("height", "Height", top + foot, (-xw / 2, xw / 2, -foot), (-xw / 2, xw / 2, top), (-(bw - xw) / 2 - 0.5 * g, 0, 0)), dim("top", "Top plate", xw, (-xw / 2, xw / 2, top), (xw / 2, xw / 2, top), (0, 0, g))]
     out = []
     c = s.get("chosen") or {}
     for ax in ("x", "y"):

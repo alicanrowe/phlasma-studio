@@ -63,9 +63,10 @@ export class Stage {
   caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line)); }
   url = (p) => api.file(this.view.id, p);
 
-  async show(view, prev) {
+  /** before: the version the list of changes compares with, when that isn't prev */
+  async show(view, prev, before = prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
-    this.typed_ = null; this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
+    this.typed_ = null; this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.before_ = before; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
@@ -122,16 +123,20 @@ export class Stage {
     this.cut.hidden = !view.section; if (view.section) { this.cut.textContent = view.section.label; this.cut.setAttribute('aria-checked', String(!!this.sliced)); }
     if (!motion) {
       if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
-      this.old.hidden = !(this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
+      this.old.hidden = !(this.before_?.parts?.length && this.before_.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
     }
   }
 
   /** a bracket on its own says little about its job: the wall it is screwed to, and the screws, from the sizes the run already has. Nothing here is checked, so it is only hinted at */
   wall(view) {
-    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0], at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!p?.bbox || !at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return null;
+    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0]; if (!p?.bbox) return null; const load = this.push(view), at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return load && { part: p.id, bbox: p.bbox, screws: [], load };
     const of = (k) => view.inputs?.find((i) => i.key === k)?.value, d = Number(/M(\d+(?:\.\d+)?)/.exec(view.dims?.find((x) => x.id === 'mount_d')?.text || '')?.[1]), t = view.dims?.find((x) => x.id === 'held_t_fixed')?.value;
-    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [] };
+    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [], load };
   }
+  /** the load a bracket is made for, and the place on its face where it lands */
+  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
+  /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
+  reach(view, dims) { const l = this.push(view); return !l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec) ? dims : dims.map((d) => (/_reach$/.test(d.id) ? { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, -Math.sign(l.vec[2]) * this.v.size * 0.1], keep: true } : d)); }
   /** a view whose controls stand in the left-hand column beside the part (app.css), so only the tabs are below it */
   column() { return innerWidth > 900 && ['stress', 'drape'].includes(this.tab) && this.ctl.childNodes.length > 0; }
 
@@ -145,10 +150,10 @@ export class Stage {
   }
   /** the parts as they are drawn: with the front half cut away when that is asked for */
   solid(view) { return this.sliced && view.section ? view.parts.map((p) => (p.section_glb ? { ...p, glb: p.section_glb, context: false } : p)) : view.parts; }
-  async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) this.v.draw(); }
+  async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) { this.v.setting(this.wall(view)); this.v.draw(); } }
   setDims(view, prev) {
     if (this.edit_) prev = null;
-    const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
+    const list = this.v.spread ? sideDims(view, this.v) : this.reach(view, this.local(view, view.dims)), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
     this.dims.set(list, before); this.dims.light(this.lit || new Set()); this.typed();
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
@@ -161,7 +166,7 @@ export class Stage {
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
-    let pts = this.mode === 'part' ? this.dims.points() : []; let view = viewFor(this.mode === 'drape' ? 'drape' : this.mode === 'stress' && this.v.sim?.cut ? 'cut' : (this.view || this.cmp)?.verb, this.v.ext, (this.view || this.cmp)?.low); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
+    let pts = this.mode === 'part' ? this.dims.points() : []; let view = this.mode === 'drape' || (this.mode === 'stress' && this.v.sim?.cut) ? viewFor(this.mode === 'drape' ? 'drape' : 'cut', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
     const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); const P = this.partBox(), C = this.column() && this.ctl.getBoundingClientRect(), on = C && P && P[0] < C.right + 16 && P[2] > C.left && P[3] > C.top - 10; if (o.dist > d || on) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -199,7 +204,7 @@ export class Stage {
   player(f, label = ['Play', 'Pause']) {
     let t = 0, last = 0;
     const b = h('button', { type: 'button', class: 'play', text: label[0] });
-    const tick = (now) => { if (!this.playing) return; t += Math.min(0.05, (now - last) / 1000); last = now; if (f(t) === false) { t = 0; this.pause(); return; } this.playing = requestAnimationFrame(tick); };
+    const tick = (now) => { if (!this.playing) return; t += Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; if (f(t) === false) { t = 0; this.pause(); return; } this.playing = requestAnimationFrame(tick); };
     b.onclick = () => { if (this.playing) return this.pause(); b.textContent = label[1]; last = performance.now(); this.playing = requestAnimationFrame(tick); this.stopPlay = () => { b.textContent = t ? 'Play' : label[0]; }; };
     return b;
   }
@@ -217,7 +222,6 @@ export class Stage {
     const Y = sim.yield_mpa, c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = this.v.clipped || sim.peak_mpa > sim.max_mpa * 1.02, cases = sim.cases?.length > 1 ? sim.cases : null;
     const bar = h('div', { class: 'ramp' }), key = h('div', { class: 'ramp-key' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => { this.pause(); scale(this.v.scale === 'part' ? 'yield' : 'part'); set(1); } });
     let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'yield'; // the load on show: every number is a straight multiple of the one that was solved
-    const pct0 = Y ? (100 * sim.max_mpa) / Y : 100, little = pct0 * Math.max(1, ...(cases || []).map((q) => q.scale || 1)) < 100 && pct0 < 50;
     // one scale everywhere: how many times what's needed. The figure is the check's own, and one line says how the picture and the check come to it
     const about = () => { const l = (view.checks || []).filter((q) => ABOUT[sim.id.replace(/\d+$/, '')]?.test(q.name) && (!at || !q.load?.id || q.load.id === at.id)); return l.sort((x, y) => (view.verb === 'make' && Y ? Math.abs(Y / x.value - sim.max_mpa) - Math.abs(Y / y.value - sim.max_mpa) : ratio(x) - ratio(y)))[0]; };
     const words = () => {
@@ -238,9 +242,9 @@ export class Stage {
     };
     const pick = cases && h('div', { class: 'picker', role: 'group', 'aria-label': 'Load' }, cases.map((q) => h('button', { type: 'button', onclick: () => this.setCase(q), text: regroup(q.label), 'aria-pressed': 'false' })));
     const set = (x) => { this.times_ = kind === 'yield' ? 1 : k; this.v.load(x * (kind === 'yield' ? k : 1)); }, go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Pause']);
-    const loads = () => { for (const l of this.labels) if (l === peak) l.el.textContent = `${withUnit(sim.max_mpa * k, 'MPa')}, the most`; else if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa|lb|kg)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
+    const loads = () => { for (const l of this.labels) if (l === peak) l.says = `${withUnit(sim.max_mpa * k, 'MPa')}, the most`; else if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa|lb|kg)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
     this.setCase = (q) => { if (this.item !== sim.id || this.mode !== 'stress') return; this.pause(); at = q; k = q?.scale ?? 1; pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === q))); scale(kind); loads(); set(1); this.onFrame?.(); };
-    scale(Y && !little ? 'yield' : 'part'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
+    scale(Y ? 'yield' : 'part'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
     this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, key, bar, ends), h('div', { class: 'ctl-row' }, Y ? sw : null, go)].filter(Boolean));
     loads(); this.frame(false); set(1); this.v.spotPeak(); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
@@ -270,6 +274,7 @@ export class Stage {
     const taken = this.mode === 'stress' ? this.keep() : [], lines = [], arrows = [], solid = this.mode === 'stress' ? this.v.shape2() : null, area = this.v.area, top = area ? area.y0 : 0, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     if (solid) for (const [a, b] of this.v.shafts()) { const q = [[a.x, a.y], [b.x, b.y]]; lines.push(q); arrows.push(q); }
     for (const l of this.labels || []) {
+      if (l.says) { const t = l.says + (l.load.far ? ', on the side turned away' : ''); if (l.el.textContent !== t) l.el.textContent = t; }
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight;
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
       if (l.under) { const p = this.v.project(l.under), row = this.labels.filter((o) => o.under).map((o) => this.v.project(o.under).y).filter((y) => Math.abs(y - p.y) < 24); put(el, p.x - w / 2, Math.max(...row) - 2); continue; } // the name of a flat piece
@@ -356,7 +361,7 @@ export class Stage {
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
-    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); const now = { ...base, parts, dims }; this.v.setting(this.wall(now)); this.dims.set(this.reach(now, this.local(base, dims, false)), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */
@@ -368,9 +373,9 @@ export class Stage {
   editing(on) { if (!!this.edit_ === on) return; this.edit_ = on; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   async toggleOld() {
-    const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;
+    const on = !this.oldOn, view = this.view, prev = this.before_; this.oldOn = on;
     if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
-    if (this.view !== view) return; this.setDims(view, prev); this.old.textContent = on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
+    if (this.view !== view) return; this.v.setting(this.wall(view)); this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
   async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 

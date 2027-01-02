@@ -338,13 +338,14 @@ def spur_gear(job, s, man, get):
         w = W[name]
         if w["kind"] != "bore":
             continue
-        # the key fills its seats, level with the gear's face, and the shaft's own seat is closed just past it (DIN 6885-1 form A has a closed seat), so nothing is left standing open
+        # the key fills its seats, and the shaft's own seat is closed just past it (DIN 6885-1 form A has a closed seat), so nothing is left standing open
         r, k, over = w["shaft_mm"] / 2, w["key"], 1.2 * w["shaft_mm"]
         up = F + w["hub_l"]
         lo = up - k["L"]
         parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + PROUD * r, over + lo - 0.1, over + up + 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="polished", grain=[0, 0, 1]))
+        sunk = min(0.12 * k["L"], 0.45 * k["b"])          # pushed in past the face, as it is left when it is driven home, so its seat shows round it
         y = r + k["t2"] - 0.1 - k["h"]                                                            # the key stands 0.1 mm clear of the top of its seat
-        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up - sunk, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
         turn += [rides(f"{name}_{q}_turn", f"{name}_{q}", turn[p]) for q in ("shaft", "key")]
     return parts, turn
 
