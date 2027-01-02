@@ -10,8 +10,10 @@ Stages (each optional; each writes its own JSON and is timed in verify_timing.js
   modal        list of solid_modal specs: natural frequencies of a solid part against the frequencies that excite it (solid_modal.py)
   buckling     list of solid_buckling specs: linear buckling load factor of a solid part (solid_buckling.py)
   contact      list of solid_contact specs: contact between solid parts (solid_contact.py)
+  plastic      list of solid_plastic specs: collapse load, plastic strain and permanent set of a solid part (solid_plastic.py)
+  bolted_fe    list of solid_bolted specs: bolted joints with preload between solid parts (solid_bolted_fe.py)
 Manifest keys: name, revision, signer, model (+ set) for the mechanism, "loads" (shared by statics and drives), then the stages above.
-The last three take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
+The last five take the solid_fea vocabulary (geometry, maxh_mm, material | E_mpa + nu, fixes, loads), need no "model", and use Netgen (pip install -e .[cad,fea]), imported only
 when the stage is there. Every row a check returns is an evidence row. No rows, a value or limit that is not a finite number, a row or check that reports a fail, or a solver that raises
 is a FAILED row; bad input, an empty list or a missing package stops the run without a record. Each of these specs runs in its own Python process, so a crash inside Netgen is a
 FAILED row too, and so is one that takes longer than its time limit: "time_limit_s" in the spec, else "solid_time_limit_s" in the manifest, else 1800 s.
@@ -61,8 +63,8 @@ SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "functi
        ("drives", "transmission"): _T("kind ratio efficiency lead_mm pitch_dia_mm mu mu_dry lubricant lube_interval thread_angle_deg rolling_mu moving_parts moving_mass_kg travel_per_rev_mm extra_force_n"),
        ("halfplane", "planes"): _T("point normal min_mm label"), ("fatigue", "loads"): _T("name max_n min_n cycles"),
        ("tolerance", "links"): _T("name type nominal sign tol datum position zone modifier mmc lmc actual")}
-SOLID_STAGES = ("modal", "buckling", "contact")
-KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py) refuses a key it does not know
+SOLID_STAGES = ("modal", "buckling", "contact", "plastic", "bolted_fe")
+KEYS.update({st: None for st in SOLID_STAGES})       # None: the check itself (solid_modal.py, solid_buckling.py, solid_contact.py, solid_plastic.py, solid_bolted_fe.py) refuses a key it does not know
 ONE = ("clash", "mates", "statics", "electrical")              # one spec; every other stage is a list of them
 # what a check assumes when the manifest does not say: written into the row, so a default is never mistaken for an input
 DEFAULTS = {
