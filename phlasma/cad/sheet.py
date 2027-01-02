@@ -1401,19 +1401,76 @@ def _tidy(title):
     return t[:1].upper() + t[1:]
 
 
-def picture(shapes, px=900.0):
-    """the outlines of solids seen from a corner, as one SVG in the colour of the text round it: for a page that has to print"""
-    from build123d import Compound
-    d, u = np.array([0.55, -0.70, 0.45]), np.array([0.0, 0.0, 1.0])
-    d = d / np.linalg.norm(d)
-    u = u - d * d[2]
-    got = Compound(children=[s for q in shapes for s in q.solids()])
-    vis, _ = _project_poly_dir(got, d, u / np.linalg.norm(u), 0.05)
-    lines = [p for p, _ in _once([(_flatten(e), False) for e in vis])]
-    x0, y0, x1, y1 = _bounds(lines)
-    k = px / max(x1 - x0, 1.5 * (y1 - y0), 1e-9)
-    path = " ".join("M" + " ".join(f"{(x - x0) * k:.1f} {(y1 - y) * k:.1f}" for x, y in p) for p in lines)
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
+def picture(meshes, d=(0.55, -0.70, 0.45), up=(0.0, 0.0, 1.0), px=900.0):
+    """a thing drawn in lines from one side, as one SVG in the colour of the text round it: for a page that has to print. meshes: [(points, triangles, fine)], all in their places;
+    fine: draw its edges thin (a thread). d points from the thing to the eye. An edge is drawn where two faces meet at an angle or where a round wall turns away, and only where
+    nothing nearer covers it, by a raster of depths"""
+    d, up = np.array(d, float), np.array(up, float)
+    d /= np.linalg.norm(d)
+    x = np.cross(up, d)
+    x /= np.linalg.norm(x)
+    R = np.array([x, np.cross(d, x), d])
+    M = []
+    for v, f, fine in meshes:
+        v, back = np.unique(np.round(np.asarray(v, float), 4), axis=0, return_inverse=True)          # corners that shading split are one corner again
+        f = back.reshape(-1)[np.asarray(f, int)]
+        f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+        M.append((v @ R.T, f, fine))
+    P = np.vstack([v for v, _, _ in M])
+    lo, hi = P.min(0), P.max(0)
+    k = px / max(hi[0] - lo[0], 1.5 * (hi[1] - lo[1]), 1e-9)
+    w, h = (int(math.ceil(q)) + 3 for q in (hi[:2] - lo[:2]) * k)
+    Z = np.full((h, w), -1e18)
+    M = [(np.column_stack([(v[:, 0] - lo[0]) * k + 1, (hi[1] - v[:, 1]) * k + 1, v[:, 2] * k]), f, fine) for v, f, fine in M]
+    for v, f, _ in M:
+        T = v[f]
+        T = T[np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])[:, 2] < 0]          # y runs down: these look at the eye; a closed body hides its other half itself
+        tiny = (T[:, :, :2].max(1) - T[:, :, :2].min(1)).max(1) < 1.0          # smaller than a dot: its middle stands for it
+        c = T[tiny].mean(1)
+        np.maximum.at(Z, (np.round(c[:, 1]).astype(int), np.round(c[:, 0]).astype(int)), c[:, 2])
+        for a, b, c in T[~tiny]:
+            x0, x1 = int(min(a[0], b[0], c[0])), int(max(a[0], b[0], c[0])) + 1
+            y0, y1 = int(min(a[1], b[1], c[1])), int(max(a[1], b[1], c[1])) + 1
+            D = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            if abs(D) < 1e-9:
+                continue
+            X, Y = np.arange(x0, x1 + 1)[None, :] - a[0], np.arange(y0, y1 + 1)[:, None] - a[1]
+            s_, t = (X * (c[1] - a[1]) - Y * (c[0] - a[0])) / D, (Y * (b[0] - a[0]) - X * (b[1] - a[1])) / D
+            z = np.where((s_ >= -1e-6) & (t >= -1e-6) & (s_ + t <= 1 + 1e-6), a[2] + s_ * (b[2] - a[2]) + t * (c[2] - a[2]), -1e18)
+            q = Z[y0:y1 + 1, x0:x1 + 1]
+            np.maximum(q, z[:q.shape[0], :q.shape[1]], out=q)
+    near = Z.copy()          # the farthest of a point and its neighbours: a line along the rim of its own part is not hidden by that rim
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            near = np.minimum(near, np.roll(np.roll(Z, dy, 0), dx, 1))
+    out = {False: [], True: []}
+    for v, f, fine in M:
+        n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        E = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+        of = np.tile(np.arange(len(f)), 3)
+        order = np.lexsort((E[:, 1], E[:, 0]))
+        E, of = E[order], of[order]
+        first = np.flatnonzero(np.r_[True, (E[1:] != E[:-1]).any(1)])
+        m = np.diff(np.r_[first, len(E)])
+        A, B = n[of[first]], n[of[np.minimum(first + 1, len(of) - 1)]]
+        plain = (m == 2) & (((A * B).sum(1) > (0.5 if fine else 0.9)) & (A[:, 2] * B[:, 2] > 0) | (A[:, 2] > 0) & (B[:, 2] > 0))          # 26 degrees: a real corner, not the next strip of a round wall; or both faces look away
+        for i in first[~plain]:
+            a, b = v[E[i, 0]], v[E[i, 1]]
+            q = a + (b - a) * np.linspace(0, 1, max(2, int(np.hypot(*(b - a)[:2]) / 1.5) + 1))[:, None]
+            see = q[:, 2] >= near[np.clip(np.round(q[:, 1]).astype(int), 0, h - 1), np.clip(np.round(q[:, 0]).astype(int), 0, w - 1)] - 1.5
+            r = 0
+            while r < len(q):
+                if see[r]:
+                    e = r
+                    while e + 1 < len(q) and see[e + 1]:
+                        e += 1
+                    if e > r:
+                        out[fine].append(f"M{q[r][0]:.1f} {q[r][1]:.1f} {q[e][0]:.1f} {q[e][1]:.1f}")
+                    r = e
+                r += 1
+    lines = "".join(f'<path stroke-width="{pen}" d="{" ".join(dict.fromkeys(out[fine]))}"/>' for fine, pen in ((False, 1.3), (True, 0.5)) if out[fine])
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 {w + 6} {h + 6}" role="img" aria-label="The whole thing, drawn in lines" fill="none" stroke="currentColor" stroke-linecap="round">{lines}</svg>'
 
 
 def _read_all(g):

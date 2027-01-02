@@ -641,7 +641,7 @@ def build(root, a, run):
                 low = under(spec, design, params)
                 if step:
                     from . import handover
-                    handover.deliver(root, specs, name, out)
+                    handover.deliver(root, specs, name, out, low=bool(low))
         except Exception as e:  # noqa: BLE001 - a part that cannot be drawn must not hide its checks
             error = repr(e)
         cs = checks(m, N, places)

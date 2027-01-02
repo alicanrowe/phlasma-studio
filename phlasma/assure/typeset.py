@@ -5,7 +5,7 @@ source as a named link instead of a raw address.
     w["pieces"]      [{"kind": "formula" | "numbers" | "text" | "link", "html": safe HTML, "text": the same in plain characters, "url": links only}]
     to_html(w)       the whole block, ready to put in a page; CSS holds the few rules it needs, all under .working
 
-Everything from the record is escaped here; the HTML holds only span, i, sub, sup, p and a (https only). Numbers go into the formula's
+Everything from the record is escaped here; the HTML holds only span, b, i, sub, sup, p and a (https only). Numbers go into the formula's
 places as the run recorded them; when one of them is not known, the line with numbers is left out."""
 import ast
 import html
@@ -15,7 +15,9 @@ import re
 
 CSS = """.working p{margin:0 0 .5em}.working .formula,.working .numbers{font-size:1.06em;line-height:1.9;overflow-x:auto}.working i{font-style:italic}
 .working sub,.working sup{font-size:.72em;line-height:0}.working .frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;line-height:1.3;margin:0 .15em}
-.working .frac>span+span{border-top:1px solid currentColor}.working .frac>span{padding:0 .3em}.working .root{display:inline-block;border-top:1px solid currentColor;padding:.1em .15em 0;line-height:1.2}"""
+.working .frac>span+span{border-top:1px solid currentColor}.working .frac>span{padding:.08em .3em .12em}.working .frac>span:first-child{padding-bottom:.22em}.working .root{display:inline-block;border-top:1px solid currentColor;padding:.1em .15em 0;line-height:1.2}
+.working .brk{display:inline-flex;align-items:center;vertical-align:middle;margin:0 .15em}.working .brk>b{align-self:stretch;margin:.1em 0;width:.28em;overflow:hidden;text-indent:-9em;font-weight:400}
+.working .brk>b:first-child{border-left:1.3px solid;border-radius:100% 0 0 100%/50% 0 0 50%}.working .brk>b:last-child{border-right:1.3px solid;border-radius:0 100% 100% 0/0 50% 50% 0}.working .brk>span{padding:0 .05em}"""
 
 GREEK = {"alpha": "\u03b1", "beta": "\u03b2", "delta": "\u03b4", "eta": "\u03b7", "theta": "\u03b8", "lambda": "\u03bb", "mu": "\u03bc", "nu": "\u03bd", "pi": "\u03c0", "rho": "\u03c1", "sigma": "\u03c3", "tau": "\u03c4", "phi": "\u03c6", "omega": "\u03c9"}
 # names the generators write as one word -> (letter, what stands under it)
@@ -95,13 +97,18 @@ def _rank(t):
     return 2 if isinstance(t, ast.UnaryOp) else 4
 
 
+def _round(h):
+    """html in round brackets, as tall as what they hold: a pair of letters beside a fraction stands loose"""
+    return f'<span class="brk"><b>(</b><span>{h}</span><b>)</b></span>' if 'class="frac"' in h or 'class="brk"' in h else f"({h})"
+
+
 def _set(t, put):
     """(html, text) of a tree; put: {name: number} to fill in, or None for the letters"""
     def part(x, need):
         h, s = _set(x, put)
         r = _rank(x)
         plain = r >= need if not (isinstance(x, ast.BinOp) and isinstance(x.op, ast.Div)) else True
-        return (h if r >= need else f"({h})"), (s if plain and not (need > 1 and isinstance(x, ast.BinOp) and isinstance(x.op, ast.Div)) else f"({s})")
+        return (h if r >= need else _round(h)), (s if plain and not (need > 1 and isinstance(x, ast.BinOp) and isinstance(x.op, ast.Div)) else f"({s})")
     if isinstance(t, ast.Constant):
         return _num(t.value)
     if isinstance(t, ast.Name):
@@ -114,7 +121,7 @@ def _set(t, put):
     if isinstance(t, ast.Call):
         args = [_set(a, put) for a in t.args]
         h, s = ", ".join(a[0] for a in args), ", ".join(a[1] for a in args)
-        return (f"\u221a<span class=\"root\">{h}</span>", f"\u221a({s})") if t.func.id == "sqrt" else (f"{t.func.id}({h})", f"{t.func.id}({s})")
+        return (f"\u221a<span class=\"root\">{h}</span>", f"\u221a({s})") if t.func.id == "sqrt" else (f"{t.func.id}{_round(h)}", f"{t.func.id}({s})")
     a, b, op = t.left, t.right, type(t.op)
     if op is ast.Div:
         (ah, as_), (bh, bs) = _set(a, put), _set(b, put)
@@ -122,7 +129,7 @@ def _set(t, put):
     if op is ast.Pow:
         (ah, as_), (bh, bs) = part(a, 4), _set(b, put)
         if isinstance(a, ast.BinOp) and isinstance(a.op, ast.Div):
-            ah = f"({ah})"
+            ah = _round(ah)
         return f"{ah}<sup>{bh}</sup>", as_ + (UP.get(bs) or f"^{bs}")
     if op in (ast.Add, ast.Sub):
         (ah, as_), (bh, bs) = part(a, 1), part(b, 1 if op is ast.Add else 2)

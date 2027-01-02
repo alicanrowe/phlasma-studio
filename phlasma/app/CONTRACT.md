@@ -20,7 +20,8 @@
 | `GET /api/runs/ID/fixes` | `{state: "searching" or "done", fixes: [{text, set: {key: value or null}, result: "verified" or "buildable", run: id or null, change}], tried?, note?}`: single changes that were really run and cure a failed or refused run, smallest `change` first. A number is moved until each strength has 1.1 times what it needs where that can be had, and a plate thickness only to one that is sold. The first call starts the search; ask again every second or so until `done`. Fixes appear as they are found and turn from buildable to verified |
 | `POST /api/preview {verb, job, base: id}` | fast rebuild with no checks: `{parts, joints, dims}`, or `{unsupported: true, why}`, or `{superseded: true}` when a newer request for the same run overtook it (ignore it). See Preview |
 | `GET /api/runs/ID/files/PATH` | any file named in a View (`glb`, `path`, `url`); add `?download` to save it |
-| `GET /api/runs/ID/export.zip`, `/job.json` | everything to make the part; the job that made it |
+| `GET /api/runs/ID/export.zip`, `/job.json` | everything to make the part, named after it ("Angle bracket, 120 x 80 mm.zip", `handover.zip_name`); the job that made it |
+| `GET /api/runs/ID/files/PATH.dxf?sheet` | the DXF drawn as an SVG on white paper, for the large view in the files window; 404 when it holds nothing that can be drawn |
 
 Errors are `{error: sentence}` with the HTTP status; 507 means the disk is full.
 
@@ -50,7 +51,7 @@ Optional keys:
 - Input `zero`: the words to show instead of 0 ("none", "not set"). An input's `default` is what the generator uses when the job leaves it out.
 - Part `context: true`: drawn to show where the rest sits, not something this run designed or checked. Draw it see-through. Several parts may share one `glb`, each with its own pose. `step` is null for a part that is bought or only sized.
 - Part `shown: "context"`: bought or fitting hardware drawn so the thing can be recognised (a handle, rails, motors' ends, hubs, flanges). Draw it solid, in its real material. It isn't in the sealed record: the View's `context_note` says so in one sentence, and the window prints it once.
-- A screw jack draws its `thrust_bearing`, `top_support` and `top_bearing` this way: in proportion to the screw, not chosen from a catalogue, and `context_note` says so.
+- A screw jack draws its `thrust_bearing`, `collar`, `foot_plate`, posts, `coupling`, `top_support` and `top_bearing` this way. The thrust bearing is a listed part (NSK, `cad/screw_jack.py THRUST`) at the maker's sizes and has a check of its own; the rest are in proportion, not checked, and `context_note` says so.
 - Part `finish`: "plate" (sheet stock, brushed along `grain`), "ground", "turned", "blackoxide", "zinc", "bronze", "cast", "painted", "rubber". `grain` is a direction in the part's own frame. `thread` `{d, pitch, length}`: the thread in the mesh is real geometry; the part's own file is a plain rod.
 - View `section: {label, on}` with part `section_glb`: the part with its front half (the side facing -Y) cut away. With the section on, draw it in place of `glb`, solid, also for a `context: true` part. Parts without one stay whole, as shafts and keys do on a section drawing. `on` is how it starts.
 - Check `reason`: one short line to stand beside the verdict (what its number leaves out or takes in). Check `rule: true`: a layout rule that is meant to be met exactly, so it is never `tight` and never the `closest`.
