@@ -938,13 +938,14 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
             vm, raw = f.von_mises(u)
             keep = np.where(out, 0.0, vm)
             i, d = int(keep.argmax()), np.linalg.norm(u, axis=1)
+            at_ = i
             peak, where = float(keep[i]), f.p[i]
             if len(ei):
                 b = vm[ei] + hi * (vm[eo] - vm[ei])
                 j = int(b.argmax())
                 if b[j] > peak:
-                    peak, where = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]])
-            one = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
+                    peak, where, at_ = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]]), int(eo[j] if hi[j] > 0.5 else ei[j])
+            one = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw, **({"mode": GR.mode(f.sig[:, at_], *f.wood)} if f.wood else {}),
                    "deflection_mm": float(d.max()), "deflection_at": f.X[int(d.argmax())].tolist(), "reactions": rc, "applied_n": ap.tolist(),
                    "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
             if FIELD is not None and not (name in FIELD and FIELD[name]["tets"] == len(f.conn) and FIELD[name]["peak"] >= peak):          # of a case held two ways, the worse one
@@ -957,7 +958,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
             r["ways"].append("free on the bolts")
             r["also"].append(rc)
             if one["von_mises_mpa"] > r["von_mises_mpa"]:
-                r.update({k: one[k] for k in ("von_mises_mpa", "at", "raw_max_mpa", "raw_at", "raw_element_max_mpa")})
+                r.update({k: one[k] for k in ("von_mises_mpa", "at", "raw_max_mpa", "raw_at", "raw_element_max_mpa", "mode") if k in one})
             if one["deflection_mm"] > r["deflection_mm"]:
                 r.update({k: one[k] for k in ("deflection_mm", "deflection_at")})
             r["balance_error"] = max(r["balance_error"], one["balance_error"])
@@ -1361,7 +1362,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
     for c, r in res.items():
         s, held = r["von_mises_mpa"], base + _behind(W, fixed, r)
         rows.append(row(f"strength ({c})", mat["sy"] / max(s, 1e-9), sf, ">=", "x", sf_src,
-                        f"FEA, {info['tets']} tets: {'the strain on the wood put together by the Tsai-Hill criterion, as a pull across the grain, in the place of' if mat.get('grain') else 'highest'} von Mises {s:.2f} MPa outside the support zones at {_xyz(r['at'])} against {mat['sy']:g} MPa{_at_washer(W, found, r)}; raw maximum with them {r['raw_max_mpa']:.2f} MPa", held, "Is it strong enough?"))
+                        f"FEA, {info['tets']} tets: {'the strain on the wood put together by the Tsai-Hill criterion, as a pull across the grain, in the place of' if mat.get('grain') else 'highest'} von Mises {s:.2f} MPa outside the support zones at {_xyz(r['at'])} against {mat['sy']:g} MPa{_at_washer(W, found, r)}{'; there ' + r['mode'] if r.get('mode') else ''}; raw maximum with them {r['raw_max_mpa']:.2f} MPa", held, "Is it strong enough?"))
         if lim.get("max_deflection_mm"):
             rows.append(row(f"deflection ({c})", r["deflection_mm"], lim["max_deflection_mm"], "<=", "mm", "stated", f"FEA: largest movement of any point, give at the supports included", held, "Is it stiff enough?"))
         if any(W[i].get("backed") is None for i in r["no_ground"]):

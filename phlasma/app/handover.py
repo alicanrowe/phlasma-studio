@@ -37,6 +37,12 @@ def _nice(s):
     return s[:1].upper() + s[1:]
 
 
+def wooden(v):
+    """is this part of solid wood?"""
+    from ..request import timber
+    return timber.solid({"material": next((i["value"] for i in v.get("inputs") or [] if i["key"] == "material"), None)})
+
+
 def files(v):
     """the view's files again, grouped, named and in the order to show. A version that fails has nothing to cut or send: its drawings stay, under "more\""""
     out, failed = [], v.get("status") == "failed" and v.get("verb") in catalog.CATALOG
@@ -57,7 +63,7 @@ def files(v):
         elif v.get("verb") == "make":
             part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
             if ext == ".dxf" and not stem.endswith(".drawing"):
-                group, label, about = "cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router."
+                group, label, about = "cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router." if not wooden(v) else "The outline at full size, in mm, for a router, or to print and stick on the board as a pattern to saw along."
             elif ext == ".stl" and now == "fdm":
                 group, label, about = "print", "STL for a 3D printer", "The part itself, in mm. Open it in your printer\u2019s slicer."
         elif "/cut/" in path and ext == ".dxf":

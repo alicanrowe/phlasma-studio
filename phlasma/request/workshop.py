@@ -4,8 +4,10 @@ import math
 import re
 
 from ..cad import deliver as DL, fits
+from . import timber
 
 LENGTHS = (4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200)          # mm, lengths a socket head cap screw is sold in: ISO 4762, as tabulated at fasten.it (the page synth/_shared.py reads its heads from)
+WIDEST = 200.0        # mm, the widest board most yards sell without asking. MY CHOICE
 EDGE = 0.5            # mm taken off sharp edges, as on every other sheet here (ours)
 PLASTIC = ("fdm",)
 
@@ -78,6 +80,11 @@ def stock(solid, spec, q):
         a, b = math.ceil(side[0] + side[1]), math.ceil(side[1] if side[1] != side[0] else side[0])
         area = q["volume"] / t
         return {"shape": "sheet", "say": f"{_mm(t)} mm thick, about {area / 100:.0f} cm\u00b2 before bending", "kg": round(1.2 * q["volume"] * q["kg_mm3"], 3), "spare": f"A piece of {a} x {b} mm is enough for most ways of laying it out. The flat shape depends on your bending tools.", "sheet": f"{_mm(t)} mm sheet, bent"}
+    if timber.solid(spec) and q["process"] != "laser":
+        t, long, wide = timber.board(spec, ext)
+        glue = " It is wider than most boards are sold: glue it up from narrower ones, with the grain of all of them running the same way." if wide > WIDEST else ""
+        return {"shape": "board", "say": f"{_mm(t)} mm thick once planed, at least {math.ceil(long)} mm along the grain and {math.ceil(wide)} mm across it", "kg": round(t * long * wide * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm board",
+                "spare": f"Choose a piece that is dry and has no knots: the strength is that of clear, straight-grained wood.{glue}", "t": t, "wide": wide}
     got = DL.stock(solid, name, q["t"] if q["flat"] else None, rho=q["kg_mm3"] * 1e9)
     if q["flat"]:
         sold = DL._sold(q["t"], name)
@@ -102,7 +109,9 @@ def screws(spec, cand, q):
     from .synth._shared import SCREWS
     out = []
     for i in (cand.get("interfaces") or {}).values():
-        if i.get("kind") != "bolt_pattern" or not i.get("screw"):
+        asked = next((f for f in spec.get("interfaces") or [] if f.get("id") == i.get("id")), {})
+        ws = i.get("wood_screw") or asked.get("wood_screw")
+        if i.get("kind") != "bolt_pattern" or not (i.get("screw") or ws):
             continue
         k, tapped = "xyz".index(i["normal"][1]), i.get("hole") == "tapped"
         d = next((t["d"] for t in q["threads"] if t["thread"] == i["screw"] and t["d"]), None) if tapped else i.get("d_mm")
@@ -111,8 +120,8 @@ def screws(spec, cand, q):
         fixed = i.get("role") == "fixed"
         wall = fixed and i["normal"][1] != "z"
         word = re.search(r"\b(wall|post|column|door|fence|ceiling|beam|bench|table|floor|frame|motor|plate)\b", str(spec.get("text") or ""), re.I)
-        out.append({"screw": i["screw"], "count": int(i.get("count") or 1), "tapped": tapped, "grip": float(np.median([h["len"] for h in mine])) - sunk if mine else None, "head": "sunk" if i.get("countersunk") else "pocket" if i.get("counterbored") else "flat",
-                    "on": ("the " + (word[1].lower() if word and word[1].lower() in ("wall", "post", "column", "door", "fence", "ceiling", "beam") else "wall") if wall else "what it is fixed to") if fixed else "the part that goes on it", "wall": wall, "tab": SCREWS.get(i["screw"])})
+        out.append({"screw": ws or i["screw"], "wood": bool(ws), "d": d, "count": int(i.get("count") or 1), "tapped": tapped, "grip": float(np.median([h["len"] for h in mine])) - sunk if mine else None, "head": "sunk" if i.get("countersunk") else "pocket" if i.get("counterbored") else "flat",
+                    "on": ("the " + (word[1].lower() if word and word[1].lower() in ("wall", "post", "column", "door", "fence", "ceiling", "beam") else "wall") if wall else "what it is fixed to") if fixed else "the part that goes on it", "wall": wall, "tab": SCREWS.get(i.get("screw"))})
     return out
 
 
@@ -125,9 +134,12 @@ def buy(spec, q, got, sc):
     n = material(spec.get("material"))
     rows = [{**DL.item({"filament": f"Filament, {n}"}.get(got["shape"], f"{got['shape'].capitalize()}, {n}"), 1, got["say"], f"The finished part weighs {DL.weight(q['mass'] / 1000)}." + (f" {got['spare']}" if got.get("spare") else "")), **({"kg": got["kg"]} if got.get("kg") else {})}]
     for s in sc:
-        t, d = s["tab"] or {}, float(s["screw"][1:])
         if s["grip"] is None:
             continue
+        if s["wood"]:
+            rows.append(DL.item(f"Wood screw {s['screw']}", s["count"], f"{s['screw']} wood screw, {_mm(s['d'])} mm thick at the shank", f"The first {_mm(s['grip'])} mm are used up by the part, so buy them that much longer than the thread needs in {s['on']}. What they bite into is not checked."))
+            continue
+        t, d = s["tab"] or {}, float(s["screw"][1:])
         g = _mm(s["grip"])
         if s["tapped"]:
             rows.append(DL.item(f"Screw {s['screw']}", s["count"], f"{s['screw']}, length: the thickness of what it holds plus {_mm(min(s['grip'], 1.5 * d))} mm", f"The thread here is {g} mm long. A longer screw runs out of thread or comes out at the back."))
@@ -157,6 +169,9 @@ def steps(spec, cand, q, got, sc):
     elif proc == "sheet" and not q["flat"]:
         L.append(f"Cut the flat shape from {_mm(q['t'])} mm sheet. Work its length out for your own bending tools, or ask the shop that bends it.")
         L.append("Drill or cut the holes before bending, and bend to the inside radius on the drawing.")
+    elif got.get("shape") == "board":
+        L.append(f"Plane the board to {_mm(sorted(e for k, e in enumerate(ext) if "xyz"[k] != spec.get("grain"))[0])} mm and draw the outline on it from the drawing, with the grain running {timber.grain_words(spec)}.")
+        L.append("Saw it out a little outside the line, with a bandsaw or a jigsaw, then plane or sand down to the line.")
     elif q["flat"]:
         sold = DL._sold(q["t"], spec.get("material"))
         if sold > q["t"] + 1e-6:
@@ -174,7 +189,7 @@ def steps(spec, cand, q, got, sc):
     for h in q["stacks"]:
         t = next((t for t in q["threads"] if t["d"] and abs(t["d"] - h["d"]) < 0.06), None)
         (taps if t else plain).setdefault((round(h["d"], 2), h["through"], t["thread"] if t else None, tuple(round(c, 1) for c in h["sunk"] or ())), []).append(h)
-    cut = bool(q["flat"]) and proc in ("laser", "cnc")
+    cut = bool(q["flat"]) and proc in ("laser", "cnc") and got.get("shape") != "board"
     reamed = [i for i in spec.get("interfaces") or [] if i.get("kind") == "bore" and i.get("fit") in ("H7", "press")]
     for (d, through, _, sunk), g in sorted(plain.items(), key=lambda q_: q_[0][0]):
         n, big = _n(len(g), "hole"), d > 13          # 13 mm: what an ordinary drill chuck holds (ours)
@@ -194,9 +209,11 @@ def steps(spec, cand, q, got, sc):
     for (d, through, t, _), g in taps.items():
         how = "right through" if through else f"{_mm(g[0]['len'])} mm deep"
         L.append((f"Drill {_n(len(g), 'hole')} {_mm(d)} mm, {how}, and tap {'it' if len(g) == 1 else 'them'} {t}." if proc != "fdm" else f"Run an {t} tap through the {_n(len(g), 'hole')} marked {t}, slowly.") + ("" if through or proc == "fdm" else " The tap stops a little above the bottom of the hole."))
-    L.append("Take off the supports and the brim, and clean the holes out with a drill turned by hand." if proc == "fdm" else f"Take {EDGE:g} mm off every sharp edge with a file or a deburring tool" + (", inside the holes too." if q["stacks"] else "."))
+    L.append("Take off the supports and the brim, and clean the holes out with a drill turned by hand." if proc == "fdm" else "Round the edges lightly and smooth it with sandpaper, along the grain." if got.get("shape") == "board" else f"Take {EDGE:g} mm off every sharp edge with a file or a deburring tool" + (", inside the holes too." if q["stacks"] else "."))
     if sc and sc[0]["wall"] and not sc[0]["tapped"]:
         L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and fix it with every screw. {sc[0]['on'][:1].upper() + sc[0]['on'][1:]} and its fixings are not checked.")
+    if got.get("shape") == "board":
+        L.append(timber.season(spec, got["wide"]))
     return L
 
 
@@ -204,6 +221,8 @@ def note(spec, q):
     """the workshop note of the drawing, in the same words as the other sheets"""
     if q["process"] == "fdm":
         return "3D print solid, 100% infill. Remove supports and brim."
+    if timber.solid(spec) and q["process"] != "laser":
+        return f"Grain runs {timber.grain_words(spec)}. Clear, straight-grained wood. Round edges lightly and sand along the grain."
     bend = " Bend radii are inside radii." if q["process"] == "sheet" and not q["flat"] else ""
     return f"Break sharp edges {EDGE:g} mm. Finish as {'cut' if q['flat'] else 'machined' if not bend else 'bent'}, no coating.{bend}"
 

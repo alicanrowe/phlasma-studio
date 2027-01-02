@@ -105,6 +105,35 @@ def screw(spec, f, inch):
     return next((s for s in INCH if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), INCH[-1]) if inch else next((s for s in METRIC if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), METRIC[-1])
 
 
+# how much a board of each wood grows across its grain for every point its moisture rises, as a share of its width: the larger, tangential coefficient, table 13-5 (chapter 13, treesearch/62261, read 2 Jan 2027)
+SWELL = {"white_oak": 0.00376, "red_oak": 0.00304, "ash": 0.00274, "walnut": 0.00274, "hard_maple": 0.00353, "cherry": 0.00248, "beech": 0.00431, "yellow_pine": 0.00259, "white_pine": 0.00212}
+POINTS = 4.0        # points of moisture a board indoors goes through between a heated winter and a damp summer. MY CHOICE
+
+
+def board(spec, ext):
+    """(thickness of the planed board a part is cut from, its length along the grain, its width across it), mm. The part lies in the board with its thinnest side across the grain"""
+    g = "xyz".index(spec.get("grain") or "xyz"[max(range(3), key=lambda k: ext[k])])
+    t, w = sorted(ext[k] for k in range(3) if k != g)
+    return next((b for b in board_list(spec["material"]) if b >= t - 0.2), math.ceil(t)), ext[g], w
+
+
+def grain_words(spec):
+    """"along the arm": which way the grain runs, by the name of what it runs along"""
+    g, f = spec.get("grain"), _fixed(spec)
+    if is_bracket(spec) and g:
+        out = f["normal"][1]
+        return "along the arm" if g == out else "up the back" if g == ("z" if out != "z" else "x") else "across the width"
+    size = {a: v.get("eq") or v.get("max") or 0 for a, v in (spec.get("size_mm") or {}).items()}
+    big = sorted((a for a in size), key=lambda a: -size[a])
+    return "along the length" if not g or not big or g == big[0] else "across the width" if len(big) > 1 and g == big[1] else "through the thickness"
+
+
+def season(spec, wide):
+    """a sentence on how much the part moves with the seasons"""
+    v = wide * SWELL.get(spec["material"], 0.0035) * POINTS
+    return f"Wood moves with the seasons: across its grain this part is about {v:.1f} mm wider in a damp summer than in a heated winter, and along its grain it hardly changes."
+
+
 def moves(spec, n):
     """[(name, from, [to], change(spec, to))]: what may be tried when the screws of a wall bracket are what fails, cheapest first. Wider apart, one more, the next size up, a thicker board. Each is put in the way the
     window puts an edit in, so what was seen to pass is what the person gets"""
@@ -221,7 +250,7 @@ def settle(spec, text=None, word=None):
     for i in rows:
         key, iid = f"interfaces.{i['id']}", i["id"]
         gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))
-        said = "#" + gauge[1] if gauge and i.get("hole") == "plain" else i.get("wood_screw")
+        said = i.get("wood_screw") or ("#" + gauge[1] if gauge and i.get("hole") == "plain" else None)
         open_ = key + ".screw" in why and "no screw size" in str(why[key + ".screw"]["why"])
         if i is f and wall and i.get("layout") == "line" and (key + ".dy" in why and str(why[key + ".dy"]["why"]).startswith("hole spacing not stated")):
             i["dy"], reason = spread(spec, {**i, "d_mm": i.get("d_mm") or 5.0})

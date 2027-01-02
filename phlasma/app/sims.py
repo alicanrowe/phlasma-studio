@@ -73,10 +73,10 @@ def _six(t):
     return np.stack([t[0, 0], t[1, 1], t[2, 2], t[0, 1], t[1, 2], t[0, 2]], 1)
 
 
-def between(p, tri, vm, u, six, near=0.02, passes=2):
+def between(p, tri, vm, u, six, near=0.02, passes=2, figure=_mises):
     """put points on the edges where the stress between two solved points is not what a straight blend of their two figures gives. A bent plate is squeezed on one face and stretched
     on the other: its edge reads high, nothing, high, and a mesh with no point halfway would be painted high all the way through. Each part of the stress does run straight across one of the
-    solver's elements, so it is that which is blended, and the von Mises figure is worked out from it. `near`: what may be left as it is, of the highest stress.
+    solver's elements, so it is that which is blended, and the von Mises figure is worked out from it (`figure`: another one, for wood). `near`: what may be left as it is, of the highest stress.
     -> p, tri, vm, u, six and, for every point, the two it came from (a solved point names itself twice)"""
     import numpy as np
     from_ = np.stack([np.arange(len(p))] * 2, 1)
@@ -85,7 +85,7 @@ def between(p, tri, vm, u, six, near=0.02, passes=2):
         edges, at = np.unique(e.reshape(-1, 2), axis=0, return_inverse=True)
         a, b = edges.T
         six2 = (six[a] + six[b]) / 2
-        mid = _mises(six2)
+        mid = figure(six2)
         cut = np.abs(mid - (vm[a] + vm[b]) / 2) > near * vm.max()
         if not cut.any():
             break
