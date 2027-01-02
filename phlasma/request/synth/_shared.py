@@ -7,6 +7,8 @@ Frame: a family builds in (u, v, q): u, v are the face axes of CONTRACT.md and q
 string of the design's params."""
 import math
 
+from ..schema import turn
+
 # Clearance hole: normal series of ASME B18.2.8, read at https://amesweb.info/Screws/Metric-Clearance-Hole-Chart.aspx. Machinery's Handbook 31st ed.
 # says its metric clearance holes agree with ISO 273, whose medium series this is; ISO 273 itself (paywalled) was not read.
 # pitch, head (dk max plain), head_h (k max): ISO 4762 as tabulated at https://fasten.it/norms/norm/din_en_iso_4762
@@ -321,8 +323,8 @@ def edge_min(d, screw, wall, seat=True):
 
 
 def slot_circles(u, v, w, l, along):
-    h = (l - w) / 2
-    return [[u - h, v, w], [u + h, v, w]] if along != "v" else [[u, v - h, w], [u, v + h, w]]
+    (c, s), h = turn(along), (l - w) / 2
+    return [[u - h, v, w], [u + h, v, w]] if along == "u" else [[u, v - h, w], [u, v + h, w]] if along == "v" else [[u - h * c, v - h * s, w], [u + h * c, v + h * s, w]]
 
 
 def milled_r(dims, depth, process):
@@ -561,7 +563,7 @@ class Stack:
                 it.update(w=w, l=l, along=al, pts=pts, depth=i.get("depth_mm"))
                 for p in pts:
                     c = [uv[0] + p[0], uv[1] + p[1]]
-                    hu, hv = (l / 2, w / 2) if al == "u" else (w / 2, l / 2)
+                    hu, hv = (abs(q) * (l - w) / 2 + w / 2 for q in turn(al))
                     self.regions.append({"id": i["id"], "c": c, "half": [hu + wall, hv + wall], "open": [hu, hv], "hole": True})
             elif kind == "cavity":
                 it["depth"] = i.get("depth_mm")
