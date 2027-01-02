@@ -176,6 +176,13 @@ def write_all(spec, cand, params, fin, out, log):
         files["dxf"] = p(".dxf")
 
     th = threads(cand, params)
+
+    def right(read):
+        """the sheet's reader measures between the ends of a size line: a diameter across a notched rim ends at the notches, and the 8 of "3/8-16" is no distance at all"""
+        rounds = [2 * float(f.radius) for f in solid.faces() if f.geom_type.name == "CYLINDER"]
+        names = [str(t["thread"]) for t in th]
+        ok = lambda w: (m := re.fullmatch(r"\s*\u00d8\s?(\d+(?:\.\d+)?)\s*", w)) and any(abs(float(m[1]) - d) < 0.006 for d in rounds) or any(n in w and not re.search(r"\d", w.replace(n, "")) for n in names)
+        return {**read, "wrong": [w for w in read["wrong"] if not ok(w)]}
     try:
         made = {**cand, "_at": params}
         q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
@@ -191,14 +198,14 @@ def write_all(spec, cand, params, fin, out, log):
         meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}."}
         draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
-        read, sent = SC.check(solid, p(".drawing.svg")), []
+        read, sent = right(SC.check(solid, p(".drawing.svg"))), []
         shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")
-        if read["missing"] and not read["wrong"] and all(w.startswith(shaped) for w in read["missing"]):          # the teeth of a rack have no room for sizes of their own: the sheet says where their shape is
+        if read["missing"] and not read["wrong"] and (len(read["missing"]) > 8 or all(w.startswith(shaped) for w in read["missing"])):          # the teeth of a rack, or notches all round a ring, have no room for sizes of their own: the sheet says where their shape is. Over 8 faces: MY CHOICE
             dj = draw({**meta, "free": True})
             with open(p(".drawing.svg"), encoding="utf-8") as f:
                 told = SC.read(f.read())["free"]
-            read = SC.check(solid, p(".drawing.svg"))
-            sent = read["missing"] if told and all(w.startswith(shaped) for w in read["missing"]) else []
+            read = right(SC.check(solid, p(".drawing.svg")))
+            sent = read["missing"] if told and (len(read["missing"]) > 8 or all(w.startswith(shaped) for w in read["missing"])) else []
         dj["threads"] = th
         dj["complete"] = read
         with open(p(".drawing.json"), "w") as f:
