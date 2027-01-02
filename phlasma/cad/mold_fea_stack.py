@@ -6,8 +6,8 @@ on air under the core's feet passes every single-piece check and breaks when the
 
 Model    every part is its own body of 8-node bricks with incompatible modes on its own grid, which starts on the part's own underside, with its own E. A brick that the surface
          cuts keeps the stiffness of its solid part only (finite cell method), so skins that run across the grid keep their thickness.
-         Parts touch through springs at points sampled on the facing surfaces (mold_gates.contacts): a spring only pushes, it starts at the gap measured there, and it takes a
-         small share (`friction`) sideways. Around a bolt (`tie_mm`) the two flanges are tied. Active set until the contact pattern stops changing.
+         Parts touch through springs at points sampled on the facing surfaces (mold_gates.contacts): a spring only pushes, it starts at the gap measured there, and it rubs
+         with at most `mu` (0.2) times its push (Coulomb). Around a bolt (`tie_mm`) the two flanges are tied. Active set until the contact pattern stops changing.
 Load     "push": forces on named faces (the bridge on the cap, the rod plates on the strongback), plus rho g (fill - z) on the wet faces of the parts in the stack.
          The rod loads balance each other; what is left (the weight of the pour) goes to soft springs at the bench feet.
 Stress   von Mises, per brick the worst of its four layers along each axis, so bending of a skin is read near its surface. `max_MPa` is the largest brick; `stress_MPa` is the
@@ -91,9 +91,10 @@ class Body:
         w = np.stack([(t[:, 0] if a else 1 - t[:, 0]) * (t[:, 1] if b else 1 - t[:, 1]) * (t[:, 2] if c else 1 - t[:, 2]) for c in (0, 1) for b in (0, 1) for a in (0, 1)], 1)
         return self.conn[self.slot[tuple(q.T)]] + self.first, w
 
-    def stress(self, U):
-        """von Mises [bricks]: per brick the worst of its SUB layers along each axis (mean stress tensor of the solid sub-cells of a layer, the two outer layers carried on to the
+    def stress(self, U, measure=None):
+        """von Mises (or another `measure` of the stress tensor) [bricks]: per brick the worst of its SUB layers along each axis (mean stress tensor of the solid sub-cells of a layer, the two outer layers carried on to the
         face of the brick), which reads the bending of a skin at its surface"""
+        measure = measure or von_mises
         B_, _, C = self.cells
         D = np.array([self.E * C @ b for b in B_])                          # [SUB^3, 6, 33]
         idx = np.stack(np.unravel_index(np.arange(SUB ** 3), (SUB,) * 3), 1)
@@ -106,9 +107,9 @@ class Body:
                 n = np.stack([self.sub[i][:, idx[:, a] == s].sum(1) for s in range(SUB)], 1)
                 T = np.stack([sg[:, idx[:, a] == s].sum(1) for s in range(SUB)], 1) / np.maximum(n, 1)[:, :, None]
                 ok = n >= SUB * SUB // 2
-                v = np.where(ok, von_mises(T), 0.0)
+                v = np.where(ok, measure(T), 0.0)
                 for s, q in ((0, 1), (SUB - 1, SUB - 2)):
-                    v[:, s] = np.where(ok[:, s] & ok[:, q], von_mises(1.5 * T[:, s] - 0.5 * T[:, q]), v[:, s])
+                    v[:, s] = np.where(ok[:, s] & ok[:, q], measure(1.5 * T[:, s] - 0.5 * T[:, q]), v[:, s])
                 worst[i] = np.maximum(worst[i], v.max(1))
         return worst
 
@@ -198,7 +199,8 @@ class Springs:
         self.D = [csr_matrix(((val).ravel(), (r, 3 * col + d)), shape=(n, 3 * nn)) for d in range(3)]       # opening along x, y, z
         from scipy.sparse import diags
         self.Bn = sum(diags(self.N[:, d]) @ self.D[d] for d in range(3)).tocsr()
-        self.friction = friction
+        self.stick = np.where(self.tied, self.k, friction * self.k)          # sideways stiffness of a point that does not slide
+        self.kt = np.where(self.tied, self.k, 0.0)                          # and what it has now: nothing until slide() finds a push to rub against
 
     def open(self, u):
         return self.gap + self.Bn @ u
@@ -207,18 +209,31 @@ class Springs:
         """[(pair, P, N, gap, force on b, pushes)] of every pair"""
         D = np.stack([self.D[d] @ u for d in range(3)], 1)
         op = (D * self.N).sum(1)
-        kt = np.where(self.tied, self.k, np.where(self.gap <= 0.0, self.friction * self.k, 0.0))
+        kt = np.where(self.tied, self.k, self.kt)
         T = -kt[:, None] * (D - self.N * op[:, None]) - (np.where(self.tied | act, self.k * (op + np.where(self.tied, 0.0, self.gap)), 0.0))[:, None] * self.N
         pairs = {}
         for i, p in enumerate(self.pair):
             pairs.setdefault(p, []).append(i)
         return [(p, self.P[i], self.N[i], self.raw[i], T[i], act[i]) for p, i in pairs.items()]
 
+    def slide(self, u, act, mu):
+        """Coulomb: a point rubs with at most mu times its push, and with nothing where it does not touch. Sets the secant stiffness for the next solve; -> how much of the friction changed (0 to 1).
+        Before this was here every point of two faces that only slide past each other held like glue, and the shell seemed to carry load that it cannot get hold of"""
+        D = np.stack([self.D[d] @ u for d in range(3)], 1)
+        op = (D * self.N).sum(1)
+        s = np.linalg.norm(D - self.N * op[:, None], axis=1)
+        cap = mu * self.k * np.maximum(-(op + self.gap), 0.0) * act
+        kt = np.where(self.tied, self.k, np.minimum(self.stick, cap / np.maximum(s, 1e-9)))
+        free = ~self.tied
+        change = float((np.abs(kt - self.kt) * s)[free].sum() / max(cap[free].sum(), 1e-9))
+        self.kt = kt
+        return change
+
     def matrix(self, act):
         """(stiffness, load from the gaps) with the points `act` closed; ties hold all three ways"""
         from scipy.sparse import diags
         kn = np.where(act | self.tied, self.k, 0.0)
-        kt = np.where(self.tied, self.k, np.where(self.gap <= 0.0, self.friction * self.k, 0.0))
+        kt = np.where(self.tied, self.k, self.kt)
         on = np.flatnonzero(kn + kt > 0)
         A = None
         for d in range(3):
@@ -262,7 +277,7 @@ def _assemble(B, nn):
 
 def _linear(A, b, B, x0):
     """A u = b. Direct for small systems and where MKL PARDISO is installed (pypardiso); multigrid CG otherwise"""
-    from scipy.sparse import triu
+    from scipy.sparse import bsr_matrix, triu
     if A.shape[0] < 40000:
         from scipy.sparse.linalg import spsolve
         return spsolve(A.tocsc(), b)
@@ -271,15 +286,56 @@ def _linear(A, b, B, x0):
     except ImportError:
         import pyamg
         return pyamg.smoothed_aggregation_solver(A, B=B, symmetry="symmetric", max_coarse=500).solve(b, x0=x0, tol=1e-6, accel="cg", maxiter=1000)
-    A = A.tocsr()
-    A.sort_indices()
-    ps = pypardiso.PyPardisoSolver(mtype=2)
+    if A.format == "bsr":                                           # the lower half goes before the blocks are opened: that copy would be the largest of all
+        row = np.repeat(np.arange(len(A.indptr) - 1, dtype=A.indices.dtype), np.diff(A.indptr))
+        up = A.indices >= row
+        ptr = np.r_[0, np.cumsum(np.bincount(row[up], minlength=len(A.indptr) - 1))]
+        A = bsr_matrix((A.data[up], A.indices[up], ptr), shape=A.shape)
     T = triu(A, format="csr")
+    T.sort_indices()
+    del A
+    ps = pypardiso.PyPardisoSolver(mtype=2)
     try:
         ps.factorize(T)
         return ps.solve(T, b)
     finally:
         ps.free_memory(everything=True)
+
+
+def newton(K, S, f, u, act, R, log, rounds, jump, scale):
+    """u and the closed points of the springs S under the nodal forces f. K: stiffness without the springs, R: rigid motions (for the multigrid), jump: the first step is taken whole
+    (the start pattern `act` is a good one), scale: what 2 % of is the force left over when it stops"""
+    for it in range(rounds):             # Newton on a convex energy (a spring that only pushes is half a parabola), so a line search makes every round go down
+        C, f0 = S.matrix(act)
+        b_ = f + f0
+        v = _linear((K + C.tobsr((3, 3))).tobsr((3, 3)), b_, R, u)
+        err = np.linalg.norm(b_ - K @ v - C @ v) / np.linalg.norm(b_)
+        if not err < 1e-4:
+            raise RuntimeError(f"mold_fea_stack: the solver did not converge ({err:.1e})")
+        d = v - u
+        base = S.matrix(np.zeros(len(act), bool))[0]
+        Kd = K @ d + base @ d
+        g0, g1, o0, o1 = d @ (K @ u + base @ u - f), d @ Kd, S.open(u), S.Bn @ d
+        k_ = np.where(S.tied, 0.0, S.k)
+        slope = lambda t: g0 + t * g1 + (k_ * np.minimum(o0 + t * o1, 0.0) * o1).sum()
+        lo, hi = 0.0, 1.0
+        while slope(hi) < 0 and hi < 8:
+            hi *= 2
+        for _ in range(40):
+            t = (lo + hi) / 2
+            lo, hi = (t, hi) if slope(t) < 0 else (lo, t)
+        t = 1.0 if abs(slope(1.0)) <= 1e-9 * max(abs(slope(0.0)), 1e-30) else (lo + hi) / 2
+        if jump and it == 0:
+            t = 1.0
+        u = u + t * d
+        op = S.open(u)
+        act = op < 0.0
+        r = K @ u + base @ u - f + S.Bn.T @ (k_ * np.minimum(op, 0.0))
+        left = float(np.abs(r).sum())
+        log(f"round {it}: step {t:.2f}, {int(act.sum())} of {len(act)} points push, {left:.0f} N out of balance")
+        if left < 0.02 * scale:
+            return u, act
+    raise RuntimeError("mold_fea_stack: the contact pattern did not settle")
 
 
 def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, res=1.0, given=None, keep=None):
@@ -306,7 +362,8 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
             for r in csv.DictReader(f):
                 if r["use"] == "bolt":
                     bolts.append((np.array([float(r[k]) for k in ("x_mm", "y_mm", "z_mm")]), np.array([float(r[k]) for k in ("ax", "ay", "az")])))
-    S = Springs(B, cons, bolts, float(lp.get("tie_mm", 8.0)), float(lp.get("contact_stiffness", 2.0)), float(lp.get("friction", 0.02)))
+    S = Springs(B, cons, bolts, float(lp.get("tie_mm", 8.0)), float(lp.get("contact_stiffness", 2.0)), float(lp.get("stick", 0.1)))
+    mu = float(lp.get("mu", 0.2))
     nn = first
     K = _assemble(B, nn)
     for b in B.values():
@@ -378,7 +435,6 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
                         np.add.at(f, i[:, k], sg * T * w[:, k:k + 1])
         f = f.ravel()
         known = {p: on for p, _, _, _, _, on in (given or {}).get(case, ())}        # the points are sampled the same way: start from the pattern of the whole stack
-        jump = bool(known)
         if known:
             seen = {}
             for i, p in enumerate(S.pair):
@@ -386,40 +442,14 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
             for p, i in seen.items():
                 if len(known.get(p, ())) == len(i):
                     act[i] = known[p]
-        sc = np.abs(f[2::3]).sum()
-        for it in range(int(lp.get("max_rounds", 40))):             # Newton on a convex energy (a spring that only pushes is half a parabola), so a line search makes every round go down
-            C, f0 = S.matrix(act)
-            A = (K + C.tobsr((3, 3))).tobsr((3, 3))
-            b_ = f + f0
-            v = _linear(A, b_, R, u)
-            err = np.linalg.norm(b_ - A @ v) / np.linalg.norm(b_)
-            if not err < 1e-4:
-                raise RuntimeError(f"mold_fea_stack: the solver did not converge ({err:.1e})")
-            d = v - u
-            base = S.matrix(np.zeros(len(act), bool))[0]
-            Kd = K @ d + base @ d
-            g0, g1, o0, o1 = d @ (K @ u + base @ u - f), d @ Kd, S.open(u), S.Bn @ d
-            k_ = np.where(S.tied, 0.0, S.k)
-            slope = lambda t: g0 + t * g1 + (k_ * np.minimum(o0 + t * o1, 0.0) * o1).sum()
-            lo, hi = 0.0, 1.0
-            while slope(hi) < 0 and hi < 8:
-                hi *= 2
-            for _ in range(40):
-                t = (lo + hi) / 2
-                lo, hi = (t, hi) if slope(t) < 0 else (lo, t)
-            t = 1.0 if abs(slope(1.0)) <= 1e-9 * max(abs(slope(0.0)), 1e-30) else (lo + hi) / 2
-            if jump and it == 0:
-                t = 1.0
-            u = u + t * d
-            op = S.open(u)
-            act = op < 0.0
-            r = K @ u + base @ u - f + S.Bn.T @ (k_ * np.minimum(op, 0.0))
-            left = float(np.abs(r).sum())
-            log(f"{case} round {it}: step {t:.2f}, {int(act.sum())} of {len(act)} points push, {left:.0f} N out of balance")
-            if left < 0.02 * sc:
+        for lap in range(int(lp.get("slide_laps", 8)) if mu > 0 else 1):
+            if lap == 0 and mu > 0 and known:
+                S.slide(u, act, mu)
+            u, act = newton(K, S, f, u, act, R, lambda m: log(f"{case} {m}"), int(lp.get("max_rounds", 40)), bool(known) or lap > 0, np.abs(f[2::3]).sum())
+            change = S.slide(u, act, mu) if mu > 0 else 0.0
+            log(f"{case} lap {lap}: {change:.0%} of the friction moved")
+            if change < 0.05:
                 break
-        else:
-            raise RuntimeError("mold_fea_stack: the contact pattern did not settle")
         out["cases"][case] = _rows(B, S, u, act, {n: (np.vstack(c), 1.25 * float(B[n].rule.get("res", 6.35))) for n, c in cuts.items()})
         if only is None:
             cut[case] = S.forces(u, act)
@@ -429,11 +459,11 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
 
 def _rows(B, S, u, act, cuts=None):
     """cuts: {part: (points where a zoom is loaded with point forces of the coarse run, how far they spoil the stress)}. Within that distance the stress is an artefact of the
-    cut (Saint-Venant): it is kept as near_cut_MPa, and the coarse value, or another zoom that has the seam inside, stands for that spot"""
+    cut (Saint-Venant): it is kept as near_cut_MPa, and another zoom that has the seam inside judges that spot (see spots)"""
     from scipy import ndimage
     from scipy.spatial import cKDTree
     U = u.reshape(-1, 3)
-    rows = {}
+    rows, field = {}, {}
     cross = ndimage.generate_binary_structure(3, 1).astype(float)
     op = S.open(u)
     N = np.where(S.tied, -(op - S.gap) * S.k, np.where(act, -op * S.k, 0.0))
@@ -449,6 +479,7 @@ def _rows(B, S, u, act, cuts=None):
             near = cKDTree(cuts[n][0]).query(b.lo + (b.el + 0.5) * b.h)[0] < cuts[n][1]
             if near.all():
                 near[:] = False
+        field[n] = (b.lo + (b.el + 0.5) * b.h, s, near, b.h)
         s, edge = np.where(near, 0.0, s), float(s[near].max()) if near.any() else None
         i, allow = int(s.argmax()), float(b.rule.get("allow_MPa", 10.0))
         rows[n] = {"stress_MPa": round(float(s[i]), 2), "at_mm": (b.lo + (b.el[i] + 0.5) * b.h).round(1).tolist(), "max_MPa": round(float(vm[(full > 0.3) & ~near].max(initial=0.0)), 2), "p99_MPa": round(float(np.percentile(vm, 99)), 2),
@@ -459,7 +490,38 @@ def _rows(B, S, u, act, cuts=None):
     for p, x, nz in zip(S.pair, N, S.N[:, 2]):
         F[p] = F.get(p, 0.0) + x * nz
     rows["_vertical_n"] = {"/".join(MG.code(k) for k in p): round(float(v)) for p, v in F.items() if abs(v) > 20}
+    rows["_field"] = field
     return rows
+
+
+def spots(runs, apart=15.0, least=0.0):
+    """One part, one case, every run that holds it: [(centres [n,3], stress [n], near a cut [n], brick size)]. The stress at a place is that of the finest run that has the place clear of its
+    own cuts; a coarser run counts only where no finer one reaches. A place that is near the cut in its finest run is judged by another run with bricks as small, and where there is
+    none it comes back as unjudged: it needs a zoom of its own, and until then it fails like any other value.
+    -> ([(MPa, [x,y,z], brick size)] worst first, `apart` mm between them, [the same for the unjudged])"""
+    from scipy.spatial import cKDTree
+    tree = [cKDTree(r[0]) for r in runs]
+    good, open_ = [], []
+    for k, (c, s, near, h) in enumerate(runs):
+        i = np.flatnonzero(s > least)
+        done = np.zeros(len(i), bool)
+        for m, (_, _, nr, hm) in enumerate(runs):
+            if m == k or hm > h * 1.001 or not len(i):
+                continue
+            d, j = tree[m].query(c[i])
+            done |= (d < h) & ~nr[np.minimum(j, len(nr) - 1)] & ((hm < h * 0.999) | near[i])
+        for j in i[~done]:
+            (open_ if near[j] else good).append((float(s[j]), c[j], float(h)))
+
+    def thin(v):
+        out = []
+        for q in sorted(v, key=lambda t: -t[0]):
+            if all(np.linalg.norm(q[1] - o[1]) > apart for o in out):
+                out.append(q)
+            if len(out) == 12:
+                break
+        return [(round(a, 2), np.round(b, 1).tolist(), round(c, 2)) for a, b, c in out]
+    return thin(good), thin(open_)
 
 
 def judge(res, lp):
@@ -468,6 +530,8 @@ def judge(res, lp):
         for n, r in rows.items():
             if n[0] != "_" and r["stress_MPa"] > r["allow_MPa"]:
                 bad.append(f"{n} {case}: {r['stress_MPa']} of {r['allow_MPa']} MPa")
+            if n[0] != "_" and r.get("unjudged_near_cut_MPa", 0.0) > r["allow_MPa"]:
+                bad.append(f"{n} {case}: {r['unjudged_near_cut_MPa']} MPa at the cut of a zoom, near {r['unjudged_at_mm']}: add a zoom that holds this place well inside")
     if lp.get("max_mm"):
         for case, rows in res["cases"].items():
             for n, r in rows.items():
@@ -477,27 +541,34 @@ def judge(res, lp):
 
 
 def run(job, out, log=print, whole=None):
-    """whole stack first, then each part of "zoom" again on a finer grid; the finest result of a part counts, and next to a cut the coarse one if it is larger. whole: a whole-stack solution to start from"""
+    """whole stack first, then each part of "zoom" again on a finer grid; at every place the finest result that is clear of a cut counts (spots). whole: a whole-stack solution to start from"""
     lp = {**job["load_path"], "_dir": job.get("_dir", ".")}
     parts, rho, H = load_parts(job), float(job.get("density", 2100.0)), float(job["fill_level"])
     res = dict(whole or solve(parts, lp, rho, H, log))
     cut = res.pop("_cut")
     res["zoom"] = []
+    runs = {c: {n: [f] for n, f in rows.pop("_field").items()} for c, rows in res["cases"].items()}
+    meshes = {n: [[res["bodies"][n]["res_mm"], {c: res["cases"][c][n]["stress_MPa"] for c in res["cases"]}]] for n in res["bodies"]}
     for z in lp.get("zoom", ()):
         for r in z["res"]:
             log(f"zoom {z['parts']} x{r}")
             q = solve(parts, lp, rho, H, log, only=z["parts"], res=float(r), given=cut, keep=z.get("keep"))
             q.pop("_cut")
+            for c, rows in q["cases"].items():
+                for n, f in rows.pop("_field").items():
+                    runs[c][n].append(f)
+            for n in q["bodies"]:
+                meshes[n].append([q["bodies"][n]["res_mm"], {c: q["cases"][c][n]["stress_MPa"] for c in q["cases"]}])
             res["zoom"].append({"parts": z["parts"], "res": r, "bodies": q["bodies"], "cases": q["cases"]})
-            for case, rows in q["cases"].items():
-                for n, v in rows.items():
-                    if n[0] != "_":
-                        v = {**v, "down_mm": res["cases"][case][n]["down_mm"], "up_mm": res["cases"][case][n]["up_mm"]}      # a zoom floats: how far it moves comes from the whole stack
-                        old = res["cases"][case][n]
-                        v["stress_by_res_MPa"] = res["cases"][case][n].get("stress_by_res_MPa", [[res["bodies"][n]["res_mm"], res["cases"][case][n]["stress_MPa"]]]) + [[q["bodies"][n]["res_mm"], v["stress_MPa"]]]
-                        if "near_cut_MPa" in v and old["stress_MPa"] > v["stress_MPa"]:         # the worst spot of the coarse run may be at the cut: it stays in
-                            v = {**old, "near_cut_MPa": v["near_cut_MPa"], "zoom_MPa": v["stress_MPa"], "stress_by_res_MPa": v["stress_by_res_MPa"]}
-                        res["cases"][case][n] = v
+    for c, by in runs.items():
+        for n, v in by.items():
+            row, (good, open_) = res["cases"][c][n], spots(v, least=0.3 * min(float(f[1].max()) for f in v))
+            row.update(stress_MPa=good[0][0], at_mm=good[0][1], res_mm=good[0][2], spots=[g for g in good if g[0] > 0.8 * row["allow_MPa"]], stress_by_res_MPa=[[h, m[c]] for h, m in meshes[n]])      # how far it moves comes from the whole stack: a zoom floats
+            for q in res["zoom"]:
+                if n in q["bodies"] and q["bodies"][n]["res_mm"] < row["res_mm"] * 1.001:
+                    row.update({k: q["cases"][c][n][k] for k in ("max_MPa", "p99_MPa", "over_allow_cm3")})
+            if open_:
+                row["unjudged_near_cut_MPa"], row["unjudged_at_mm"] = open_[0][0], open_[0][1]
     import glob
     sha = {MG.code(os.path.splitext(os.path.basename(p))[0]): MG.file_hash(p) for p in glob.glob(os.path.join(job["mold"], "*.stl"))}
     for n, b in res["bodies"].items():

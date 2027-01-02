@@ -265,6 +265,18 @@ def test_shallow_pocket_on_one_side_forces_the_head_side_and_two_shut_sides_fail
     assert msg == "" and b["step"] == "before the board goes on"
 
 
+def test_seat_is_the_back_face_also_when_the_seam_leans():
+    """a seam leaning 5 degrees can start a ray in the air: the entry face is not the seat, and a real step in the seat still shows"""
+    import trimesh
+    T = math.tan(math.radians(5))
+    v = [[x, y, z] for y in (-20, 20) for z in (-20, 20) for x in (1.3 + T * y, 7.6)]
+    m = trimesh.convex.convex_hull(np.array(v, float))
+    th, sp = MG._thickness(m, np.zeros(3), np.array([1.0, 0, 0]), 7.95)
+    assert abs(th - 7.6) < 0.01 and sp < 0.01
+    step = trimesh.boolean.union([m, trimesh.creation.box(bounds=[[7.0, 4, -20], [9.0, 20, 20]])], engine="manifold")
+    assert MG._thickness(step, np.zeros(3), np.array([1.0, 0, 0]), 7.95)[1] > 1.0
+
+
 def test_wrench_needs_swing():
     walls = [box(-12, 12, 9, 60, 15.2, 60), box(-12, 12, -60, -9, 15.2, 60), box(9, 60, -60, 60, 15.2, 60), box(-60, -9, -60, 60, 15.2, 60)]
     msg, _ = _problems(plates(*walls))                                                      # an 18 mm square well: nut and washer fit, no tool... but a slim socket does

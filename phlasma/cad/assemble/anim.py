@@ -137,6 +137,22 @@ class Field:
         return out
 
 
+def corners(mesh, deg=30.0, cell=3.0):
+    """points on every sharp edge, one per cell: a corner is what hits first, and points spread by area miss it"""
+    e = mesh.face_adjacency_edges[mesh.face_adjacency_angles > np.radians(deg)]
+    if not len(e):
+        return np.zeros((0, 3))
+    a, b = mesh.vertices[e[:, 0]], mesh.vertices[e[:, 1]]
+    n = np.maximum(1, np.ceil(np.linalg.norm(b - a, axis=1) / cell).astype(int))
+    i = np.repeat(np.arange(len(e)), n)
+    t = (np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n)) / n[i]
+    p = np.vstack([a[i] + (b[i] - a[i]) * t[:, None], b])
+    # the vertices first: of the points in one cell a real corner is kept, not a point near it
+    p = np.vstack([a, b, p])
+    _, j = np.unique(np.floor(p / cell).astype(int), axis=0, return_index=True)
+    return p[j]
+
+
 class Part:
     def __init__(self, name, mesh, role, material, pull, npts=6000):
         self.name, self.code, self.mesh = name, code_of(name), mesh
@@ -148,7 +164,7 @@ class Part:
         pts, _ = trimesh.sample.sample_surface_even(mesh, n, seed=1)
         if len(pts) < n // 2:
             pts, _ = trimesh.sample.sample_surface(mesh, n, seed=1)
-        self.pts = np.vstack([pts, mesh.vertices[:: max(1, len(mesh.vertices) // 1500)]])
+        self.pts = np.vstack([pts, mesh.vertices[:: max(1, len(mesh.vertices) // 1500)], corners(mesh)])
         self._field = None
 
     @property

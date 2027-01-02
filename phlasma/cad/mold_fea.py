@@ -12,7 +12,8 @@ Solver   conjugate gradients with smoothed-aggregation multigrid (pyamg, MIT) an
 Reported deflection of the wet face (max), and von Mises stress at brick centres, as the 99.5th percentile away from the
          supports (within support_clear_mm of a held node the staircase makes a false peak). Limits are mold.py's: allow_MPa and max_deflection_mm.
 job: the mold job, plus "fea": {"parts": regex, "res": 2.5, "gap_mm": [8, 35], "support_clear_mm": 6, "workers": 3}
-With "load_path" in the job the clamped stack (cap, core, base, bench) is also solved as one contact problem under the rod preload: mold_fea_stack.py."""
+With "load_path" in the job the clamped stack (cap, core, base, bench) is also solved as one contact problem under the rod preload: mold_fea_stack.py.
+With "shrink_fe" the casting is let shrink on the mold: mold_shrink.py."""
 import json
 import math
 import os
@@ -109,10 +110,32 @@ def solve_voxels(occ, h, E, nu, node_force, fixed):
 
 
 def hole_points(m, d_mm=7.1, tol=0.4):
-    """points on the walls of the bolt holes: faces that look at their own part across one hole diameter."""
+    """points on the walls of the bolt holes: faces that look at their own part across one hole diameter, and that stand all the way round one axis. A slot, a groove or two ribs a hole's
+    width apart also look at each other at that distance; they hold no bolt and must not hold the piece."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
     c, n = m.triangles_center, m.face_normals
     loc, ri, _ = m.ray.intersects_location(c + n * 0.02, n, multiple_hits=False)
-    k = ri[np.abs(np.linalg.norm(loc - c[ri], axis=1) - d_mm) < tol]
+    far = np.linalg.norm(loc - c[ri], axis=1)
+    near = np.abs(far - d_mm) < tol
+    k, mid = ri[near], (c[ri] + n[ri] * far[:, None] / 2)[near]           # mid: on the axis, if it is a hole
+    if not len(k):
+        return np.zeros((0, 3))
+    e = cKDTree(mid).query_pairs(d_mm / 2, output_type="ndarray")
+    _, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(k), len(k))), directed=False)
+    good = np.zeros(len(k), bool)
+    for g in range(lab.max() + 1):
+        i = np.flatnonzero(lab == g)
+        if len(i) < 6:
+            continue
+        w, V = np.linalg.eigh(n[k[i]].T @ n[k[i]] / len(i))
+        if w[0] > 0.02:                                                   # the normals do not lie in one plane: no cylinder
+            continue
+        a = np.sort(np.arctan2(n[k[i]] @ V[:, 2], n[k[i]] @ V[:, 1]))
+        q = (mid[i] - mid[i].mean(0)) @ V[:, 1:]
+        good[i] = np.diff(np.r_[a, a[0] + 2 * np.pi]).max() < np.radians(60) and np.linalg.norm(q, axis=1).max() < 0.15 * d_mm
+    k = k[good]
     if not len(k):
         return np.zeros((0, 3))
     T = m.triangles[k]                              # long thin triangles: points along their edges
@@ -260,5 +283,10 @@ def mold_fea(job, out, log, **opts):
         parts = {k: m for k, m in load_parts(j).items() if not re.search(j.get("physics", {}).get("rods", {}).get("parts", r"(?i)_rod"), k)}
         MG.load_path_gate({**j, "load_path": {**j["load_path"], "report": st}}, parts, MG.contacts(parts), ["rods"], lambda kind, where, msg, **k: missing.append(f"{where}: {msg}") if kind == "fea_missing_part" else None)
         more = {"stack_holds": {"pass": not st["failing"], "failing": st["failing"]}, "load_path_covered": {"pass": not missing, "failing": missing}}
+    if j.get("shrink_fe"):
+        from . import mold_shrink as SH
+        r = SH.run(j, out, log)
+        d = r["cases"]["design"]
+        more["casting_shrinks_without_a_crack"] = {"pass": d["margin"] >= r["margin_wanted"], "margin": d["margin"], "max_tension_MPa": d["max_tension_MPa"], "at_mm": d["at_mm"]}
     return {"outputs": {"report": path}, "checks": {"pieces_hold": {"pass": not bad, "failing": bad}, **more},
             "metrics": {"worst_stress_MPa": max((r["stress_MPa"] for r in good), default=None), "worst_defl_mm": max((r["defl_mm"] for r in good), default=None)}}

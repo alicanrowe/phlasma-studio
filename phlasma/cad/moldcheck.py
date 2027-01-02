@@ -450,6 +450,7 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
             if not hoop * P["shrink_margin"] < P["gfrc_tensile_early_mpa"]:
                 flag("shrink_crack", "pot", f"not proven: restrained shrinkage puts {hoop:.2f} MPa of hoop stress in the wall against {P['gfrc_tensile_early_mpa']} MPa early tensile strength, "
                      f"margin {P['gfrc_tensile_early_mpa'] / hoop:.2f} where more than {P['shrink_margin']} is wanted (all inputs assumed: measure them, or free the core earlier)")
+            MG.shrink_gate(job, rep["shrink"], flag, job.get("_hashes"))
             rows = MG.release_gate(set(grip), cons, pulls, {n: g["demold_n"] for n, g in grip.items()}, MG.ring_layers(cast, grid.lo, res), res, wall, P["mu_release"], hoop, job,
                                    {n: bolt_holes(parts[n]) for n in grip}, safety, flag)
             for n, v in rows.items():

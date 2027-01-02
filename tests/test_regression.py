@@ -131,8 +131,8 @@ def run_kmold(d, tmp):
             if n[0] != "_":
                 top[n] = max(top.get(n, 0.0), v["stress_MPa"])
     from phlasma.cad import moldcheck as MC
-    got = {"cast_l_below_rim": m["cast_l_below_rim"], "seal_bodies": m["seals"]["count"], "core_uplift_n": m["holddown"]["core_uplift_n"], "shrink_margin": m["shrink"]["margin"],
-           "load_path": m["load_path"]["pieces"], "air_gaps": len(m["air_gaps"]), "stack_MPa": {n: top[n] for n in ("BASE", "KA3", "KA5", "HD4", "HD7")}}
+    got = {"cast_l_below_rim": m["cast_l_below_rim"], "seal_bodies": m["seals"]["count"], "core_uplift_n": m["holddown"]["core_uplift_n"], "shrink_margin": m["shrink"]["margin"], "shrink_margin_solved": m["shrink"]["fe"]["margin"],
+           "load_path": m["load_path"]["pieces"], "air_gaps": len(m["air_gaps"]), "stack_MPa": {n: top[n] for n in ("BASE", "KA3", "KA5", "KC1", "KB2", "HD4", "HD7")}}
     return got, bool(r["checks"]["no_requirement_failed"]["pass"]), sorted({f["kind"] for f in m["flags"]} & set(MC.BLOCKING))
 
 

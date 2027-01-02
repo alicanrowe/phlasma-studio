@@ -13,6 +13,7 @@ Simulation only, nothing built.
   load_path_gate   every piece that carries the rod preload from the cap down to the bench member must be in the FEA of the stack (mold_fea_stack.py), on the STL that is there now.
   air_gaps         a post, washer, rod plate or bolted flange that bears on a plate with air right under it: the plate is a beam, not a seat. Fails unless the span is declared
                    and the plate is in that FEA.
+  shrink_gate      the casting shrinking on its mold (mold_shrink.py, job "shrink_fe"), on the STLs that are there now: highest tension against strength over margin. The thin-ring rule only sees the neck.
   release_gate     per piece: shrink grip + friction of the closing ring on its side faces, against a rated pull feature and the named puller.
 
 job keys read here (all optional; leaving one out makes the matching gate fail when it applies):
@@ -110,10 +111,13 @@ def _thickness(m, c, n, r):
     t = np.arange(0, 2 * math.pi, math.pi / 8)
     s0 = 1.5                                           # start well inside: a seam face that leans 5 degrees is 0.7 mm off at the rim of a washer
     o = c + r * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * v) + n * s0
-    loc, ri, _ = m.ray.intersects_location(o, np.tile(n, (len(o), 1)), multiple_hits=False)
-    if len(ri) < 12:
+    loc, ri, fi = m.ray.intersects_location(o, np.tile(n, (len(o), 1)))
+    out = m.face_normals[fi] @ n > 0                     # where a ray leaves the plastic: one that starts in the air before a leaning seam enters first
+    D = np.full(len(o), np.inf)
+    np.minimum.at(D, ri[out], ((loc - o[ri]) @ n)[out])
+    d = D[np.isfinite(D)] + s0
+    if len(d) < 12:
         return None, None
-    d = ((loc - o[ri]) @ n) + s0
     return float(np.median(d)), float(np.ptp(d))
 
 
@@ -642,6 +646,30 @@ def load_path_gate(job, parts, cons, rods, flag, hashes=None):
         flag("fea_stack", "load path", b)
     out["in_fea"] = sorted(have)
     return out
+
+
+def shrink_gate(job, out, flag, hashes=None):
+    """the thin ring above knows nothing of openings, posts or the stiffness of the mold: a job with "shrink_fe" is also judged by the solved casting on its mold (mold_shrink.py)"""
+    import json
+    import os
+    q = job.get("shrink_fe")
+    if not q:
+        return
+    rep = q.get("report")
+    if isinstance(rep, str):
+        p = os.path.join(job.get("_dir", "."), rep)
+        if not os.path.isfile(p):
+            return flag("shrink_crack", "pot", f"no shrinkage FEA at {rep}: run cad mold_fea")
+        with open(p) as f:
+            rep = json.load(f)
+    r, want = rep["cases"]["design"], float(q["margin"])
+    margin = float(q["tensile_MPa"]) / r["max_tension_MPa"]
+    out["fe"] = {"max_tension_mpa": r["max_tension_MPa"], "at_mm": r["at_mm"], "margin": round(margin, 2)}
+    old = [n for n, h in rep.get("sha", {}).items() if hashes and hashes.get(n) != h]
+    if old:
+        flag("shrink_crack", "pot", f"the shrinkage FEA was run on other versions of {', '.join(sorted(old)[:6])}")
+    if margin < want:
+        flag("shrink_crack", "pot", f"solved on the mold: {r['max_tension_MPa']} MPa of tension at {r['at_mm']} against {q['tensile_MPa']} MPa, margin {margin:.2f} where {want} is wanted")
 
 
 def air_gaps(job, parts, cons, flag, bolts=(), in_fea=()):

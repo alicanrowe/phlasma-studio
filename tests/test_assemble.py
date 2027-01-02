@@ -39,3 +39,13 @@ def test_planted_bad_pull_is_caught(tmp_path):
     job = _job(d, parts={"^BASE": {"role": "base"}, "^A1": {"role": "shell", "pull": 180}, "^A2": {"role": "shell", "pull": 0}})
     run = run_verb("cad", "assemble", VERBS["assemble"], job, str(tmp_path / "o"), echo=False)
     assert run["status"] == "check_failed" and not run["checks"]["collisions"]["pass"]
+
+
+def test_every_corner_is_among_the_points_that_are_checked():
+    """points spread by area miss a corner, and a corner is what hits first: one K core piece went 2 mm through the concrete unseen"""
+    import numpy as np
+    import trimesh
+    from phlasma.cad.assemble import anim
+    b = trimesh.creation.box(bounds=[[0.4, 0.4, 0.4], [300.6, 200.6, 100.6]]).subdivide().subdivide()
+    q = anim.Part("BOX", b, "core", "core", None).pts
+    assert max(np.linalg.norm(q - c, axis=1).min() for c in trimesh.bounds.corners(b.bounds)) < 1e-6
