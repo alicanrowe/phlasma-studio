@@ -52,7 +52,8 @@ export class Pane {
 }
 
 export class Files extends Pane {
-  constructor() { super('files', 'Files for this part'); }
+  /** how(view): the window that says how to make this part, when there is one: the steps stand there and not here as well */
+  constructor(how = () => null) { super('files', 'Files for this part'); this.how = how; }
   open(view, saved = false, extra = 0) {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
     const { link, row } = shelf(view.id, view.files);
@@ -64,11 +65,12 @@ export class Files extends Pane {
     if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.', send.some((f) => /tooth outline/i.test(f.label)) && 'DXF is the tooth outline, for reference: have the teeth hobbed or wire cut.'].filter(Boolean).join(' '), byPart(send)));
     const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
+    const make = this.how(view);
     this.top.textContent = bad ? 'Files from a version that fails' : cloth ? 'Files for this garment' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
     this.body.replaceChildren(...[
       h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check, so don’t make it from these.') : null, h('a', { class: bad ? 'line' : 'solid', href: api.zip(view.id), download: '', autofocus: true, text: bad ? 'Save them to look at' : 'Save them all' }), h('p', { class: 'f-say', text: `${plural((view.packed || view.files.length) + extra, 'file')} in one folder${bad ? '. There is no cutting file in it, and nothing for a shop.' : extra || view.howto?.files?.length ? ', with the ones from “How to make it”.' : ', sorted as below.'}` }))),
       ...made, shop,
-      left.length && !bad ? sec(todo.length ? 'What to do' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
+      left.length && !bad && make ? h('section', {}, h('div', { class: 'f-head' }, h('h2', { text: 'How to make it' }), h('button', { type: 'button', class: 'link', 'aria-haspopup': 'dialog', onclick: () => { this.d.close(); make.open(); }, text: cloth ? 'Show the sewing order' : 'Show the steps' })), h('p', { class: 'f-say', text: cloth ? 'Which seam comes first, and what to do with each edge.' : regroup(make.a.headline || '') })) : left.length && !bad ? sec(todo.length ? 'What to do' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
       proof.length ? sec(bad ? 'What fails, and why' : 'Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
       more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More formats' }), h('p', { class: 'f-say', text: 'The same things again, for other programs.' }), byPart(more), h('p', { class: 'f-say' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')) : null].filter(Boolean));
     this.body.querySelector('.f-more')?.addEventListener('toggle', () => this.edge());

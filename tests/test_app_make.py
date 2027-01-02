@@ -421,3 +421,15 @@ def test_a_row_that_was_never_reached_is_not_called_a_failure(seen, made):
 def test_a_spacer_may_be_told_across_and_long():
     job = parse.parse("An aluminium spacer 30 mm across, 40 mm long, with an M8 clearance hole")["job"]
     assert job["spec"]["size_mm"] == {k: {"eq": v} for k, v in (("x", 30.0), ("y", 30.0), ("z", 40.0))}
+
+
+def test_a_turned_part_has_no_laser_file_and_its_drawing_comes_first():
+    from build123d import Box, Cylinder
+    from phlasma.app import handover
+    from phlasma.request import files as F
+    assert F._turned(Cylinder(4, 20) - Cylinder(1.6, 20), {"process": "cnc", "material": "brass_C360"})
+    assert not F._turned(Box(40, 30, 6), {"process": "cnc", "material": "aluminium_6061_T6"})
+    names = ("part.step", "part.dxf", "part.drawing.pdf")
+    v = {"verb": "make", "title": "Spacer", "status": "verified", "way": "turn", "inputs": [], "parts": [], "files": [{"name": n, "path": f"runs/1/{n}"} for n in names]}
+    assert [f["name"] for f in handover.files(v)] == ["part.drawing.pdf", "part.step"]
+    assert "part.dxf" in [f["name"] for f in handover.files({**v, "way": "mill"})]

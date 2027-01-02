@@ -2,7 +2,7 @@
 
 The page is the app's window on paper: the same type, the same names, questions and answers for the same checks (read from phlasma.app when the page is made
 from a finished run's folder; a plain version of the record's own words otherwise), on white paper: it is handed over and printed, like the drawings.
-File hashes, the full seal and the software versions are in the record's own file, sealed_record.json. The working is set by typeset.py.
+File hashes, the full seal, the software versions and the solvers' standing assumptions are in the record's own file, sealed_record.json. The working is set by typeset.py.
 The seal stands last, where a signature goes."""
 import base64
 import html
@@ -19,19 +19,19 @@ CSS = """:root{--bg:#fff;--ink:#000;--mid:#555;--rule:#ccc;--fail:#b3300c}
 main{max-width:46rem;margin:0 auto;padding:clamp(1.5rem,5vw,4rem) clamp(1rem,4vw,2rem) 4rem}
 h1,h2,h3{font-family:"Space Grotesk","DM Sans",system-ui,sans-serif;font-weight:500;line-height:1.15;letter-spacing:-.01em;text-wrap:balance}
 h1{font-size:clamp(2rem,6vw,3rem);margin:0 0 .75rem}h2{font-size:1.5rem;margin:3.5rem 0 1rem}h3{font-size:1.06rem;margin:0}
-p{margin:0 0 .75rem}a{color:inherit;text-underline-offset:.2em}.mid{color:var(--mid)}.lead{font-size:1.2rem;line-height:1.45}.fail,.fail .v{color:var(--fail)}
+p{margin:0 0 .75rem;text-wrap:pretty}a{color:inherit;text-underline-offset:.2em}.mid{color:var(--mid)}.lead{font-size:1.2rem;line-height:1.45}.fail,.fail .v{color:var(--fail)}
 ol,ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--rule);padding:.9rem 0 1rem;break-inside:avoid}
 .top{display:flex;justify-content:space-between;gap:1rem;align-items:baseline}.v{font-variant-numeric:tabular-nums;white-space:nowrap}.top+p{margin:.15rem 0 0}
 .bar{position:relative;height:4px;margin:.7rem 0 .1rem}.bar b,.bar u,.bar i{position:absolute;top:0;bottom:0}.bar b{left:0;background:var(--ink)}.bar i{left:40%;width:1px;top:-4px;bottom:-4px;background:var(--mid)}
 .fail .bar b{background:var(--fail)}.fail .bar u{background:repeating-linear-gradient(135deg,var(--fail) 0 1px,transparent 1px 4px)}
 .fig{position:relative;margin:2rem 0}.fig img{display:block;width:100%}.fig i{position:absolute;transform:translate(-50%,-50%);font:500 .8rem/1.5rem "DM Sans",sans-serif;width:1.5rem;text-align:center;background:var(--bg);border:1px solid var(--ink);border-radius:50%}
-.shot{margin:2rem 0}.shot img{display:block;width:100%;height:auto}.shot.both{display:none}.lines{margin:2rem 0}.lines svg{display:block;width:100%;max-height:26rem}
+.shot{margin:2rem 0;background:#000}.shot img{display:block;width:100%;height:auto;max-height:30rem;object-fit:contain}.shot.both+.lines{display:none}.lines{margin:2rem 0}.lines svg{display:block;width:100%;max-height:26rem}
 .work li{break-inside:auto}.work h3{margin-bottom:.4rem;break-after:avoid}.formula{break-after:avoid}.small{font-size:.86rem;line-height:1.5;color:var(--mid)}.small p{margin:0 0 .5rem;overflow-wrap:anywhere}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:.3rem 1.25rem;margin:0;font-size:.86rem;color:var(--mid)}dt,dd{margin:0;overflow-wrap:anywhere}dd{min-width:0}
 .rec{margin-top:3.5rem;border-top:1px solid var(--rule);padding-top:1rem}.rec summary{cursor:pointer;color:var(--mid);min-height:1.5rem}.rec[open] summary{color:var(--ink);margin-bottom:1rem}.rec .seal{margin-top:1.5rem}
 .seal{margin-top:3.5rem;border-top:1px solid var(--rule);padding-top:1rem}.seal span{overflow-wrap:anywhere}
 @media(max-width:34rem){.top{flex-direction:column;gap:.1rem}dl{grid-template-columns:1fr}dd{margin-bottom:.4rem}}
-@media print{:root{--bg:#fff;--mid:#444;--rule:#bbb}@page{margin:16mm}.rec::details-content{content-visibility:visible;display:block;block-size:auto}.shot img{max-width:60%}.lines{margin:1rem 0}.lines svg{max-height:70mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
+@media print{:root{--bg:#fff;--mid:#444;--rule:#bbb}@page{margin:16mm}.rec::details-content{content-visibility:visible;display:block;block-size:auto}.shot{background:none}.shot img{max-width:60%}.shot.both{display:none}.shot.both+.lines{display:block;margin:1rem 0}.lines{margin:1rem 0}.lines svg{max-height:70mm}body{font-size:10.5pt}main{max-width:none;padding:0}h1{font-size:26pt}h2{font-size:15pt;margin-top:2rem;break-after:avoid}.lead{font-size:13pt}}"""
 
 
 def _e(x):
@@ -209,6 +209,16 @@ def _about(rec, run):
     return card.get("title") or name[:1].upper() + name[1:], d.get("sentence") or card.get("request") or ""
 
 
+UNIT = r"(?:N|kN|mm|cm|m|in|ft|g|kg|lb|oz|h|hours?|rpm|MPa|GPa|W|V|A|cycles|times|turns|\u00b0)"
+
+
+def readable(text):
+    """plain text of the page: 2000 N as 2,000 N, and a number never parted from its fraction or its unit at the end of a line"""
+    text = re.sub(rf"(?<![\w.,#/-])(\d{{1,3}})(\d{{3}})(?=[ \u00a0]{UNIT}(?!\w))", r"\1,\2", text)
+    text = re.sub(r"(?<![\d/])(\d+) (?=\d+/\d+(?!\d))", "\\1\u00a0", text)
+    return re.sub(rf"(?<=\d) (?={UNIT}(?![\w]))", "\u00a0", text)
+
+
 def _s(n, one, many=None):
     return f"{n} {one if n == 1 else many or one + 's'}"
 
@@ -265,22 +275,18 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
             seen[h + more] = [name]
             blocks.append(h + more)
     working = "".join(f'<li><h3>{_e("; ".join(seen[b]))}</h3>{b}</li>' for b in blocks if b)
-    cal, sb, tr, dh = (rec.get(k) or {} for k in ("calibration", "solver_benchmarks", "traceability", "data_handling"))
+    sb, dh = (rec.get(k) or {} for k in ("solver_benchmarks", "data_handling"))
     cases = sb.get("cases") or []
-    what = {k: re.sub(r"\s*\((?:[^()]|\([^()]*\))*\)", "", str((v or {}).get("what") or k).split(";")[0]).strip() for k, v in (cal.get("parameters") or {}).items()}
     trust = [_e(x) for x in uncovered or rec.get("limits_of_this_record", [])]
     if cases:
         trust.append(f"The solvers were run on {_s(len(cases), 'textbook problem')} with known answers: {'all came out right' if sb.get('pass_') else '<span class=fail>not all came out right</span>'}.")
     trust += [_e(w["text"]) + (f" Accepted because: {_e(w['override'])}." if w.get("override") else "") for w in rec.get("rule_warnings", [])]
-    facts = [("Record", f"{d.get('name') or ''} {d.get('revision') or ''}, {d.get('date') or ''}".strip(" ,")), ("Supersedes", d.get("supersedes")), ("Result", str(rec.get("status") or "").replace("_", " ")), ("Kind of data", None if dh.get("declared_class") in (None, "public-unclassified") else dh["declared_class"]), ("Code", tr.get("code_commit")),
-             ("Libraries", ", ".join(f"{k} {v}" for k, v in (tr.get("libraries") or {}).items()) if isinstance(tr.get("libraries"), dict) else tr.get("libraries"))]
+    facts = [("Record", f"{d.get('name') or ''} {d.get('revision') or ''}, {d.get('date') or ''}".strip(" ,")), ("Supersedes", d.get("supersedes")), ("Result", str(rec.get("status") or "").replace("_", " ")), ("Kind of data", None if dh.get("declared_class") in (None, "public-unclassified") else dh["declared_class"])]          # the code and library versions, and what the solvers assume whether or not this part uses it, are for a machine: they stand in the record's own file
     checked = ""
-    if cal.get("still_assumed"):
-        checked = "<p>Assumed by the solvers, not measured, whether or not this design uses it: " + _e(re.sub(r"\bpeak_nm and hold_s\b", "a peak torque and a time to hold it", "; ".join(what.get(k, k) for k in cal["still_assumed"]))) + ".</p>"
     if findings is not None:
         wrong = [f for f in findings if not f["ok"]]
         checked += (f"<p>This record was read back and checked {_s(len(findings), 'way')}: {'nothing was wrong' if not wrong else 'something is wrong'}.</p>" + "".join(f'<p class="fail">Wrong: {_e(f["text"])}.</p>' for f in wrong))
-    proof = f"""<p class="mid">What someone needs to run it again. The record itself, with a fingerprint of every file it was made from, is in sealed_record.json.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
+    proof = f"""<p class="mid">What someone needs to run it again is in sealed_record.json: every input, the versions of the code, what the solvers take as given, and a fingerprint of every file.</p><dl>{''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in facts if v)}</dl>
 <div class="small" style="margin-top:1.5rem">{checked}</div>
 """ if s.get("digest") else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">

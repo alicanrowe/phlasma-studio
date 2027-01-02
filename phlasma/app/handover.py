@@ -76,6 +76,8 @@ def files(v):
         elif v.get("verb") == "make":
             part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
             if ext == ".dxf" and not stem.endswith(".drawing"):
+                if v.get("way") == "turn":          # an older run wrote one: a laser can't make a part that is turned from bar
+                    continue
                 group, label, about = "cut", "DXF cutting file", "The flat sheet before bending, at full size, in mm, for a laser or waterjet. The bend lines are on a layer of their own: don\u2019t cut them." if any(str(t).startswith("Bend ") for t in v.get("todo") or []) else "The outline at full size, in mm, to print and stick on the board as a pattern to saw along. Crosses and dashed lines show the holes." if v.get("way") == "saw" or wooden(v) else "The outline at full size, in mm, to print and stick on the plate, or for a waterjet." if v.get("way") == "mill" else "The outline at full size, in mm, for a laser, waterjet or router."
                 label = "DXF pattern, full size" if v.get("way") == "saw" else label
             elif ext == ".stl" and now == "fdm":
@@ -97,7 +99,8 @@ def files(v):
         lacks = _lacks(v, part) if group == "cut" else ""
         out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "Check data", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
-    rank = lambda f: next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
+    first = {"PDF drawing": -1} if v.get("way") == "turn" else {}          # whoever stands at a lathe reads the drawing; the solid is for the program
+    rank = lambda f: first.get(f["label"]) or next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
     return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("Made parts, in place", "Proof", "Check data", "To buy"), order[f["part"]], rank(f)))
 
 
@@ -230,7 +233,7 @@ def report(root):
         found = found if isinstance(found, list) else found.get("findings") if isinstance(found, dict) else None
         page = R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), unchecked=v.get("unchecked"), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))
         bits = re.split(r"(<style.*?</style>|<script.*?</script>|<[^>]*>)", page, flags=re.S)          # an apostrophe is printed curly; what is inside a tag is left alone
-        return "".join(x if k % 2 else re.sub(r"(?<=[A-Za-z])(?:'|&#x27;|&#39;)(?=[a-z\s.,;:)]|$)", "\u2019", x) for k, x in enumerate(bits))
+        return "".join(x if k % 2 else R.readable(re.sub(r"(?<=[A-Za-z])(?:'|&#x27;|&#39;)(?=[a-z\s.,;:)]|$)", "\u2019", x)) for k, x in enumerate(bits))
     except (ImportError, KeyError, TypeError, ValueError, OSError, AttributeError) as e:
         import sys
         print(f"report of {os.path.basename(root)}: {e!r}", file=sys.stderr, flush=True)

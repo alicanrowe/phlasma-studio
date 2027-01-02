@@ -406,3 +406,62 @@ def test_a_recess_with_a_rounded_floor_is_as_deep_as_its_floor_and_every_sign_pr
     assert "112, 5.5 deep, both faces" in said and "112, 20 deep" not in said and "112 through" not in said
     assert not SC.blanks(text) and "\u2300" not in said and "\u00d8120" in said
     assert S.unprintable("10 \u2316") and not S.unprintable("\u00d810 \u00b0 \u00b5")
+
+
+def _bent(tmp_path, inch=False):
+    """a 12 mm bend with two holes, as the request path hands it to the sheet"""
+    from phlasma.cad import sheet_check as SC
+    from phlasma.request.workshop import blank
+    L = make_face(Polyline((0, 0), (12, 0), (12, 188), (220, 188), (220, 200), (0, 200), close=True))
+    s = extrude(L, 97)
+    at = lambda x, y: [e for e in s.edges().filter_by(lambda e: abs(e.length - 97) < 1e-6) if abs(e.center().X - x) < 1e-6 and abs(e.center().Y - y) < 1e-6]
+    s = fillet(at(12, 188), 18)
+    s = fillet(at(0, 200), 30)
+    for y in (46, 110):
+        s -= Pos(6, y, 48.5) * Rot(0, 90, 0) * Cylinder(4.5, 12)
+    s = Rot(90, 0, 0) * s          # as it hangs on the wall
+    out = str(tmp_path / "bent.svg")
+    rep = DR.sheet(s, "bent", out, meta={"material": "A36", "finish": "profile", "flat": blank(s, 12.0), "note": "Weighs 3600 g."}, inch=inch)
+    with open(out, encoding="utf-8") as f:
+        svg = f.read()
+    return rep, [t for t in re.findall(r"<text [^>]*>([^<]*)</text>", svg)], SC.check(s, out)
+
+
+def test_a_bend_has_one_radius_one_thickness_and_a_flat_pattern_that_can_be_marked_out(tmp_path):
+    rep, said, read = _bent(tmp_path)
+    assert rep["clear"] and not read["missing"] and not read["wrong"]          # the outer wall follows from the inside radius and the thickness
+    assert "R18" in said and "R30" not in said and "12" in said and not any(t.startswith("2\u00d7 12") for t in said)
+    assert "Flat pattern, 1:5" in said and {"46", "110"} <= set(said)          # holes from the end of the flat shape
+
+
+def test_a_sheet_keeps_to_one_tolerance_system(tmp_path):
+    words = " ".join(_bent(tmp_path)[1])
+    assert "ISO 2768-m" in words and "ASME" not in words
+    rep, said, read = _bent(tmp_path, True)
+    words = " ".join(said)
+    assert "ISO 2768" not in words and "\u00b10.01 in up to 4 in" in words and "7.94 lb [3600 g]" in words and not read["missing"] and not read["wrong"]
+    assert "Flat pattern, 1:4" in said
+
+
+def test_short_sizes_stand_upright_clear_of_the_frames_and_of_longer_sizes(tmp_path):
+    out = str(tmp_path / "a.svg")
+    DR.sheet(Rot(90, 0, 0) * extrude(make_face(Polyline((0, 0), (60, 0), (60, 4), (20, 4), (20, 40), (0, 40), close=True)), 20), "a", out)
+    with open(out, encoding="utf-8") as f:
+        svg = f.read()
+    assert "rotate" not in re.search(r"<text ([^>]*z [^>]*)>4</text>", svg)[1]
+    out = str(tmp_path / "b.svg")
+    DR.sheet(Rot(0, 90, 0) * (Cylinder(12.7, 50.8) - Cylinder(4.7625, 50.8)), "b", out, inch=True)
+    with open(out, encoding="utf-8") as f:
+        svg = f.read()
+    x = {t: float(re.search(rf'<text x="([\d.]+)"[^>]*>{re.escape(t)}</text>', svg)[1]) for t in ("\u00d80.375 [9.53]", "\u00d81 [25.4]")}
+    assert x["\u00d80.375 [9.53]"] < x["\u00d81 [25.4]"] - 50          # on the other end, where no longer size's line runs through it
+
+
+def test_the_picture_of_a_gear_is_lines_and_not_a_black_rim():
+    from phlasma.cad import sheet as S
+    g = gear(60)
+    g = fillet(g.edges().filter_by(lambda e: e.geom_type.name == "CIRCLE"), 1.0)          # no longer one outline straight through
+    V = S._frame((0.5, -0.6, 0.62), (0, 0, 1))
+    strokes = S._project(g, V, hidden=False)[0]
+    up = [p for p in strokes if len(p) == 2 and math.dist(*p) > 5]
+    assert 60 < len(up) < 60 * 4 + 20          # a tooth has four corners down its length

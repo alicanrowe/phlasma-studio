@@ -96,3 +96,9 @@ def test_a_requested_part_names_the_formula_and_not_who_set_the_limit():
         assert bad not in plain, bad
     for good in ("Shigley ch. 5", "AISC", "ISO 898-1", "factor 2 is our usual one", "The limit is our own; no standard sets one.", "The limit is what you asked for.", "1247 N pull and 206 N shear on 20.1 mm\u00b2 = 64 MPa von Mises, against 640 MPa", "Two shear planes 24.43 mm long \u00d7 3.00 mm: 1.4 MPa, against 0.577 \u00d7 276 MPa"):
         assert good in plain, (good, plain)
+
+
+def test_a_number_keeps_its_comma_and_stays_with_its_fraction_and_unit():
+    assert R.readable("It holds 2000 N.") == "It holds 2,000\u00a0N."
+    assert R.readable("a 1 1/4 in hole, 25 kg") == "a 1\u00a01/4\u00a0in hole, 25\u00a0kg"
+    assert R.readable("ISO 2768-m, 2 Jan 2027, A-1000 N") == "ISO 2768-m, 2 Jan 2027, A-1000\u00a0N"          # names and years are no amounts

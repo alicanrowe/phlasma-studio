@@ -136,12 +136,13 @@ def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, f
         shape = Compound(shape.wrapped)
     was = S.INCH.set(("wood" if (meta or {}).get("finish") == "wood" else True) if (S._inch() if inch is None else inch) else False)          # wood is measured with a tape: fractions too
     try:
+        inched = bool(S._inch())
         pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped, threads, rings, picture, notes, zones)
     finally:
         S.INCH.reset(was)
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     with open(out_svg, "w", encoding="utf-8") as f:
-        f.write(S.svg(pg, (meta or {}).get("part") or title, _said(out, gdt)))
+        f.write(S.svg(pg, (meta or {}).get("part") or title, _said(out, gdt, inched)))
     out["pdf"] = out_pdf or os.path.splitext(out_svg)[0] + ".pdf"
     with open(out["pdf"], "wb") as f:
         f.write(S.pdf(pg, (meta or {}).get("part") or title))
@@ -150,14 +151,16 @@ def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, f
     return out
 
 
-def _said(out, gdt):
+def _said(out, gdt, inch=False):
     """the sheet in words, for a program or a screen reader: the overall sizes with their general tolerance, the frames, and what has not been decided"""
     tag = "ISO 2768-m" if gdt else "TBD"
-    L = ["Views: FRONT, TOP, RIGHT and ISO where drawn. Overall " + ", ".join(f"{v:.2f}{_tol(v)} ({tag})" for v in out["size_mm"]) + "."]
+    L = ["Views: FRONT, TOP, RIGHT and ISO where drawn. Overall " + (", ".join(f"{v / 25.4:.3f} in" for v in out["size_mm"]) if inch else ", ".join(f"{v:.2f}{_tol(v)} ({tag})" for v in out["size_mm"])) + "."]
     for f in (out.get("gdt") or {}).get("frames", []):
         if f["symbol"] == "position":
             n, _, d = f["feature"].partition(" holes d=")
             L.append(f"{n}x \u2300{float(d):.2f}: position \u2300{f['zone']:.2f}{ {'MMC': ' M', 'LMC': ' L'}.get(f['modifier'], '')} to {' '.join(f['datums'])}.")
         else:
             L.append(f"{f['feature']}: {f['symbol']} {f['zone']:.2f}.")
+    if inch:          # an inch sheet has the inch tolerance of its own note (sheet.INCH_TOL)
+        return " ".join(L + ["DATUMS, TOLERANCES AND GD&T ARE THE DESIGN'S OWN. OTHER SIZES: THE INCH TOLERANCE IN THE NOTES. NOT ENGINEER-REVIEWED. NOT A RELEASED DRAWING."])
     return " ".join(L + ["DATUMS, TOLERANCES AND GD&T ARE THE DESIGN'S OWN. NOT ENGINEER-REVIEWED. NOT A RELEASED DRAWING. OTHER SIZES: ISO 2768-m DEFAULT." if gdt else NOTE])

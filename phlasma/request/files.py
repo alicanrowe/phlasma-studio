@@ -131,6 +131,13 @@ def _wishes(text, spec, held, rooms):
     return say + "".join(f" {r['d_mm']:g} mm holes: {r['class']} clearance for {r['screw']}." for r in rooms)
 
 
+def _turned(solid, spec):
+    """is this a long round part, made on a lathe from bar? The same reading as the drawing's"""
+    from ..cad import drawing as DW, sheet
+    from . import timber
+    return (spec.get("process") or "cnc") == "cnc" and not timber.sawn(spec) and sheet.look(solid, DW.holes(solid))[0] == "round"
+
+
 def write_all(spec, cand, params, fin, out, log, screws=()):
     """-> ({kind: path}, {"rows": file check rows, "record_ok", "record_why", "clearances": words.clearances of the plain screw holes, "fits": tolerance classes on the sheet})
     screws: names of the screws that go through plain holes"""
@@ -165,7 +172,7 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
     files["stl"], files["glb"] = p(".stl"), p(".glb")
 
     flat, way = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None), None
-    if flat:
+    if flat and not _turned(solid, spec):          # a spacer has a flat end too, but it comes off a lathe: an outline for a laser would send it to the wrong machine
         from ..cad.buildable import dxf_outline
         area = flat_dxf(solid, flat["normal"], p(".dxf"), spec.get("material"))
         poly = dxf_outline(p(".dxf"))
