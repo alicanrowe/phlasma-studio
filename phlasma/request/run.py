@@ -1145,6 +1145,7 @@ STOUT = (1.2, 1.5)       # how many times the strength asked for a design must h
 
 LOADED = re.compile(r"strength \(|deflection|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
 ROOM = 1.25              # how many times over the limit "more room" means: a quarter more than the least that will do, which is also where the app stops calling a check close. MY CHOICE
+AIM = 1.04 * ROOM        # what the quick mesh is asked for, because the finer check then read one such design 3 % lower (a 170 mm shelf bracket, 13 mm thick: 1.25 expected, 1.22 found, 2027-01-02). MY CHOICE
 
 
 def _loaded(rows):
@@ -1161,13 +1162,13 @@ def roomier(t, rec, fin, judge, most=3):
         return None
     off = {k: min(1.0, have[k] / quick[k]) for k in have}
     room = lambda r: min((v * off.get(k, 1.0) for k, v in _loaded(r["rows"]).items()), default=0.0)
-    fits = lambda r: "error" not in r and not r.get("unjudged") and all(w["ok"] for w in r["rows"]) and room(r) >= ROOM
+    fits = lambda r: "error" not in r and not r.get("unjudged") and all(w["ok"] for w in r["rows"]) and room(r) >= AIM
     here = {s["name"]: t._index(s, rec["free"][s["name"]]) for s in main}
     top = max(s["_bins"] - 1 - here[s["name"]] for s in main)
     if top > 0:                                                   # all that carries the load made thicker by the same share of what is left of its range
         at = lambda k: {**rec["free"], **{s["name"]: t._value(s, here[s["name"]] + round(k / top * (s["_bins"] - 1 - here[s["name"]]))) for s in main}}
         size = lambda k: float(at(k)[main[0]["name"]])
-        lo, hi, k = 0, top + 1, next((k for k in range(1, top + 1) if size(k) >= size(0) * (ROOM / min(have.values())) ** (1 / STEEP)), top)
+        lo, hi, k = 0, top + 1, next((k for k in range(1, top + 1) if size(k) >= size(0) * (AIM / min(have.values())) ** (1 / STEEP)), top)
         for _ in range(most):
             r = t.ev(at(k))
             lo, hi = (lo, k) if fits(r) else (k, hi)

@@ -259,11 +259,11 @@ def checks(m, N, spots):
         if at is not None:
             c["place"] = {"part": "part", "at": [round(float(x), 3) for x in at]}
         out.append(c)
-    good = [(c, s) for c, s in sizes if c["status"] == "pass"]
+    good = sorted(((c, s) for c, s in sizes if c["status"] == "pass"), key=lambda q: q[1][0].startswith("Inside"))          # the outside first
     if len(good) > 1:          # one line for every size that came out right; one that did not keeps its own
         c, what = good[0][0], [f"{w} {_mm(v)}" for _, (w, v) in good]
         c.update(name="All sizes as asked", question="Did every size come out as you asked?", inputs=list(dict.fromkeys(k for q, _ in good for k in q["inputs"])),
-                 said={"actual": "all right", "asked": ", ".join([what[0], *(w[:1].lower() + w[1:] for w in what[1:])])})
+                 said={"actual": f"{len(good)} of {len(good)}", "asked": ", ".join([what[0], *(w[:1].lower() + w[1:] for w in what[1:])])})
         c["value"], c["limit"], c["margin"] = max(((q["value"], q["limit"], q["margin"]) for q, _ in good), key=lambda v: v[0] / v[1] if v[1] else 0)
         c["told"]["method"] = f"Each is measured on the finished model. The furthest off is {_mm(max(c['value'], 0.01)) if c['value'] >= 0.005 else 'less than 0.01 mm'}, where {_mm(c['limit'])} is allowed."
         gone = {id(q) for q, _ in good[1:]}
@@ -366,11 +366,11 @@ def boxes(design, params):
             P[k] = _num(v, P)
         except Exception:  # noqa: BLE001 - a name that needs something else
             continue
-    out = []
+    out, same = [], {k: m[1] for k, v in (design.get("params") or {}).items() if (m := re.fullmatch(r"[(\s]*([A-Za-z_]\w*)[)\s]*", str(v)))}          # two legs of one thickness are both called by it
     for f in design.get("features") or []:
         if f.get("type") == "box" and f.get("mode", "add") == "add" and len(f.get("size") or []) == 3:
             try:
-                out.append({"id": f["id"], "min": [_num(x, P) for x in f["min"]], "size": [_num(x, P) for x in f["size"]], "names": [(re.fullmatch(r"[(\s]*([A-Za-z_]\w*)[)\s]*", str(x)) or [None, None])[1] for x in f["size"]]})
+                out.append({"id": f["id"], "min": [_num(x, P) for x in f["min"]], "size": [_num(x, P) for x in f["size"]], "names": [same.get(q, q) for q in ((re.fullmatch(r"[(\s]*([A-Za-z_]\w*)[)\s]*", str(x)) or [None, None])[1] for x in f["size"])]})
             except Exception:  # noqa: BLE001 - a size that is not a number
                 continue
     return out

@@ -648,7 +648,7 @@ def dress(v, root):
         if "place" not in c and here:
             c["place"] = here
     v["closest"] = closest(v.get("checks") or [], verb, job)
-    if v.get("roomier") and v["closest"] and v["closest"]["more"]:          # a made part's run has already looked for the design with room to spare
+    if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
         v["closest"]["more"] = v["roomier"]
     v["caveat"] = caveat(v)
     thread_sizes(v)
