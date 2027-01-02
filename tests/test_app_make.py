@@ -146,6 +146,30 @@ def test_a_bore_is_drawn_where_the_search_put_it():
     assert make_view.settle(spec, solid)["interfaces"][0]["at"] == pytest.approx([12, 0, 3]) and spec["interfaces"][0]["at"][0] is None
 
 
+def test_screw_holes_are_marked_where_the_search_put_them():
+    bd = pytest.importorskip("build123d")
+    hole = lambda y: bd.Pos(32, y, 0) * bd.Cylinder(2.75, 20)          # noqa: E731
+    solid = bd.Box(120, 60, 10) - hole(-20) - hole(20)
+    f = {"id": "leg", "kind": "bolt_pattern", "normal": "+z", "at": [None, 0, None], "screw": "M5", "d_mm": None, "count": 2, "layout": "line", "dy": 40.0}
+    assert make_view.settle({"interfaces": [f]}, solid)["interfaces"][0]["at"] == pytest.approx([32, 0, 5])
+    assert make_view.settle({"interfaces": [{**f, "dy": 30.0}]}, solid)["interfaces"][0]["at"] == [None, 0, None]          # no such holes: the place stays open
+
+
+def test_the_ring_round_a_screw_is_as_wide_as_the_judge_leaves_out(tmp_path):
+    import numpy as np
+    from phlasma.request.judge import washer_d
+    fix = {"id": "wall", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M5", "d_mm": 5.5, "count": 2, "layout": "line", "dy": 40.0, "hole": "clearance"}
+    spec = {"material": "6061_T6", "interfaces": [fix, {"id": "end", "role": "load", "kind": "bolt_pattern", "normal": "+z", "at": [50, 0, 5], "screw": "M5", "d_mm": 5.5, "count": 1, "layout": "line", "hole": "clearance"}], "loads": [{"on": "end", "force_n": [0, 0, -100], "case": "main"}]}
+    p = np.array([[0, 0, 0], [60, 0, 0], [0, 30, 0], [0, 0, 10.0]])
+    got = {"case": np.array("main"), "p": p, "tri": np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]), "u": np.zeros((4, 3)), "vm": np.array([40.0, 5, 5, 5]), "at": np.array([0, 0, 0.0]), "peak": np.array(40.0), "disp": np.array(0.1), "tets": np.array(1), "out": np.zeros(4, bool)}
+    field = tmp_path / "f.npz"
+    (tmp_path / "view").mkdir()
+    np.savez(field, **{f"main|{k}": v for k, v in got.items()})
+    sim = make_view.pictures(str(tmp_path), str(field), {"rows": []}, spec)[0]
+    wide = round(float(washer_d(fix, 5.5)), 1)
+    assert [h["ring"] for h in sim["fixed"]] == [wide, wide] and [h["ring"] for h in sim["rings"]] == [wide] and f"{wide:g} mm across" in sim["note"]
+
+
 def test_more_room_says_what_it_comes_to_and_goes_once_it_is_there(seen):
     v = seen(roomier={"params": {"t": 5.0}, "set": {"t": 5.0}, "mass_g": 96.2, "room": 1.3})
     assert v["closest"]["more"] == {"set": {"hold_t": [5.0, 5.0]}, "text": "Give it more room: thickness 5 mm, about 96 g", "run": True}

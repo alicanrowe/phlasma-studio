@@ -104,6 +104,12 @@ def moved(parts, joints, k):
     return {p["id"]: motion(p["id"]) @ np.array(p["pose"]).reshape(4, 4) for p in parts}
 
 
+def test_the_jacks_top_support_stands_on_something():
+    parts = {p["id"]: p for p in whole("screw_jack")[0]}
+    f = parts["guide_frame"]
+    assert f["context"] and "not designed here" in f["name"] and "isn't designed here" in assembly.notes("screw_jack", {}, None)
+
+
 @pytest.mark.parametrize("verb", ["clamp", "stage", "spur_gear", "pressure_vessel", "screw_jack", "shaft_bearing", "shaft_key"])
 def test_nothing_sits_inside_anything_else(verb):
     parts, joints, _ = whole(verb)
