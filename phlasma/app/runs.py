@@ -405,10 +405,12 @@ def info(rid):
 
 THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts
 
+PICTURE = "thumb-2"          # the number goes up when parts are drawn another way: pictures of an earlier look are then taken again
+
 
 def thumb(root):
     """the run's small picture, or None"""
-    return next((p for p in (os.path.join(root, "view", f"thumb.{k}") for k in THUMB) if os.path.isfile(p)), None)
+    return next((p for p in (os.path.join(root, "view", f"{PICTURE}.{k}") for k in THUMB) if os.path.isfile(p)), None)
 
 
 def set_thumb(root, data):
@@ -416,15 +418,15 @@ def set_thumb(root, data):
     kind = next((k for k, head in THUMB.items() if data.startswith(head) and (k != "webp" or data[8:12] == b"WEBP")), None)
     if not kind:
         return False
-    path = os.path.join(root, "view", f"thumb.{kind}")
+    path = os.path.join(root, "view", f"{PICTURE}.{kind}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     part = f"{path}.{secrets.token_hex(4)}.part"
     with open(part, "wb") as f:
         f.write(data)
     os.replace(part, path)
-    for k in THUMB:          # one picture per run: another kind would be an older one
-        old = os.path.join(root, "view", f"thumb.{k}")
-        if k != kind and os.path.isfile(old):
+    for name in [f"{p}.{k}" for p in ("thumb", PICTURE) for k in THUMB]:          # one picture per run: any other is an older one
+        old = os.path.join(root, "view", name)
+        if old != path and os.path.isfile(old):
             os.remove(old)
     return True
 

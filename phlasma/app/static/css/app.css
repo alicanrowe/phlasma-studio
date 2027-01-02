@@ -129,7 +129,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .canvas-box canvas:focus-visible{outline-offset:-6px}
 .stage.busy canvas{opacity:.72}.stage.busy .tabs,.stage.busy .ctl,.staged .tabs,.staged .ctl{visibility:hidden}
 .over,.tags{position:absolute;inset:0;pointer-events:none;transition:opacity .35s}
-.tag{position:absolute;left:0;top:0;max-width:220px;font-size:.9rem;line-height:1.3;padding:3px 6px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 6px #000}
+.tag:not([style*=transform]){visibility:hidden;transition:none}.tag{position:absolute;left:0;top:0;max-width:220px;font-size:.9rem;line-height:1.3;padding:3px 6px;text-shadow:0 0 3px #000,0 0 3px #000,0 0 6px #000}
 .tag.fixed{color:var(--mid)}.tag.piece{max-width:none;white-space:nowrap;color:var(--mid)}.tag.piece b{font-weight:550;color:#fff;margin-right:.35em}.tag.load,.tag.fixed{background:#000b;border-radius:3px}.tag.name{color:#fff;white-space:nowrap}
 .wire{position:absolute;left:0;top:0;height:1px;background:#fff9}
 .probe{position:absolute;left:0;top:0;background:#000d;padding:2px 7px;border-radius:3px;font-size:.9rem;white-space:nowrap}
@@ -141,7 +141,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .caption>*{pointer-events:auto}.caption h2{font:500 1.24rem/1.3 var(--display);letter-spacing:-.01em;color:#fff;margin-bottom:5px;text-wrap:balance}.caption p{text-wrap:pretty}.caption>.link{margin-top:8px}
 .switch{display:inline-flex;align-items:center;gap:10px;color:#e0e0e0;padding:8px 0}.switch::before{content:"";width:30px;height:16px;border-radius:8px;background:radial-gradient(circle at 8px 8px,#fff 5px,#0000 5.5px) #4a4a4a;transition:background-color .15s}
 .switch[aria-checked=true]::before{background:radial-gradient(circle at 22px 8px,#000 5px,#0000 5.5px) #fff}
-.stage-foot{position:relative;flex:none;padding:0 0 14px var(--edge);display:grid;grid-template-columns:auto minmax(0,27rem);justify-content:space-between;align-items:end;gap:0 30px}.ctl{grid-column:1/-1}
+.stage-foot{position:relative;flex:none;padding:0 0 14px var(--edge);display:grid;grid-template-columns:minmax(max-content,1fr) minmax(0,26.5rem) minmax(0,1fr);align-items:end;gap:0 30px}.ctl{grid-column:1/-1;width:0;min-width:100%}.tell input:placeholder-shown{text-overflow:ellipsis}
 .tell{position:relative;grid-column:2;display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}.tell input{flex:1;min-width:0;background:#101010;border:0;border-radius:4px;box-shadow:inset 0 0 0 1px #6a6a6a;padding:10px 14px;outline:0;transition:box-shadow .15s}.tell input:hover{box-shadow:inset 0 0 0 1px #b0b0b0}.tell input::placeholder{color:#b4b4b4;opacity:1}.tell input:focus{box-shadow:inset 0 0 0 1.5px #fff}.tell input[aria-invalid]{box-shadow:inset 0 0 0 1.5px var(--fail)}
 .tell .line{flex:none;padding:7px 15px;background:#000a}.line:disabled{color:#777;box-shadow:inset 0 0 0 1px #333;cursor:default}
 .tell-say{flex:0 0 100%;font-size:.95rem;color:#fff;text-wrap:pretty}.tell-say:empty{display:none}
@@ -175,8 +175,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .chart text{paint-order:stroke;stroke:#000;stroke-width:5px;stroke-linejoin:round;font-family:var(--text);font-weight:400;fill:var(--mid)}
 .chart .axis{fill:#d0d0d0}
 .chart .grid{stroke:#242424;fill:none}.chart .series{fill:none;stroke:#fff;stroke-width:2.5;stroke-linejoin:round}
-.chart .s1{stroke:#a2a2a2;stroke-width:2}.chart .s2{stroke:#6e6e6e;stroke-width:2}.chart .s3{stroke:#4f4f4f;stroke-width:2}.chart .tie{stroke:#6e6e6e;fill:none}
-.chart text.name{fill:#fff;stroke:#000;stroke-width:5px}.chart text.n1{fill:#c4c4c4}.chart text.n2,.chart text.n3{fill:#a9a9a9}.chart text.lim,.chart text.point-name{fill:#fff}.chart .limit{stroke:#fff;stroke-width:1;fill:none}
+.chart .s1{stroke:#a2a2a2;stroke-width:2}.chart .s2{stroke:#6e6e6e;stroke-width:2}.chart .s3{stroke:#4f4f4f;stroke-width:2}.chart .series.lit{stroke:#fff;stroke-width:2.5}.chart .tie{stroke:#6e6e6e;fill:none}
+.chart text.name{fill:#fff;stroke:#000;stroke-width:5px}.chart text.n1{fill:#c4c4c4}.chart text.n2,.chart text.n3{fill:#a9a9a9}.chart text.lim,.chart text.lit,.chart text.point-name{fill:#fff}.chart .limit{stroke:#fff;stroke-width:1;fill:none}
 .chart.miss .limit{stroke:var(--fail)}.chart.miss text.lim,.chart.miss text.point-name{fill:var(--fail)}.chart.miss .point{stroke:var(--fail)}.chart.miss text.point-name.ok{fill:#fff}.chart.miss .point.ok{stroke:#fff}
 .chart .point{fill:#000;stroke:#fff;stroke-width:2.5}.chart .point-name{font-weight:600}
 .chart .rule{stroke:#777}.chart .rule,.chart .read{opacity:0}.chart.reading .rule,.chart.reading .read{opacity:1}.chart .read{fill:#fff}
@@ -383,7 +383,7 @@ input[type=search]{width:100%;background:#000;border:1px solid #6e6e6e;border-ra
 @media (min-width:901px){
   [data-page=work] #app{height:100dvh;min-height:560px}
   /* stress and drape: the controls stand in the left-hand column beside the part, so only the tabs and the box for a change are below it */
-  .stage:is([data-tab=stress],[data-tab=drape]) .ctl{position:absolute;grid-area:auto;left:var(--edge);bottom:calc(100% + 12px);width:min(19.5rem,34%);padding:0;min-height:0;flex-direction:column;align-items:flex-start;gap:10px}
+  .stage:is([data-tab=stress],[data-tab=drape]) .ctl{position:absolute;grid-area:auto;left:var(--edge);bottom:calc(100% + 12px);width:min(19.5rem,34%);min-width:0;padding:0;min-height:0;flex-direction:column;align-items:flex-start;gap:10px}
   .stage:is([data-tab=stress],[data-tab=drape]) :is(.legend,.slide){width:100%;flex:none}
   .stage[data-tab=drape] .ctl{width:16rem}.stage[data-tab=drape] .slide{grid-template-columns:1fr;gap:0}
   .stage[data-tab=stress] .ctl .picker{flex-direction:column;align-items:flex-start;gap:2px}
