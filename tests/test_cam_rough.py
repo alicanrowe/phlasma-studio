@@ -443,3 +443,13 @@ def test_gcode_round_trip(flat_runs):
     assert q["moves"][0]["type"] == "rapid"                                                  # from the parser's own origin to safe_z
     c2 = replay(q["moves"][1:], PARTS["boss"], tool(), PARTS["boss"]["top"])
     assert abs(c2["gap"] - c["gap"]) < 2e-3 and np.abs(c2["H"] - c["H"]).mean() < 1e-3
+
+
+def test_a_long_slot_is_ramped_in_straight_moves():
+    """a slot as wide as the cutter: every ramp along it is one move, not one per planning step; and slivers thinner than a pixel go on to the next cutter"""
+    p = {"b": (-36, -9, 36, 9), "f": lambda x, y: np.where((abs(x) < 30.0) & (abs(y) < 3.9), -3.0, 0.0), "top": 0.0}
+    prog, s = plan(p, tool(), stepup=None)
+    slot = [m for m in prog.moves if m.get("tag") == "rough_slot"]
+    assert s["ramps"] and 0 < len(slot) < 200 and max(math.dist(m["start"], m["end"]) for m in slot) > 40
+    after = s["stock_after"]
+    assert (after.standing >= after.z - 1e-9).all() and (after.standing > after.z + 0.01).any()

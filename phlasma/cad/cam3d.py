@@ -111,15 +111,18 @@ def _again(memo, prog, hf, top, t, **kw):
     h.update(np.ascontiguousarray(hf.z).tobytes())
     st = kw.get("stock")
     h.update(b"" if st is None else repr((st.x0, st.y0, st.px)).encode() + np.ascontiguousarray(st.z).tobytes())
+    if getattr(st, "standing", None) is not None:
+        h.update(np.ascontiguousarray(st.standing).tobytes())
     key = h.digest()
     if key not in memo:
         n = len(prog.moves)
         r = rough(prog, hf, top, t, **kw)
         while len(memo) >= 24:                                      # the oldest goes first
             memo.pop(next(iter(memo)))
-        memo[key] = copy.deepcopy((r, prog.moves[n:], prog.pos))
+        memo[key] = copy.deepcopy(r), prog.moves[n:], prog.pos      # the moves themselves are not copied: nothing changes one once it is made, and there can be a million
         return r
-    r, moves, pos = copy.deepcopy(memo[key])
+    r, moves, pos = memo[key]
+    r = copy.deepcopy(r)
     prog.tools[t.id], prog.tool, prog.pos = t, t, pos
     prog.moves.extend(moves)
     return r

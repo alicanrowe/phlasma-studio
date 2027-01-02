@@ -639,6 +639,9 @@ class _Rough:
         dz = min(L * math.tan(math.radians(self.o["ramp_deg"])), self.o["slot_ap"] * (1.0 if closed else 0.5))
         self.go(tuple(P[0]), z, z_to=zs)
         pr.line(P[0][0], P[0][1], zs, self.plunge, tag)
+        d = np.diff(P, axis=0) / np.maximum(np.diff(s), 1e-12)[:, None]
+        keep = np.r_[True, np.abs(d[1:, 0] * d[:-1, 1] - d[1:, 1] * d[:-1, 0]) + np.maximum(0.0, -(d[1:] * d[:-1]).sum(1)) > 1e-7, True]     # points along a straight are not needed: a 60 mm slot took a million moves
+        whole, P, s = P, P[keep], s[keep]
         n, Q = math.ceil((zs - z) / dz - 1e-9), P
         for k in range(n + 1):
             za, zb = zs - (zs - z) * min(k, n) / n, zs - (zs - z) * min(k + 1, n) / n
@@ -646,7 +649,7 @@ class _Rough:
                 pr.line(q[0], q[1], za + (zb - za) * t, self.feed, tag)
             if not closed and k < n:
                 Q = P[::-1] if Q is P else P
-        self.cut(P, z)
+        self.cut(whole, z)
         self.p = tuple(Q[-1])
         self.note(tag, e.max())
         self.n["ramps"] += 1
@@ -967,6 +970,8 @@ def rough(prog, target, stock_top, tool, *, stock=None, stepdown, max_engagement
              guard=guard, feed=feed, fit_tol=fit_tol, min_patch=min_patch, min_helix=min_helix, max_starts=max_starts)
     R = _Rough(prog, target, H0, stock_top, tool, limit, engagement_margin_deg, leave, tag, o)
     n = R.pad
+    if getattr(stock, "standing", None) is not None:                # slivers thinner than a pixel that the cutter before left: nothing to clear, but in the way of a rapid
+        R.Hc = np.pad(np.maximum(H0, stock.standing), n, constant_values=AIR)
     core = (slice(n, -n), slice(n, -n))
     z_min = float(R.cl[core].min()) if z_floor is None else max(z_floor, float(R.cl[core].min()))
     prog.use(tool)
@@ -979,6 +984,7 @@ def rough(prog, target, stock_top, tool, *, stock=None, stepdown, max_engagement
             levels.append(R.level(z, ap, kind, group))
     prog.rapid(z=prog.safe_z)
     after = target.like(R.H[core])
+    after.standing = R.Hc[core].copy()
     low = machinable(R.hf.like(np.maximum(R.cl, z_min)), tool)
     from scipy.ndimage import maximum_filter
     near = maximum_filter(low.z, 2 * (math.ceil(guard) + 2) + 1)[core]                      # guard + 2 pixels sideways: the wall's own uncertainty
