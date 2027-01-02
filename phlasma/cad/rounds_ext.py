@@ -112,7 +112,13 @@ class Rounder:
                 es = [ys[i] for i in g]
                 es = es if new is body else _still_there(new, es)
                 v0 = new.volume
-                new, info = BE.roll(new, [x[0] for x in es], self.r)
+                try:
+                    new, info = BE.roll(new, [x[0] for x in es], self.r)
+                except BE.NoRoll:          # the kernel carries a round on along edges that go on smoothly, asked or not: then so does the ball
+                    more = _run_on(new, es)
+                    if len(more) == len(es):
+                        raise
+                    new, info = BE.roll(new, [x[0] for x in more], self.r)
                 size += info["volume"]
                 if abs(new.volume - v0 - info["volume"]) > .1 * abs(info["volume"]) + self.r ** 3 + 3e-6 * v0:
                     return None, f"the volume changed by {new.volume - v0:.4g} and the ball's path asks for {info['volume']:.4g}"
@@ -242,6 +248,13 @@ class Rounder:
 
 def _name(xs):
     return tuple(_mid(max((x[0] for x in xs), key=lambda e: e.length)))
+
+
+def _run_on(body, xs):
+    """these edges and those that go on smoothly from them"""
+    from . import features as F
+    all_ = F.select_edges(body, {}, {})
+    return next((g for g in ([all_[i] for i in c] for c in _chains(all_)) if any(x[0].wrapped.IsSame(y[0].wrapped) for x in g for y in xs)), xs)
 
 
 def _still_there(body, xs):
