@@ -134,7 +134,7 @@ export class Stage {
     return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [], load };
   }
   /** the load a bracket is made for, and the place on its face where it lands */
-  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec && Math.hypot(...q.at.map((x, i) => x - d.b[i])) < 0.5), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
+  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
   /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
   reach(view, dims) { const l = this.push(view); return !l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec) ? dims : dims.map((d) => (/_reach$/.test(d.id) ? { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, -Math.sign(l.vec[2]) * this.v.size * 0.1], keep: true } : d)); }
   /** a view whose controls stand in the left-hand column beside the part (app.css), so only the tabs are below it */
@@ -150,7 +150,7 @@ export class Stage {
   }
   /** the parts as they are drawn: with the front half cut away when that is asked for */
   solid(view) { return this.sliced && view.section ? view.parts.map((p) => (p.section_glb ? { ...p, glb: p.section_glb, context: false } : p)) : view.parts; }
-  async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) this.v.draw(); }
+  async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) { this.v.setting(this.wall(view)); this.v.draw(); } }
   setDims(view, prev) {
     if (this.edit_) prev = null;
     const list = this.v.spread ? sideDims(view, this.v) : this.reach(view, this.local(view, view.dims)), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
@@ -360,7 +360,7 @@ export class Stage {
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
     this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
-    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); this.dims.set(this.local(base, p.dims, false), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); const now = { ...base, parts, dims: p.dims || [] }; this.v.setting(this.wall(now)); this.dims.set(this.reach(now, this.local(base, p.dims, false)), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
   /** back to the solved part */
@@ -374,7 +374,7 @@ export class Stage {
   async toggleOld() {
     const on = !this.oldOn, view = this.view, prev = this.before_; this.oldOn = on;
     if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
-    if (this.view !== view) return; this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
+    if (this.view !== view) return; this.v.setting(this.wall(view)); this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
   async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 

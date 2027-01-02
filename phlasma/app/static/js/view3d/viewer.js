@@ -168,7 +168,7 @@ export class Viewer {
   }
   /** the side to look at a bracket from: as high as it can be seen from with its screw holes still in sight under the arm, so its top face, its leg and its holes all show. view: the run's own */
   sideOf(view) {
-    const v = viewFor(view?.verb, this.ext, view?.low); if (!view?.low || !this.size || view.verb !== 'make') return v; if (this.sided?.view === view && this.sided.size === this.size) return this.sided.v;
+    const v = viewFor(view?.verb, this.ext, view?.low); if (!view?.low || !this.size || view.verb !== 'make') return v; if (this.sided?.view === view && (this.ghosted || this.sided.size === this.size)) return this.sided.v;
     const t = (view.dims || []).filter((d) => d.kind === 'diameter' && Math.abs(d.a[0] - d.b[0]) < 1e-6 && d.b[0] > 0), x = t[0]?.a[0], holes = x == null ? [] : (view.sims || []).flatMap((q) => q.fixed || []).filter((l) => l.label === 'screwed down' && Math.abs(l.at[0]) < 0.05).map((l) => [x, l.at[1], l.at[2]]), at = holes.length ? holes : t.map((d) => d.a.map((q, i) => (q + d.b[i]) / 2)); if (!at.length) return v;
     const rim = Math.max(0.3, Math.abs(t[0].b[1] - t[0].a[1]) / 2 + Math.abs(t[0].b[2] - t[0].a[2]) / 2) * 1.15, pts = at.flatMap((p) => [[0, 0], [rim, 0], [-rim, 0], [0, rim], [0, -rim]].map(([y, z]) => new Vector3(p[0] + this.size * 1e-3, p[1] + y, p[2] + z).applyMatrix4(this.root.matrix))), ms = [...this.parts.values()].flatMap((g) => g.children.filter(solid)), ray = new Raycaster(), eye = new Vector3(), far = this.size * 3.4; let best = null;
     for (const elev of [0.42, 0.36, 0.3, 0.25, 0.2, 0.16, 0.12]) for (const az of [-0.98, -0.84, -0.7, -0.56, -0.42, -1.12, -1.22]) {
