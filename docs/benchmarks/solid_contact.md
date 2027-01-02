@@ -254,7 +254,8 @@ Reference differences, kept apart from the mesh error:
 **Edges of a contact.** No constant band covers an edge: what is needed grows with facet size over the width of the zone that carries the peak (0.002-0.013 mm for radii 0.1-1 mm on steel at 40 MPa).
 A reviewer's punch with a 0.2 mm radius passed at x 4. So every outward edge of a contact face is now found, with its radius from the curved mesh, and:
 
-1. An edge where both parts end, or in a mirror plane, raises nothing. Sliding counts: blocks slid apart by 0.05 mm have an edge.
+1. An edge where both parts end, or in a mirror plane, raises nothing. Sliding counts: blocks slid apart by 0.05 mm have an edge. An edge that stands open (no load within half a facet of it) raises
+   nothing either. The other part's far side of a hole or slot is not its end (see "Small rings").
 2. Otherwise the peak comes from a closed form. Beside an edge the pressure goes as K / sqrt(s), so the force in a strip three facets wide gives K, which a coarse mesh gets right. Peak pressure =
    1.074 (K^2 E* / R)^(1/3) ([10], equation 8), zone width (1.5 pi K R / E*)^(2/3) (equation 5). Von Mises = 0.54 of the peak pressure: my measurement, 0.49-0.54 in 24 plane-strain runs of the reviewer's 2D code.
 3. If that clears the limit, the edge passes. If not, and a mesh under 100 k unknowns can do it, up to two more meshes resolve the edge (1.5 facets across the zone, then twice as fine) and the
@@ -321,6 +322,14 @@ With a true factor of 1.35, 49 of 89 passed:
 Before this, the coarse NAFEMS punch was refused at a true factor of 3.
 
 **Cost.** Resolving an edge took 15 s to 5 minutes (machine busy). The other extra meshes took 2-15 s on the small parts, 40-80 s on the ball and about 4 minutes on the lug at 3.5 / 2.1 mm (95 k unknowns, machine busy with other jobs).
+
+**Small rings: a false pass, found by the bolted lane and closed on 2 Jan 2027.** Where a ring sits over a hole of its own size, the plate begins again on the far side of the hole. On coarse facets that
+place lay within the strip looked at, and the ring's outer rim was taken for hanging free. Of 64 runs of a square washer with a sharp rim (half-widths 1-3 to 8-12 mm, 8 and 20 MPa, two thicknesses, two mesh
+sizes) 7 passed; now none. Such a rim is now pressed unless the plate really begins only inward of it. On 12 rings (8 square, 4 round) and three meshes each, every outer rim edge is found. The largest K
+of the square ones agrees within 3 % between meshes; the round 3.2-6 mm ring on a 3.2 mm hole gives 30, 17, 17, because on the coarse mesh the chords of the two holes do not match. That is on the safe side.
+
+Lapped plates touching only in the middle had edge pressure at their open ends, and a sound lap was refused at 12, 6 and 4 mm elements. At 4 mm it now passes. At 6 mm no edge is left, but the displacement
+still moves by 7.5 %; at 12 mm the patch has too few nodes and the facets cannot show that the ends are open.
 
 **Accepted edge indentation.** Pressed edges yield in a tiny zone and stop. With `"edge_indentation": "accept"` on a contact its edge peaks are not judged. At the asked safety factor SF, all of these must hold instead:
 
