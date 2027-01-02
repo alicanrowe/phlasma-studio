@@ -293,7 +293,7 @@ def _bottom(f, h, known, every):
     if not known or h["kind"] != "CYLINDER" or h["turn"] < 6.2 or h["out"] or abs(float(h["n"] @ f["n"])) < 0.9999:
         return False
     deep = h["ends"][1] - h["ends"][0]
-    return any(abs(float(x) - deep) < NEAR for q in every("holes", h) for x in re.findall(rf"({NUM}) deep", q["text"]))
+    return any(abs(float(x) - deep) < NEAR for q in every("holes", h) for x in re.findall(rf"({NUM})\]? (?:deep|of wood left)", q["text"]))
 
 
 def _apart(pts, n=None):

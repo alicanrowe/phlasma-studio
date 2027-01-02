@@ -213,7 +213,7 @@ def test_cures_keep_the_material_and_say_how_far():
     moves, (share, *_) = R._moves(spec, [t])
     by = {m[0]: m for m in moves}
     assert share == 0.5 and moves[-1][0] == "loads.0.force_n" and {"interfaces.0.dy", "interfaces.0.count", "interfaces.0.screw", "size_mm.y"} <= set(by)
-    _, was, tos, change = by["loads.0.force_n"]
+    _, was, tos, change, *_ = by["loads.0.force_n"]
     assert all(v <= was * share / R.SPARE + 1e-6 for v in tos)
     s2 = __import__("copy").deepcopy(spec)
     change(s2, tos[0])

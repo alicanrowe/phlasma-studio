@@ -663,7 +663,7 @@ def on_a_lathe(p, out, solid, controller, minutes, log):
     step = os.path.join(out, "turn", "part.step")
     os.makedirs(os.path.dirname(step), exist_ok=True)
     shutil.copyfile(p["step"], step)
-    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART"}
+    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART", **({"bar_mm": p["bar_mm"]} if p.get("bar_mm") else {})}
     lathe.turn(job, os.path.join(out, "turn"), log)
     with open(os.path.join(out, "turn", "turn.json"), encoding="utf-8") as f:
         d = json.load(f)
@@ -753,7 +753,7 @@ def howto(job, out, log, **opts):
         ways = [("laser", lambda: by_laser(p, out, solid)), ("cnc3", lambda: by_mill(p, out, solid, job.get("controller", "linuxcnc"), job.get("crib"), minutes, log))]
         def lathe(steps=False):
             """a program that passed its own replay, and beside it the part's own list of work; or the list alone where no program came out of it"""
-            r = on_a_lathe(p, out, solid, job.get("controller", "linuxcnc"), minutes, log) if round_part(solid) else {"ok": False, "why": ["It is not round all the way along."]}
+            r = on_a_lathe({**p, "bar_mm": workshop(p, solid)[1].get("d")} if round_part(solid) else p, out, solid, job.get("controller", "linuxcnc"), minutes, log) if round_part(solid) else {"ok": False, "why": ["It is not round all the way along."]}
             own = by_lathe(p, out, solid) if steps else {"ok": False}
             if not own["ok"] or job.get("way") == "turn" and not r["ok"]:
                 return r

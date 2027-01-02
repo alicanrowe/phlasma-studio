@@ -123,6 +123,9 @@ def parse(text):
     out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real.get("say") or real.get("refused") or mine["refused"], "make")
     if out.get("refused"):
         from . import make_spec
+        round_ = None if out.get("verb") or "make" not in CATALOG else make_spec.turned(text, parse)
+        if round_:
+            return {**_refuse(round_["say"], "make"), "can": [], "near": [] if round_["rest"] else make_spec.NEAR[-1][1], "rest": round_["rest"], "unclear": []}
         out["near"] = make_spec.near(text)
         out.update(make_spec.furniture(text) or {})
     return out

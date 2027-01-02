@@ -1098,8 +1098,9 @@ def mandrel(back, part, zcut, threads):
     return shapely.simplify(shapely.difference(g, part.buffer(1e-3, join_style="mitre")), 1e-3), sum(best.values()), r
 
 
-def bar_for(d):
-    return next((b for b in tt.BARS if b >= d + 1.0), None)
+def bar_for(d, sold=None):
+    """the bar to chuck: the one on the shopping list (`sold`) when it leaves something to turn off, else the next size"""
+    return sold if sold and sold >= d + 1.0 else next((b for b in tt.BARS if b >= d + 1.0), None)
 
 
 def spot(g, part, flipped=False, L=0.0):
@@ -1170,11 +1171,11 @@ def sentence(s, L, name="one end"):
     return f"{-s['z']:.1f} mm behind {name}, {2 * s['r']:.1f} mm across: {s['why']}."
 
 
-def plan(part, threads, group, log=None, wait=True, single=False):
+def plan(part, threads, group, log=None, wait=True, single=False, sold=None):
     """one way round: part outline with its front face at z = 0 -> {"setups", "tools", "stock", ...}; raises No"""
     say = log or (lambda *_, **__: None)
     L, D = -part.bounds[0], 2 * part.bounds[3]
-    bar = bar_for(D)
+    bar = bar_for(D, sold)
     if bar is None or bar > tt.MACHINE["turn_d_mm"] + 2 or D > tt.MACHINE["turn_d_mm"]:
         raise No("size", f"{D:.0f} mm across is more than the {tt.MACHINE['turn_d_mm']:g} mm this lathe turns")
     tools, drill_vc = tt.crib(group, D)
@@ -1295,7 +1296,7 @@ def spin(d, stick):
     return min(tt.MACHINE["max_rpm"], 4000.0 if stick <= tt.EASY else 2000.0)
 
 
-def solve(part, threads, group, mesh, log=None, minutes=10.0):
+def solve(part, threads, group, mesh, log=None, minutes=10.0, sold=None):
     """both ends first, closed-in backs early or late: the plan whose programs pass the judge -> (plan, report, turned) or raises No. part, mesh: outlines with the front at z = 0, from the faces and from the mesh"""
     say = log or (lambda *_, **__: None)
     L, end = -part.bounds[0], time.time() + 60 * minutes
@@ -1319,7 +1320,7 @@ def solve(part, threads, group, mesh, log=None, minutes=10.0):
             g, m = (sim.turned_over(part, L), sim.turned_over(mesh, L)) if turned else (part, mesh)
             T = flip_threads(whole, L) if turned else whole
             try:
-                P = plan(g, T, group, say, wait, single)
+                P = plan(g, T, group, say, wait, single, sold)
             except (No, Stuck) as e:
                 tried.append((e.because, e.text) if isinstance(e, No) else ("planner", str(e)))
                 say("turn_try", turned=turned, wait=wait, ok=False, why=str(e))
@@ -1414,7 +1415,7 @@ HEAD = {"not_round": "It can't be turned: it is not round all the way.", "unreac
 def turn(job, out, log, **opts):
     """verb: a round part (STEP, material, threads) -> lathe programs for both ends, judged by replaying their own text against the part, or a refusal that names the place no tool reaches (simulation only, nothing turned)"""
     from .generator_contract import only_keys
-    only_keys("turn", job, {"step", "material", "threads", "controller", "minutes", "title"})
+    only_keys("turn", job, {"step", "material", "threads", "controller", "minutes", "title", "bar_mm"})
     from . import turn_post as tp
     t0 = time.time()
     if not isinstance(job.get("step"), str) or not os.path.exists(job["step"]):
@@ -1443,7 +1444,7 @@ def turn(job, out, log, **opts):
         L, D = -part.bounds[0], 2 * part.bounds[3]
         doc.update(length_mm=round(L, 3), diameter_mm=round(D, 3), outline_checked_by="straight lines shot through the exact solid" if mesh is part else "the mesh of the STEP file")
         T = read_threads(job.get("threads"), part, o, w, L)
-        P, R, turned = solve(part, T, group, mesh, say, minutes)
+        P, R, turned = solve(part, T, group, mesh, say, minutes, job.get("bar_mm"))
     except No as e:
         S = []
         for s in e.spots[:12]:

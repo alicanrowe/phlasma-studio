@@ -465,26 +465,26 @@ function along(l, now) {
   return k < 0 && cur ? 0 : Math.min(0.97, was + me.share * Math.min(0.95, part));
 }
 
-/** the one design that is called the best, wherever it is named: the last that passed the finer check, else the lightest that holds */
-const bestOf = (tries) => { const sure = tries.filter((x) => x.ok && x.fine).at(-1); return { sure, best: sure || tries.filter((x) => x.ok).sort((a, b) => a.g - b.g)[0] }; };
+/** the one design that is called the best, wherever it is named: the last that passed the detailed check, else the lightest that passed the quick one and isn't lighter than one of its shape that the detailed check turned down. `down` are those, lightest first */
+const bestOf = (tries) => { const sure = tries.filter((x) => x.ok && x.fine).at(-1), down = tries.filter((x) => x.fine && !x.ok).sort((a, b) => a.g - b.g); return { sure, down, best: sure || tries.filter((x) => x.ok && !down.some((y) => y.s === x.s && y.g >= x.g)).sort((a, b) => a.g - b.g)[0] }; };
 const grams = mass;
 /** the words under the design that is drawn while the search runs. The picture can be a little behind, so the best is always the chart's own */
 function drawnSay(l) {
   const d = l.drawn, { best } = bestOf(l.tries), w = grams(d.g), me = l.tries.find((x) => Math.abs(x.g - d.g) < 0.005 * Math.max(1, d.g));
-  if (best && grams(best.g) === w) return best.fine ? `The best so far, ${w}. It passes the finer check too.` : `The best so far, ${w}. It passes the quick check, and a lighter one may still turn up.`;
-  if (me?.fine && !me.ok) return `One of the designs tried, ${w}. It didn’t hold in the finer check.${best ? ` The best so far weighs ${grams(best.g)}.` : ''}`;
-  if (best) return `One of the designs tried, ${w}. The best so far weighs ${grams(best.g)}.`;
-  return d.ok ? `The best so far, ${w}. It passes the quick check, and a lighter one may still turn up.` : `One of the shapes tried, ${w}. It doesn’t hold yet.`;
+  if (best && grams(best.g) === w) return best.fine ? `This one, ${w}, passed the detailed check too.` : `The lightest that passed the quick check, ${w}. The detailed check can still turn it down.`;
+  if (me?.fine && !me.ok) return `One of the designs tried, ${w}. The detailed check turned it down.`;
+  if (best) return `One of the designs tried, ${w}. ${best.fine ? `The one that passed the detailed check weighs ${grams(best.g)}` : `The lightest that passed the quick check weighs ${grams(best.g)}`}.`;
+  return d.ok ? `This one, ${w}, passed the quick check. The detailed check can still turn it down.` : `One of the shapes tried, ${w}. It doesn’t hold yet.`;
 }
 
 /** every design of a made part tried so far, against the line it has to reach */
 function weights(tries) {
   const W = 420, H = 190, L = 44, B = 34, g = tries.map((x) => x.g), lo = Math.min(...g), hi = Math.max(...g), pad = (hi - lo || hi * 0.2) * 0.1, g0 = lo - pad, g1 = hi + pad, top = Math.max(1.5, Math.min(3, Math.max(...tries.map((x) => x.r)) * 1.1));
-  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), { sure, best } = bestOf(tries), n = new Set(tries.map((x) => x.s)).size, w = mass;
+  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), { sure, down, best } = bestOf(tries), n = new Set(tries.map((x) => x.s)).size, w = mass;
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} designs tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), svg('path', { class: 'ax need', d: `M${L} ${Y(1)}H${W - 4}` }), T(L + 8, Y(1) - 8, 'what’s needed'),
     ...[...tries.filter((q) => q !== best), ...(best ? [best] : [])].map((q) => svg('circle', { cx: X(q.g), cy: Y(q.r), r: 3.6, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.g), cy: Y(best.r), r: 7.5, class: 'best' }) : null,
     T(L, H - 8, `Weight, ${w(lo)} to ${w(hi)}`), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, 'Strength')),
-  h('figcaption', { text: `${tries.length} designs tried in ${n} shape${n === 1 ? '' : 's'}. Full dots hold the load${best ? (sure ? `; the one in the ring, ${w(best.g)}, passed the finer check too.` : `; the lightest so far is ${w(best.g)}.`) : '.'}` }));
+  h('figcaption', { text: `${tries.length} designs tried in ${n} shape${n === 1 ? '' : 's'}. ${tries.some((x) => x.ok) ? 'Full dots passed the quick check' : 'None has passed the quick check yet'}${best && !sure ? `; the lightest still in the running is ${w(best.g)}` : ''}.${down.length ? ` The detailed check turned down ${down.length === 1 ? `the one of ${w(down[0].g)}` : `${down.length} of them, up to ${w(down.at(-1).g)}`}.` : ''}${sure ? ` The one in the ring, ${w(best.g)}, passed the detailed check too.` : ''}` }));
 }
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */
@@ -496,7 +496,7 @@ function plot(tries) {
   const on = (v, lo, hi, p0, p1) => p0 + ((v - lo) / (hi - lo || 1)) * (p1 - p0), X = (q) => (wideA ? on(q.a, a0, a1, L + 14, W - 24) : wideT ? on(q.t, t0, t1, L + 14, W - 24) : W / 2), Y = (q) => (both ? on(q.t, t0, t1, H - B - 12, 22) : (H - B) / 2);
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} sizes tried` }, svg('path', { class: 'ax', d: both ? `M${L} 4V${H - B}H${W - 4}` : `M${L} ${H - B}H${W - 4}` }), ...tries.map((q) => svg('circle', { cx: X(q), cy: Y(q), r: 3.2, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best), cy: Y(best), r: 7.5, class: 'best' }) : null,
     wideA || wideT ? T(L, H - 8, wideA ? span('Frame width', a0, a1) : span('Plate', t0, t1)) : null, both ? svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, span('Plate', t0, t1)) : null),
-  h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${mass(best.g)} as a plain outline; the finished frame is rounded and drilled, so it weighs a little less.` : '.'}` }));
+  h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${mass(best.g)} as a plain outline. Rounding, drilling and the last check come after this, so the finished frame weighs something else.` : '.'}` }));
 }
 
 const headline = (v) => {

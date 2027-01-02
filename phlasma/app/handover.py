@@ -70,6 +70,8 @@ def files(v):
         elif f["name"] in ("pattern.pdf", "pattern-letter.pdf", "pattern-a4.pdf"):
             n, size = f.get("sheets"), {"letter": "US Letter"}.get(f.get("paper"), f.get("paper") or "A4")
             part, group, label, about = "Pattern pieces", "print", f"PDF pattern to print at home, {n} {size} sheets" if n else "PDF pattern to print at home", f"Full size on {size} paper, to tape together. Print at 100%, then measure the square on the first sheet."
+            if v.get("verb") == "make":
+                part, about = v.get("title") or "Part", f"The outline at full size on {size} paper, to tape together and stick on the board. Print at 100%, then measure the square on the first sheet."
         elif f["name"] == "pattern-large.pdf":
             n = f.get("sheets") or 1
             part, group, label, about = "Pattern pieces", "print", f"PDF pattern for a copy shop, {n} {'sheet' if n == 1 else 'sheets'}", f"Full size on {f.get('paper') or 'A0'}, nothing to tape. Ask for it at 100%, then measure the square on it."

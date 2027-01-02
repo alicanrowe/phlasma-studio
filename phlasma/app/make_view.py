@@ -630,6 +630,9 @@ def dims(spec, design, params, box, N, holds):
                 a[z] = c[z] = bh[z]
                 off = [0.0, 0.0, 0.0]
                 off[z] = 0.6 * g
+                if nm == "t_fixed" and k != 2 and any(f.get("id") == "corner" for f in design.get("features") or []):          # the back is that thick at its foot alone: the corner above it is filled
+                    a[2] = c[2] = bl[2]
+                    off = [0.0, 0.0, -0.6 * g]
                 out.append(D(f"held_{nm}", make_spec.hold_label(nm), b["size"][k], a, c, off, pin=f"{make_spec.HOLD}{nm}", step=0.5))
     for i in N.ins:          # a wall someone asked for: the same wall, with its own input
         if re.match(r"dim_\d+$", i["key"]) and isinstance(i["value"], (int, float)) and round(i["value"], 2) not in have:
@@ -967,6 +970,9 @@ def _two(x):
     return f"{float(f'{x:.2g}'):,.0f}" if x >= 10 else f"{x:.2g}"
 
 
+HEAVY = 10                # mm: a bent part this thick says why it is no lighter. OUR CHOICE
+
+
 def notes(m, job):
     """what was assumed, warned about or left unchecked: [{title, items}], for the window to list as it is"""
     out = []
@@ -1001,6 +1007,8 @@ def notes(m, job):
         warn.append("You changed this part after it was read, so the second reading of your words no longer applies and wasn\u2019t checked against it.")
     if m.get("not_bent") and m.get("status") == "verified":
         warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
+    if m.get("status") == "verified" and str(m.get("winner") or "").startswith("angle") and (m.get("spec") or {}).get("process") == "sheet" and isinstance(t := (m.get("params") or {}).get("t"), (int, float)) and t >= HEAVY:          # bending strength goes with width times thickness squared
+        warn.append(f"This is one heavy bent bar, {_mm(t)} thick, because a thinner one weighs more: at half the thickness it would have to be four times as wide to be as strong. A rib welded into the corner would make it lighter, but welds can\u2019t be checked here, so that isn\u2019t offered.")
     p = m.get("pull") or {}
     if p.get("each_n"):
         lever = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most"
@@ -1023,6 +1031,11 @@ def record(out):
 def files(root, out, m):
     from . import view
     fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search|howto)/", f["path"])]
+    for f in fs:
+        if f["name"] in ("pattern-letter.pdf", "pattern-a4.pdf"):
+            with open(os.path.join(root, f["path"]), "rb") as fh:
+                n = re.search(rb"/Type /Pages .*?/Count (\d+)", fh.read(), re.S)
+            f.update(paper="letter" if "letter" in f["name"] else "A4", **({"sheets": int(n[1])} if n else {}))
     return fs
 
 
@@ -1180,6 +1193,8 @@ def cures(root, job, unit=None):
             now = m["spec"][k] if k in ("material", "grain") else w["from"]
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
+    if not note and make_spec.WOOD_MARGIN in str((by.get("limit_min_safety_factor") or {}).get("hint")) and any("strength" in r["name"] for r in bad):          # why it has to be so strong, once
+        note = make_spec.WOOD_MARGIN
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
@@ -1200,7 +1215,10 @@ def cures(root, job, unit=None):
     if wood:          # what nobody asked for gives way first, and the load last of all
         if bad and out and all(r["name"].startswith(("strength", "buckling")) or ": " in r["name"] for r in bad):
             note = (f"No shape sawn from one board of {material(m['spec']['material'])[:1].lower() + material(m['spec']['material'])[1:]} that was tried holds this as it is asked for. " + note).strip()
-        return sorted(out, key=lambda f: (not f["set"].keys() & {"material", "grain"}, bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
+        mine = lambda f: not f["set"].keys() & {*loads} and not any(by[k]["source"] == "stated" for k in f["set"] if k in by and k != "material")
+        if any(mine(f) for f in out):          # a change to our own guess or to the wood holds it: nobody is asked for less of what they wanted
+            out = [f for f in out if f.get("result") == "verified" and not f["set"].keys() & {*loads}]
+        return [{**f, "rank": n} for n, f in enumerate(sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])))], note
     return sorted(out, key=lambda f: f["change"]), note
 
 
