@@ -1737,11 +1737,11 @@ def next_grade(spec, tops, fails, others):
 
 def _stronger(spec):
     """two materials of the same family with more yield strength and no less stiffness than the one asked for, weakest step first; for a laser part only those the stock list covers"""
-    from .matdb import MATERIALS as tab
+    from .matdb import COMMON as usual, MATERIALS as tab
     now = tab.get(spec.get("material"))
     if now is None or open_grades(spec):                          # the grade was ours to choose, and the stronger ones have been tried
         return []
-    c = [(v["sy"], k) for k, v in tab.items() if v["family"] == now["family"] and v["sy"] > 1.05 * now["sy"] and v["E"] >= 0.9 * now["E"]
+    c = [(v["sy"], k) for k, v in tab.items() if k in usual and v["family"] == now["family"] and v["sy"] > 1.05 * now["sy"] and v["E"] >= 0.9 * now["E"]
          and (spec.get("process") not in ("laser", "sheet") or stock_mm(k)[0])]
     return [k for _, k in sorted(c)][:2]
 

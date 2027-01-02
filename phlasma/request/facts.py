@@ -30,11 +30,12 @@ FACTS = {          # fact -> (its keys, [groups of which one key at least is nee
     "across_flats": ({"mm": "p", "n": "i"}, [("mm",)]), "angle": ({"deg": "p"}, [("deg",)]),
     "edge": (_RANGE, [tuple(_RANGE)]),
     "distance": ({**_RANGE, "from": "s", "to": "s"}, [tuple(_RANGE), ("from",), ("to",)]),
+    "centred": ({"what": "s", "on": ("one", "both")}, [("what",)]),
     "load": ({"force_n": "p", "mass_kg": "p", "torque_nmm": "p", "arm_mm": "p", "direction": DIRECTIONS}, [("force_n", "mass_kg", "torque_nmm")]),
     "limit": ({"deflection_mm": "p", "mass_g": "p", "safety_factor": "p"}, [("deflection_mm", "mass_g", "safety_factor")]),
     "material": ({"name": "s"}, [("name",)]), "process": ({"name": "s"}, [("name",)]),
 }
-DEFAULT = {"which": "any", "pattern": None, "direction": "any"}
+DEFAULT = {"on": "one", "which": "any", "pattern": None, "direction": "any"}
 # What a distance may go from and to. "pattern M3" is the centre of a group of equal holes
 ENDS = re.compile(r"(?:the )?(?:(?:threaded|tapped|clearance) )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
 GROUP = re.compile(r"\b(?:pattern|group|set|block)s?\b", re.I)
@@ -212,7 +213,7 @@ def unused(facts, text):
 # words that name a material a part may be made of; matdb.family says which records they allow
 METALS = re.compile(r"\b(?:(?:stainless|mild|galvani[sz]ed|structural|sheet|spring|tool|carbon) )?steel\b|\bstainless\b|\binox\b|\balumin\w*|\balu\b|\b(?:6061|5052|7075|6082|5083|2024|6063)\b|\b[as]36\b|\bs\d{3}\w*|\bc45\b|\b1018\b|\b41[34]0\b|\b304l?\b|\b316l?\b|"
                     r"\bbrass\b|\bbronze\b|\bcopper\b|\btitanium\b|\bti-?6\w*|\bcast iron\b|\bzinc\b|\bmagnesium\b|\bdelrin\b|\bacetal\b|\bpom\b|\bacrylic\b|\bplexi\w*|\bperspex\b|\bpmma\b|\bpla\b|\bpetg\b|\babs\b|\basa\b|\bnylon(?: 6+)?\b|\bpa ?\d\d?\b|"
-                    r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\b(?:(?:white|red) )?oak\b|\bash\b|\bwalnut\b|\bmaple\b|\bcherry\b|\bbeech\b|\b(?:(?:southern yellow|southern|yellow|white) )?pine\b", re.I)
+                    r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\b(?:(?:white|red) )?oak\b|\bash\b|\bwalnut\b|\bmaple\b|\bcherry\b|\bbeech\b|\b(?:douglas )?fir\b|\b(?:western )?(?:red )?cedar\b|\b(?:yellow |tulip )?poplar\b|\bspruce\b|\bhemlock\b|\bbasswood\b|\bmahogany\b|\bteak\b|\bhickory\b|\bbirch\b|\bpolypropylene\b|\buhmw\w*|\bpvc\b|\blexan\b|\b(?:(?:southern yellow|southern|yellow|white) )?pine\b", re.I)
 # "print" says fdm and so on; a process the request names and the spec changes is a requirement lost
 PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\b(?:a|one|two|single|sharp|angle|deg|degrees?|90) bends?\b|\bbend (?:it|radius|line)\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
 
@@ -248,6 +249,12 @@ def materials(words):
 def same_material(spec, words):
     """does the spec's material fit one of the materials the words name? None when they name none"""
     named, key, free = materials(words), spec.get("material"), str(spec.get("material_name") or "").lower()
+    if key:
+        try:
+            if key in matdb.family(words):
+                return True
+        except KeyError:
+            pass
     if not named:
         return None
     return any(key in allowed(w) if key else w in free or w.rstrip("e") in free or (GRADED.fullmatch(w) and any(re.search(r"\d", t) and t in free for t in w.split())) for w in named)

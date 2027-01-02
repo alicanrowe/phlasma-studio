@@ -151,7 +151,8 @@ def test_a_grade_is_never_swapped_for_another():
     from phlasma.request import matdb
     assert matdb.family("aluminium 6082-T6") == ["6082_T6"] and matdb.family("6063") == ["6063_T6"]
     assert {"6061_T6", "6082_T6"} <= set(matdb.family("3 mm aluminium plate")) and "A36" in matdb.family("mild steel")
-    for w in ("2024", "aluminium 2024", "6005 aluminium", "S275 steel", "4130 steel", "17-4 stainless", "spring steel", "hardened steel"):
+    assert matdb.family("S275 steel") == ["S275JR"] and matdb.family("aluminium 2024")[0] == "al_2024_t3_sheet" and "6061_T6" not in matdb.family("aluminium 2024")
+    for w in ("7050", "aluminium 7050", "6013 aluminium", "S690 steel", "4340 steel", "15-5 stainless", "maraging steel", "hardened steel"):
         with pytest.raises(KeyError):
             matdb.family(w)
     with pytest.raises(KeyError):

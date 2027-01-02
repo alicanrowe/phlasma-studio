@@ -492,7 +492,7 @@ def test_wall_push_against_mortar_contact():
 def test_every_material_has_what_the_judge_needs():
     for k in matdb.MATERIALS:
         m = matdb.get(k)
-        assert 0.2 < m["nu"] < 0.45 and (m["grain"]["EL"] > 5000 and 200 < m["E"] < m["grain"]["EL"] / 5 if m.get("grain") else m["E"] > 500) and m["sy"] > 1 and 0.3 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
+        assert 0.1 < m["nu"] < 0.47 and (m["grain"]["EL"] > 5000 and 200 < m["E"] < m["grain"]["EL"] / 5 if m.get("grain") else m["E"] > 300) and 0.3 < m["sy"] <= m["sut"] and 0.3 < m["rho"] < 18 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
         assert m["isotropic"] or m["basis"]
     assert matdb.MATERIALS["PLA"]["layer_knockdown"] == pytest.approx(37.6 / 50.8, abs=1e-3)
     assert matdb.resolve("Stainless steel") == "304_annealed"
@@ -677,3 +677,27 @@ def test_a_pocket_between_two_gussets_is_judged_from_the_side_a_cutter_comes_fro
     up = [e for e in block.edges().filter_by(Axis.Z) if abs(e.center().X - 7) < 0.1 and abs(abs(e.center().Y) - 15) < 0.1]
     got = Measured(fillet(up, 4)).pocket_corners()
     assert len(got) == 2 and all(c["r"] == pytest.approx(4) and 36 <= c["depth"] <= 40.1 for c in got)          # judged along the rounded edges, the kindest way in
+
+
+def test_a_socket_that_was_asked_for_is_broached():
+    sock = lambda af, deep, n=6: cand([{"id": "b", "type": "cylinder", "base": [0, 0, 0], "axis": "+z", "d": 30, "length": 60}, {"id": "s", "type": "regular_prism", "mode": "cut", "n": n, "across_flats": af, "at": [0, 0, 61], "axis": "-z", "length": deep + 1}])
+    asked = {**spec([], process="cnc"), "text": "a 30 mm steel bar with a socket for a hex key in the end"}
+    for n in (6, 4):
+        r = rows(J.judge(asked, sock(12, 16, n)))["make (inside corners)"]
+        assert r["ok"] and "broached" in r["method"]
+    assert "make (inside corners)" in bad(J.judge(asked, sock(12, 30)))                         # deeper than a broach goes
+    assert "make (inside corners)" in bad(J.judge(spec([], process="cnc"), sock(12, 16)))        # nobody asked for a socket
+
+
+def test_an_edge_asked_to_be_sharp_may_be_thin():
+    import math
+    blade = cand([{"id": "b", "type": "prism", "normal": "x", "points": [[0, 0], [60, 0], [60, 3], [3 / math.tan(math.radians(6)), 3]], "from": 0, "depth": 100}])
+    S0 = spec([], process="cnc")
+    assert "minimum wall" in {r["name"] for r in J.judge({**S0, "text": "a blade 100 x 60 x 3"}, blade)["rows"] if not r["ok"]}
+    assert "minimum wall" not in bad(J.judge({**S0, "text": "a blade 100 x 60 x 3, long edge ground sharp"}, blade))
+
+
+def test_a_wall_the_person_gave_is_no_fault():
+    bob = cand([{"id": "b", "type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[3, 0], [10.15, 0], [10.15, 1], [4.5, 1], [4.5, 10], [10.15, 10], [10.15, 11], [3, 11]]}])
+    s = {**spec([], process="cnc", material="POM_C"), "dims": {"ft": {"value": 1.0, "quote": "1 mm thik"}}}
+    assert "minimum wall" not in bad(J.judge(s, bob)) and "minimum wall" in bad(J.judge({**s, "dims": {}}, bob))

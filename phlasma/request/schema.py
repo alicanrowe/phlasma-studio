@@ -1066,6 +1066,7 @@ def readings(text):
 
 
 _BAND = re.compile(r"(?:give or take|plus or minus|plus/minus|\+\s?/?\s?-|\u00b1|within)\s*(\d+(?:\.\d+)?)\s*(%|percent|per cent|kg|g\b|grams?|lbs?\b|pounds?|oz\b)?|(\d+(?:\.\d+)?)\s*(%|percent|per cent)\s+(?:either way|up or down|more or less)", re.I)
+_SPELT = {"half a": "0.5", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "ten": "10"}
 
 
 def mass_band(text):
@@ -1073,7 +1074,7 @@ def mass_band(text):
     for t in quantities(text):
         if t["k"] == "K" and isinstance(t["v"], (int, float)) and (re.search(r"\bweigh(?:s|ing|t)?\b|\bmass\b", near := _BAND.sub(" ", text[max(0, t["a"] - 60):t["a"] + 60]), re.I)
                                                                        or not re.search(r"\b(?:loads?|hold|holds|holding|carr(?:y|ies)|supports?|hang\w*|lift\w*|push\w*|pull\w*|force|bears?|rated|tak(?:e|es)|on (?:it|top))\b", near, re.I)):
-            m = _BAND.search(text, t["b"], t["b"] + 45)
+            m = _BAND.search(re.sub(r"\b(half a|one|two|three|four|five|ten)(?= (?:percent|per cent))", lambda w: _SPELT[w[0].lower()], text[t["b"]:t["b"] + 45], flags=re.I))          # "one percent either way"
             if m:
                 n, u = float(m[1] or m[3]), (m[2] or m[4] or "").lower()
                 per = {"%": None, "percent": None, "per cent": None, "kg": 1000.0, "lb": 453.59237, "lbs": 453.59237, "pound": 453.59237, "pounds": 453.59237, "oz": 28.349523125, "": t["v"] / t["n"] if t.get("n") else 1.0}.get(u, 1.0)
@@ -1328,6 +1329,8 @@ def ground(spec, text=None, collect=False):
             mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_from_text(t, kinds, v) or outside and kinds in "LC" and t["k"] in "LC" and any(_close(v, x) for x in t["vals"]))]
             if outside and not mine and key in ("force_n", "moment_nmm"):          # a slanted load: its size is in the text, its components are not
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and any(_from_text(t, kinds, n) for n in norms[0] if abs(v) <= n * (1 + 1e-6))]
+            if key == "count" and not mine and outside and v == 4 and any(path == f"interfaces.{i.get('id')}.count" and i.get("layout") == "rect" for i in s.get("interfaces") or []):          # "holes for 5/16 bolts at 3 x 3": one at each corner
+                continue
             if key == "count" and not mine and (v == 1 or outside and v in _COUNT and re.search(_COUNT[v], _plain(text))):          # "a hole"
                 continue
         if not mine and outside and (key == "at" and s.get("solid") or top not in ("loads", "limits") and any(_close(v, x) for x in known)):          # where it sits on the described solid; or a dim written out

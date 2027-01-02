@@ -579,7 +579,8 @@ class _Given:
         return any(abs(a + k * b - L) < TOL for a in v for b in v if a != b for k in (1, 2)) or any(abs(a + b + c - L) < TOL for a, b, c in itertools.combinations(v, 3))
 
     def wall(self, t):
-        return any(abs(v - t) < TOL for v in self.size.values()) or self._dim(t, r"thick|wall|sheet|gauge|plate|shim|^t\b")
+        d = [v for _, v in self.dims]
+        return any(abs(v - t) < TOL for v in self.size.values()) or any(abs(v - t) < TOL for v in d) or any(abs(abs(a - b) / 2 - t) < 0.02 for a, b in itertools.combinations(d, 2))          # a flange "1 mm thik"; a sleeve of 41 bored 40.1
 
     def radius(self, r):
         return self._dim(r, r"rad|bend|round|fillet|^\w*_r\b|^r\b|\br\s?\d") or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
@@ -634,6 +635,38 @@ def _t_slot(M, c):
     return False
 
 
+BROACH = "polygonsolutions.com Rotary Broaching Basics (extract): deepest 2 times the size across the flats"
+
+
+SOCKET = re.compile(r"\bhex\w*|\ballen\b|\bsockets?\b|\bbroach\w*|\bsquare (?:\w+ )?(?:hole|drive|bore|recess|opening|key)|\bdrive square|\ba/?f\b|\bacross (?:the )?flats\b", re.I)
+
+
+def _sockets(M, corners):
+    """[(centre, axis, across flats, depth)] of hex and square sockets with sharp corners: 6 or 4 sharp upright edges of one length, evenly spaced on a circle. They are broached, not milled. Up to 25.4 mm across (MY CHOICE), twice that deep"""
+    out, left = [], [c for c in corners if c["r"] < 0.05]
+    while left:
+        a = left[0]
+        e = np.asarray(a["dir"], float)
+        same = [c for c in left if abs(np.asarray(c["dir"], float) @ e) > 1 - 1e-6 and abs(c["depth"] - a["depth"]) < 0.02]
+        p = np.array([np.asarray(c["at"], float) - (np.asarray(c["at"], float) @ e) * e for c in same])
+        for n in (6, 4):
+            for pick in ([list(range(n))] if len(same) == n else itertools.combinations(range(len(same)), n) if n < len(same) <= 12 else []):
+                q = p[list(pick)]
+                mid = q.mean(0)
+                R = np.linalg.norm(q - mid, axis=1)
+                step = sorted(np.linalg.norm(q - q[0], axis=1))[1]
+                if 0 in pick and R.min() > 0.5 and np.ptp(R) < 0.02 and abs(step - 2 * R[0] * math.sin(math.pi / n)) < 0.02 and all(abs(sorted(np.linalg.norm(q - x, axis=1))[1] - step) < 0.02 for x in q):
+                    af = 2 * R[0] * math.cos(math.pi / n)
+                    if af <= 25.4 + 1e-6 and a["depth"] <= 2 * af + 1e-6:
+                        out.append((mid, e, af, a["depth"], n, R[0]))
+                    break
+            else:
+                continue
+            break
+        left = [c for c in left if not any(c is x for x in same)]
+    return out
+
+
 def _process(M, mat, process, spec, cand):
     """the rules of one process as a fixed set of keys, so that the rows keep their names whatever the shape"""
     t, where, nray = M._mw
@@ -659,6 +692,8 @@ def _process(M, mat, process, spec, cand):
         need = lambda c: max(c["depth"] / 12.0, 0.5)
         if mat["family"] != "wood":                               # a wooden gusset is sawn and glued in, not cut out of a block
             ic += M.pocket_corners()
+        socks = _sockets(M, ic) if mat["family"] in ("metal", "plastic") and SOCKET.search(str(spec.get("text") or "")) else []          # only where the request asks for one: any other sharp window gets round corners
+        ic = [c for c in ic if c["r"] >= 0.05 or not any(np.linalg.norm(np.cross(np.asarray(c["at"], float) - m, e)) < R + 0.15 for m, e, _, _, _, R in socks)]
         tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
         where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
         hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
@@ -668,7 +703,9 @@ def _process(M, mat, process, spec, cand):
             hob += f"; {len(under)} corners of a T-slot open at both ends are left out, a T-slot cutter leaves them sharp"
         if ways:
             hob += f"; {len(ways)} corners of a {min(k['w'] for k in ways):.3g} mm groove along the whole {ways[0]['d']:.3g} mm bore are left out, a keyway is broached or wire cut"
-        M.process_notes = [x for x in ("cut from stock tube or profile, whose inside corners are as it is sold" if bar else "", f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
+        if socks:
+            hob += f"; the corners of {len(socks)} hex or square sockets are left out, they are broached; {BROACH}"
+        M.process_notes = [x for x in (*(f"the {af:.3g} mm {'hex' if n == 6 else 'square'} socket, {d:.3g} mm deep, is broached: drill a little deeper than the socket first" for _, _, af, d, n, _ in socks), "cut from stock tube or profile, whose inside corners are as it is sold" if bar else "", f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
         out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach, each from the kindest side it can come from{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
@@ -734,6 +771,14 @@ def _process_open(spec):
     return not spec.get("process") or any(a.get("key") == "process" for a in spec.get("assumed") or [])
 
 
+SHARP = re.compile(r"\b(?:ground|sharpen\w*|honed) (?:\w+ )?sharp\b|(?<!no )(?<!any )(?<!the )\bsharp(?:ened)? (?:\w+ )?(?:edge|point|blade|tip)\b|\b(?:knife|cutting|feather|scraper|blade) edge\b|\b(?:to|comes to|down to) (?:a |an |nothing|zero)\s?(?:sharp |knife )?(?:edge|point|nothing|zero)?\b(?<! a )|\b(?:edge|end) ground (?:\w+ )?sharp\b", re.I)
+
+
+def _wedge(M):
+    """two flat faces that meet in an edge sharper than 45 degrees with metal between them"""
+    return any(-1 + 1e-6 < p["n"] @ q["n"] < -math.cos(math.radians(45)) and p["poly"].area > 1 and q["poly"].area > 1 for p, q in itertools.combinations(M.planes, 2))
+
+
 def _make_rows(M, mat, spec, cand):
     """rows for the stated process, or for the one of the material's usual processes that this shape suits best"""
     stated, open_ = spec.get("process"), _process_open(spec)
@@ -748,7 +793,13 @@ def _make_rows(M, mat, spec, cand):
                 lim, why = SHEET_MIN
         rows = [row("minimum wall", M._mw[0], lim, ">=", "mm", src, f"thinnest of the opposed flat faces and {M._mw[2]} rays; {why}", "", "Is every wall thick enough to make?")]
         rows[0]["given"] = f"the {M._mw[0]:.3g} mm wall was asked for" if _Given(spec, M.size).wall(M._mw[0]) else ""
+        if not rows[0]["ok"] and not rows[0]["given"] and SHARP.search(str(spec.get("text") or "")) and _wedge(M):          # "ground sharp": a wedge is as thin as one likes at its edge
+            walls = [w["t"] for w in M.walls()]
+            if min(walls, default=0.0) >= lim:
+                rows[0]["given"] = f"the sharp edge was asked for; the thinnest wall with parallel faces is {min(walls):.3g} mm"
         rows += [{**row(f"make ({r['key']})", r["value"], r["limit"], r["op"], r["unit"], "rule", f"{p}: {r['method']}", "", r["plain"]), "given": r["given"]} for r in _process(M, mat, p, spec, cand)]
+        if p == "laser" and p != stated and best is not None and (_flatness(M)[2] < 0.95 or _flatness(M)[1] > 20):
+            continue                                             # not a flat part at all: its laser rows would only hide what is wrong with it
         k = (round(min(1.0 if r["given"] else min(r["margin"], 1.0) for r in rows), 9), round(min(min(r["margin"], 1.0) for r in rows), 9))      # a process that needs no excuse goes before one that does
         if best is None or k > best[0]:
             best = (k, p, rows)

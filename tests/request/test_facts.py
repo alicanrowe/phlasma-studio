@@ -330,7 +330,7 @@ def test_screw_words():
     assert screw_range("1/8 NPT", True)[0] < 0.332 * 25.4 < screw_range("1/8 NPT", True)[1]
     lo, hi, _ = screw_range("#8-32", True)
     assert lo < 0.136 * 25.4 < hi                                # its tap drill, efunda.com
-    assert matdb.family("black ABS") == ["ABS"] and "A36" in matdb.family("steel") and "304_annealed" not in matdb.family("steel")
+    assert matdb.family("black ABS") == ["ABS", "abs_sheet"] and "A36" in matdb.family("steel") and "304_annealed" not in matdb.family("steel")
 
 
 def test_a_slot_without_a_size_is_listed_as_not_checked():
