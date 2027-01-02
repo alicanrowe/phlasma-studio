@@ -680,6 +680,7 @@ DEFAULT_MIN_FACTOR = 1.5   # MY CHOICE, used (and labelled) when the job gives n
 DEFAULT_MESH_CHANGE = 0.15 # MY CHOICE: largest change of the peak stress between the two meshes; the judged factor is moved by the whole change anyway
 MAX_YIELD_STRAIN = 0.2     # MY CHOICE: yield / E above this is a unit slip (GPa typed as MPa); a soft polyethylene has 0.03
 MAX_MOVE = 0.1             # MY CHOICE: displacement / part size above which small-displacement theory does not hold
+LARGE_STRAIN = 0.05        # MY CHOICE: yield / E above which the solve on the deformed shape, whose strains are small, is not used
 MAX_WRAP = 0.4             # MY CHOICE: a support that encloses more of the part than this hides the part instead of holding it. A clamp open at one end measures low: 60 % of a bar reads 0.50
 MAX_LOAD_HELD = 0.5        # MY CHOICE: a load with more than this share of its force on held nodes loads the clamp, not the part
 DUCTILE_TENSION = 2.0      # MY CHOICE: von Mises is zero under equal pull on all sides, so a ductile part also keeps its largest tension under 2 x yield / factor
@@ -712,6 +713,26 @@ def _judged_stress(M, S, kind, weak=1 / BRITTLE_RATIO):
         return np.maximum(np.maximum(t, t - weak * (t + c)), 0.0), (f"brittle, modified Mohr: largest tension against the tensile strength, compression against {1 / weak:.3g} x that")
     return np.maximum(M.von_mises(S), p[:, 2] / (DUCTILE_TENSION if kind == "ductile" else 1.0)), (
         f"von Mises stress, or largest tension / {DUCTILE_TENSION:g} if that is more" if kind == "ductile" else "larger of von Mises stress and largest tension, because the job does not say material_kind: ductile or brittle")
+
+
+def large_displacement(mesh, fixes, loads, E, nu, n, kind, weak=1 / BRITTLE_RATIO):
+    """equilibrium on the deformed shape at n x the load, elastic (solid_plastic.SecondOrder: Green-Lagrange strain, pressures turn with their face, only stable states count), against the
+    small-displacement answer on the same mesh. Returns {"raise": how much higher the largest judged stress is, "displacement_mm", "linear_mm", "reached": load factor, "why": what stopped it}"""
+    from . import solid_plastic as SP
+    M = SP.SecondOrder(mesh, SP.Material(E, nu, 1e6 * E))
+    for fx in fixes:
+        M.fix(**fx)
+    for ld in loads:
+        M.load(**ld)
+    M.start()
+    r = M.climb(n, 0.25 * n)
+    full = lambda s: np.moveaxis(s.mean(axis=1)[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3), 0, 2)  # noqa: E731 - mean of each element
+    straight = (M._strain_of(1e-3 * M.u_el) - M._strain_of(-1e-3 * M.u_el)) / 2e-3 @ M.mat.De  # the small-displacement stress: the squares cancel
+    away = ~np.isin(M.nodes, np.unique(M.D // 3)).any(axis=1)  # once with the elements at the supports, once without
+    a, b = (_judged_stress(Model, full(s), kind, weak)[0] for s in (r["last"].stress, straight))
+    up = max(float(a[k].max()) / max(r["factor"] * float(b[k].max()), 1e-300) for k in (away, slice(None)) if b[k].size)
+    far = lambda u: float(np.linalg.norm(u.reshape(-1, 3), axis=1).max())  # noqa: E731
+    return {"raise": up, "displacement_mm": far(r["last"].u), "linear_mm": r["factor"] * far(M.u_el), "reached": r["factor"], "why": r["why"], "tets": int(len(M.nodes))}
 
 
 def static_check(spec, base):
@@ -794,7 +815,7 @@ def _check(spec, base):
     if facts:  # before the mesher sees it: two shells on top of each other can take all its memory
         SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fea")
 
-    said = ""  # what was changed in an STL
+    said, meshes = "", []  # what was changed in an STL
     flat = False  # True once an STL had to be meshed on its flat facets
 
     def solved(h, local=()):
@@ -802,6 +823,7 @@ def _check(spec, base):
         mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local, flags["stl_flats_are_real"])
         flat = flat or stl and "surface" not in mesh
         said = SC.stl_note(mesh)
+        meshes.append(mesh)
         if "stress_error_band" not in spec:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
             band, low = (SC.STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat else (SC.STRESS_BAND, SC.STRESS_BAND_SETTLED)
         if facts:
@@ -996,9 +1018,31 @@ def _check(spec, base):
     if buckles:
         _buckling_row(row, res, buckles, sy, kind, bar, flags["symmetry"], "symmetry" in spec)
     move = b["max_displacement_mm"] / M.scale
-    if move > MAX_MOVE:
-        row("small_displacement", f"The part may move by at most {MAX_MOVE:g} x its size: it moves {b['max_displacement_mm']:.4g} mm, {move:.2g} x, so its shape changes too much for this method.",
-            "Does it bend so far that the sums no longer hold?", False, move, MAX_MOVE, "<=", "part sizes")
+    if move > MAX_MOVE and sy:
+        far, text = None, f"The part moves by {b['max_displacement_mm']:.4g} mm, {move:.2g} x its size; above {MAX_MOVE:g} x the sums for small displacements need a check on the bent shape. "
+        if sy / E > LARGE_STRAIN:
+            text += f"NOT JUDGED: with yield / E = {sy / E:.2g} the strains are too large for that solve."
+        elif not all(r["pass"] for r in rows):
+            text += "Not done, because the part already fails."
+        else:
+            from .solid_plastic import PlasticError
+            try:
+                far = res["large_displacement"] = large_displacement(min(meshes, key=lambda q: len(q["tets"])), spec["fixes"], spec["loads"], E, nu, bar, kind, weak)
+            except (PlasticError, MemoryError) as e:
+                text += f"NOT FOUND ({e})."
+        got = None
+        if far and far["reached"] < bar:
+            got = far["reached"]
+            text += f"On the bent shape the part carries only {got:.3g} x the load ({far['why']})."
+        elif far:
+            got = fos / max(far["raise"], 1.0)
+            text += (f"Equilibrium on the bent shape at {bar:g} x the load: the largest stress is {far['raise']:.3g} x the small-displacement one, the part moves {far['displacement_mm']:.4g} instead of "
+                     f"{far['linear_mm']:.4g} mm. The factor of safety becomes {got:.3g}" + (", no credit is taken for the lower stress." if far["raise"] < 1 else "."))
+        row("large_displacement", text, "Does it still hold when it bends this far?", got is not None and got >= bar, got, bar, ">=", "x load",
+            "elastic, strains small, displacements and turns of any size (solid_plastic.SecondOrder), load raised in steps through stable states; on the coarsest mesh of this check, as a ratio; forces keep their direction, pressures turn "
+            f"with the face. {LABEL}")
+    elif move > MAX_MOVE:
+        row("large_displacement", f"The part moves by {move:.2g} x its size: NOT JUDGED without yield_mpa.", "Does it still hold when it bends this far?", False, None, bar, ">=", "x load")
     if b["wrapped"] > MAX_WRAP and not flags["deep_support"]:
         row("support_reach", f"A support may enclose at most {100 * MAX_WRAP:g} % of the part: it encloses at least {100 * b['wrapped']:.0f} %, and whatever breaks in there is not seen. Hold only the faces that are really "
             "clamped, or set deep_support: true if it really is held that deep.", "Does the clamp hide the spot that would break?", False, b["wrapped"], MAX_WRAP, "<=", "of the volume")
