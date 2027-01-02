@@ -82,8 +82,7 @@ class Rounder:
             bad = KX.faults(new)
             if bad:
                 return None, bad[0]
-            kept, why = KX.settled(new)
-            return (new, "") if kept is None and self.ill else (kept, why)          # a body whose file was broken before any round is no reason to refuse the round: the finished part is judged, and names the feature
+            return (new, "") if self.ill else KX.settled(new)          # a body whose file was broken before any round is no reason to refuse the round: the finished part is judged, and names the feature
         state, new, why = KX.guarded(work)
         if state in ("died", "slow"):
             self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]

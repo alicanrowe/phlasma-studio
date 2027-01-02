@@ -3,7 +3,8 @@ after its STEP file has been read back and every face of it has taken a mesh.
 
   combine(solid, tools, op)   add, cut or intersect. The plain result is taken only if it is valid, each of its faces is valid by itself and takes a mesh, and its volume agrees with the volume the two bodies share. Merging
                               the faces that run on into each other is undone when it breaks the solid or changes its volume (three pieces of one cylinder met where a wall runs into a boss: 2 % of volume came
-                              from nowhere). If the boolean itself fails, it is done again taking surfaces within 1e-5, 1e-4, 1e-3 mm of each other as one, and the history says so.
+                              from nowhere). If the boolean itself fails, it is done again taking surfaces within 1e-5, 1e-4, 1e-3 mm of each other as one, and the history says so. Where circles only just touch, the solid is right in memory and its STEP file is not: then the tool is moved by
+                              1e-7 mm, whichever way gives a sound file with the same faces and volume, and the history says that too.
   guarded(fn)                 fn in a forked child: a segmentation fault or a call that never returns is an answer ("died", "slow"), not the end of the run. Without os.fork (Windows) fn runs in place.
   faults(shape)               what is wrong with a solid; gate(step) the same for a file, at two mesh sizes; first_broken(states) the feature after which it is wrong."""
 import math
@@ -59,20 +60,20 @@ def faults(shape, mesh=((STL_MM, STL_RAD),)):
     return list(dict.fromkeys(out))
 
 
-def gate(step):
-    """(shape read back, faults) of a STEP file: meshed as coarse as the STL and about as fine as 1/30000 of its size"""
+def gate(step, fine=True):
+    """(shape read back, faults) of a STEP file: meshed as coarse as the STL and, with fine, about as fine as 1/30000 of its size"""
     from build123d import import_step
     s = import_step(step)
-    return s, faults(s, ((STL_MM, STL_RAD), (min(STL_MM / 2, max(.005, s.bounding_box().diagonal * 3e-5)), .1)))
+    return s, faults(s, ((STL_MM, STL_RAD), *([(min(STL_MM / 2, max(.005, s.bounding_box().diagonal * 3e-5)), .1)] if fine else [])))
 
 
-def written(shape, step):
+def written(shape, step, fine=True):
     """(shape read back, faults, shape as written). When the file does not come back sound, the curves on its faces are made to agree with the edges in space (a round that runs out to nothing leaves them
     0.04 mm apart, and the reader then loses the face) and it is written again; a repair counts only if it is sound and the volume is the same to 1e-6"""
     import copy
     from build123d import Compound, export_step
     export_step(shape, step)
-    back, bad = gate(step)
+    back, bad = gate(step, fine)
     if not bad:
         return back, bad, shape
 
@@ -94,7 +95,7 @@ def written(shape, step):
             if abs(s.volume - shape.volume) > 1e-6 * shape.volume:
                 continue
             export_step(s, step)
-            b, f = gate(step)
+            b, f = gate(step, fine)
             if not f:
                 return b, f, s
         except Exception:          # no repair: the first file and its faults stand
@@ -106,23 +107,24 @@ def written(shape, step):
 def settled(shape):
     """(shape that survives being written to STEP and read, or None, the first fault)"""
     with tempfile.TemporaryDirectory() as d:
-        _, bad, s = written(shape, os.path.join(d, "s.step"))
+        _, bad, s = written(shape, os.path.join(d, "s.step"), False)
     return (None, bad[0]) if bad else (s, "")
 
 
-def sound_file(shape):
+def sound_file(shape, fine=False):
     """faults of a shape once written to STEP and read again"""
     with tempfile.TemporaryDirectory() as d:
-        return written(shape, os.path.join(d, "s.step"))[1]
+        return written(shape, os.path.join(d, "s.step"), fine)[1]
 
 
 def first_broken(states):
     """states [(feature id, body after it)], the last one broken -> (id, its faults): the feature that took a sound body and left a broken one, found by halving"""
     lo, hi, why = -1, len(states) - 1, None
+    fine = bool(states) and not sound_file(states[-1][1])          # the coarse mesh is quicker; the fine one only where it takes that to see the fault
     while hi - lo > 1:
         m = (lo + hi) // 2
         try:
-            bad = sound_file(states[m][1])
+            bad = sound_file(states[m][1], fine)
         except Exception as e:          # a body the STEP writer chokes on is broken too
             bad = [str(e)[:80]]
         lo, hi, why = (lo, m, bad) if bad else (m, hi, why)
@@ -169,6 +171,28 @@ def _merged(raw, v):
     return raw
 
 
+NUDGE = 1e-7          # mm; the kernel's own smallest length
+
+
+def _loose(shape):
+    """where the kernel had to call points further apart than 1e-6 mm one corner: two circles that just touch cross 0.0001 mm away from the corner drawn. STEP does not carry that, and the reader sees them cross"""
+    T = occ("BRep").BRep_Tool.Tolerance_s
+    return {tuple(round(float(c), 2) + 0.0 for c in (v.X, v.Y, v.Z)) for v in shape.vertices() if T(v.wrapped) > 1e-6}
+
+
+def _nudges(tools):
+    """the tools moved by NUDGE, square to their round faces, six ways: enough to decide whether two touching circles cross or not, and nothing anybody can measure"""
+    from build123d import Pos
+    ax = [f.axis_of_rotation.direction for t in tools for f in t.faces().filter_by(lambda f: f.geom_type.name == "CYLINDER")]
+    flat = [[1, 2], [0, 2], [0, 1]]
+    planes = [flat[k] for k in range(3) if ax and all(abs(abs(tuple(d)[k]) - 1) < 1e-9 for d in ax)] or [flat[2], flat[1], flat[0]]
+    for i, j in planes:
+        for k in range(6):
+            d = [0.0, 0.0, 0.0]
+            d[i], d[j] = NUDGE * math.cos(.3 + k * math.pi / 3), NUDGE * math.sin(.3 + k * math.pi / 3)
+            yield [Pos(*d) * t for t in tools]
+
+
 def combine(solid, tools, op, quick=False):
     """(new body, None or {"merged_within_mm": tolerance}). quick leaves out the looks that only ever matter when surfaces coincide; the caller checks the finished solid"""
     tools = list(tools)
@@ -198,7 +222,19 @@ def combine(solid, tools, op, quick=False):
         want = (v0 + tools[0].volume - both if op == "add" else v0 - both) if alone and op != "intersect" and both == both else v
         if abs(v - want) > slack or op == "add" and _solids(raw) > n0 or faults(raw):
             continue
-        return _merged(raw, v), ({"merged_within_mm": tol} if tol else None)
+        new, note = _merged(raw, v), ({"merged_within_mm": tol} if tol else None)
+        if (fresh := _loose(new) - _loose(solid)) and sound_file(new) and not sound_file(solid):
+            for q in _nudges(tools):
+                try:
+                    r2 = _raw(solid, q, op, tol)
+                    if abs(r2.volume - v) > 1e-7 * (v0 + v) or len(r2.faces()) != len(raw.faces()) or _solids(r2) != _solids(raw) or faults(r2):
+                        continue
+                    n2 = _merged(r2, r2.volume)
+                    if not sound_file(n2):
+                        return n2, {**(note or {}), "nudged_mm": NUDGE, "because": f"circles that only just touch at {sorted(fresh)[:3]}"}
+                except Exception:          # this direction does not help
+                    continue
+        return new, note
     if first is None:
         raise KernelError("the kernel cannot combine the two bodies")
     return _merged(*first), None          # as it came; whatever is wrong with it is found by the checks that follow
@@ -223,6 +259,8 @@ def guarded(fn, seconds=120):
         pid = os.fork()
     if not pid:
         try:
+            import faulthandler
+            faulthandler.disable()          # the parent reports the crash; a stack dump from here would look like its own
             os.close(r)
             try:
                 shape, info = fn()
