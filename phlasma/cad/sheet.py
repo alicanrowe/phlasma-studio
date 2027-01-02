@@ -662,6 +662,15 @@ def _hole_note(group, places, spec, tapped):
     return text + (f"\ncountersink \u00d8{size(sunk[0])} \u00d7 {sunk[1]:.0f}\u00b0" if sunk else "")
 
 
+def full_thread(name, deep):
+    """mm of full thread in a blind hole drilled this deep, to the half millimetre below: a form C tap, the one for blind holes, cuts no full thread over its first 2 to 3 pitches
+    (https://voelkel.com/en/blog/form-b-or-form-c-machine-taps, read 2 Jan 2027), and one more pitch is clearance (ours). None: no coarse metric thread, or under one diameter would be left"""
+    m = re.match(r"M(\d+)$", name)
+    p = COARSE.get(int(m[1])) if m else None
+    full = math.floor(2 * (deep - 4 * p) + 1e-6) / 2 if p else 0
+    return full if m and full >= int(m[1]) else None
+
+
 def _hole_words(group, places, spec, tapped):
     h = group[0]
     n = f"{places}\u00d7 " if places > 1 else ""
@@ -670,8 +679,9 @@ def _hole_words(group, places, spec, tapped):
     sep = " " if h["through"] else ", "
     if tapped:
         drill = _drill(tapped)
-        if not h["through"] and drill:          # the depth drawn is the drill's: a tap never cuts a full thread to the bottom, and the part's note says how much it needs
-            return f"{n}{_thread(tapped)} tapped{both}\n{drill}, {how}"
+        if not h["through"] and drill:          # the depth drawn is the drill's: a tap never cuts a full thread to the bottom
+            full = full_thread(tapped, h["len"])
+            return f"{n}{_thread(tapped)} tapped{f', full thread {size(full)} deep' if full else ''}{both}\n{drill}, {how}"
         return f"{n}{_thread(tapped)} tapped, {how}{both}" + (f"\n{drill}" if drill else "")
     lo, hi = (spec or {}).get("size_tol", [0.0, 0.0])
     fine = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")          # a fit is given to a thousandth
@@ -1240,8 +1250,13 @@ def _said_so_far(views, notes, arcs, bevels):
     L += [(f"R{size(r)}", {"arcs": SC.tag(v.V["d"], [p[2] for p in at])}) for v, q in arcs.values() for r, at in q.items()]
     L += [(f"{size(h)} \u00d7 {a:g}\u00b0", {"bevels": SC.tag(at[0][1]["axis"], [c["big"][0] for _, c in at])}) for (_, h, a), (_, at) in bevels.items()]
     for v in views:
-        for words, x, y, rest, of in _hole_rows(getattr(v, "table", None) or []):
-            L += [(t, q) for t, q in zip((rest, x, y), of) if q and len(q) > 1]
+        lines = {}
+        for _, x, y, rest, of in _hole_rows(getattr(v, "table", None) or []):
+            for t, q in zip((rest, x, y), of):
+                if q and t:          # the lines of one note are read together, as they are off the finished sheet
+                    words, tag = lines.setdefault(q["note"], ([], {}))
+                    words.append(t), tag.update(q)
+        L += [("\n".join(words), tag) for words, tag in lines.values()]
     return {**SC.gather(L), "free": True}          # where a face has no size a sheet can give, the sheet says so itself (FREE)
 
 
@@ -1689,7 +1704,7 @@ def _letters(pg, v, s):
 
 
 def _table(pg, data, x, y):
-    w, a = 62.0, 36.0
+    w, a = 62.0, 33.0
     for i, (k, v) in enumerate(data):
         t = y + 6.0 * i
         pg.line("f", [(x, t), (x + w, t)])

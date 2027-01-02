@@ -305,14 +305,14 @@ PROUD = 1.3           # how far a gear's shaft is drawn past its face, in shaft 
 
 
 def spur_gear(job, s, man, get):
-    from ..cad.gear_profile import tooth_outline
+    from ..cad.gear_profile import cut_outline
     from ..cad.spur_gear import wheels
     m, n1, n2, F, C = float(s["module_mm"]), int(s["pinion_teeth"]), int(s["gear_teeth"]), float(s["face_width_mm"]), float(s["centre_distance_mm"])
     W = s.get("wheels") or wheels(job, m, n1, n2, F, float(job["torque_nm"]) if job.get("torque_nm") else 9549.3 * float(job["power_kw"]) / float(job["pinion_rpm"]))
 
     def wheel(name, n):
         # the same outline, width, bore and boss the run's files hold, as a mesh: reading a gear's STEP back takes about 10 ms a face, and a gear has thousands
-        mesh, vol = toothed(tooth_outline(m, n), F, W[name])
+        mesh, vol = toothed(cut_outline(m, n), F, W[name])
         return {"solid": mesh, "volume_mm3": vol, "step": get.has(name)}
     mat = job.get("material", "1018_cold_drawn")
     parts = [{**part("pinion", f"Pinion, {n1} teeth", None, mat), **wheel("pinion", n1)}, {**part("gear", f"Gear, {n2} teeth", None, mat, at(C, rot=spin(math.pi - math.pi / n2))), **wheel("gear", n2)}]      # the same phase the run's mesh check used

@@ -251,16 +251,16 @@ def test_joints_move_real_parts(made, verb):
 def test_gears_stay_out_of_each_other_while_they_turn(made):
     shapely = pytest.importorskip("shapely.geometry")
     from shapely import affinity
-    from phlasma.cad.gear_profile import tooth_outline
+    from phlasma.cad.gear_profile import cut_outline
     root, v = made("spur_gear")
     s = json.load(open(os.path.join(root, "out", "spur_gear.json")))
     g, j = v["parts"][1], v["joints"][1]
     M = np.array(g["pose"]).reshape(4, 4)
-    a, b = (shapely.Polygon(tooth_outline(s["module_mm"], n)) for n in (s["pinion_teeth"], s["gear_teeth"]))
+    a, b = (shapely.Polygon(cut_outline(s["module_mm"], n)) for n in (s["pinion_teeth"], s["gear_teeth"]))
     b = affinity.affine_transform(b, [*M[0, :2], *M[1, :2], M[0, 3], M[1, 3]])
     for t in np.linspace(0, 360 / s["pinion_teeth"], 9):
         p, q = affinity.rotate(a, t, origin=(0, 0)), affinity.rotate(b, t * j["ratio_of"]["ratio"], origin=(M[0, 3], 0))
-        assert p.intersection(q).area < 0.01 * a.area / s["pinion_teeth"]
+        assert p.intersection(q).area == 0
 
 
 # ---- previews

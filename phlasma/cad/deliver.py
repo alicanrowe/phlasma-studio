@@ -203,8 +203,9 @@ def cut_file(path, loops):
     return path
 
 
-def hole_marks(path, solid, normal="z"):
-    """the holes of a plate on two more layers of its cutting file, where nothing is cut: DRILL (a circle at the drill's size) and CENTRE (a cross to punch, or the line of a hole that runs in from an edge)"""
+def hole_marks(path, solid, to, normal="z"):
+    """a second file beside a plate's cutting file, for marking out: its outline with the holes on DRILL (a circle at the drill's size) and CENTRE (a cross to punch, or the
+    line of a hole that runs in from an edge). The cutting file itself holds nothing but what is cut"""
     import ezdxf
     from .drawing import holes
     doc, k = ezdxf.readfile(path), "xyz".index(normal)
@@ -226,7 +227,7 @@ def hole_marks(path, solid, normal="z"):
         msp.add_circle((x, y), d / 2, dxfattribs={"layer": "DRILL"})
         c = max(1.5, d / 2 + 1)
         msp.add_line((x - c, y), (x + c, y), dxfattribs={"layer": "CENTRE"}), msp.add_line((x, y - c), (x, y + c), dxfattribs={"layer": "CENTRE"})
-    doc.saveas(path)
+    doc.saveas(to)
     return n + len(seen)
 
 

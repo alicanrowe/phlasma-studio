@@ -49,6 +49,16 @@ CLEARANCE = 1.5
 RHO = {"steel": 7.85e-6, "aluminium": 2.7e-6, "bronze": 8.8e-6, "plastic": 1.5e-6}          # kg/mm3
 
 
+def threaded(d, plate):
+    """(full thread, drill depth), mm, of a blind M`d` thread in a plate this thick; None: thinner than that needs, so it goes right through.
+    An aluminium thread needs about 2 d to match its screw (Nord-Lock, nord-lock.com/insights/bolting-tips/2015/the-experts-thread-engagement-in-a-tapped-hole, read 2 Jan 2027): 3 d here, one more for a longer
+    screw. The drill goes 4 pitches further: a form C tap, the one for blind holes, cuts no full thread over its first 2 to 3 (voelkel.com/en/blog/form-b-or-form-c-machine-taps, same day), and one is clearance (ours).
+    Under 1 d left below the drill is not worth leaving closed (ours)."""
+    from .sheet import COARSE
+    full, deep = 3.0 * d, math.ceil(2 * (3.0 * d + 4 * COARSE[d])) / 2
+    return (full, deep) if plate - deep >= d else None
+
+
 def frame_of(motor):
     from .materials import MOTORS
     f = int(MOTORS[motor]["frame_mm"])
@@ -84,8 +94,8 @@ def _axis(a, run, across, plate, t_low, t_up, motor, size):
 
 
 def _length(d, through, room):
-    """the longest common screw that stays inside `room` of thread (12 mm of it is plenty)"""
-    n = [x for x in LENGTHS[d] if 1.5 * d <= x - through <= min(room, 12.5)]
+    """the longest common screw that stays inside `room` of thread (3 d of it, as deep as `threaded` taps)"""
+    n = [x for x in LENGTHS[d] if 1.5 * d <= x - through <= min(room, 3.0 * d)]
     if not n:
         raise BadJob(f"stage: no common M{d} screw holds {through:g} mm onto {room:g} mm of plate")
     return n[-1]
@@ -137,14 +147,15 @@ def cuts(lay):
         put = lambda pts: [place(a, u, v) for u, v in pts]
         box = lambda u0, u1, v0, v1: (lambda q: (min(q[0][0], q[1][0]), max(q[0][0], q[1][0]), min(q[0][1], q[1][1]), max(q[0][1], q[1][1])))(put([(u0, v0), (u1, v1)]))
         hold = [(u, s * PILLOW["holes"] / 2) for u in (g["near"], g["far"]) for s in (-1, 1)]
-        out[low] += [{"id": f"{a}_rail_holes", "at": put(g["rail"]), "d": TAP[3], "z0": 0.0, "depth": None}]
+        blind = lambda d: (lambda t: {"z0": t_low - t[1], "depth": t[1]} if t else {"z0": 0.0, "depth": None})(threaded(d, t_low))          # from the top face, where the rails and supports stand
+        out[low] += [{"id": f"{a}_rail_holes", "at": put(g["rail"]), "d": TAP[3], **blind(3)}]
         if t_low > g["seat"]:
             inner = g["E"] + b["gap"] - b["foot"] - 1.0
             out[low].append({"id": f"{a}_bracket_seat", "boxes": [box(inner, g["E"] + 1, -b["wide"] / 2 - 1, b["wide"] / 2 + 1)], "z0": 0.0, "depth": t_low - g["seat"]})
         if "gusset" in b:
             v0, v1, deep, _ = b["gusset"]
             out[low].append({"id": f"{a}_bracket_notches", "boxes": [box(g["E"] + b["gap"] - deep - 1, g["E"] + 1, lo, hi) for lo, hi in ((v0 - 0.7, v1 + 0.7), (-v1 - 0.7, -v0 + 0.7))], "z0": 0.0, "depth": None})
-        out[low] += [{"id": f"{a}_support_holes", "at": put(hold), "d": TAP[4], "z0": 0.0, "depth": None}, {"id": f"{a}_bracket_holes", "at": put(g["foot"]), "d": TAP[4], "z0": 0.0, "depth": None}]
+        out[low] += [{"id": f"{a}_support_holes", "at": put(hold), "d": TAP[4], **blind(4)}, {"id": f"{a}_bracket_holes", "at": put(g["foot"]), "d": TAP[4], "z0": 0.0, "depth": None}]
         nut = [(0.0, -11.0), (0.0, 11.0)]
         out[up] += [{"id": f"{a}_block_holes", "at": put(g["blocks"]), "d": CLEAR[3], "z0": 0.0, "depth": None}, {"id": f"{a}_block_heads", "at": put(g["blocks"]), "d": BORE[3], "z0": t_up - g["sink"], "depth": g["sink"]},
                     {"id": f"{a}_nut_holes", "at": put(nut), "d": CLEAR[4], "z0": 0.0, "depth": None}, {"id": f"{a}_nut_heads", "at": put(nut), "d": BORE[4], "z0": t_up - 4.4, "depth": 4.4}]
@@ -189,6 +200,9 @@ def _drilled(w, d, h, holes):
     return Box(w, d, h, align=low).cut(*[Pos(x, y, -1) * Cylinder(r, h + 2, align=low) for x, y, r in holes])
 
 
+NUT_DEEP = threaded(4, math.inf)
+
+
 def spacer_solid(size, high):
     W, _, L1, B, C, *_ = GUIDES[size]
     return _drilled(L1, W, high, [(i * C / 2, k * B / 2, CLEAR[3] / 2) for i in (-1, 1) for k in (-1, 1)])
@@ -204,7 +218,7 @@ def nut_bracket_solid(high):
     low, h = (Align.CENTER, Align.CENTER, Align.MIN), NUT["holes"] / 2
     lie = lambda r, y, z: Pos(0, y, z) * Cylinder(r, NUT_T + 2).rotate(Axis.Y, 90)
     return Box(NUT_T, NUT_W, high, align=low).cut(lie(NUT["body"] / 2 + 0.25, 0, DROP), *[lie(CLEAR[3] / 2, i * h, DROP + k * h) for i in (-1, 1) for k in (-1, 1)],
-                                                  *[Pos(0, y, high - 14) * Cylinder(TAP[4] / 2, 15, align=low) for y in (-11, 11)])
+                                                  *[Pos(0, y, high - NUT_DEEP[1]) * Cylinder(TAP[4] / 2, NUT_DEEP[1] + 1, align=low) for y in (-11, 11)])
 
 
 def bar_solid(p):
@@ -225,7 +239,7 @@ def made(lay):
                               [S("Length", L1, (-L1 / 2, -W / 2, s), (L1 / 2, -W / 2, s), "bottom"), S("Width", W, (L1 / 2, -W / 2, s), (L1 / 2, W / 2, s), "right"), S("Thickness", s, (-L1 / 2, -W / 2, 0), (-L1 / 2, -W / 2, s), "left")], s)
         out[f"{a}_support_packer"] = (f"{A} support packer", functools.partial(packer_solid, q), 2, "Goes under the screw support.",
                                       [S("Width", 12, (-6, -23.5, q), (6, -23.5, q), "bottom"), S("Length", 47, (6, -23.5, q), (6, 23.5, q), "right"), S("Thickness", q, (-6, -23.5, 0), (-6, -23.5, q), "left")], q)
-        out[f"{a}_nut_bracket"] = (f"{A} nut bracket", functools.partial(nut_bracket_solid, h), 1, "Tap the two holes in the top M4, at least 12 mm deep: drill them 14 mm deep first.",
+        out[f"{a}_nut_bracket"] = (f"{A} nut bracket", functools.partial(nut_bracket_solid, h), 1, f"Drill the two holes in the top {NUT_DEEP[1]:g} mm deep and tap them M4, {NUT_DEEP[0]:g} mm of full thread.",
                                    [S("Width", NUT_W, (6, -NUT_W / 2, 0), (6, NUT_W / 2, 0), "bottom"), S("Height", h, (6, NUT_W / 2, 0), (6, NUT_W / 2, h), "right"), S("Screw height", DROP, (6, -NUT_W / 2, 0), (6, 0, DROP), "left"), S("Thickness", NUT_T, (-6, -NUT_W / 2, 0), (6, -NUT_W / 2, 0), "bottom")], None)
     p = lay["plates"]
     out["base_bar"] = ("Base bar", functools.partial(bar_solid, p), 2, "Tap the three holes M5 through.", [S("Width", BAR[0], (-BAR[0] / 2, -p["bd"] / 2, BAR[1]), (BAR[0] / 2, -p["bd"] / 2, BAR[1]), "bottom"), S("Length", p["bd"], (BAR[0] / 2, -p["bd"] / 2, BAR[1]), (BAR[0] / 2, p["bd"] / 2, BAR[1]), "right"),
@@ -504,6 +518,9 @@ def buy(lay, chosen):
 def todo(lay):
     p, x, y = lay["plates"], lay["x"], lay["y"]
     out = ["Drill and tap the plates after cutting. The cutting files hold the outlines; the solids and drawings have every hole."]
+    deep = [f"M{d} {t[1]:g} mm for {t[0]:g} mm of full thread" for d in (3, 4) for t in [threaded(d, p["bt"])] if t]
+    if deep:
+        out.append(f"In the base, the rails' and screw supports' threads stop inside the plate. Drill {' and '.join(deep)}, and use a form C tap, the kind for blind holes.")
     if p["bt"] > SEAT:
         out.append(f"Mill the seat for the Y motor bracket in the underside of the base, {p['bt'] - SEAT:g} mm deep.")
     return [*out, "Screw each motor to its bracket first, then the bracket to the plate from below.", "Fix the Y spacers and blocks to the middle plate before its X rails: the rails cover some of the screws.",

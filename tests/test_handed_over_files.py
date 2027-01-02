@@ -188,7 +188,7 @@ def test_report_says_what_the_window_says_tightest_first():
 def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
     from phlasma.cad import gear_profile as GP, spur_gear as SG
     k, W = SG.span(m, N)
-    P = np.array(GP.tooth_outline(m, N))
+    P = np.array(GP.cut_outline(m, N))
     a, half = np.degrees(np.arctan2(P[:, 1], P[:, 0])), 180.0 / N
     R = np.hypot(*P.T)
     tooth = float(a[(R > R.max() - 1e-6) & (np.abs(a) <= half + 1e-6)].mean()) if ((R > R.max() - 1e-6) & (np.abs(a) <= half + 1e-6)).any() else half          # the middle of a tooth
@@ -196,6 +196,20 @@ def test_gear_span_is_the_one_measured_on_the_drawn_teeth(m, N):
     u = (np.degrees(np.arctan2(P @ [-np.sin(mid), np.cos(mid)], P @ [np.cos(mid), np.sin(mid)])))
     across = (P @ [-np.sin(mid), np.cos(mid)])[(np.abs(u) <= k * half) & (R > m * (N / 2 - 1))]
     assert np.ptp(across) == pytest.approx(W, abs=0.01)
+
+
+@pytest.mark.parametrize("m,a,b", [(1.0, 17, 51), (2.0, 20, 40), (5.0, 18, 90)])
+def test_a_pair_of_gears_has_the_play_its_sheet_states(m, a, b):
+    """0.04 modules on average, 0.03 to 0.05: Jones and Ryffel, Gear Design Simplified, 3rd ed., p. 20, as quoted in https://en.wikipedia.org/wiki/Backlash_(engineering)"""
+    from phlasma.cad import gear_profile as GP, spur_gear as SG
+    from phlasma.cad.sheet import width
+    assert (GP.BACKLASH_LEAST, GP.BACKLASH, GP.BACKLASH_MOST) == (0.03, 0.04, 0.05)
+    got = SG.mesh_check(m, a, b)
+    assert got["backlash_mm"] == pytest.approx(0.04 * m, abs=0.004 * m) and got["max_overlap_fraction"] == 0          # the chords of the drawn flanks add a little
+    assert got["thickness_ratio"] == pytest.approx(1, abs=0.003)
+    said = dict(SG.tooth_table(m, a, b))
+    assert said["Backlash of the pair"] == f"{0.04 * m:.3g} mm" and said["Backlash allowed"] == f"{0.03 * m:.3g} to {0.05 * m:.3g} mm"
+    assert all(width(str(v), 3.0) < 29 for v in said.values())          # the table's second column on the sheet
 
 
 def test_folders_in_the_export_are_numbered_without_a_gap():
@@ -210,8 +224,10 @@ def test_plate_stock_has_room_to_cut_and_its_cutting_file_shows_the_holes(tmp_pa
     got = DL.stock(s, "6061_T6", 10)
     assert got["say"] == "10 mm thick, 120 x 80 mm" and "our choice" in got["spare"]
     path = DL.cut_file(str(tmp_path / "cut" / "p.dxf"), [([(-50, -30), (50, -30), (50, 30), (-50, 30)], "CUT_OUTER")])
-    assert DL.hole_marks(path, s) == 2
-    m = ezdxf.readfile(path).modelspace()
+    guide = str(tmp_path / "p.holes.dxf")
+    assert DL.hole_marks(path, s, guide) == 2
+    assert {e.dxf.layer for e in ezdxf.readfile(path).modelspace()} == {"CUT_OUTER"}          # nothing in the cutting file that isn't cut
+    m = ezdxf.readfile(guide).modelspace()
     c = m.query('CIRCLE[layer=="DRILL"]')
     assert len(c) == 1 and c[0].dxf.radius == pytest.approx(2.5) and tuple(c[0].dxf.center)[:2] == pytest.approx((20, 10)) and len(m.query('LINE[layer=="CENTRE"]')) == 3
     assert len(m.query('*[layer=="CUT_OUTER"]')) == 1
