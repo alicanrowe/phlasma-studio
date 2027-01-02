@@ -31,5 +31,6 @@
  "engineering/yield-in-pa": "solid_fea.py material_props: no plausible range for yield_mpa (Pa taken as MPa) (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/zero-load": "solid_fea.py:313 zero load gives factor of safety infinite and ok; a zero or vanishing total load should be refused (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/zero-pressure": "solid_fea.py:313 zero pressure: same as zero-load (owner: 'Add contact, buckling and vibration simulation')",
- "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to"
+ "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to",
+ "round5/blunt-edges-right": "the case is wrong, not the check: R1 on the 60 degree corners cuts the 80.0 over corners to 79.69, so the part misses its own stated length. Held out, so left as frozen; the callout itself is judged right in tests/test_edge_callouts.py"
 }

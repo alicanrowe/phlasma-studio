@@ -126,3 +126,47 @@ Planted cases (`tests/breakit/cases_draw4.py`, sheets and parts made by the test
 | held out | 11 / 7 | 0 | 6 -> **1** |
 
 The one left: a 15 mm piece of a centre line between dashed hidden lines is called a drawn line without an edge. Before, two of the three things tested did not exist and everything was refused.
+
+## Rounds and chamfers that were left off (lane round5)
+
+Practice on used sheets, nothing here is blind. The callouts were read by the agent that wrote the check.
+
+**Why they were missing.** Sheets 121, 124, 131, 101 and 149 print 37 radius and chamfer callouts (4, 8, 11, 9, 5; the countersink on 101 not counted).
+
+| | Callouts | Which |
+|---|---|---|
+| never written down | 0 | |
+| written down, placed in some places only, without a refusal | 1 | 131 R2.71: built in one pocket, 2.5 in the other, which the builder scaled |
+| tried, and the kernel refused or there was no operation for it | 2 | 124 R0.5 on all exterior edges; 101 4X R2.5 (first attempt) |
+| built to the drawn size because the sheet contradicts itself | 2 | 124 R5 on the pocket floors, printed twice, drawn 2.5, built 2.4 (2.5 was refused) |
+
+Four more groups were missing that **no callout asks for**: 121 R1 round the bore and at the rib sides, 131 R0.5 on two edges. They are only drawn, as double lines. All four were tried and refused.
+The builders had listed nearly all of this in their notes. So forgetting was not the cause: the kernel was. A check cannot make those parts complete; it stops them from being called done, and says what is left.
+
+**On the delivered parts** (only the edge check, with callouts written by hand):
+
+| Part | Verdict | What it names | Exemptions |
+|---|---|---|---|
+| 124 | refused | 86 sharp outside edges, 1255 mm (the examiner: 84, 1251 mm); R2.4 and R2.5 on pocket floors where R5 is printed | 0 |
+| 121 | refused | the bore edge, its eight pockets, both sides of the eight ribs: 121 edges, 823 mm. Only because the double lines were taken down as `drawn`; its four printed callouts are all met | 2: dia 12.5 and dia 10 holes, drawn sharp |
+| 131 | refused | the two edges, named as `drawn` places taken from the examiner's remark. Its printed callouts are all met | 0 |
+| 101, first attempt | refused | 4X R2.5: none on the part | 0 |
+| 101, later version | passes | | 0 |
+| 103 | passes | | 1: R4, the far side of the beads (radius 2 and the sheet of 2), 116 faces |
+| 119 | passes | R2.75, R7.4 and R10 told as not called out | 0 |
+| 149 | passes | **misses** that the chamfer on four lobes is 1.0 where 0.5 is drawn; shown only as 16 places for 6 arrows | 0 |
+
+122 and 126 were not tried. R59.50 on 131 and R24.5 on 103 belong to drawn lines, no face has them; they are measured on the edge line and the verdict says so.
+
+**The weak part is the reading.** The tracer finds about 9 of the 44 leaders that carry such a callout on six of these sheets (a found arrow within 12 px of a tip read off the crop, so roughly; none of 8 on 124), and 6 to 25 other arrows a sheet then have to be explained. An agent that overlooks
+a callout is caught only when its arrow is among those found, when it copied the note into `general_notes`, or when it listed the radius as a dimension.
+
+Planted cases (`tests/breakit/cases_round5.py`, sheets and parts made by the test, frozen first):
+
+| Split | Bad / good | Wrong passed, before -> after | Right failed, before -> after |
+|---|---|---|---|
+| dev | 8 / 5 | 1 -> 0 | 5 -> 0 |
+| held out | 11 / 7 | 0 -> 0 | 7 -> **1** |
+
+Before, the new keys did not exist, so nearly everything was refused. One good dev case measured a thickness through its own hole and was corrected after the freeze. The held-out one left is a mistake in the case: the rounds cut
+the stated 80.0 over corners to 79.7.

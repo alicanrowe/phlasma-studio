@@ -4,7 +4,7 @@ Sheets are drawn by this file with PIL, parts are built from numbers it chooses,
   sheet(...)   a front view w x h and a side view h x d with three lengths, leaders with the text given, notes in the margin
   put(...)     the whole road: read_sheet with the readings and callouts, then part_check with its found.json. The verdict is the run's own status; the part's own volume is stated, so nothing
                but the edge callouts can refuse it
-Two bad cases use only what existed before the round (a callout read as one radius); the others need the new keys, so the frozen baseline refuses them all: right for bad ones by accident, a false alarm
+One bad case (`all-read-as-one`) uses only what existed before the round; the others need the new keys, so the frozen baseline refuses them all: right for bad ones by accident, a false alarm
 for good ones."""
 import os
 

@@ -68,6 +68,37 @@ Also by eye, because nothing checks it:
 
 Sizes the sheet shows but doesn't state go in `measure`. They come back labelled as scaled. Keep that label all the way to your report.
 
+### Radii and chamfers: write down how far each one reaches
+
+Do this in the second read_sheet run. Until it is done, `edge callouts` stands under `not_checked`, and part_check refuses the part.
+
+```json
+"edges": [
+  {"id": "rim",  "kind": "round",   "value": "0.5", "text": "R0.5 (ALL EXTERIOR FILLETS)", "scope": "outside", "at": [1671, 692]},
+  {"id": "win",  "kind": "round",   "value": "4",   "text": "R4 (6X)", "count": 6, "leader": "h7"},
+  {"id": "hole", "kind": "chamfer", "value": "1",   "text": "1 x 45° TYP", "count": 8, "at": [932, 588]},
+  {"id": "bore", "kind": "round",   "value": "1",   "drawn": "double line round the bore in A-A, no callout", "count": 1}],
+"general_notes": ["ALL RADII 5 UNLESS NOTED"],
+"ignore": {"h1, h2": "section arrows"}
+```
+
+1. Go through every crop for R, x 45°, FILLET, CHAMFER, TYP, ALL, UNLESS. Then the margins and the title block: every note goes into `general_notes`, `[]` if there is none. **The program reads no text and finds only about one
+   leader in five, so a callout you skip is mostly not noticed.**
+2. Give each its extent. One arrow: `count` 1. "4X": 4. TYP: count the places on the sheet. "All", "unmarked", "unless noted": a `scope` (outside, inside, all; `radii` for "all radii are 5", which asks for no new rounds).
+3. An edge drawn as a double line with no callout is a round too. Write it as `drawn`. Nothing else will ask for it.
+4. In part_check, with `"sheet": "found.json"`, read `edge_callouts_placed`. It measures the whole part and lists each sharp edge with place and length.
+
+| It says | Do |
+|---|---|
+| `86 outside edges ... are sharp, the longest at ...` | round them. If the kernel refuses, the part is **not finished**: say so, with this list |
+| an edge the sheet really draws sharp | `"edge_exempt": [{"hole": 8, "why": "one circle in the front view"}]`, or `at`, or `face`. "The kernel refused" is no reason. It comes back in the verdict |
+| `rounds of a size no callout states` | wrong radius, or a size you scaled: add it to `edges` as `drawn` |
+| `They are 8 faces that run into each other` | `"edge_places": {"win": {"at": [[x, y, z], ...]}}`, one point on each place |
+| `the text limits it to ...` | `"edge_places": {"pk": {"within": [[[x0, y0, z0], [x1, y1, z1]]]}}` |
+| `rounds_no_callout_covers`, `more_places_than_asked` | no failure. Look at each once: is it on the sheet? |
+
+Formats: `phlasma/cad/edge_notes.py` and `edge_rounds.py`.
+
 ## 4. Write the part down before modelling
 
 One line per feature: what it is, which view shows its outline, which view or section shows its depth, which dimensions fix it. Then two questions:
