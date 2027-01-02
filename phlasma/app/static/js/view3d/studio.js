@@ -225,14 +225,15 @@ function hide(mat, wear = 1) {
       // what sewing and wear do to it, in mm of height: d is how far this place is from the edge of its piece
       float hd_worn(vec2 p, float d){
         float roll = -0.9 * exp(-d * d / 5.0), groove = -0.35 * exp(-pow((d - 5.5) / 2.2, 2.0));                                       // the edge turned under, and the row of stitches pulled down into it
-        float pull = exp(-d / 16.0) * smoothstep(1.0, 9.0, d) * (ph_n(p * 0.06 + 3.0) + 0.3 * ph_n(p * 0.13 + 11.0) - 0.65) * 1.3;      // the seam draws up
-        float slack = exp(-d / 42.0) * (ph_n(p * vec2(0.022, 0.075) + 4.0) + 0.5 * ph_n(p * vec2(0.05, 0.14) + 8.0) - 0.75) * 2.6;       // creases that run in from armholes, waist and side seams
-        float body = (ph_n(p * vec2(0.0125, 0.0055) + 47.0) - 0.5) * 11.0 + (ph_n(p * vec2(0.021, 0.0095) + 13.0) - 0.5) * 4.0 + (ph_n(p * 0.026 + 21.0) - 0.5) * 2.4 + (ph_n(p * vec2(0.05, 0.065) + 31.0) - 0.5) * 0.9;                            // a skin is never flat
-        return (roll + groove + pull + slack + body) * uWear; }`)
+        return (roll + groove) * uWear; }`) // the larger folds are the drape's own: nothing is drawn here that was not simulated
       .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(0.7, 2.0, hw), 1.0);
         float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y) + 0.16 * (ph_n(hp * 0.045 + 2.0) - 0.5) + 0.10 * (ph_n(hp * 0.4) - 0.5) * hon.y, 0.2, 1.0);`)
       .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; float hb = hd_worn(hp, (1.0 - vRim) * 80.0), turn = smoothstep(0.12, 0.55, abs(dot(normalize(vViewPosition), normal))); vec2 wb = vec2(dFdx(hb), dFdy(hb)) * turn; wb /= 1.0 + length(wb) / (0.55 * hw); hg *= 0.4 + 0.6 * turn; /* seen edge on, a relief finer than the picture would only glitter */ normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))) + wb, faceDirection); }`)
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n { float rimE = pow(1.0 - saturate(abs(dot(normalize(vNormal), normalize(vViewPosition)))), 3.0); reflectedLight.indirectSpecular += vec3(0.34 * rimE); } // a light from behind all round the outline: black leather on black`)
+      // black leather shows only what it mirrors: one tall, soft lamp at the left front, whose light slides over every fold, and two narrow ones behind for the outline
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+ { vec3 V = normalize(vViewPosition), N0 = normalize(vNormal) * faceDirection, N1 = normalize(mix(N0, normal, 0.6)), R = reflect(-V, N1); float nv = saturate(abs(dot(N1, V))), F = 0.045 + 0.955 * pow(1.0 - nv, 5.0), az = atan(R.x, R.z), up = smoothstep(-0.85, 0.15, R.y) * (1.0 - 0.45 * smoothstep(0.3, 0.95, R.y));
+   float key = exp(-pow((az + 0.98) / 0.36, 2.0)), low = exp(-pow((az - 1.05) / 0.26, 2.0)), back = exp(-pow((abs(az) - 2.2) / 0.45, 2.0)), edge = exp(-pow(((1.0 - vRim) * 80.0 - 0.9) / 0.9, 2.0));
+   reflectedLight.indirectSpecular = 0.30 * reflectedLight.indirectSpecular + vec3(F * up * (2.6 * key + 0.8 * low) + 0.75 * min(F, 0.5) * back + 0.13 * edge * (0.4 + 0.6 * up)); reflectedLight.directSpecular *= 0.6; }`)
       // where the relief is as fine as the picture, its highlights spread into a sheen instead of glittering
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
  { vec3 nx = dFdx(normal), ny = dFdy(normal); float rough = min(0.30, 0.55 * (dot(nx, nx) + dot(ny, ny))); material.roughness = min(1.0, sqrt(material.roughness * material.roughness + rough)); material.clearcoatRoughness = min(1.0, sqrt(material.clearcoatRoughness * material.clearcoatRoughness + rough)); }`);

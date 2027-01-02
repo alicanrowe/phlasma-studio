@@ -1,4 +1,4 @@
-"""The pattern on paper, black on white and at full size: pattern.pdf on home sheets to tape together (A4, or letter when the sizes were given in inches) and pattern-large.pdf for a
+"""The pattern on paper, black on white and at full size: pattern.pdf on home sheets to tape together (A4, or letter when the sizes were given in inches), the same on the other of the two (pattern-letter.pdf or pattern-a4.pdf) and pattern-large.pdf for a
 copy shop's wide printer (A0, or 36 x 48 in). On paper a piece may be turned any way: the grain is on the arrow, not on the sheet. No words run across a join.
 
 Lengths in mm. ISO 216: A4 is 210 x 297, A0 841 x 1189. ANSI/ASME Y14.1: letter is 8.5 x 11 in; 36 x 48 in is architectural size E."""
@@ -312,10 +312,10 @@ def _wrapped(title, h, room):
     return [BP.Name(t.replace("\u00a0", " ")) for t in [*rows, row]]
 
 
-def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
-    """-> number of sheets, the cover included. key = the seams from marks(), listed on the cover"""
+def write_pdf(path, drawn, title, todo, key=(), unit="cm", paper=None):
+    """-> number of sheets, the cover included. key = the seams from marks(), listed on the cover; paper = the unit whose home paper it goes on, when that is not the unit it is written in"""
     from shapely.geometry import LineString, Polygon, box
-    paper = PAPER[unit]
+    paper = PAPER[paper or unit]
     (pw, ph), tile = paper["page"], paper["tile"]
     place, tiles = nest([Polygon(L[0][1]) for L, _, _ in drawn], tile)
     windows = [box(x, y, x + tile[0], y + tile[1]) for _, _, x, y in tiles]

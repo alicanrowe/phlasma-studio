@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { h, mark } from './dom.js';
 import { bytes, count, low, plural, regroup, when, withUnit } from './format.js';
+import { sketch } from './sketch.js';
 import { picture } from './thumbs.js';
 
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
@@ -32,7 +33,7 @@ let sheet;
 export function shelf(id, list, white = false) {
   const url = (f) => `${api.file(id, f.path)}?download`, have = new Set(list.map((f) => f.path)),
     /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
-    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
+    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace(/pattern-(large|letter|a4)\.svg$/, 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
     link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
   /** one file on a line of its own: what it is, then how big */
   const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
@@ -59,7 +60,7 @@ export class Files extends Pane {
     const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => { const k = kindOf(f), two = l.filter((x) => kindOf(x).ext === k.ext).length > 1; return link(f, [two ? `${k.name} ${k.ext}` : k.ext, h('span', { class: 'sr', text: two ? `, ${p}` : `, ${p}, ${k.name}` })], 'f-kind'); }))))); };
     const sec = (title, say, body) => h('section', {}, h('h2', { text: title }), say ? h('p', { class: 'f-say', text: say }) : null, body), cut = take('cut'), send = take('send'), print = take('print'), more = take('more'), proof = take('proof'), made = [];
     if (cut.length) made.push(sec(['saw', 'mill'].includes(view.way) ? 'Full-size pattern' : 'Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : [cut[0].about?.includes('board') ? 'The outline at full size, as a pattern to saw along.' : cut[0].about?.includes('bend lines') ? 'The flat sheet before bending, for a laser or waterjet. The bend lines are on a layer of their own: don’t cut them.' : (view.way === 'mill' ? 'The outline at full size, to stick on the plate and saw along, or for a waterjet.' : 'The outline at full size, for a laser, waterjet or router.'), ...new Set(cut.map((f) => f.lacks).filter(Boolean))].join(' '), byPart(cut)));
-    if (print.length) made.push(sec(cloth ? 'Print it at home' : 'Print it', '', h('ul', { class: 'files' }, print.map(row))));
+    if (print.length) made.push(sec('Print it', '', h('ul', { class: 'files' }, print.map(row))));
     if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.', send.some((f) => /tooth outline/i.test(f.label)) && 'DXF is the tooth outline, for reference: have the teeth hobbed or wire cut.'].filter(Boolean).join(' '), byPart(send)));
     const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
@@ -111,9 +112,12 @@ export class Versions {
 const CUT = ['cancelled', 'error'];
 /** how a run came out. A part that was given no load passes only what could be checked */
 export const stateOf = (r) => (r.status === 'verified' && r.unchecked ? `Passes, ${r.unchecked} not checked` : WORD[r.status] || r.status);
-/** what stands in a picture's place until it is there: a faint part of the same kind */
-const SLAB = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><path d="M40 128 150 70l130 42v12L170 188 40 140ZM40 128l130 48 110-64M170 176v12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>')}`; // the photograph of a made part is a bracket: anything else is a plain slab
-export const stand = (r) => h('img', { class: 'stand', src: r.verb === 'make' && !/bracket/i.test(r.title) ? SLAB : `/img/${r.verb}.webp`, alt: '', onerror: (e) => e.target.remove() });
+const drawn = new Map(); // id -> the sizes that were asked for, read once
+/** what stands where a part has no photograph: its own request in a few lines. Never the picture of another part, not even for a moment */
+export async function lines(el, r) {
+  if (!drawn.has(r.id)) drawn.set(r.id, api.view(r.id).then((v) => v.inputs || [], () => { drawn.delete(r.id); return []; }));
+  const o = sketch(r.verb, await drawn.get(r.id)); if (o && !el.querySelector('img')) el.replaceChildren(o);
+}
 
 /** everything made so far: one picture for each part, its versions folded inside */
 export class Wall {
@@ -122,8 +126,10 @@ export class Wall {
     this.q = h('input', { type: 'search', placeholder: 'Find a part', 'aria-label': 'Find a part', autocomplete: 'off', oninput: () => this.list() });
     this.count = h('p', { class: 'dim-text', role: 'status' }); this.ul = h('ul', { class: 'wall' }); this.cut = h('section', { class: 'wall-cut', hidden: true });
     this.el = h('main', { class: 'parts', id: 'main' }, h('div', { class: 'parts-head' }, h('h1', { text: 'Earlier parts' }), h('search', {}, this.q)), this.count, this.ul, this.cut);
-    this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); picture(e.target.dataset.run, (u) => { if (u) e.target.replaceChildren(h('img', { src: u, alt: '' })); }, !!e.target.dataset.saved); } }, { rootMargin: '300px' });
+    this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); this.show(e.target, e.target.run); } }, { rootMargin: '300px' });
   }
+  /** the photograph when there is one or one can be taken; the sketch when there is none, or while it is being taken */
+  show(el, { show, top }) { if (!show) { lines(el, top); return; } if (!show.thumb) lines(el, show); picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
   open(runs) { this.q.value = ''; this.load(runs); this.q.focus({ preventScroll: true }); clearInterval(this.t); this.t = setInterval(() => { if (!this.el.isConnected) return clearInterval(this.t); api.runs().then((r) => this.load(r)).catch((e) => { this.count.textContent = e.message; }); }, 4000); }
   load(runs) { const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.label, r.unchecked, r.thumb])); if (sig === this.sig && this.ul.childNodes.length) return; this.sig = sig; this.runs = runs; this.list(); }
   list() {
@@ -139,7 +145,7 @@ export class Wall {
   apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
-    const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? stand(show) : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show) this.see.observe(pic);
+    const pic = h('span', { class: 'pic' }); pic.run = { show, top }; if (show?.thumb) this.show(pic, pic.run); else this.see.observe(pic);
     const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: this.title(top) }), this.apart(l, top, twin) ? h('span', { class: 'card-apart', text: this.apart(l, top, twin) }) : null,
       h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), stateOf(top), h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
     if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: l.length === 2 ? 'Both versions' : `All ${count(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `${l.indexOf(r) + 1}` }), ` ${versionName(r)}${versionFrom(l, r) ? `, ${versionFrom(l, r)}` : ''}`)))))); li.append(d); }

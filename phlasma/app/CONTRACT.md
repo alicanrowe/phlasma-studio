@@ -86,7 +86,7 @@ Sim, one of:
 - Sizes are settled before a run: `/api/parse` lists every size of a garment that wasn't given in `assumed`, in round numbers of the unit that was typed (8 in, 3/8 in), and the run uses just those. `POST /api/runs` with a `parent` works the assumed ones out again from what changed (a larger chest, a larger waist) and answers with the `job` and `why` it really starts.
 - The stitching part has `rides` (url): little-endian uint32 pairs, one for each of its points: the point of `cloth.glb` it is sewn to, and the one across its seam (the same again off a seam). While the two are more than 4 mm apart the seam is open and the stitch isn't there yet.
 - `sims[].strain.say`: the most stretch anywhere, and the figure the check is held to with its limit. Pattern marks are always in cm; the window turns them into its own unit.
-- Files: `pattern.pdf` has `sheets` and `paper` ("A4", "letter"); `pattern-large.pdf` (for a copy shop, pieces whole) has `sheets` and `paper` ("A0", "36 × 48 in", or a roll's width). It is missing when a piece is too wide for any roll.
+- Files: `pattern.pdf` has `sheets` and `paper` ("A4", "letter"), and so has the same pattern on the other of the two papers, `pattern-letter.pdf` or `pattern-a4.pdf`; `pattern-large.pdf` (for a copy shop, pieces whole) has `sheets` and `paper` ("A0", "36 × 48 in", or a roll's width). It is missing when a piece is too wide for any roll.
 - `parent` matters: an edited garment whose pieces have the same cut starts from its parent's drape and is done in about half the time.
 
 ### Words (words.py)
@@ -163,7 +163,8 @@ Input: `hint` (one sentence on a shop word, when it needs one) and `zero_say` (w
 - A bracket gets an arrow on the face its load lands on, and faint screws (`viewer.setting`), from `loads`, `fixed`, `mount_d` and the plate's thickness. The "From the wall" size runs from the wall to that arrow. They are not parts, not measured and not checked.
 - Solid woods and birch plywood are worked out at every pixel in mm inside the solid (wood.js), no picture files. The grain follows the part's `grain`, or else the longest side of its box.
 - Stress is painted on the part's own fine mesh: each point takes the value of the nearest place on the solved skin (`paintOn` in smooth.js). The other parts are dimmed, or ghosts where they stand on it. Colours start as a share of what the metal takes.
-- Leather takes its relief from `rim`, each point's distance to the edge of its own pattern piece, worked out in the browser. It is looks only: no solved position moves.
+- Leather takes its relief from `rim`, each point's distance to the edge of its own pattern piece, worked out in the browser. It is looks only: no solved position moves. Only the turned edge and the stitch line are drawn that way: every fold is the drape's own.
+- A list shows a part's photograph, or else a sketch of its own request (sketch.js, from the view's `inputs`). Never the picture of another part.
 - `stage.wait()` shows a shape, in half light, of the same kind until the first real one, and says so. A part's small picture is saved when it finishes.
 
 ## How to make it
