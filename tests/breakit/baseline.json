@@ -2465,6 +2465,330 @@
   "detail": "",
   "commit": "9b56c52"
  },
+ "draw4/dims-corner-off": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['width', 'hole x', 'hole y', 'bore', 'corners', 'slope', 'pad corner']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-forgotten": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "part_check: unknown keys ['sheet']; known: step, requirements",
+  "commit": "d90547c"
+ },
+ "draw4/dims-hole-off": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['width', 'hole x', 'hole y', 'bore', 'corners', 'slope', 'pad corner']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-listed": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "part_check: unknown keys ['sheet']; known: step, requirements",
+  "commit": "d90547c"
+ },
+ "draw4/dims-not-there": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['step']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-one-corner": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['width', 'hole x', 'hole y', 'bore', 'corners', 'slope', 'pad corner']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['width', 'hole x', 'hole y', 'bore', 'corners', 'slope', 'pad corner']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-rounded-chain": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['hole x', 'hole y', 'bore', 'width']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-slope": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['width', 'hole x', 'hole y', 'bore', 'corners', 'slope', 'pad corner']",
+  "commit": "d90547c"
+ },
+ "draw4/dims-value-misquoted": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "part_check: unknown keys ['sheet']; known: step, requirements",
+  "commit": "d90547c"
+ },
+ "draw4/dims-width": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['width']",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-ellipse": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-end-angle": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-extra-hole": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-floor": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-hidden": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-hole-off": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-iso": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-iso-short": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-no-rim": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-no-slot": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-oval": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-pale": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-placed-by-itself": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-rib-narrow": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-right": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-right-rim": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-scaled": {
+  "area": "overlay_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/overlay-section": {
+  "area": "overlay_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'overlay_sheet'",
+  "commit": "d90547c"
+ },
+ "draw4/read-close-views": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['one_scale_per_view', 'readings_fit_the_drawing']",
+  "commit": "d90547c"
+ },
+ "draw4/read-close-views-digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['readings_fit_the_drawing']",
+  "commit": "d90547c"
+ },
+ "draw4/read-nested": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d90547c"
+ },
+ "draw4/read-nested-digit": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['readings_fit_the_drawing']",
+  "commit": "d90547c"
+ },
+ "draw4/read-shared-line": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d90547c"
+ },
+ "draw4/read-sum-across-views": {
+  "area": "read_sheet",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['sums']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'tile_px', 'views']",
+  "commit": "d90547c"
+ },
+ "draw4/read-sum-right": {
+  "area": "read_sheet",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['sums']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'tile_px', 'views']",
+  "commit": "d90547c"
+ },
  "engineering/bends-past-its-own-length": {
   "area": "solid_fea",
   "truth": "bad",
