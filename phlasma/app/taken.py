@@ -63,6 +63,8 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"context\.behind$", r"", lambda v, m, k: "What the screws go into: a stud, as you said. It is taken as softwood, such as spruce or pine, with 12.7 mm of plasterboard in front of it." if str(v).startswith("stud") else "What the screws go into: timber, as you said. It is taken as softwood, such as spruce or pine." if str(v).startswith("timber") else ""),
     (r"context\.depth$", r"", lambda v, m, k: "Depth: the one length you gave, read as how far the bracket stands out from the wall."),
     (r"interfaces\.leg\.at$", r"up into the shelf", lambda v, m, k: f"Where the shelf screws go: {_mm(v)} out from the wall in the middle, toward the front of the arm, because you didn\u2019t say."),
+    (r"interfaces\.leg\.layout$", r"", lambda v, m, k: ""),
+    (r"interfaces\.leg\.screw$", r"", lambda v, m, k: f"Screws in the arm: {v}" + (" wood screws" if str(v).startswith("#") or "mm" in str(v) else "") + ", because you didn\u2019t name a size."),
     (r"interfaces\.leg\.dx$", r"into the shelf", lambda v, m, k: f"Space between the shelf screws: {_mm(v)}, because you didn\u2019t give one."),
     (r"\.screw$", r"a wood screw", lambda v, m, k: f"Screws: {v} wood screws, because you didn\u2019t name a size."),
     (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one." + _spaced(v, k) if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),

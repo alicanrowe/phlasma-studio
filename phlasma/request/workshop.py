@@ -282,9 +282,9 @@ def steps(spec, cand, q, got, sc):
     plain, taps = {}, {}
     for h in q["stacks"]:
         t = next((t for t in q["threads"] if t["d"] and abs(t["d"] - h["d"]) < 0.06), None)
-        (taps if t else plain).setdefault((round(h["d"], 2), h["through"], t["thread"] if t else None, _cuts(q, h) and got.get("shape") != "board", _marked(q, h), tuple(round(c, 1) for c in h["sunk"] or ())), []).append(h)
+        (taps if t else plain).setdefault((round(h["d"], 2), h["through"], t["thread"] if t else None, _cuts(q, h) and got.get("shape") != "board", _marked(q, h), tuple(round(c, 1) for c in h["sunk"] or ()), len(h["steps"]) > 1 and got.get("shape") == "board"), []).append(h)
     reamed = [i for i in spec.get("interfaces") or [] if i.get("kind") == "bore" and i.get("fit") in ("H7", "press")]
-    for (d, through, _, cut, cross, sunk), g in sorted(plain.items(), key=lambda q_: q_[0][0]):
+    for (d, through, _, cut, cross, sunk, _), g in sorted(plain.items(), key=lambda q_: q_[0][0]):
         n, big = _n(len(g), "hole"), d > 13          # 13 mm: what an ordinary drill chuck holds (ours)
         fit = any(abs(float(i.get("d_mm") or 0) - d) < 0.01 for i in reamed)
         how = ("right through" + (", at the crosses the file marks" if cross and len(g) > 1 else ", at the cross the file marks" if cross else "")) if through else f"{_mm(g[0]['len'])} mm deep"
@@ -300,6 +300,8 @@ def steps(spec, cand, q, got, sc):
             L.append(f"Drill the {_mm(d)} mm hole a little under size and ream or bore it to the tolerance on the drawing.")
         elif not cut and proc != "fdm":
             bit = next((timber.BITS[s_["screw"]] for s_ in sc if s_["wood"] and s_["screw"] in timber.BITS and s_["d"] and abs(s_["d"] - d) < 0.06), None)
+            if got.get("shape") == "board" and any(x.get("shelf") for x in sc):          # two rows: which one this is
+                n = _n(len(g), "shelf screw hole" if abs(g[0]["axis"][2]) > 0.999 else "wall screw hole")
             L.append(f"{'Bore' if big else 'Drill'} {n} " + (f"with a {bit} in bit, {how}." if bit else f"{_mm(d)} mm across, {how}."))
         elif cut and proc == "cnc" and not big:
             L.append(f"If you saw the outline by hand, drill {n} {_mm(d)} mm across, {how}.")
@@ -308,7 +310,7 @@ def steps(spec, cand, q, got, sc):
         for (dd, deep, end), k in Counter((a, round(b, 2), c) for a, b, c in g[0]["steps"][1:]).items():
             if end and proc != "fdm" and got.get("shape") != "board":
                 L.append(f"Counterbore {'it' if len(g) == 1 else 'them'} to {_mm(dd)} mm, {_mm(deep)} mm deep{', from both faces' if k == 2 else ''}.")
-    for (d, through, t, cut, cross, _), g in taps.items():
+    for (d, through, t, cut, cross, _, _), g in taps.items():
         how = ("right through" + (", at the crosses the file marks" if cross and len(g) > 1 else ", at the cross the file marks" if cross else "")) if through else f"{_mm(g[0]['len'])} mm deep"
         if cut and proc != "fdm":
             one = len(g) == 1

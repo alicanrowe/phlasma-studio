@@ -550,7 +550,7 @@ def dims(spec, design, params, box, N, holds):
             if hd:
                 h = holes[-1] + lift
                 ax = u if abs(u[2]) < 0.5 else v
-                txt = {"text": f"{len(holes)} \u00d7 {f['screw']}" if len(holes) > 1 else f["screw"]} if f.get("screw") else {"text": f"{len(holes)} \u00d7 {_mm(hd)}"} if len(holes) > 1 else {}
+                txt = {"text": f"{len(holes)} \u00d7 {f['screw']}" if len(holes) > 1 else f["screw"]} if f.get("screw") else {"text": (f"{len(holes)} \u00d7 " if len(holes) > 1 else "") + f"{timber.BITS[f['wood_screw']]} in"} if f.get("wood_screw") in timber.BITS and abs(hd - timber.HOLES[f["wood_screw"]]) < 0.01 else {"text": f"{len(holes)} \u00d7 {_mm(hd)}"} if len(holes) > 1 else {}
                 row = make_spec.rows_of(spec).get(f["id"])
                 out.append(D(f"{f['id']}_d", f"{row[:-1]} hole{'s' if len(holes) > 1 else ''}" if row else "Holes" if len(holes) > 1 else "Hole", hd, h - ax * hd / 2, h + ax * hd / 2, tuple(0.0 * ax), next((k for k in (f"i{n}_screw", f"i{n}_d") if k in by), None), kind="diameter", **txt))
         if f["kind"] == "bore" and isinstance(d, (int, float)):
