@@ -112,7 +112,8 @@ const CUT = ['cancelled', 'error'];
 /** how a run came out. A part that was given no load passes only what could be checked */
 export const stateOf = (r) => (r.status === 'verified' && r.unchecked ? `Passes, ${r.unchecked} not checked` : WORD[r.status] || r.status);
 /** what stands in a picture's place until it is there: a faint part of the same kind */
-export const stand = (r) => h('img', { class: 'stand', src: `/img/${r.verb}.webp`, alt: '', onerror: (e) => e.target.remove() });
+const SLAB = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"><path d="M40 128 150 70l130 42v12L170 188 40 140ZM40 128l130 48 110-64M170 176v12" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>')}`; // the photograph of a made part is a bracket: anything else is a plain slab
+export const stand = (r) => h('img', { class: 'stand', src: r.verb === 'make' && !/bracket/i.test(r.title) ? SLAB : `/img/${r.verb}.webp`, alt: '', onerror: (e) => e.target.remove() });
 
 /** everything made so far: one picture for each part, its versions folded inside */
 export class Wall {
