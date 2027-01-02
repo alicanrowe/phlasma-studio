@@ -15,7 +15,7 @@ import math
 import os
 
 from ..core.jobs import BadJob
-from . import deliver as DL, generator_contract as GC
+from . import deliver as DL, generator_contract as GC, sheet as SH
 
 # NSK single-row deep groove ball bearings, read from the NSK engineering pages https://www.nsk.com/engineering/<designation>-dgbb-sr.html on 13 Dec 2026.
 # d, D, B in mm; Cr, C0r in N; limiting speed with grease in 1/min. SKF lists a different dynamic rating for the same size (6000: 4.75 kN), so ratings are the maker's own, not interchangeable.
@@ -152,19 +152,44 @@ def shaft_solid(d, L, B, Db=None, rf=0.0, xs=10.0):
     return s
 
 
+J5 = {10: (-0.002, 0.004), 18: (-0.003, 0.005)}          # up to this many mm: limits of a j5 shaft, mm (ISO 286-2; the 2 and 3 um below nominal and the 12 and 13 um of grip with a bearing bore 8 um under are in NSK CAT. E728, section 3.9, table 1)
+IT4 = {10: 0.004, 18: 0.005, 30: 0.006, 50: 0.007}          # mm, ISO 286-1 table 1
+TILT = 0.0006 / 2          # rad: NSK CAT. E728 section 2.9 allows a deep groove ball bearing 0.0006 to 0.003 rad between its rings. Half of the smallest figure is for machining, our choice; the rest is the shaft's own bend
+
+
+def seat_rules(s, L):
+    """what the two drawings ask of the bearing seats: limits, finish, roundness and line-up, all in mm.
+    Finish and cylinder form: JTEKT (Koyo) table 14-1, small bearings of normal class: Ra 0.8 on the shaft, 1.6 in the housing, form IT3 to IT4 and IT4 to IT5 (jtekt.co.jp, bearing knowledge 14-1, read 2 Jan 2027)"""
+    from . import fits
+    b = s["bearing_data"]
+    d, D = float(b["d"]), float(b["D"])
+    up = lambda t, v: t[next(k for k in sorted(t) if v <= k)]
+    low, high = J5[10] if d <= 10 else J5[18] if d <= 18 else tuple(x - d for x in fits.limits(d, "k5"))
+    return {"shaft": (round(low, 3), round(high, 3)), "housing": tuple(round(x - D, 3) for x in fits.limits(D, "H6")), "shaft_form": up(IT4, d), "housing_form": fits._IT[5][fits._col(D)] / 1000, "line": max(0.01, math.floor(TILT * L * 100) / 100)}
+
+
 def _deliver(s, req, mat, out, log, rf, xs):
     b, h, L, S = s["bearing_data"], s["housing"], float(req["span_mm"]), DL.size
     d, B, D, Db = s["shaft_diameter_mm"], float(b["B"]), float(b["D"]), s["body_diameter_mm"]
     long, x, top = L + 2 * B + 10, h["length"] / 2, h["R"]
+    R, mid, half = seat_rules(s, L), L / 2, B / 2          # the seats lie round the middles of the bearings
+    lim = lambda q: f"{SH.limit(q[1])}/{SH.limit(q[0])}"
+    br = "\n" if SH._inch() else " "          # two units side by side need a line of their own
+    edge = [(z * mid + k * half) for z in (-1, 1) for k in (-1, 1)]
+    seats = {"shaft": {"gdt": {"datums": {"A": {"at": [d / 2, 0, edge[0] + 0.3 * B], "out": [1, 0, 0]}, "B": {"at": [d / 2, 0, edge[3] - 0.3 * B], "out": [1, 0, 0]}}},
+                       "zones": [((-d / 2, 0, a_), (-d / 2, 0, b_), (-1, 0, 0)) for a_, b_ in (edge[:2], edge[2:])],
+                       "notes": [{"text": f"2\u00d7 bearing seat \u00d8{SH.size(d)} {'j5' if d <= 18 else 'k5'}{br}{lim(R['shaft'])}\nRa 0.8 \u00b5m", "at": [(d / 2, 0, z * mid) for z in (-1, 1)], "out": (1, 0, 0), "side": "bottom", "frames": [("cylindricity", [(SH._zone(R['shaft_form']), None)]), ("runout", [(SH._zone(R['line']), None), ("A\u2013B", None)])]}]},
+             "housing": {"gdt": {"datums": {}, "holes": [{"d_min": h["shoulder_d"] - 0.01, "d_max": h["shoulder_d"] + 0.01, "class": "", "size_tol": [0.0, 0.0], "position": R["line"], "datums": [], "_seat": [D, f"H6 {lim(R['housing'])}", "Ra 1.6 \u00b5m"]}]}}}
     files = {}          # the seats: j5 up to 18 mm, k5 over it, H6 in a housing that is not split: normal load, inner ring turning (nhbb.com, shaft and housing fits, tables II and III, read 1 Jan 2027)
     step = [S("Body", Db, (-Db / 2, 0, 0), (Db / 2, 0, 0), "diameter"), S("Body length", L - 2 * xs, (Db / 2, 0, xs - L / 2), (Db / 2, 0, L / 2 - xs), "right"), S("Shoulder fillet", rf, (d / 2, 0, L / 2 - xs), (d / 2 + rf, 0, L / 2 - xs), "radius")] if Db else []
     for nm, solid, title, m, info, dims in (
-            ("shaft", shaft_solid(d, L, B, Db, rf, xs), "Shaft", mat, f"Grind both bearing seats to {d:g} {'j5' if d <= 18 else 'k5'}, for {s['bearing']} bearings turning with the shaft.", [S("Length", long, (d / 2, 0, -long / 2), (d / 2, 0, long / 2), "right"), S("Seat", d, (-d / 2, 0, long / 2), (d / 2, 0, long / 2), "diameter"), *step]),
-            ("housing", housing_solid(h, L), "Bearing housing", "1018_cold_drawn", f"Bore both seats {D:g} H6 in one setting. Ring grooves {h['ring_d']:g} mm by {h['ring_w']:g} wide (DIN 472). Four holes {h['hole']:g} mm.",
+            ("shaft", shaft_solid(d, L, B, Db, rf, xs), "Shaft", mat, f"Grind both bearing seats to {d:g} {'j5' if d <= 18 else 'k5'}, for {s['bearing']} bearings turning with the shaft. The thick dash-dot lines show where they sit.", [S("Length", long, (d / 2, 0, -long / 2), (d / 2, 0, long / 2), "right"), S("Shaft", d, (-d / 2, 0, long / 2), (d / 2, 0, long / 2), "diameter"),
+                                                S("Seat starts", long / 2 + edge[0], (-d / 2, 0, -long / 2), (-d / 2, 0, edge[0]), "top"), S("Seat", B, (-d / 2, 0, edge[0]), (-d / 2, 0, edge[1]), "top"), S("Between the seats", edge[2] - edge[1], (-d / 2, 0, edge[1]), (-d / 2, 0, edge[2]), "top"), S("Seat", B, (-d / 2, 0, edge[2]), (-d / 2, 0, edge[3]), "top"), *step]),
+            ("housing", housing_solid(h, L), "Bearing housing", "1018_cold_drawn", f"Bore both seats {D:g} H6 in one setting, so that their middles line up within {R['line']:g} mm. Ring grooves {h['ring_d']:g} mm by {h['ring_w']:g} wide (DIN 472). Four holes {h['hole']:g} mm.",
              [S("Between bearings", L, (-L / 2, 0, top), (L / 2, 0, top), "top"), S("Length", 2 * x, (-x, 0, -h["axis"]), (x, 0, -h["axis"]), "bottom"), S("Width", h["base_w"], (x, -h["base_w"] / 2, -h["axis"]), (x, h["base_w"] / 2, -h["axis"]), "bottom"),
               S("Shaft height", h["axis"], (x, 0, -h["axis"]), (x, 0, 0), "left"), S("Seat", D, (x, -D / 2, 0), (x, D / 2, 0), "diameter"), S("Seat depth", h["upright"] - LIP, (x - h["upright"] + LIP, 0, D / 2), (x, 0, D / 2), "top"), S("Base", h["base_t"], (-x, 0, -h["axis"]), (-x, 0, h["base_t"] - h["axis"]), "left"),
               S("Holes along", 2 * h["hole_x"], (-h["hole_x"], h["hole_y"], -h["axis"]), (h["hole_x"], h["hole_y"], -h["axis"]), "bottom"), S("Holes across", 2 * h["hole_y"], (h["hole_x"], -h["hole_y"], -h["axis"]), (h["hole_x"], h["hole_y"], -h["axis"]), "bottom")])):
-        f, _ = DL.part(out, nm, solid, title, dims, info=info, log=log, material=m)
+        f, _ = DL.part(out, nm, solid, title, dims, info=info, log=log, material=m, **seats[nm])
         files.update(f)
     files.update(DL.lists(out, [DL.item(f"Deep groove ball bearing {s['bearing']}", 2, f"{b['d']:g} x {D:g} x {B:g} mm, sealed", "The life uses NSK's rating. Other makers' ratings differ."), DL.item(f"Retaining ring for a {D:g} mm bore", 2, "DIN 472"),
                                 DL.item("Hex bolt M8, class 8.8", 4, "length to suit what it sits on")],

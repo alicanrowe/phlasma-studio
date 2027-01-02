@@ -212,3 +212,9 @@ def test_coarse_drape_cut_files_and_warm_edit(tmp_path):
     assert b["checks"]["chest_ease"]["pass"] and b["checks"]["no_penetration"]["pass"] and b["checks"]["length"]["pass"]
     c = run_verb("garment", "vest", VERBS["vest"], {"chest_mm": 1000, "length_mm": 560, "waist_mm": 1050, "_parent": str(tmp_path / "a")}, str(tmp_path / "c"), echo=False, **sim)
     assert not c["metrics"]["warm_start"]                                                # no dart any more: another cut, so it is sewn from the start
+
+
+def test_a_long_title_stays_inside_the_margins():
+    from phlasma.garment import block_pattern as BP, block_print as PR
+    rows = PR._wrapped("Vest, chest 100 / waist 88 / length 62 cm, seam allowance 10 mm", 4.6, 180.0)
+    assert len(rows) == 2 and all(BP.wide(r, 4.6) <= 180 for r in rows) and "10 mm" in rows[1]

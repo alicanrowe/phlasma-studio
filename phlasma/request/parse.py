@@ -871,7 +871,9 @@ def reword(text):
 def parse(text):
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
-    p = Parser(reword(text))
+    from . import timber
+    way, rest = timber.asked(text)
+    p = Parser(reword(rest))
     p.frame = p.head = None
     grammar(p)
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": p.assumed, "missing": p.missing, "refused": None}
@@ -956,6 +958,9 @@ def parse(text):
         for f in spec["interfaces"]:
             if f.get("role") == "fixed" and f.get("kind") in ("bolt_pattern", "pad"):
                 f["backed"] = S.backed(text)
+        timber.settle(spec, text, way)
+        if way and not spec.get("grain"):
+            spec["unsupported"].append("grain")
         spec = S.validate(spec)
         g = S.ground(spec, text)
         if g["unused_numbers"]:
@@ -995,7 +1000,9 @@ def _material(p, spec):
     spec["material"] = key
     if re.search("galvani|zinc", ms[0]["word"].lower()):
         p.assume("context.finish", ms[0]["word"], "zinc coating is recorded only, no rule uses it")
-    if not re.search(r"\d", ms[0]["word"]) and ms[0]["word"].lower() != key.lower():
+    if ms[0]["word"].lower() == "pine":
+        p.assume("material", key, "'pine' is taken as eastern white pine, the weaker of the two on record (matdb.py)")
+    elif not re.search(r"\d", ms[0]["word"]) and re.sub(r"[\s-]+", "_", ms[0]["word"].strip().lower()) != key.lower():
         p.assume("material", key, f"{ms[0]['word']!r} is taken as {key}, the commonest grade (matdb.py)")
 
 

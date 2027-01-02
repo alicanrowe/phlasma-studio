@@ -11,7 +11,7 @@ def test_units_are_read_and_kept_through_versions():
     first = {"units": units.stored("clamp", None, said)}
     assert first["units"] == p["units"]
     second = {"units": units.stored("clamp", first, "said again in mm", {"throat_mm": "mm"})}
-    assert second["units"] == {**p["units"], "throat_mm": "mm"}
+    assert second["units"] == {**p["units"], "throat_mm": "mm", "*mm": "in"}          # a size with no input of its own stays in what the rest is in
     u = units.of_run({"verb": "clamp", "job": p["job"], **first})
     assert units.shown(p["job"]["opening_mm"], "mm", u.of("opening_mm", "mm")) == (4, "in")
     assert units.shown(p["job"]["force_n"], "N", u.common("N")) == (300, "lb")
@@ -60,3 +60,32 @@ def test_a_bracket_asked_for_in_pounds_stays_in_pounds():
     u = units.of_run(a)
     assert (u.common("mm"), u.common("kg"), units.shown(39.916128, "kg", u.common("kg"))) == ("in", "lb", (88, "lb"))
     assert units.of_run({**a, "request": a["request"].replace("88 lb", "40 kg")}).common("kg") is None
+
+
+def test_drawings_are_in_inches_for_somebody_who_asked_in_inches(monkeypatch):
+    import os
+
+    from phlasma.app import worker
+    monkeypatch.setenv("PHLASMA_DRAWING_UNITS", "")
+    for words, want in (("A steel plate 4 by 3 in, 1/4 in thick", "in"), ("A steel plate 100 by 80 mm, 6 mm thick", "mm")):
+        worker.paper({"verb": "make", "request": words, "job": {}})
+        assert os.environ["PHLASMA_DRAWING_UNITS"] == want
+
+
+def test_a_length_is_written_one_way():
+    assert [units.length(x, "in") for x in (6.35, 114.3, 27.5)] == ["1/4 in", "4 1/2 in", "1.083 in"]
+    assert units.length(9.525) == "9.53 mm" and units.both(9.525, "in") == "3/8 in [9.53 mm]" and units.both(9.525) == "9.53 mm"
+
+
+def test_limits_are_round_and_inside_the_real_ones():
+    i = {"key": "opening_mm", "unit": "mm", "min": 10, "max": 300}
+    lo, hi = units.ends(i, "in")
+    assert (lo, hi) == (0.5, 11.75) and lo * 25.4 >= 10 and hi * 25.4 <= 300
+    assert units.ends({"unit": "mm", "min": 760, "max": 1400}, "cm") == (76, 140)
+
+
+def test_workshop_words_keep_what_is_sold_in_mm():
+    u = units.Units(common={"mm": "in"})
+    assert units.work("Drill 2 holes 6.8 mm across", u) == "Drill 2 holes 6.8 mm (0.268 in) across"
+    assert units.work("ISO 7089, 12 mm across", u) == "ISO 7089, 12 mm across"
+    assert "at least 3/8 in to spare" in units.work("The size includes 10 mm to spare all round.", u)          # 10 mm is a little over 3/8 in

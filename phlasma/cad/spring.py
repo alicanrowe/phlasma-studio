@@ -158,6 +158,7 @@ def spring(job, out, log, **opts):
     ver = VF.verify(man, os.path.join(out, "verify"), log)
     files = {}
     try:
+        solid = None
         from build123d import Helix, Circle, Plane, sweep, Pos
         pitch = (b["L0"] - 2 * b["d"]) / b["Na"]
         path = Helix(pitch, b["Na"] * pitch, b["D"] / 2)
@@ -171,5 +172,17 @@ def spring(job, out, log, **opts):
                "free_length_mm": b["L0"], "natural_frequency_hz_soft_end": surge_hz(b, g_lo / (G / 1000.0)), "rate_band_n_per_mm": [g_lo / (G / 1000.0) * b["k"], g_hi / (G / 1000.0) * b["k"]], "solid_length_mm": b["Ls"], "force_at_solid_n": b["Fs"], "shear_work_mpa": b["tau_work"], "shear_solid_mpa": b["tau_solid"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spring.json"), "w"), indent=1, default=float)
+    try:
+        from .part_sheets import spring_sheet
+        from .sheet import _plain as mm
+        spring_sheet(summary, out, solid)
+        files["spring_drawing"] = os.path.join(out, "spring.svg")
+    except Exception as e:  # noqa: BLE001 - a sheet that fails is reported, the spring stands
+        log("drawing_failed", part="spring", error=str(e)[:200])
+        from .sheet import _plain as mm
+    from . import deliver as DL
+    hole = f"Goes in a {mm(od, 2)} mm hole" + (f" and over a {mm(min_id, 2)} mm rod" if min_id else "") + ". "
+    files.update(DL.lists(out, [DL.item("Compression spring, music wire", 1, f"wire {mm(b['d'], 2)} mm, outside {mm(b['D'] + b['d'], 2)} mm, {mm(b['L0'], 2)} mm long, {b['Nt']:g} coils in all ({b['Na']:g} that move), ends closed and ground", f"Stiffness {b['k']:.3g} N/mm. {hole}Send a spring maker the drawing, or look for these sizes in a catalogue.")],
+                          ["Look for a stock spring with these sizes, or send the drawing to a spring maker.", f"Before you fit it, press it to {mm(b['L0'] - y, 2)} mm on a scale: it should push {mm(F, 1)} N, give or take {100 * tol:g} %.", "Put a flat, square face under each end, as the check counts on." if req.get("end_support", "flat_flat") == "flat_flat" else "Hold its ends the way you asked for: the check that it doesn't bow sideways counts on it."]))
     return {**({"not_checked": [{"check": "shear_modulus", "why": own_g}]} if own_g else {}), "outputs": {"summary": os.path.join(out, "spring.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"wire_mm": b["d"], "rate": b["k"], "verified": summary["verified"]}}

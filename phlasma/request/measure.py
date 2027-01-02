@@ -105,7 +105,8 @@ class Measured:
                 a = f.axis_of_rotation
                 e = [x for x in f.edges() if x.geom_type.name == "CIRCLE"]
                 rr = [float(x.radius) for x in e]
-                self.cones.append({"axis": _canon(_v(a.direction)), "at": _v(a.position), "d_max": 2 * max(rr, default=0.0), "d_min": 2 * min(rr, default=0.0) if len(rr) > 1 else 0.0})
+                self.cones.append({"axis": _canon(_v(a.direction)), "at": _v(a.position), "d_max": 2 * max(rr, default=0.0), "d_min": 2 * min(rr, default=0.0) if len(rr) > 1 else 0.0,
+                                   "outside": self._outward(f, _v(a.position), _canon(_v(a.direction)))})
             elif t == G.TORUS:
                 self.tori.append({"r": float(min(f.radii)) if getattr(f, "radii", None) else None, "face": f})
             else:
@@ -158,6 +159,13 @@ class Measured:
         return bool(self.solid.is_inside(tuple(float(x) for x in p), tolerance=1e-6))
 
     # ------------------------------------------------------------ round things
+    @staticmethod
+    def _outward(f, at, axis):
+        """does a round face look away from its axis?"""
+        p = f.position_at(0.5, 0.5)
+        r = _v(p) - at
+        return bool(float(_v(f.normal_at(p)) @ (r - axis * (r @ axis))) > 0)
+
     def _cyl(self, f):
         a = f.axis_of_rotation
         d = _canon(_v(a.direction))
@@ -219,13 +227,23 @@ class Measured:
         return sorted(out, key=lambda x: x[0])
 
     def mouth(self, h, n):
-        """offset along n of the outermost end of a hole's whole stepped run (bore plus any counterbore or countersink on the same axis)"""
+        """offset along n of the outermost end of a hole's whole stepped run (bore plus any counterbore or countersink on the same axis). The run ends at open air: the hole in line with it in the other cheek of a fork
+        opens on its own faces"""
         n, run = np.asarray(n, float), []
         for c in self.cyls:
             if c["kind"] == "hole" and abs(c["axis"] @ h["axis"]) > 1 - 1e-6 and np.linalg.norm(c["at"] - h["at"]) < 0.02:
                 s = float(c["axis"] @ n)
-                run.append(max(s * c["lo"], s * c["hi"]))
-        return max(run)
+                run.append((*sorted((s * c["lo"], s * c["hi"])), c["d"], c is h))
+        run.sort(key=lambda x: x[:2])
+        i = next((k for k, x in enumerate(run) if x[3]), 0)
+        top, u = run[i][1], basis(h["axis"])
+        for lo, hi, d, _ in run[i + 1:]:
+            if lo > top + 0.05:                                  # no cylinder between them: the slope of a step, or air
+                p = h["at"] + n * ((lo + top) / 2 - h["at"] @ n)
+                if max(self.rays([p] * 4, [u[0], -u[0], u[1], -u[1]])[0]) > max(d, h["d"]):
+                    break
+            top = max(top, hi)
+        return top
 
     def sunk(self, h):
         """{"csk": largest cone diameter on the hole's axis, "cbore": largest larger coaxial hole diameter}"""
@@ -443,6 +461,10 @@ class Measured:
                         for s in (1, -1):
                             d, _ = self.rays(P, [s * E] * 5)
                             near = d[d < half + w + 1e-3]        # a floor or an end: no farther out than the walls reach, round ends allowed for
+                            if len(near) < 3:                    # a finger notch in the middle of that end: closed when it is closed on both sides of the notch, equally far out
+                                d = np.stack([self.rays([x + k * w * p["n"] for x in P], [s * E] * 5)[0] for k in (0.35, -0.35)])
+                                if (np.sort(d)[:, 2] < half + w + 1e-3).all() and abs(np.median(d[0]) - np.median(d[1])) < 0.02:
+                                    near = d[0]
                             ends.append((float(np.median(near)), 0) if len(near) >= 3 else (half, 1))
                         r[k] = (E, ends[0][0] + ends[1][0], ends[0][1] + ends[1][1])
                     out.append(r)
@@ -497,7 +519,32 @@ class Measured:
         w = self.walls()
         if w and w[0]["t"] <= t[k] + 0.03:                    # a flat pair is exact, a ray is good to the tessellation
             return w[0]["t"], None, len(P)
-        return float(t[k]), P[k].tolist(), len(P)
+        best, at = math.inf, k                                # a curved wall is thinner in its facets than in truth: the thinnest few once more on the surfaces themselves
+        for j in np.argsort(t)[:60]:
+            if t[j] >= best:
+                break
+            x = self._through(P[j], D[j], float(t[j]))
+            if x < best:
+                best, at = x, int(j)
+        if w and w[0]["t"] <= best + 0.03:
+            return w[0]["t"], None, len(P)
+        return float(best), P[at].tolist(), len(P)
+
+    def _through(self, p, d, t):
+        """metal along the line through p (a point within a facet's depth of the surface) in direction d, between the true surfaces nearest to p and to p + t d; t when the line does not meet both"""
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+        if not hasattr(self, "_exact"):
+            self._exact = IntCurvesFace_ShapeIntersector()
+            self._exact.Load(self.solid.wrapped, 1e-6)
+        slack = 0.5
+        self._exact.Perform(gp_Lin(gp_Pnt(*map(float, p)), gp_Dir(*map(float, d))), -slack, t + slack)
+        w = sorted(self._exact.WParameter(i + 1) for i in range(self._exact.NbPnt())) if self._exact.IsDone() else []
+        if len(w) < 2:
+            return t
+        a = min(w, key=abs)
+        b = min((x for x in w if x > a + 1e-4), key=lambda x: abs(x - t), default=None)
+        return t if b is None or abs(a) > 0.3 or abs(b - t) > 0.3 else float(b - a)
 
     # ------------------------------------------------------------ inside corners
     def _edges2(self):
@@ -543,6 +590,46 @@ class Measured:
                 d, _ = self.rays([p, p], [-h["mid"] * math.cos(math.pi / 2 - half) + s * t * math.sin(math.pi / 2 - half) for s in (1, -1)])
                 if np.isfinite(d).all():
                     out.append({"r": h["d"] / 2, "depth": h["length"], "at": p.tolist(), "dir": h["axis"]})
+        return out
+
+    def pocket_corners(self):
+        """places where three inside edges square to each other meet, such as the root of a bracket between two gussets: [{"r", "depth", "at", "dir"}], the best way in for each. Any one of the three edges can be cut
+        with the end of a cutter, but never all three: whichever way the cutter stands, the edge along it stays upright and is as round as the cutter. So the corner is judged from each side a cutter can come
+        from, as the radius of the upright edge against how deep the cutter has to reach there, and the kindest side counts. A corner no cutter can look into is not listed here (see inside_corners)."""
+        E = []
+        for c in self.concave_edges():
+            if c["straight"]:
+                E.append({"r": 0.0, "dir": c["dir"], "ends": (c["p"][0], c["p"][-1]), "off": 0.05 * (c["n1"] + c["n2"])})
+        for h in self.cyls:
+            if h["kind"] == "hole" and 20 < h["arc_deg"] < 175:
+                foot = h["at"] + h["mid"] * h["d"] / 2
+                E.append({"r": h["d"] / 2, "dir": h["axis"], "ends": (foot + h["axis"] * h["lo"], foot + h["axis"] * h["hi"]), "off": -h["mid"] * h["d"] / 2})
+        ends = [(i, k) for i in range(len(E)) for k in (0, 1)]
+        big = max([e["r"] for e in E] + [0.0])
+        far = lambda x, y: float(np.linalg.norm(E[x[0]]["ends"][x[1]] - E[y[0]]["ends"][y[1]]))
+        square = lambda x, y: x[0] != y[0] and abs(E[x[0]]["dir"] @ E[y[0]]["dir"]) < 0.02
+        threes = []
+        for n, x in enumerate(ends):
+            near = [y for y in ends[n + 1:] if square(x, y) and far(x, y) < 2 * big + 0.1]
+            for m, y in enumerate(near):
+                for z in near[m + 1:]:
+                    apart = max(far(x, y), far(y, z), far(x, z)) if square(y, z) else np.inf
+                    if apart < 2 * max(E[e[0]]["r"] for e in (x, y, z)) + 0.1:          # round edges stop short of the corner by about their radius
+                        threes.append((apart, x, y, z))
+        out, used = [], set()
+        for _, *three in sorted(threes, key=lambda c: c[0]):          # the closest three belong together
+            if used & set(three):
+                continue
+            used |= set(three)
+            ways = []
+            for i, k in three:
+                e, p0, p1 = E[i], E[i]["ends"][k], E[i]["ends"][1 - k]
+                L = float(np.linalg.norm(p1 - p0))
+                u = (p1 - p0) / L
+                if not np.isfinite(self.rays([p0 + min(0.05, L / 4) * u + e["off"]], [u])[0][0]):
+                    ways.append({"r": e["r"], "depth": L + max(E[j]["r"] for j, _ in three), "at": p0.tolist(), "dir": e["dir"]})
+            if ways:
+                out.append(max(ways, key=lambda w: (w["r"] / max(w["depth"] / 12.0, 0.5), -w["depth"])))
         return out
 
     def tooth_roots(self, corners):

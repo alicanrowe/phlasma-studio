@@ -128,7 +128,8 @@ def test_a_load_in_the_middle_of_four_bolts_is_across(dx, ok):
     spec = {"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "+z", "at": [0, 0, 12], "d_mm": 9, "count": 4, "layout": "rect", "dx": dx, "dy": 60.0 if ok else 16.0},
                            {"id": "b", "role": "load", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "d_mm": 10, "count": 1, "layout": "single"}], "loads": [{"on": "b", "force_n": [0, 0, 1500]}]}
     fact = {"fact": "load", "force_n": 1500, "direction": "across", "quote": "pushes up with 1.5 kN"}
-    assert all(x["ok"] for x in J.fact_rows(Box(100, 80, 12).solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)) is ok
+    shape = Box(100, 80, 12) if ok else Box(30, 30, 90)          # the post itself: square to a flat plate's face is "across" by the words of the facts prompt, whoever holds it
+    assert all(x["ok"] for x in J.fact_rows(shape.solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)) is ok
 
 
 @pytest.mark.parametrize("text,f,ok", [
@@ -162,3 +163,11 @@ def test_an_outside_thread_is_said_and_not_modelled(tmp_path):
 def test_an_outside_thread_has_to_fit_its_round(on, thread):
     with pytest.raises(S.BadJob):
         S.validate({**STUD, "text": "x", "outside_threads": [{"on": on, "thread": thread, "quote": "stud"}]})
+
+
+@pytest.mark.parametrize("words", ["An oak shelf bracket 8 inches deep that holds 40 kg, three screws", "An L bracket in 6061 that holds 200 N at the end, 3.7 inches deep, two M6 bolts",
+                                   "A steel bracket 101.6 mm deep that holds 20 kg at the tip, two M6 screws"])
+def test_a_depth_that_is_no_whole_millimetre_holds_a_load_at_its_very_end(words):
+    """the arm was rounded up to a whole millimetre first, and then did not fit in the depth asked for"""
+    from phlasma.request import parse, synth
+    assert synth.candidates(parse.parse(words)["job"]["spec"])

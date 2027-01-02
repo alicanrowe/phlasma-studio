@@ -21,6 +21,10 @@ trust the tool's own rows. The same agent wrote the requests and the scorer. The
 | **Set 5, blind** | c943a13 | outside, **first answer** | **35 of 45** (78 %, 95 % interval 64 to 88 %) | 15 of 15 | 0 of 35 |
 | Set 5, one retry on the 10 misses and 2 impossible requests | c943a13 | outside, second answer from the tool's feedback | 39 of 45 (87 %, interval 74 to 94 %) | 15 of 15 | 0 of 39 |
 | Set 5, first answers again, no longer blind, after the fixes below | the commit that adds this line | outside, first answer | 43 of 45 | 15 of 15 | 0 of 43 |
+| Set 6 (120 requests), blind, **code before the practice round** | 6d247dd | outside, **first answer** | 61 of 90 (68 %, 95 % interval 58 to 76 %) | 30 of 30 | 1 of 62 |
+| **Set 6, blind, code after it** | b31de2d | outside, **first answer** | **72 of 90** (80 %, 95 % interval 71 to 87 %) | 30 of 30 | **2 of 74** |
+| Set 6, one retry on the 16 misses | b31de2d | outside, second answer from the tool's feedback | 77 of 90 (86 %, interval 77 to 91 %) | 30 of 30 | 2 of 79 |
+| Set 6, first answers again, no longer blind, after the fixes below | the commit that adds this line | outside, first answer | 85 of 90 | 30 of 30 | 1 of 86 (r15) |
 
 Sets 2 to 5 together, blind, first answer: 138 of 180 (77 %, interval 70 to 82 %). Each set was written by a new agent and run on newer code, so the sets are not equally hard.
 
@@ -51,5 +55,22 @@ refused because it points up (n01); "right angles" and "for 10 mm magnets" not a
 strength not reached with the arm width the reader guessed (n07). All but n07 are fixed. n30 still counts as missed above, because its reader was told that outside threads are not supported; with the new prompt a stud is a plain round that the
 drawing says to thread. The older sets with the same code and first answers: set 2 43 of 45, set 3 41 of 45, set 4 42 of 45, all bad requests refused, no wrong parts. In set 3, k06 had been lost to a newer rule on main that starts a bracket with a taller wall leg; where the request limits the mass it now starts lower, and k06, rerun alone, passes again.
 
+**Set 6 and the practice round before it.** Four sets had given 71 to 84 % with no trend, so mending each set's own misses did not carry over. This time 160 practice requests were written first and split in two. The misses of one half were read,
+grouped by cause and mended; of the other half only the total was looked at until that was done, and it went from 39 to 46 of 64, so the mends carried over in part. Then a new agent wrote set 6, 120 requests, hashed before any run. The old and the new
+code each got fresh readers with their own prompts. On the same 90 makeable requests the new code is right on 13 that the old one missed and misses 2 that the old one had (sign test, p = 0.007). The gain is shown against the old code on this set;
+80 % by itself lies inside the spread of the older sets.
+
+Two delivered parts were wrong. q12 asked for 6082 aluminium and came out in 6061: a rule added in the practice round let an aluminium number without a record stand for the whole family. That rule is gone, 6082, 6063 and printed ASA have records of their own, and a
+grade that is not on record ("aluminium 2024", "S275 steel", "spring steel") is refused, never swapped. r15 asked for holes for 1/4 in bolts and got 6.858 mm where the exam allows up to 6.7; both codes did it, and ASME B18.2.8 runs from 6.53 mm (close) to 7.90 (loose),
+so the exam may be too strict, but it counts as wrong. Before the new run one score line of r15 from the old run and one reader's remark on r21 had been seen; nothing was changed because of either.
+
+Missed on the first answer (16): a slot's start measured to its middle (p01), holes in line in two cheeks taken for one (p02), a finger notch hiding the end of a pocket (p21), "#8" read as 8 mm (p22), a hex pocket whose flats the drawing does not size (p33), a through
+hole 20 diameters long (p37), copies of a radial hole whose volumes differ by 0.3 to 2 % in the kernel (q13, r22), a rounded corner the reader added where no edge was (q24), "no holes" (q22), a rim of 0.8 mm read from facets as 0.72 (q22), a weight that hangs from a handle (r10), "60 in depth"
+and "the last inch" (r13, p23), "give or take 50 g" (p19), the legs of a 135 degree strip (r16), and ASA (r21). All but p33 and r13 (the stress at its bend does not settle) are mended, so set 6 is used up. Each mend has a test with a wrong part beside the right one
+(`tests/request/test_carry_over*.py`).
+
+With the final code and the first answers the 160 practice requests give 116 of 128 parts right, 32 of 32 bad requests refused and no wrong parts. The code of the blind run gave 119, but three of those (c01, c10, d11) asked for 6082 and were made in 6061, which the practice exam let through;
+their readers' prompt had no 6082, so they are now refused.
+
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
-as clamped in the scorer. Not modelled: fatigue, impact, creep, buckling, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.
+as clamped in the scorer. Buckling is checked since 2 Jan, linear only (row `buckling (case)`, at least 2 or the safety factor asked for). Not modelled: fatigue, impact, creep, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.

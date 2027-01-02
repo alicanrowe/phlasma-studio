@@ -22,6 +22,8 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
                         movement (it holds, and lets the part tilt: no moment) and with the rings clamped as above, and every figure is the worse of the two. Bolts in one line cannot hold an
                         unbalanced load without a moment: then only the clamped rings are judged, and the row says so. A fixed pad is held all over; with backed false it is not judged.
                         Against a Ritz plate on four points and P L^3 / 48 E I the free way is within 2 % (tests); the clamped way alone gives half the sag.
+  wood screw, fixed     Its thread is in the wall, so the part is held along the screw under its head, on the far side, and sideways by its shank on the first SHANK diameters of the hole. Nothing is
+                        clamped to the wall round the hole: wood shrinks away from a clamp. `grain` turns the whole solve to wood with its grain (grain.py).
   bolt pattern, loaded  The force and its moment about the pattern's centre act on the same rings as one linear traction field with exactly that resultant.
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
@@ -31,7 +33,11 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
                         its edge. A part that only rests is refused when a load would slide, tip or lift it. Load: linear traction over the surface with the asked resultant at the box's centre (or `at`).
   cavity                Without a floor (an opening as deep as the plate is thick): as a window. Otherwise force along the normal on the floor; sideways on the wall that faces it; pressure on floor and walls.
   `mate` and `free` interfaces carry nothing.
-Not modelled: friction, contact other than the wall's, preload stress, self weight (reported in detail when it exceeds 5 % of the load), buckling, fatigue, impact, creep.
+Not modelled: friction, contact other than the wall's, preload stress, self weight (reported in detail when it exceeds 5 % of the load), yielding together with buckling, fatigue, impact, creep.
+
+SOLID WOOD is solved and judged with its grain (grain.py): it runs as the request says (`grain`: "x", "y" or "z"), else as the candidate says (`grain`, the arm of a bracket), else along the part's
+longest side. "von Mises" is then the pull across the grain that would use up as much of the wood, held to its tension strength across the grain; the hand rows take the strength of their own
+direction. Averages of clear wood for a short test: what a load left on for ten years takes off (to 60 %, FPL-GTR-282 page 5-38) and the spread between boards are for the safety factor to cover.
 
 STRESS NEAR AN IDEALISED SUPPORT. The FEA number there depends on the idealisation, not on the part. These zones are left out of the strength row and the raw maximum is reported beside it in `detail`:
   under a washer        radius of the washer, through the local thickness     -> covered by the rows "bolt bearing", "bolt tear-out", "head pull-through" and "screw strength"
@@ -55,6 +61,7 @@ Measured against closed forms, 1 Jan 2027 (`python tests/request/test_judge.py` 
   L bracket             tip deflection -5.5 / -5.1 %     fixed-face row 0. The centre-line theory knows neither the root fillet nor the stiff corner; no closed form for the peak
   pin-loaded lug        peak stress -13 / -6.4 %         Kt 2.852      bearing and tear-out rows 0
 So a coarse strength factor can be about 15 % too good at a pin-loaded hole. Accept a part on `final`."""
+import itertools
 import math
 import os
 import re
@@ -64,8 +71,9 @@ import time
 import numpy as np
 
 from ..cad.design import _num as _dnum
-from . import matdb
+from . import grain as GR, matdb
 from .measure import Measured, basis, normal
+from .timber import HEAD as WOOD_HEAD, SCREWS as WOOD_SCREWS
 
 LABEL = "simulation only, nothing built"
 TOL = 0.05                # mm: how far a measured size or position may be from a stated one. MY CHOICE: half of the +-0.1 mm a general machine shop holds, so a nominal model always passes and a wrong one never does
@@ -74,6 +82,7 @@ SKIP_BELOW = 0.8          # geometry margin under which the FEA is skipped. MY C
 # the most element faces to spend on those, Netgen grading: how fast elements may grow). MY CHOICE: coarse for speed.
 # The last one matters most: with Netgen's own sizing at curvature 1 the peak beside a 12 mm hole read 36 % low
 MESH = {"coarse": ((1300, 0.7, None, 2.5, 220, 0.7),), "final": ((3000, 1.5, 0.35, 3.5, 600, 0.35), (7000, 2.3, 0.22, 5.0, 1500, 0.35))}
+MORE, MORE_MAX = (16000, 3.2, 0.14, 7.0, 3500, 0.35), 20000          # a third mesh, when everything passes but the peak has not settled, for parts whose second mesh has no more tets than this. MY CHOICE
 OVER = 2.5                                                  # a mesh with more than this many times its target is made again, coarser. MY CHOICE
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
@@ -83,6 +92,10 @@ DRIFT = 0.01                                                # share of the load 
 PRESS = 0.05                                                # share of a load that pushes a bolted part onto its base from which the base is not taken for granted. MY CHOICE
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
+WOOD_RINGS = (1.5, 0.75)                                    # elements at a wood screw, at the wall and under its head, over those at a washer: the head is where wood is worked hardest, the wall end only takes the load sideways. MY CHOICE
+WOOD_QUICK = 0.45                                           # elements at a wood screw in the quick check, over the head's radius: without them it counted an oak bracket 28% weaker than the final check did, and with them 3% stronger (2 Jan 2027). MY CHOICE
+WOOD_MESH = 1.5                                             # a wood screw has two ends where it loads the part, and a small head: for each of them so many times the elements before they are coarsened. MY CHOICE
+WOOD_EDGE = 1.5                                             # the same distance in wood: FPL-GTR-282 page 8-16, bolts at least 1.5 diameters from an edge; asked of wood screws too, MY CHOICE
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
 
 # ISO 273 clearance holes (fine, medium, coarse): amesweb.info metric clearance hole chart (read). Coarse pitch: ISO 261 (standard values, not re-read).
@@ -129,7 +142,7 @@ def _val(v, P):
     return v
 
 
-_WORDS = ("id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "backed")
+_WORDS = ("id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "backed", "wood_screw")
 
 
 def wanted(spec, cand, P):
@@ -509,7 +522,7 @@ class _Given:
         self.size = {k: float(c["eq"]) for k, c in (spec.get("size_mm") or {}).items() if c and c.get("eq") is not None and not any(g.startswith(f"size_mm.{k}") for g in self.guess) and self._own(f"size_mm.{k}.eq")}
         self.itf = {i["id"]: i for i in spec.get("interfaces") or []}
         # a described solid has no size_mm: an overall size that is one of the person's numbers, and not one that an interface uses (a hole spacing), is theirs
-        used = {w for k, e in self.exprs.items() if k.startswith("interfaces.") for w in re.findall(r"[A-Za-z_]\w*", str(e))}
+        used = {w for k, e in self.exprs.items() if k.startswith("interfaces.") and not re.search(r"\.(at|min|max)\.", k) for w in re.findall(r"[A-Za-z_]\w*", str(e))}          # where a face sits ("half its height") is no spacing
         free = [float(d["value"]) for k, d in self.named.items() if k not in used]
         for k, v in zip("xyz", size if size is not None else ()):
             if k not in self.size and any(abs(v - w) < TOL for w in free):
@@ -540,9 +553,29 @@ class _Given:
     def bore(self, d):
         return self._dim(d, r"diam|dia\b|hole|bore|drill|ø|\bid\b|^d\b") or any(self.of(i, "d_mm") and abs(x["d_mm"] - d) < TOL for i, x in self.itf.items())
 
+    def value(self, v, tol=TOL):
+        """True when v is one of the person's numbers or follows from them alone"""
+        return any(abs(x - v) < tol for _, x in self.dims) or any(abs(x - v) < tol for x in self._worked())
+
+    def _worked(self):
+        if not hasattr(self, "_w"):
+            from . import schema as S
+            D, self._w = self.spec.get("dims") or {}, []
+            try:
+                vals = S.env(self.spec)
+                self._w = [float(vals[k]) for k, d in D.items() if isinstance(d, dict) and d.get("expr") and not any("value" in D[n] and n not in self.named or "free" in D[n] for n in S._needs(D, k) if n != k)]
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass
+        return self._w
+
     def along(self, L, axis):
         k = int(np.argmax(np.abs(axis)))
         return abs(axis[k]) > 1 - 1e-6 and abs(self.size.get("xyz"[k], -1) - L) < TOL or self._dim(L, r"thick|length|long|depth|deep|height|tall|high")
+
+    def spans(self, L):
+        """True when a length is a sum of two or three of the person's own numbers, one of them perhaps twice: "100 between the shoulders, both ends 6 long" is 112 """
+        v = sorted({round(x, 6) for w, x in self.dims if x > 0})
+        return any(abs(a + k * b - L) < TOL for a in v for b in v if a != b for k in (1, 2)) or any(abs(a + b + c - L) < TOL for a, b, c in itertools.combinations(v, 3))
 
     def wall(self, t):
         return any(abs(v - t) < TOL for v in self.size.values()) or self._dim(t, r"thick|wall|sheet|gauge|plate|shim|^t\b")
@@ -557,12 +590,12 @@ _PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "fixed face
 def _soften(rows, warn):
     """A rule of thumb cannot fail what the person asked for. A failed rule row whose value follows from the request's own numbers alone ("given") becomes a warning: it passes with margin 1,
     keeps its value and limit, and says so. Only when every row of physics in the same judgement passes, and physics rows themselves (strength, movement, bearing, tear-out) are never touched"""
-    sound = all(r["ok"] for r in rows if r["name"].startswith(("strength (", "deflection (")) or any(r["name"].endswith(k) for k in _PHYSICS))
+    sound = all(r["ok"] for r in rows if r["name"].startswith(("strength (", "deflection (", "buckling (")) or any(r["name"].endswith(k) for k in _PHYSICS))
     for r in rows:
         why = r.pop("given", "")
         if why and not r["ok"] and r["source"] == "rule" and sound:
-            r["ok"], r["margin"], r["warning"] = True, 1.0, f"{r['name']}: {r['value']:g} {r['unit']} against the rule's {r['limit']:g}; {why}, so no design could meet the rule"
-            r["method"] = "WARNING, passed because the request's own sizes decide it: " + r["method"]
+            r["ok"], r["margin"], r["warning"] = True, 1.0, f"{r['name']}: {r['value']:g} {r['unit']} against the rule's {r['limit']:g}; {why}" + ("" if "drilled after" in why else ", so no design could meet the rule")
+            r["method"] = ("WARNING: " if "drilled after" in why else "WARNING, passed because the request's own sizes decide it: ") + r["method"]
             warn.append(r["warning"])
 
 
@@ -581,6 +614,21 @@ def _wall_limit(mat, process, spec):
 _STOCK = r"\b(?:tub(?:e|ing)|pipe|box section|hollow section|channel|angle iron|extrusions?|extruded|profile|rhs|shs|chs)\b"
 
 
+def _t_slot(M, c):
+    """does this inside corner run along the wide lower part of a T-slot that is open at both ends? A T-slot cutter goes in from the end and cuts both its corners square"""
+    e = np.asarray(c["dir"], float)
+    if c["depth"] < 0.98 * M.extent(e):
+        return False
+    at, gaps = np.asarray(c["at"], float), [g for g in M.gaps() if abs(g["n"] @ e) < 1e-6]
+    for g, h in itertools.permutations(gaps, 2):          # g: floor to lips, h: the mouth between the lips
+        if abs(g["n"] @ h["n"]) > 1e-6 or abs(abs((at - g["at"]) @ g["n"]) - g["w"] / 2) > 0.1:
+            continue
+        wide = next(g[k][1] for k in "ab" if abs(g[k][0] @ h["n"]) > 0.9)
+        if g["w"] >= 1.5 and h["w"] < 2 * abs((at - h["at"]) @ h["n"]) - 0.05 and h["w"] > 0.3 * 2 * abs((at - h["at"]) @ h["n"]) and wide > 0 and abs((h["at"] - g["at"]) @ g["n"]) > g["w"] / 2:
+            return True
+    return False
+
+
 def _process(M, mat, process, spec, cand):
     """the rules of one process as a fixed set of keys, so that the rows keep their names whatever the shape"""
     t, where, nray = M._mw
@@ -594,23 +642,29 @@ def _process(M, mat, process, spec, cand):
         deep = max(holes, key=lambda h: M.drill_depth(h) / h["d"], default=None)
         both = deep is not None and M.drill_depth(deep) < deep["length"]
         out.append(_rule("hole depth", M.drill_depth(deep) / deep["d"] if deep else 0.0, 10.0, "<=", "x d", f"deepest drilling over its diameter; typical limit 10 d, {HUBS}" + ("; open at both ends, so drilled half way from each" if both else ""),
-                         "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and G.along(deep["length"], deep["axis"]) else ""))
+                         "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and (G.along(deep["length"], deep["axis"]) or G.value(deep["length"], deep["d"] / 2) or both and G.spans(deep["length"])) else ""))
         ic = M.inside_corners()
         roots, teeth = M.tooth_roots(ic)
         ways = M.keyways([c for i, c in enumerate(ic) if i not in roots])
         ic = [c for i, c in enumerate(ic) if i not in roots and not any(c is k["corner"] for k in ways)]
         bar = [c for c in ic if re.search(_STOCK, str(spec.get("text") or "") + " " + " ".join(str(f.get("quote") or "") for f in (spec.get("solid") or [])), re.I) and c["depth"] > 0.98 * M.extent(np.asarray(c["dir"], float))]
         ic = [c for c in ic if not any(c is b for b in bar)]          # the corners inside a tube came with the tube
+        under = [c for c in ic if _t_slot(M, c)]
+        ic = [c for c in ic if not any(c is b for b in under)]
         need = lambda c: max(c["depth"] / 12.0, 0.5)
+        if mat["family"] != "wood":                               # a wooden gusset is sawn and glued in, not cut out of a block
+            ic += M.pocket_corners()
         tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
         where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
         hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
         if bar:
             hob += f"; {len(bar)} corners that run the whole length of the part are left out, they come with the tube or profile it is cut from"
+        if under:
+            hob += f"; {len(under)} corners of a T-slot open at both ends are left out, a T-slot cutter leaves them sharp"
         if ways:
             hob += f"; {len(ways)} corners of a {min(k['w'] for k in ways):.3g} mm groove along the whole {ways[0]['d']:.3g} mm bore are left out, a keyway is broached or wire cut"
         M.process_notes = [x for x in ("cut from stock tube or profile, whose inside corners are as it is sold" if bar else "", f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
-        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
+        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach, each from the kindest side it can come from{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
         out.append(_rule("hole size", dmin, 2.0, ">=", "mm", "smallest round hole; ultimaker.com and Univ. Zurich FDM guides, 2 mm (extract)", "Will the holes print open?", asked))
@@ -638,13 +692,15 @@ def _process(M, mat, process, spec, cand):
         out.append(_rule("one thickness", min(1.0, even / big) if big > 0 else 0.0, 0.98, ">=", "", f"share of the flat faces (sheet edges left out) that have the sheet's thickness, {T:.2f} mm, behind them", "Is it one thickness of sheet throughout?"))
         r = 0.0 if sharp else min((c["d"] / 2 for c in bends), default=math.inf)
         out.append(_rule("bend radius", r / T if T else 0.0, K, ">=", "x t", f"smallest inside bend radius over thickness; {why}", "Will it bend without cracking?", f"the {r:g} mm bend and the {T:g} mm sheet were asked for" if not sharp and G.radius(r) and G.wall(T) else ""))
-        gap = math.inf
+        gap = near = math.inf
         for h in holes:
             for b in bends:
                 c = np.cross(h["axis"], b["axis"])
                 if np.linalg.norm(c) > 0.99:              # nearest distance between the hole's axis and the bend's axis, less the hole's radius
-                    gap = min(gap, (abs(float((h["at"] - b["at"]) @ c)) - h["d"] / 2) / (2.5 * T + b["d"] / 2))
-        out.append(_rule("hole to bend", gap, 1.0, ">=", "x need", "hole edge to bend centre line over 2.5 t + r, fictiv.com sheet metal table (extract)", "Are the holes clear of the bends?"))
+                    off = abs(float((h["at"] - b["at"]) @ c)) - h["d"] / 2
+                    gap, near = min(gap, off / (2.5 * T + b["d"] / 2)), min(near, off)
+        out.append(_rule("hole to bend", gap, 1.0, ">=", "x need", "hole edge to bend centre line over 2.5 t + r, fictiv.com sheet metal table (extract)", "Are the holes clear of the bends?",
+                         "the holes stay out of the bend itself and have to be drilled after it is made" if near >= 0 else ""))
     return out
 
 
@@ -693,9 +749,27 @@ def _make_rows(M, mat, spec, cand):
 
 
 # ---------------------------------------------------------------- FEA
+SHANK = 4.0          # a wood screw presses sideways on this many shank diameters of its hole, hardest at the wall and not at all at the end of them: farther in it bends instead. MY CHOICE
+
+
 def washer_d(w, hole_d):
+    if w.get("wood_screw"):
+        return WOOD_HEAD * WOOD_SCREWS[w["wood_screw"]]
     d = _size(w)
     return float((SCREWS.get(d) or (0,) * 5)[4] or 2 * d) if d else 2.0 * hole_d
+
+
+def _stiff(mat, n):
+    """the modulus in the direction n: wood's own there"""
+    return GR.at_angle(mat["grain"]["EL"], mat["grain"]["ET"], GR.AXES[mat["runs"]], n) if mat.get("grain") else mat["E"]
+
+
+def runs(spec, cand, M, mat):
+    """which way the grain of a solid wood part runs, or None for anything else: as asked, as its shape wants it, or along its longest side"""
+    if not mat.get("grain"):
+        return None
+    a = spec.get("grain") or cand.get("grain")
+    return a if a in GR.AXES else "xyz"[int(np.argmax(np.round(M.size, 3)))]
 
 
 def _member_k(E, d, D, t):
@@ -719,6 +793,23 @@ class _Parts:
         if not len(r.w):
             raise ValueError(f"{w['id']}: no flat face under a washer")
         return r.taper(lambda x: 1.0 - (np.linalg.norm(np.cross(x - h["at"], n), axis=1) / R) ** 2), R
+
+    def under_head(self, w, h):
+        """the ring the head of a wood screw presses on, at the far end of its hole, or None when there is no flat face"""
+        s = h["at"] + h["axis"] * (h["lo"] if h["axis"] @ w["n"] > 0 else h["hi"])
+        R = washer_d(w, h["d"]) / 2
+        r = self.f.flat(-w["n"], float(-s @ w["n"]), lambda x: np.linalg.norm(np.cross(x - h["at"], w["n"]), axis=1) < R, tol=TOL)
+        return r.taper(lambda x: 1.0 - (np.linalg.norm(np.cross(x - h["at"], w["n"]), axis=1) / R) ** 2) if len(r.w) else None
+
+    def shank(self, w, h):
+        """the wall of a wood screw's hole next to the face it is screwed to, SHANK shank diameters deep, or None when the mesh has none of it"""
+        from .fem import Region
+        g = self.f.round(h["at"], h["axis"], h["d"], h["lo"], h["hi"])
+        if not len(g.w):
+            return None
+        plane, deep = float(w["at"] @ w["n"]), SHANK * h["d"]
+        r = Region(self.f, g.facets, lambda x: x @ w["n"] > plane - deep)
+        return r.taper(lambda x: 1.0 - (plane - x @ w["n"]) / deep) if len(r.w) else None
 
     def whole(self, iid, pull=None):
         """the one region that takes a force or a moment (bolt rings together, pad outline, round wall, slot ring, cavity floor)"""
@@ -824,12 +915,39 @@ def _zones(M, W, found, fixed, loads, tw):
 FIELD = None          # {case: the stress on the surface}, while run.py asks for it to be kept
 
 
+def _ring_fillets(M):
+    """the rounded inside corners that run round something, where a hub, a tube or a peg stands on a plate or a shaft steps: [{"r", "area", "at": spacing -> points on it}]. On a mesh that
+    doesn't know them the peak there still climbed 14 to 60 % at the finest step (a clutch fork, a winch bar, 2 Jan 2027)"""
+    if hasattr(M, "_rings"):
+        return M._rings
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    M._rings = []
+    for f in M.faces:
+        if f.geom_type.name != "TORUS":
+            continue
+        s = BRepAdaptor_Surface(f.wrapped)
+        T = s.Torus()
+        r, R, c, a = T.MinorRadius(), T.MajorRadius(), T.Location(), T.Axis().Direction()
+        c, a = np.array([c.X(), c.Y(), c.Z()]), np.array([a.X(), a.Y(), a.Z()])
+        u0, u1, v0, v1 = s.FirstUParameter(), s.LastUParameter(), s.FirstVParameter(), s.LastVParameter()
+        pt = lambda u, v: np.array([(q := s.Value(u, v)).X(), q.Y(), q.Z()])
+        p = pt((u0 + u1) / 2, (v0 + v1) / 2)
+        e = (p - c) - a * ((p - c) @ a)
+        mid = c + R * e / max(np.linalg.norm(e), 1e-9)       # the middle of the tube: in air when the round is an inside one
+        if M.inside(p + 0.05 * r * (mid - p) / max(np.linalg.norm(mid - p), 1e-9)):
+            continue
+        M._rings.append({"r": r, "area": float(f.area), "at": lambda e, pt=pt, r=r, R=R, b=(u0, u1, v0, v1): [pt(u, v) for v in np.linspace(b[2], b[3], 2 + int((b[3] - b[2]) * r / (1.5 * e))) for u in np.linspace(b[0], b[1], 3 + int((b[1] - b[0]) * R / (1.5 * e)))]})
+    return M._rings
+
+
 def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
     from . import fem as F
     t0 = time.time()
     h = F.mesh_size(M.volume, M.area, target[0])
     near, held = [], {*fixed, *(l["on"] for ls in cases.values() for l in ls)}
     under = [x for iid in held if W[iid]["kind"] == "bolt_pattern" for x in found[iid]]
+    if target[2] is None and any(W[iid].get("wood_screw") for iid in held):
+        target = (*target[:2], WOOD_QUICK, *target[3:])
     if target[2]:
         for iid in held:
             w = W[iid]
@@ -838,24 +956,30 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                 for hl in found[iid]:
                     Rw = washer_d(w, hl["d"]) / 2
                     c = hl["at"] + w["n"] * (w["at"] @ w["n"] - hl["at"] @ w["n"])
-                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v), target[2] * Rw) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
+                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v) - w["n"] * s, target[2] * Rw * g) for s, g in (((0.0, WOOD_RINGS[0]), (hl["length"], WOOD_RINGS[1])) if w.get("wood_screw") else ((0.0, 1.0),)) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]          # a wood screw presses under its head as well
     curved = [c for c in M.cyls if c["kind"] == "hole" and not any(np.linalg.norm(np.cross(c["at"] - x["at"], x["axis"])) < 0.02 and abs(c["axis"] @ x["axis"]) > 0.999 for x in under)]
     fine = [max(c["d"] / 2 / target[3], h / 6) for c in curved]
-    spend = sum(math.radians(c["arc_deg"]) * c["d"] / 2 * c["length"] / e ** 2 for c, e in zip(curved, fine))
+    rings = [(t, max(t["r"] / target[3], h / 6)) for t in _ring_fillets(M)]
+    spend = sum(math.radians(c["arc_deg"]) * c["d"] / 2 * c["length"] / e ** 2 for c, e in zip(curved, fine)) + sum(t["area"] / e ** 2 for t, e in rings)
     for c, e in zip(curved, fine):
         e *= max(1.0, math.sqrt(spend / target[4]))
         if e < h:
             half, t = math.radians(c["arc_deg"] / 2), np.cross(c["axis"], c["mid"])
             near += [(c["at"] + c["axis"] * z + c["d"] / 2 * (math.cos(a) * c["mid"] + math.sin(a) * t), e)
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
+    for t, e in rings:
+        e *= max(1.0, math.sqrt(spend / target[4]))
+        if e < h:
+            near += [(q, e) for q in t["at"](e)]
     for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again. Curvature safety stays at 0.7 or more: at 0.4 Netgen crashed or hung on a pocketed plate
         m = F.mesh_part(src, h, max(min(0.7, target[1]), target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
-        over = len(m["tets"]) / (1.5 * target[0])
+        over = len(m["tets"]) / (1.5 * target[0] * max(1.0, WOOD_MESH * sum(len(found[i]) for i in held if W[i].get("wood_screw"))))
         if over < OVER / 1.5:
             break
         ease *= over
     f = F.Fem(m)
     f.stalled = stalled
+    f.wood = mat.get("grain") and (mat["grain"], GR.AXES[mat["runs"]])
     t1 = time.time()
     R = _Parts(f, M, W, found)
     vecs = {c: np.asarray(sum(R.load(L) for L in ls), float) for c, ls in cases.items()}
@@ -877,13 +1001,13 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
             f.springs = [(r, k * 1e-2, n) if n[0] == "drift" else (r, k, n) for r, k, n in f.springs]
             U = f.solve(mat["E"], mat["nu"], vs)             # on a very soft part the weak springs themselves carry something: weaker ones then carry less. A load with nowhere to go stays
         for ci, (c, u, ap) in enumerate(zip(names, U, f.applied)):
-            rc = f.reactions(u, ci)
+            rc = _gather(f.reactions(u, ci))
             if free:                                         # the side load stands on one or two bolts there only to keep the sum simple: for the hand rows they share it
                 for iid in open_:
                     n, mine = W[iid]["n"], [x for x in rc if x[0][0] == iid]
                     side = sum(x[1] - n * (x[1] @ n) for x in mine) / len(mine)
                     rc = [(x[0], n * (x[1] @ n) + side, *x[2:]) if x[0][0] == iid else x for x in rc]
-            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free))
+            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free, _buckles(f, M, mat, u, ci)))
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
     inz = lambda p: np.any([z(p) for z in Z], axis=0) if Z else np.zeros(len(p), bool)
     out = inz(f.p)
@@ -897,19 +1021,20 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
         lo, hi = np.where(q, m, lo), np.where(q, hi, m)
     res = {}
     for name in cases:
-        for u, ap, rc, lost, open_, free in solved[name]:
+        for u, ap, rc, lost, open_, free, buckling in solved[name]:
             if lost > DRIFT:
                 raise ValueError(f"the part only rests on its supports and nothing stops it from sliding, tipping or lifting off: {100 * lost:.3g} % of the load has nowhere to go")
             vm, raw = f.von_mises(u)
             keep = np.where(out, 0.0, vm)
             i, d = int(keep.argmax()), np.linalg.norm(u, axis=1)
+            at_ = i
             peak, where = float(keep[i]), f.p[i]
             if len(ei):
                 b = vm[ei] + hi * (vm[eo] - vm[ei])
                 j = int(b.argmax())
                 if b[j] > peak:
-                    peak, where = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]])
-            one = {"von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw,
+                    peak, where, at_ = float(b[j]), f.p[ei[j]] + hi[j] * (f.p[eo[j]] - f.p[ei[j]]), int(eo[j] if hi[j] > 0.5 else ei[j])
+            one = {"buckling": buckling, "von_mises_mpa": peak, "at": where.tolist(), "raw_max_mpa": float(vm.max()), "raw_at": f.p[int(vm.argmax())].tolist(), "raw_element_max_mpa": raw, **({"mode": GR.mode(f.sig[:, at_], *f.wood)} if f.wood else {}),
                    "deflection_mm": float(d.max()), "deflection_at": f.X[int(d.argmax())].tolist(), "reactions": rc, "applied_n": ap.tolist(),
                    "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
             if FIELD is not None and not (name in FIELD and FIELD[name]["tets"] == len(f.conn) and FIELD[name]["peak"] >= peak):          # of a case held two ways, the worse one
@@ -922,13 +1047,46 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
             r["ways"].append("free on the bolts")
             r["also"].append(rc)
             if one["von_mises_mpa"] > r["von_mises_mpa"]:
-                r.update({k: one[k] for k in ("von_mises_mpa", "at", "raw_max_mpa", "raw_at", "raw_element_max_mpa")})
+                r.update({k: one[k] for k in ("von_mises_mpa", "at", "raw_max_mpa", "raw_at", "raw_element_max_mpa", "mode") if k in one})
             if one["deflection_mm"] > r["deflection_mm"]:
                 r.update({k: one[k] for k in ("deflection_mm", "deflection_at")})
+            r["buckling"] = min(r["buckling"], one["buckling"])
             r["balance_error"] = max(r["balance_error"], one["balance_error"])
     sec = {n: _section_props(r, W[n[0]], found[n[0]]) for r, _, n in f.springs if n[0] in W and (W[n[0]]["kind"] == "pad" or _flat_clamp(W[n[0]], found[n[0]]))}
     return res, {"tets": len(f.conn), "unknowns": int(3 * f.nn), "maxh_mm": round(h, 3), "mesh_s": round(t1 - t0, 2), "solve_s": round(time.time() - t1, 2), "solver": f.solver, "cg_stalled": f.stalled, "sharp_inside_edges": nsharp,
                  "nodes_left_out": int(out.sum()), "local_sizes_x": round(ease ** 0.5, 3)}, sec
+
+
+def _gather(rc):
+    """a wood screw holds in two places: its forces are added up, at the place where it leaves the wall"""
+    out = {}
+    for n, F, Mo, c in rc:
+        if n in out and n[1] != WALL:
+            _, F0, M0, c0 = out[n]
+            out[n] = (n, F0 + F, M0 + Mo + (np.cross(c0 - c, F0) if F0 @ F0 else 0), c)
+        else:
+            out[n if n[1] != WALL else (n, len(out))] = (n, F, Mo, c)
+    return list(out.values())
+
+
+SLENDER = 20.0           # a part that could only buckle at this many times its load or more isn't worked out. MY CHOICE
+BUCKLE_MIN = 2.0         # the least buckling factor, when the request asks for less than that against yield: a real bar is never quite straight, and the linear factor knows nothing of it. MY CHOICE
+
+
+def _buckles(f, M, mat, u, case):
+    """(factor on the load at which the part buckles, was it worked out). First a floor that costs nothing: the largest stress anywhere against Euler's for a strut as thin as the part's thinnest wall,
+    as long as the part's diagonal and free at one end, pi^2 E / 12 (t / 2 L)^2. Only when that is under SLENDER is the eigenvalue solved"""
+    size = np.asarray(M.size, float)
+    t = min([float(size.min())] + ([float(M._mw[0])] if getattr(M, "_mw", None) and M._mw[0] else []))
+    from . import fem as F
+    top = float(f.von_mises(u)[0].max())
+    if f.wood:                                               # worth() is a pull across the grain, far below the stress along it: take the stress itself, beside the softest modulus
+        top = float(F._vm(f.sig).max())
+    floor = math.pi ** 2 * mat["E"] / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(top, 1e-9)
+    if floor >= SLENDER:
+        return (min(floor, 1e6), False)
+    v = f.buckle(u, case)
+    return (-1.0, False) if v is None else (min(v, 1e6), True)
 
 
 def _no_ground(W, fixed, F):
@@ -984,7 +1142,7 @@ def _hold(f, R, W, found, mat, fixed, open_, free):
         if w["kind"] == "bolt_pattern":
             for i, hl in enumerate(found[iid]):
                 r, Rw = R.ring(w, hl)
-                k = _member_k(mat["E"], hl["d"], 2 * Rw, hl["length"])
+                k = _member_k(_stiff(mat, w["n"]), hl["d"], 2 * Rw, hl["length"])
                 if free and iid in open_:
                     # along its axis every bolt holds. Sideways only what fixes the part's place: the first bolt both ways, the one farthest from it across the line between them. Bolts that
                     # pin the underside sideways would make an arch of a sagging plate (half the sag of one that stands freely), and nobody can count on that in a clearance hole
@@ -992,13 +1150,18 @@ def _hold(f, R, W, found, mat, fixed, open_, free):
                     e = np.cross(w["n"], on(w, found[iid][far]) - on(w, found[iid][0]))
                     f.hold(r, k, (iid, i), on(w, hl), [w["n"], *(basis(w["n"]) if i == 0 else [e / np.linalg.norm(e)] if i == far else [])])
                     rings.append(r)
+                elif w.get("wood_screw") and (head := R.under_head(w, hl)) is not None:          # its head presses the wood from the far side, and its shank stops it sideways where it leaves the wall
+                    f.support(head, k / head.area, (iid, i), w["n"])
+                    for e in basis(w["n"]):
+                        side = R.shank(w, hl) or R.ring(w, hl)[0]
+                        f.support(side, k / side.area, (iid, i), e)
                 else:
                     f.support(r, k / r.area, (iid, i))
         else:
             r = R.whole(iid)
             if not len(r.w):
                 raise ValueError(f"{iid}: nothing to hold on that face")
-            k = mat["E"] / (0.01 * math.sqrt(r.area))
+            k = _stiff(mat, w["n"]) / (0.01 * math.sqrt(r.area))
             if w["kind"] == "region" and w.get("restraint") == "supported":
                 f.push(r, k, (iid, 0), REST_CELLS, w["n"])       # it can lift and it can turn on its support's edge: held both ways, a wide support would act as a clamp
                 slack.append(r)
@@ -1065,13 +1228,21 @@ def _joint_loads(W, found, fixed, cases, res):
     return out
 
 
-def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
+def _prised(w, d, N, Mo):
+    """the pull on one screw, N: the force along it, and the moment under its washer taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)"""
+    n = w["n"]
+    return abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (washer_d(w, d) / 2)
+
+
+def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
+    """`least` {interface: N}: the pull leverage alone gives its hardest-pulled screw; no screw there is checked for less"""
     worst = {}
 
     def put(name, factor, method, plain, assumes=""):
         if name not in worst or factor < worst[name][0]:
             worst[name] = (factor, method, plain, assumes)
     sy, ty = mat["sy"], 0.577 * mat["sy"]                 # shear yield by the distortion energy rule, 0.577 Sy (Shigley ch. 5)
+    g, run = mat.get("grain"), GR.AXES.get(mat["runs"])
     for iid, i, case, F, Mo in joints:
         w = W[iid]
         n = w["n"]
@@ -1083,20 +1254,30 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
         if Vm > 1e-6:
             e = V / Vm
             sb = Vm / (d * t)
-            put(f"{iid}: {lab} bearing", sy / sb, f"{Vm:.0f} N on {d:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sy:g} (Shigley ch. 8, bearing on the members: F / (t d)); case {case}", "Will the hole be crushed?",
+            sc = GR.at_angle(g["crush"], g["crush_across"], run, e) if g else sy
+            put(f"{iid}: {lab} bearing", sc / sb, f"{Vm:.0f} N on {d:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sc:.4g} (" + ("the wood's crushing strength in the direction of the push, by Hankinson's formula, FPL-GTR-282 eq. 5-2, n = 2" if g else "Shigley ch. 8, bearing on the members: F / (t d)") + f"); case {case}", "Will the hole be crushed?",
                 "the whole side load goes through the hole wall, as if friction had slipped")
             o = [h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + e * d / 2 for h in hs]
             lc = min(M.extent_hit(x + e * 0.02, e) + 0.02 for x in o)
             tau = Vm / (2 * lc * t)
-            put(f"{iid}: {lab} tear-out", ty / tau, f"two shear planes {lc:.2f} mm long (clear distance to the edge, as AISC's tear-out measures it) x {t:.2f} mm: {tau:.1f} MPa against 0.577 x {sy:g}; case {case}",
+            across = g and abs(e @ np.array(run)) < 0.5
+            tt = (g["tension_across"] if across else g["shear"]) if g else ty
+            put(f"{iid}: {lab} tear-out", tt / tau, f"two shear planes {lc:.2f} mm long (clear distance to the edge, as AISC's tear-out measures it) x {t:.2f} mm: {tau:.1f} MPa against "
+                + (f"{tt:g}, the wood's " + ("strength across the grain, because a push that way opens it (MY CHOICE, cautious)" if across else "shear strength along the grain") if g else f"0.577 x {sy:g}") + f"; case {case}",
                 "Will the hole rip out to the edge?")
         if w["kind"] != "bolt_pattern":
             continue
         D = washer_d(w, d)
-        T = abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (D / 2)
+        T = max(_prised(w, d, N, Mo), (least or {}).get(iid, 0.0))
         tau = T / (math.pi * D * t)
-        put(f"{iid}: head pull-through", ty / max(tau, 1e-9), f"{T:.0f} N on a {D:g} mm ring x {t:.2f} mm: {tau:.1f} MPa shear against 0.577 x {sy:g}; case {case}", "Will the screw head pull through?",
-            "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)")
+        if g:                                                # either the plug under the head shears out, or the head sinks into the wood
+            tt, sc, press = (g["shear"] if abs(n @ np.array(run)) > 0.5 else g["shear_across"]), GR.at_angle(g["crush"], g["crush_across"], run, n), T / (math.pi / 4 * (D * D - d * d))
+            f_, m_ = min((tt / max(tau, 1e-9), f"a {D:g} mm ring x {t:.2f} mm: {tau:.2g} MPa shear against {tt:g}, the wood's shear strength that way"),
+                         (sc / max(press, 1e-9), f"the {D:g} mm head or washer less its {d:g} mm hole: {press:.2g} MPa against {sc:.4g}, where the wood starts to crush that way (Hankinson, FPL-GTR-282 eq. 5-2)"))
+            put(f"{iid}: head pull-through", f_, f"{T:.0f} N on {m_}; case {case}", "Will the screw head pull through?", "the larger of two: the wood under the head shears out, or the head sinks in")
+        else:
+            put(f"{iid}: head pull-through", ty / max(tau, 1e-9), f"{T:.0f} N on a {D:g} mm ring x {t:.2f} mm: {tau:.1f} MPa shear against 0.577 x {sy:g}; case {case}", "Will the screw head pull through?",
+                "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)")
         if w.get("screw"):
             sz = _size(w)
             As = math.pi / 4 * (sz - 0.9382 * SCREWS[sz][3]) ** 2              # ISO 898-1 tensile stress area, as cad/fits.py
@@ -1110,6 +1291,11 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
                 sig = abs(F @ s["n"]) / s["A"] + abs(Mo @ u) * s["cv"] / s["Iu"] + abs(Mo @ v) * s["cu"] / s["Iv"]
                 tau = 1.5 * float(np.linalg.norm(F - s["n"] * (F @ s["n"]))) / s["A"]
                 vm = math.sqrt(sig ** 2 + 3 * tau ** 2)
+                if g:
+                    sn = GR.at_angle(g["crush"], g["tension_across"], run, s["n"])          # pushed or pulled: the lower strength each way
+                    k_ = math.hypot(sig / sn, tau / g["shear"])
+                    put(f"{iid}: strength at the fixed face", 1 / max(k_, 1e-9), f"N/A + M c/I = {sig:.1f} MPa against {sn:.4g}, and 1.5 V/A = {tau:.1f} MPa against {g['shear']:g}, both together; case {case}", "Is it strong enough where it is held?", "twist of the section is not included")
+                    continue
                 put(f"{iid}: strength at the fixed face", sy / max(vm, 1e-9), f"N/A + M c/I = {sig:.1f} MPa and 1.5 V/A = {tau:.1f} MPa on the face's own section, {vm:.1f} MPa against {sy:g}; case {case}", "Is it strong enough where it is held?",
                     "twist of the section is not included")
     return [row(k, f, sf, ">=", "x", sf_src, m, a, p) for k, (f, m, p, a) in worst.items()]
@@ -1122,6 +1308,7 @@ def _names(W, fixed, cases, lim, level):
         out.append((f"strength ({c})", "x", None, ">="))
         if lim.get("max_deflection_mm"):
             out.append((f"deflection ({c})", "mm", lim["max_deflection_mm"], "<="))
+        out.append((f"buckling ({c})", "x", None, ">="))
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         k = W[iid]["kind"]
         if k == "bolt_pattern":
@@ -1207,6 +1394,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
     process = spec.get("process")
     key = spec.get("material") or matdb.default_for(process)
     mat = matdb.get(key)
+    mat["runs"] = runs(spec, cand, M, mat)
     W = wanted(spec, cand, P)
     lim = {k: v for k, v in (spec.get("limits") or {}).items() if v is not None}
     warn, rows, found = [], [], {}
@@ -1238,13 +1426,16 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
               "process_source": "assumed" if _process_open(spec) else "stated", "geometry": M.summary(), "min_wall": {"mm": M._mw[0], "at": M._mw[1]}, "warnings": warn}
     if mat.get("layer_knockdown"):
         detail["material"]["layer_knockdown"] = mat["layer_knockdown"]
+    if mat["runs"]:
+        detail["material"].update(grain=mat["runs"], grain_asked=bool(spec.get("grain")))
     if used == "cnc" and getattr(M, "process_notes", None):
         detail["process_notes"] = M.process_notes
     _advice(M, W, found, mat, cases, fixed, rows, warn)
     if cases and (p := pull(M, W, found, fixed, cases)):
         detail["pull"] = p
-    base = (f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the grain" if mat["family"] == "wood" else "")
-            + "); steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
+    base = (f"linear elastic, solved with the grain of the wood along {mat['runs']}: {mat['grain']['EL']:g} MPa stiff along it and {mat['grain']['ET']:g} across; strengths {mat['grain']['tension']:g} MPa in bending, {mat['grain']['crush']:g} crushed "
+            f"along, {mat['grain']['shear']:g} sheared along, {mat['grain']['tension_across']:g} pulled apart across and {mat['grain']['crush_across']:g} crushed across, put together by the Tsai-Hill criterion" if mat["runs"] else f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the face grain" if mat["family"] == "wood" else "") + ")")
+    base = (base + "; steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the usual one for this material"))
     worst = min((r["margin"] for r in gate), default=1.0)
     if cases:
         skip = None
@@ -1278,6 +1469,10 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
     for target in MESH[level]:
         res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]) if runs else ()))
         runs.append((res, info, sec))
+    if level == "final" and runs[-1][1]["tets"] <= MORE_MAX and all(mat["sy"] / max(r["von_mises_mpa"], 1e-9) >= sf and not (lim.get("max_deflection_mm") or math.inf) < r["deflection_mm"] for r in runs[-1][0].values()) \
+            and max(abs(runs[-1][0][c]["von_mises_mpa"] / max(runs[-2][0][c]["von_mises_mpa"], 1e-12) - 1) for c in cases) > CONV_STRESS:
+        runs.append(_fea(src, M, W, found, mat, cases, fixed, MORE, runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]))
+        runs = runs[-2:]
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k not in ("reactions", "also")} for c, r in res.items()},
                      "reactions": {c: [{"at": n[0], "n": n[1] + 1 if n[1] != WALL else "wall", "force_n": np.round(F, 3).tolist(), "moment_nmm": np.round(Mo, 2).tolist()} for n, F, Mo, _ in r["reactions"]] for c, r in res.items()}}
@@ -1285,18 +1480,31 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         N = [abs(float(F @ W[iid]["n"])) for rc in (r["reactions"], *r["also"]) for (iid, i), F, _, _ in rc if iid == (detail.get("pull") or {}).get("on") and i != WALL]
         if N and max(N) > detail["pull"]["each_n"]:
             detail["pull"].update(each_n=round(max(N), 1), case=c, by="simulation", hardest=sum(x > 0.98 * max(N) for x in N[:detail["pull"]["screws"]]))
+    joints, p = _joint_loads(W, found, fixed, cases, res), detail.get("pull")
+    if p:                                                         # the same pull everywhere: what the screws are checked for is what the plugs are chosen for
+        T = [(_prised(W[iid], found[iid][i]["d"], float(F @ W[iid]["n"]), Mo), c) for iid, i, c, F, Mo in joints if iid == p["on"] and i < len(found[iid])]
+        if T and max(T)[0] > p["each_n"]:
+            top, c = max(T)
+            p.update(each_n=round(top, 1), case=c, by="washer", hardest=sum(x > 0.98 * top for x, k in T if k == c))
     rows = []
     for c, r in res.items():
         s, held = r["von_mises_mpa"], base + _behind(W, fixed, r)
         rows.append(row(f"strength ({c})", mat["sy"] / max(s, 1e-9), sf, ">=", "x", sf_src,
-                        f"FEA, {info['tets']} tets: highest von Mises {s:.2f} MPa outside the support zones at {_xyz(r['at'])} against {mat['sy']:g} MPa{_at_washer(W, found, r)}; raw maximum with them {r['raw_max_mpa']:.2f} MPa", held, "Is it strong enough?"))
+                        f"FEA, {info['tets']} tets: {'the strain on the wood put together by the Tsai-Hill criterion, as a pull across the grain, in the place of' if mat.get('grain') else 'highest'} von Mises {s:.2f} MPa outside the support zones at {_xyz(r['at'])} against {mat['sy']:g} MPa{_at_washer(W, found, r)}{'; there ' + r['mode'] if r.get('mode') else ''}; raw maximum with them {r['raw_max_mpa']:.2f} MPa", held, "Is it strong enough?"))
         if lim.get("max_deflection_mm"):
             rows.append(row(f"deflection ({c})", r["deflection_mm"], lim["max_deflection_mm"], "<=", "mm", "stated", f"FEA: largest movement of any point, give at the supports included", held, "Is it stiff enough?"))
+        q = [x[0][c]["buckling"] for x in runs if x[0][c]["buckling"][0] >= 0]
+        if not q:
+            raise ValueError("the part is too large for the buckling check")
+        k, done = min(q)
+        rows.append(row(f"buckling ({c})", k, max(sf, BUCKLE_MIN), ">=", "x", sf_src if sf >= BUCKLE_MIN else "rule",
+                        "FEA: lowest factor on the load at which the part buckles, linear, the lower of the meshes; the limit is the safety factor asked for and at least 2 (MY CHOICE)" if done else
+                        "not slender: even a strut as thin as its thinnest wall and as long as the whole part, free at one end, would take this many times the largest stress in it (Euler)", held + "; perfect shape, load keeps its direction", "Does it stay straight under the load?"))
         if any(W[i].get("backed") is None for i in r["no_ground"]):
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, _joint_loads(W, found, fixed, cases, res), sf, sf_src, sec, cases, res)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]
@@ -1305,10 +1513,11 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
                 th = np.linspace(0, 2 * math.pi, 48, endpoint=False)
                 D = np.cos(th)[:, None] * u + np.sin(th)[:, None] * v
                 d, _ = M.rays(h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + D * (h["d"] / 2 + 0.02), D, tmin=1e-3)
-                q = (float(d.min()) + 0.02) / h["d"] + 0.5
+                q = _true_edge(M, h, D[int(d.argmin())], float(d.min()) + 0.02 + h["d"] / 2) / h["d"]
                 if q < k:
                     k, why = q, _edge_given(M, _Given(spec, M.size), W[iid], found[iid], h, D[int(d.argmin())], float(d.min()) + 0.02 + h["d"] / 2)
-            rows.append({**row(f"{iid}: edge distance", k, EDGE_MIN, ">=", "x d", "rule", "hole centre to the nearest edge or hole wall over the hole diameter; EN 1993-1-8 table 3.3 minimum 1.2 d0", "a steel rule used for every material", "Are the holes far enough from the edges?"), "given": why})
+            least, by, held = (WOOD_EDGE, "FPL-GTR-282 Wood Handbook page 8-16, 1.5 diameters", "a rule for bolts, used for wood screws too") if mat.get("grain") else (EDGE_MIN, "EN 1993-1-8 table 3.3 minimum 1.2 d0", "a steel rule used for every material")
+            rows.append({**row(f"{iid}: edge distance", k, least, ">=", "x d", "rule", f"hole centre to the nearest edge or hole wall over the hole diameter; {by}", held, "Are the holes far enough from the edges?"), "given": why})
     if level == "final":
         (a, b), conv = runs, {}
         for what, k, tol in (("stress", "von_mises_mpa", CONV_STRESS), ("deflection", "deflection_mm", CONV_DISP)):
@@ -1330,9 +1539,32 @@ def _at_washer(W, found, r):
     return ""
 
 
+def _true_edge(M, h, D, e):
+    """the distance e from a hole's centre to an edge in direction D, met on facets, put right where that edge is a round one: flat facets cut a few hundredths of a millimetre off it"""
+    a = h["axis"]
+    for c in M.cyls:
+        if abs(c["axis"] @ a) > 1 - 1e-6:
+            q = h["at"] - c["at"]
+            q = q - a * (q @ a)
+            b, k = float(q @ D), float(q @ q) - c["d"] ** 2 / 4          # |q + D t| = R
+            if b * b > k:
+                for t in (-b - math.sqrt(b * b - k), -b + math.sqrt(b * b - k)):
+                    if abs(t - e) < 0.004 * c["d"] + 0.02:
+                        return t
+    return e
+
+
 def _edge_given(M, G, w, holes, h, D, e):
     """why the distance e from hole h to the edge in direction D follows from the request's own numbers, or "". An edge of the overall size counts when even a centred pattern in a
     part of that size, with the smallest hole the screw passes, would break the rule; a neighbour of the same pattern when the spacing is given"""
+    a, mid = h["axis"], (h["lo"] + h["hi"]) / 2
+    for c in M.cyls:          # the round edge of a flange, the bore inside a bolt circle
+        if abs(c["axis"] @ a) < 1 - 1e-6 or not min(c["lo"] * (c["axis"] @ a), c["hi"] * (c["axis"] @ a)) - TOL <= mid <= max(c["lo"] * (c["axis"] @ a), c["hi"] * (c["axis"] @ a)) + TOL:
+            continue
+        q = c["at"] - h["at"]
+        L, R = float(np.linalg.norm(q - a * (q @ a))), c["d"] / 2
+        if min(abs(abs(L - R) - e), abs(L + R - e)) < 0.02 * R + TOL and (G.value(2 * R) or G.value(R)) and (L < TOL or G.value(L) or G.value(2 * L)):
+            return f"the {2 * R:.4g} mm round and the hole's place were asked for" if L < TOL else f"the {2 * R:.4g} mm round and the holes {L:.4g} mm from its centre were asked for"
     if not G.spaced(w["id"]):
         return ""
     lo = _hole_range(w)[0]

@@ -13,6 +13,8 @@ Shigley table A-5). The Hertz stress at the pitch point is sigma_c = Cp sqrt(Kv 
 Shafts: pinion_bore_mm and gear_bore_mm (optional) are the bores; left out, each is the next stock size that carries its torque in a 1018 shaft at 0.577 Sy x 0.75 (a quarter off for the key seat,
 the ASME transmission-shaft rule) over design_factor, torsion only. Each bore has a DIN 6885-1 key seat, and a boss when the key needs more length than the face. Where a bore would leave less
 than 1.2 tooth depths of metal under the teeth (the backup ratio below which AGMA's rim factor adds stress, Shigley ch. 14), a gear with no bore given is made in one piece with its shaft.
+Blanks: the tooth tips are broken at 45 degrees at both faces, and a gear with room for it between hub and rim is turned out on both faces to a web (web_of; its proportions are a choice made here,
+the metal it leaves under the teeth stays over the same 1.2 tooth depths, and a web that would not carry the torque in shear with the design factor is not made).
 Limits: bending of the shafts is not checked (it needs the bearings' places), no fatigue life or reliability factors in either check, no AGMA geometry factors, contact ratio minimum 1.2 is my choice, no dynamic factor beyond Barth, no load sharing or overload factor, tooth outlines are standard involute polygons (gear_profile.py, DXF and STEP of each gear) with no root fillet and no tip relief, so the root stress concentration is not represented, no lubrication or temperature.
 Sources disagree: Hamrock, Jacobson and Schmid's Table 14.4 lists lower Y for 13 to 17 teeth than Shigley (for example 17 teeth 0.264 against 0.303); Shigley's table is used and its values for 12, 18 and 20 teeth agree with other texts."""
 import json
@@ -136,6 +138,26 @@ STOCK = [8, 10, 12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 28, 30, 32, 35, 38, 40, 
 KEY_T2 = {2: 1.0, 3: 1.4, 4: 1.8, 5: 2.3, 6: 2.8, 8: 3.3, 10: 3.3, 12: 3.3, 14: 3.8, 16: 4.3}      # key width -> depth of the seat in the hub, mm, DIN 6885-1
 RIM = 1.2                         # metal under the teeth over the tooth depth 2.25 m: at this backup ratio and above AGMA's rim factor is 1 (Shigley ch. 14)
 SHAFT = "1018_cold_drawn"
+KEY_LEAST = 2.0                   # a key keeps the design factor asked for, and never less than shaft_key's own default
+
+
+WEB = {"thick": 0.4, "least": 6.0, "rim": 1.5, "room": 10.0, "deep": 2.0, "corner": 2.0}         # all choices made here: web over face width, its least thickness, rim under the teeth in tooth depths (over RIM), least width and depth worth turning, corner radius of the tool, mm
+
+
+def web_of(d, deep, m, root, F, T, sy, nd):
+    """the recess turned into both faces of a gear -> {"depth", "thick", "r_in", "r_out", "corner", "shear", "allow"}, or None where there is no room, or where the web would not carry the torque. T in N m."""
+    r_in, r_out = round(1.6 * d + 2 * deep) / 2, math.floor(root - WEB["rim"] * 2.25 * m)
+    depth = math.floor(F - max(WEB["thick"] * F, WEB["least"])) / 2
+    if r_out - r_in < WEB["room"] or depth < WEB["deep"]:
+        return None
+    t = F - 2 * depth
+    shear, allow = 1000.0 * T / (2 * math.pi * r_in ** 2 * t), 0.577 * sy / nd               # the torque as shear round the circle where the web meets the hub, against the distortion-energy shear yield (Shigley sec. 5-5)
+    return {"depth": depth, "thick": t, "r_in": r_in, "r_out": float(r_out), "corner": min(depth, WEB["corner"]), "shear": shear, "allow": allow} if shear <= allow else None
+
+
+def tip_break(m, F):
+    """how far the tooth tips are broken at both faces, mm: about a third of a module, a choice made here"""
+    return min(round(0.35 * m, 1), F / 8)
 
 
 def wheel(tag, m, N, F, T, sy, nd, bore=None):
@@ -153,7 +175,7 @@ def wheel(tag, m, N, F, T, sy, nd, bore=None):
         raise BadJob(f"spur_gear: {want} = {d:g} is too thin for {T:g} N m; the shaft needs at least {math.ceil(need * 10) / 10:g} mm")
     if bore and not 6 < d <= 58:
         raise BadJob(f"spur_gear: {want} = {d:g} must be over 6 and up to 58 (the key sizes listed)")
-    w = {"teeth": N, "shaft_mm": d, "stress": 16000.0 * T / (math.pi * d ** 3), "allow": allow, "root_r": root}
+    w = {"teeth": N, "shaft_mm": d, "stress": 16000.0 * T / (math.pi * d ** 3), "allow": allow, "root_r": root, "tip": tip_break(m, F)}
     b, h = SK.key_for(d)
     w["rim"] = (root - d / 2 - KEY_T2[b]) / (2.25 * m)
     if w["rim"] < RIM:
@@ -162,12 +184,15 @@ def wheel(tag, m, N, F, T, sy, nd, bore=None):
         if d > 2 * root:
             raise BadJob(f"spur_gear: the {tag} needs a {d:g} mm shaft, wider than its own {2 * root:.1f} mm root; lower the torque or the ratio, or ask for stronger steel")
         return {**w, "kind": "shaft", "stub": 2.5 * d}
-    L = next((x for k in (ROOM, 1.0) for x in SK.LENGTHS if x >= k * 4000.0 * T * 2.0 / (d * h * min(sy, sh))), None)      # crushing on half the key's height, factor 2 as shaft_key takes it
+    nk = max(nd, KEY_LEAST)
+    needs = 4000.0 * T * nk / (d * h * min(sy, sh))          # crushing on half the key's height
+    L = next((x for k in (ROOM, 1.0) for x in SK.LENGTHS if x >= k * needs), None)
     if L is None:
         raise BadJob(f"spur_gear: no single key up to {SK.LENGTHS[-1]} mm carries {T:g} N m on the {tag}'s {d:g} mm shaft; give a bigger {want}")
+    L = max([L, *(x for x in SK.LENGTHS if x <= F)])          # the longest stock key the gear is wide enough for: a shorter one would leave face unused. Longer than the face only when the torque needs it
     deep = KEY_T2[b]
-    hub = max(0.0, L + 2.0 - F)
-    return {**w, "kind": "bore", "key": {"b": b, "h": h, "L": L, "t2": deep, "crush": 4000.0 * T / (d * h * L), "allow": min(sy, sh) / 2.0}, "hub_l": hub, "hub_d": min(round(1.6 * d + 2 * deep), 2 * root - 0.5 * m) if hub else 0.0}
+    hub = max(0.0, L + 2.0 - F) if L > F else 0.0
+    return {**w, "kind": "bore", "key": {"b": b, "h": h, "L": L, "t2": deep, "crush": 4000.0 * T / (d * h * L), "allow": min(sy, sh) / nk, "factor": nk}, "hub_l": hub, "hub_d": min(round(1.6 * d + 2 * deep), 2 * root - 0.5 * m) if hub else 0.0, "web": web_of(d, deep, m, root, F, T, sy, nd)}
 
 
 def bore_outline(w, n=72):
@@ -187,17 +212,32 @@ def bore_cut(w, n=4):
 
 
 def wheel_solid(w, m, F, teeth=True):
-    """the gear from z = 0 to F, a boss above it; `teeth=False`: the plain blank at the outside diameter, as a gear drawing shows it"""
-    from build123d import Align, Box, Cylinder, Polyline, Pos, extrude, make_face
+    """the gear from z = 0 to F, a boss above it; `teeth=False`: the plain blank at the outside diameter, as a gear drawing shows it. The blank is turned whole first and the teeth are cut last,
+    in one step: with a thousand faces to a gear, every further cut costs as much again"""
+    from build123d import Align, Axis, Box, Cylinder, Plane, Polyline, Pos, extrude, make_face, revolve
     low = (Align.CENTER, Align.CENTER, Align.MIN)
-    s = extrude(make_face(Polyline(*GP.cut_outline(m, w["teeth"]), close=True)), amount=F) if teeth else Cylinder(m * (w["teeth"] / 2 + 1), F, align=low)
-    d = w["shaft_mm"]
-    if w["kind"] == "shaft":
-        return s + Pos(0, 0, -w["stub"]) * Cylinder(d / 2, F + 2 * w["stub"], align=low)
-    if w["hub_l"]:
-        s = s + Cylinder(w["hub_d"] / 2, F + w["hub_l"], align=low)
-    k, top = w["key"], F + w["hub_l"] + 1
-    return s - Pos(0, 0, -1) * Cylinder(d / 2, top + 1, align=low) - Pos(0, (d / 2 + k["t2"]) / 2, -1) * Box(k["b"], d / 2 + k["t2"], top + 1, align=low)
+    ra, c, d = m * (w["teeth"] / 2 + 1), w.get("tip") or 0.0, w["shaft_mm"]
+    rim = [(ra - c, 0), (ra, c), (ra, F - c), (ra - c, F)] if c else [(ra, 0), (ra, F)]
+    below, above, r = (w["stub"], w["stub"], d / 2) if w["kind"] == "shaft" else (0.0, w["hub_l"], w["hub_d"] / 2)
+    prof = [(0, -below), *([(r, -below), (r, 0)] if below else []), *rim, *([(r, F), (r, F + above)] if above else []), (0, F + above)]
+    s = revolve(make_face(Plane.XZ * Polyline(*prof, close=True)), Axis.Z)
+    if w["kind"] == "bore":
+        if w.get("web"):
+            s = s - _recess(w["web"], 0.0, 1) - _recess(w["web"], F, -1)
+        if above:                                       # the recess may be wider at the hub than the boss is
+            s = s + Cylinder(r, F + above, align=low)
+        k, top = w["key"], F + above + 1
+        s = s - Pos(0, 0, -1) * Cylinder(d / 2, top + 1, align=low) - Pos(0, (d / 2 + k["t2"]) / 2, -1) * Box(k["b"], d / 2 + k["t2"], top + 1, align=low)
+    return s & Pos(0, 0, -below) * extrude(make_face(Polyline(*GP.cut_outline(m, w["teeth"]), close=True)), amount=below + F + above) if teeth else s
+
+
+def _recess(q, z, up):
+    """what a lathe takes out of one face: a flat-bottomed ring with rounded corners, from z = `z` towards `up`"""
+    from build123d import Axis, Line, Plane, ThreePointArc, Wire, make_face, revolve
+    r, h, a, b = q["corner"], q["depth"], q["r_in"], q["r_out"]
+    k, at = r * (1 - math.sqrt(0.5)), lambda x, y: (x, 0, z + up * y)
+    edges = [Line(at(a, -1), at(a, h - r)), ThreePointArc(at(a, h - r), at(a + k, h - k), at(a + r, h)), Line(at(a + r, h), at(b - r, h)), ThreePointArc(at(b - r, h), at(b - k, h - k), at(b, h - r)), Line(at(b, h - r), at(b, -1)), Line(at(b, -1), at(a, -1))]
+    return revolve(make_face(Wire(edges)), Axis.Z)
 
 
 def span(m, N, phi_deg=20.0):
@@ -219,7 +259,7 @@ def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
     pts, N, S = GP.cut_outline(m, w["teeth"]), w["teeth"], DL.size
     d, ra = w["shaft_mm"], m * (w["teeth"] / 2 + 1)
     data = "Tooth outline: see the cutting file and the solid. The views show the blank, with its pitch circle (chain line) and root circle (thin line)."
-    data += f" The teeth are {GP.BACKLASH / 2 * m:.3g} mm thinner than standard on the pitch circle, half of the pair's backlash."
+    data += f" The teeth are {GP.BACKLASH / 2 * m:.3g} mm thinner than standard on the pitch circle, half of the pair's backlash." + (f" Break the tooth tips {w['tip']:g} mm x 45\u00b0 at both faces." if w.get("tip") else "")
     dims = [S("Outside", 2 * ra, (-ra, 0, face), (ra, 0, face), "diameter"), S("Face", face, (ra, 0, 0), (ra, 0, face), "right")]
     if w["kind"] == "shaft":
         z = w["stub"]
@@ -228,9 +268,13 @@ def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
         k, top = w["key"], face + w["hub_l"]
         data += f" Key seat {k['b']:g} wide, {d + k['t2']:g} mm across bore and seat (DIN 6885-1). Bore H7, to slide on h6 ground bar; fit the seat to the key."
         dims += [S("Bore", d, (-d / 2, 0, top), (d / 2, 0, top), "diameter"), S("Key seat", k["b"], (-k["b"] / 2, d / 2 + k["t2"], top), (k["b"] / 2, d / 2 + k["t2"], top), "top"), S("Bore and key seat", d + k["t2"], (0, -d / 2, top), (0, d / 2 + k["t2"], top), "left")]
+        q = w.get("web")
+        if q:
+            data += f" Both faces are turned out {q['depth']:g} mm deep between \u2300{2 * q['r_in']:g} and \u2300{2 * q['r_out']:g} mm, corners R{q['corner']:g}, which leaves a web {q['thick']:g} mm thick."
+            dims += [S("Recess outside", 2 * q["r_out"], (-q["r_out"], 0, face), (q["r_out"], 0, face), "diameter")]
         if w["hub_l"]:
             dims += [S("Boss", w["hub_d"], (-w["hub_d"] / 2, 0, top), (w["hub_d"] / 2, 0, top), "diameter"), S("Overall", top, (-ra, 0, 0), (-ra, 0, top), "left")]
-    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
+    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, turned=True, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
     path = os.path.join(out, "cut", tag, "profile.dxf")
     try:
         DL.cut_file(path, [(pts, "CUT_OUTER"), *([(bore_cut(w), "CUT_INNER")] if w["kind"] == "bore" else [])])
@@ -256,8 +300,9 @@ def _rows(W):
         if w["kind"] == "bore":
             k = w["key"]
             rows += [{"name": f"{tag} key holds", "expr": f"{k['allow']} / {k['crush']}", "limit": 1.0, "op": ">=", "unit": "x",
-                      "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over 2; shear of a key this square is always the lesser"},
-                     {"name": f"{tag} has enough metal under its teeth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"}]
+                      "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over {k['factor']:g}; shear of a key this square is always the lesser"},
+                     {"name": f"{tag} has enough metal under its teeth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"
+                      + (f"; the recessed faces leave {WEB['rim']:g} or more, and their {w['web']['thick']:g} mm web carries the torque at {w['web']['shear']:.1f} MPa in shear, of {w['web']['allow']:.0f} allowed" if w.get("web") else "")}]
     return rows
 
 

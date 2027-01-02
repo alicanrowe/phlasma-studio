@@ -127,7 +127,49 @@ def undercut_area(mesh, hf, tol=0.02):
 
 
 @nb.njit(cache=True, parallel=True)
+def _flat_rows(h, half, out):
+    """max of h over a disk given by its rows: half[k] pixels to each side in the rows k up and k down. A running maximum per row (van Herk 1992, Gil and Werman 1993), so that the cost goes with the radius and not with
+    its square"""
+    ny, nx = h.shape
+    out[:] = -1e30
+    M = np.empty((ny, nx))
+    for k in range(half.shape[0]):
+        w = half[k]
+        L = 2 * w + 1
+        for j in nb.prange(ny):
+            n = nx + 2 * w
+            f, g = np.empty(n), np.empty(n)
+            for i in range(n):
+                v = h[j, i - w] if w <= i < nx + w else -1e30
+                f[i] = v if i % L == 0 else max(f[i - 1], v)
+            for i in range(n - 1, -1, -1):
+                v = h[j, i - w] if w <= i < nx + w else -1e30
+                g[i] = v if i == n - 1 or (i + 1) % L == 0 else max(g[i + 1], v)
+            for i in range(nx):
+                M[j, i] = max(g[i], f[i + 2 * w])
+        for j in nb.prange(ny):
+            if j + k < ny:
+                for i in range(nx):
+                    out[j, i] = max(out[j, i], M[j + k, i])
+            if k and j - k >= 0:
+                for i in range(nx):
+                    out[j, i] = max(out[j, i], M[j - k, i])
+
+
 def _dilate(h, di, dj, dz, out):
+    """out = max over the offsets (di, dj) of h - dz. An end mill's flat end is the same height all over and goes row by row; the answer is the same number for number"""
+    if len(dz) > 60 and dz.min() == dz.max():
+        n = int(dj.max())
+        half = np.array([int(di[dj == k].max()) for k in range(n + 1)], np.int64)
+        if int((2 * half + 1).sum() * 2 - (2 * half[0] + 1)) == len(dz):          # nothing but whole rows, the same up and down
+            _flat_rows(h, half, out)
+            out -= dz[0]
+            return
+    _dilate_any(h, di, dj, dz, out)
+
+
+@nb.njit(cache=True, parallel=True)
+def _dilate_any(h, di, dj, dz, out):
     ny, nx = h.shape
     for j in nb.prange(ny):
         for i in range(nx):

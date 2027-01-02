@@ -1,10 +1,10 @@
 // The proof: every measured check as a bar against one line, what's needed, so a failure is a bar that stops short.
-// Close ones are shown; what has plenty to spare is folded away with the yes-or-no checks.
+// The three closest to their limit are shown, and everything that fails. The rest is folded away, what was asked for and the yes-or-no checks with it.
 import { calm, h, mark, maths } from './dom.js';
 import { count, low, regroup, times } from './format.js';
 import { answer, checkWords, ratio, working } from './plain.js';
 
-const MOST = 4, LINE = 0.4; // where the limit sits across the bars
+const MOST = 3, LINE = 0.4; // where the limit sits across the bars
 /** an even scale from nothing: a bar twice as long is twice as strong. What goes past the edge is drawn broken, and its figure says how far it goes */
 const at = (r) => (r == null ? 0 : Math.min(1, Math.max(0, r) * LINE)), broken = (r) => r * LINE > 1;
 const scale = () => h('div', { class: 'scale', 'aria-hidden': 'true' }, h('span', { class: 'zero', text: '0' }), h('span', { class: 'need', style: { '--x': `${LINE * 100}%` }, text: 'what’s needed' }), h('span', { style: { '--x': `${LINE * 200}%` }, text: 'twice that' }));
@@ -34,7 +34,7 @@ export class Proof {
     const rows = ranked(view), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !(x.c.back && pass(x)) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
     // the few closest to their limit are shown, and everything that fails. A rule of thumb that is only just met stays in sight under its own name
     const near = rows.filter(barred), cloth = view.module === 'garment', scaled = near.some((x) => !pass(x) || !broken(x.r)) ? near : [], // a scale that every bar runs off says nothing
-      shown = cloth ? scaled.filter((x) => !pass(x) || !broken(x.r)) : scaled, bars = shown.length > MOST + 1 ? shown.filter((x, n) => n < MOST || !pass(x)) : shown, far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
+      shown = cloth ? scaled.filter((x) => !pass(x) || !broken(x.r)) : scaled, bars = shown.filter((x, n) => n < MOST || !pass(x)), far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
     const thumb = rest.filter((x) => rule(x) && x.r < 1.1), bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c) && !x.c.back), ok = rest.filter((x) => pass(x) && (!match(x.c) || x.c.back) && !thumb.includes(x)), own = rule;
     const cause = view.failure?.cause, mine = cause ? rows.filter((x) => x.c.status === 'fail' && (cause.keys || [cause.key]).some((k) => (x.c.inputs || []).includes(k))) : [], one = mine.length > 2 ? new Set(mine) : new Set();
     if (one.size) { // one cause is one line, with everything it breaks inside
@@ -42,17 +42,16 @@ export class Proof {
         h('span', { class: 'track', 'aria-hidden': 'true' }, h('span', { class: 'bar', style: { '--to': at(top.r), '--from': at(top.r) } }), h('span', { class: 'gap', style: { left: `${at(top.r) * 100}%`, width: `${Math.max(0, LINE - at(top.r)) * 100}%` } }))), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, mine.map((x) => this.row(x, before.get(x.c.name)))));
       kids.push(scale(), h('div', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, d));
     }
-    const loose = (l) => l.filter((x) => !one.has(x)), askedRows = () => { if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name))))); };
-    if (cloth) { const first = fitOf(view); asked.sort((a, b) => first.includes(b.c) - first.includes(a.c)); askedRows(); }
+    let beyond = []; const loose = (l) => l.filter((x) => !one.has(x)), askedRows = () => { if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name))))); };
+    if (cloth) { const first = fitOf(view); asked.sort((a, b) => first.includes(b.c) - first.includes(a.c)); beyond = asked.splice(MOST); askedRows(); }
     if (loose(bad).length) kids.push(h('ol', { class: 'plainrows' }, loose(bad).map((x) => this.row(x, before.get(x.c.name)))));
     if (loose(bars).length) kids.push(...(one.size ? [] : [scale()]), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, loose(bars).map((x) => this.row(x, before.get(x.c.name)))));
     if (thumb.length) kids.push(h('h3', { class: 'group', text: thumb.length === 1 ? 'Rule of thumb' : 'Rules of thumb' }), h('ol', { class: 'plainrows' }, thumb.map((x) => this.row(x, null, true))));
-    if (!cloth) askedRows();
-    const kept = far.length + ok.length;
+    const folded = cloth ? beyond : asked, kept = far.length + folded.length + ok.length;
     if (kept) {
-      const some = bars.length + asked.length + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
-      const d = h('details', { class: 'more', open: this.more || [...far, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
-        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${far.length && ok.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
+      const some = bars.length + (cloth ? asked.length : 0) + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
+      const d = h('details', { class: 'more', open: this.more || [...far, ...folded, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
+        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${(far.length && ok.length) || folded.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, folded.length ? h('ol', { class: 'plainrows asked' }, folded.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);
@@ -61,7 +60,7 @@ export class Proof {
 
   row({ c, r, w }, old, plain = false) {
     const open = this.sel === c.id, fail = c.status === 'fail', bar = !plain && !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
-    const was = old && figure(old) !== fig ? figure(old) : '';
+    const then = old && figure({ ...old, ...(c.was || {}) }), was = old && then !== fig ? then : ''; // said in the units this version is said in
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
       h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, c.reason ? h('span', { class: `check-ask${bar ? ' flush' : ''}`, text: regroup(c.reason) }) : null,
@@ -82,16 +81,19 @@ export class Proof {
       h('p', {}, c.question ? `${regroup(c.question)} ` : '', h('strong', { text: answer(c) })),
       c.group === 'rule' ? h('p', { class: 'check-why', text: 'This is a rule of thumb about shape, not a strength. Meeting it exactly is enough.' }) : null,
       w.why && w.why !== c.question ? h('p', { class: 'check-why', text: w.why }) : null,
-      all.length ? h('p', { class: 'drives' }, ways ? (all.length > 1 ? 'To give it more room, the strongest first: ' : 'To give it more room: ') : c.inputs?.length > 1 && !held.length ? 'Each of these has its sizes chosen again, so the number can go either way: ' : 'Change it with ', ...all.flatMap((i, n) => [n && n === all.length - 1 ? 'or ' : '', h('span', { class: 'hold' }, h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: way(i) }), n === all.length - 1 ? '.' : n === all.length - 2 ? '' : ','), ' '])) : null,
+      all.length ? h('p', { class: 'drives' }, ways ? (all.length > 1 ? 'To give it more room, the strongest first: ' : 'To give it more room: ') : c.inputs?.length > 1 && !held.length ? 'Change any of these and the sizes are chosen again, so this figure can go up or down: ' : 'Change it with ', ...all.flatMap((i, n) => [n && n === all.length - 1 ? 'or ' : '', h('span', { class: 'hold' }, h('button', { type: 'button', class: 'link', onclick: (e) => this.tell?.(i.key, i.held, e.currentTarget), text: way(i) }), n === all.length - 1 ? '.' : n === all.length - 2 ? '' : ','), ' '])) : null,
       wk && (wk.lines.length || wk.sources.length) ? h('details', { class: 'working' }, h('summary', { text: 'How it was worked out' }), wk.lines[0] ? h('p', { text: wk.lines[0] }) : null, ...(c.working || []).map((q) => h('p', { class: `sum ${q.kind}` }, maths(q.html))), ...wk.lines.slice(1).map((t) => h('p', { class: /[=×/]/.test(t) && !/^Taken/.test(t) ? 'sum' : null, text: t })), wk.sources.length ? h('p', {}, wk.sources.length > 1 ? 'Sources: ' : 'Source: ', ...wk.sources.flatMap((q, n) => [n ? '; ' : '', q.url ? h('a', { class: 'link', href: q.url, target: '_blank', rel: 'noopener', text: q.title }) : q.title]), '.') : null) : null);
   }
 }
+
+/** a check's name where a thing is meant (words.py about_) */
+const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']t/.test(n) ? `that it ${low(n)}` : low(n));
 
 /** one plain line about how close it is; a size the person holds is named first when it is the cause */
 export function summary(view) {
   const m = tightest(view), c = view.failure?.cause; if (!m) return '';
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
-  const own = !m.c.yes_no && !match(m.c) && m.r != null, name = low(regroup(m.c.name));
+  const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
   return c ? `${regroup(c.text)} The worst check ${is}.` : `${regroup(m.c.name)}: no${far ? `, ${far}` : ''}.`;

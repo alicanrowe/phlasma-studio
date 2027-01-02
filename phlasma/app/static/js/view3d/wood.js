@@ -26,14 +26,14 @@ const OAK = `
   // open pores: tubes along the grain, so a dash on a long face and a dot on a cut end. Wide and crowded at the start of the year, then few
   float feather = (fine * 0.9 + mid * 0.5) * 0.55, start = smoothstep(0.0, 0.05 + yw, f) * (1.0 - smoothstep(0.24, 0.62, f + feather)), show = 1.0 - smoothstep(0.35, 1.1, yw); start = mix(0.36, start, show);
   float tube = wd_n(vec3(w * 4.6 + 31.0, z * 0.085)), dash = smoothstep(0.60, 0.74, tube) * start + 0.25 * smoothstep(0.74, 0.84, tube) * (1.0 - start), near = 1.0 - smoothstep(0.35, 1.1, px); dash = mix(0.26 * start, dash, near);
-  float flame = endK * (1.0 - start) * smoothstep(0.50, 0.72, wd_n(vec3(th * 300.0, year * 2.2, 3.0))) * near;                          // on a cut end the dense wood is broken into small dark flames
+  dash *= uOpen; float flame = uOpen * endK * (1.0 - start) * smoothstep(0.50, 0.72, wd_n(vec3(th * 300.0, year * 2.2, 3.0))) * near;                          // on a cut end the dense wood is broken into small dark flames
   // rays: thin sheets that stand on the grain and point at the heart. Each is a few centimetres tall and comes and goes along the way out
   float ray = 0.0, fleck = 0.0;
   for (int k = 0; k < 2; k++) { float q = float(k), N = k == 0 ? 19.0 : 47.0, a = th * N + 11.3 * q + 0.9 * (wd_n(vec3(R * 0.05, z * 0.022, 7.0 + q)) - 0.5), i = floor(a), s = wd_h(vec3(i, 5.0 + q, 1.0)), tall = z / (17.0 + 16.0 * s) + 7.0 * s, out_ = R / (26.0 + 22.0 * s) + 5.0 * s, on = step(0.42, wd_h(vec3(i, floor(tall), floor(out_) * (1.0 - 0.999 * endK))));
     float ends = smoothstep(0.0, 0.22, fract(tall)) * smoothstep(1.0, 0.74, fract(tall)); ends = mix(ends * smoothstep(0.0, 0.14, fract(out_)) * smoothstep(1.0, 0.84, fract(out_)), 1.0, endK);
     float d = abs(fract(a) - (0.3 + 0.4 * s)) / N * R, wide = (k == 0 ? 0.17 : 0.085) * (0.35 + 0.65 * ends), aw = max(fwidth(a) / N * R, 1e-4), hit = clamp((wide - d) / aw + 0.5, 0.0, 1.0) * min(1.0, 2.0 * wide / aw + 0.25) * step(fwidth(a), 0.8);
     ray = max(ray, hit * on * ends); float m = (0.9 + 0.5 * s) * ends; fleck = max(fleck, k == 0 ? on * smoothstep(m, m * 0.55, d * (1.0 + 2.0 * wd_n(vec3(R * 0.5, z * 0.6, i)))) * ends : 0.0); }
-  fleck *= smoothstep(0.90, 0.985, quarter) * (1.0 - endK);
+  ray *= uOpen; fleck *= uOpen * smoothstep(0.90, 0.985, quarter) * (1.0 - endK);
   vec3 late = vec3(0.515, 0.322, 0.156), early = vec3(0.360, 0.204, 0.088), pore = vec3(0.105, 0.056, 0.024), pale = vec3(0.60, 0.415, 0.235);
   vec3 wood = mix(late, early, clamp(start * 0.78 + 0.12 * wd_h(vec3(floor(year), 3.0, 3.0)), 0.0, 1.0));
   wood *= 1.0 + 0.26 * fine * mix(1.0, 0.5, endK) + 0.16 * mid + 0.30 * broad; wood.b *= 1.0 - 0.10 * broad;
@@ -61,21 +61,23 @@ const PLY = `
   float pin = smoothstep(0.78, 0.88, wd_n(vec3(w.x * 2.6, 7.0, z * 0.20))) * near; vec3 top = mix(vec3(0.640, 0.475, 0.300), vec3(0.520, 0.350, 0.195), 0.55 * year); top *= 1.0 + 0.20 * silk + 0.16 * cloud; top = mix(top, top * vec3(0.62, 0.52, 0.42), pin * 0.55);
   vec3 wood = mix(edge, top, faceK); float rough = mix(mix(0.56, 0.70, cut), 0.46, faceK), relief = mix(-0.05 * glue * seen - 0.03 * speck * near - 0.25 * gap * seen * (1.0 - cut), 0.01 * silk, faceK);`;
 
-export const isWood = (id) => id === 'white_oak' || id === 'birch_ply';
+// The other woods are drawn from the same board, in their own colour, with the pores and rays each has: [colour over white oak's, how much of oak's pores and rays is left]. By eye, from photographs of planed boards
+const KIN = { white_oak: [1, 1, 1, 1], red_oak: [1.06, 0.92, 0.88, 1], ash: [1.32, 1.45, 1.75, 0.75], walnut: [0.36, 0.28, 0.27, 0.45], hard_maple: [1.42, 1.62, 2.05, 0.12], cherry: [0.92, 0.68, 0.58, 0.15], beech: [1.18, 1.14, 1.2, 0.3], yellow_pine: [1.42, 1.42, 1.3, 0.1], white_pine: [1.5, 1.7, 2.0, 0.08] };
+export const isWood = (id) => id in KIN || id === 'birch_ply';
 /** fin: finishOf's answer, for the size of the stock and, when the run gives one, the way its grain runs. Left to itself the grain follows the longest side of the block the part is cut from */
 export function wood(id, fin) {
   const ply = id === 'birch_ply', e = fin.ext, unit = (k) => new Vector3().setComponent(k, 1), order = [0, 1, 2].sort((a, b) => e[b] - e[a]), g = fin.given ? [0, 1, 2].reduce((a, k) => (Math.abs(fin.given[k]) > Math.abs(fin.given[a]) ? k : a), 0) : order[0];
   const [wide, thin] = order.filter((k) => k !== g), T = e[thin], sheets = T > 26 ? Math.max(2, Math.round(T / 18)) : 1, each = T / sheets, plies = Math.max(3, 2 * Math.round((each / 1.4 - 1) / 2) + 1);
   const mat = new MeshPhysicalMaterial({ color: new Color(1, 1, 1), metalness: 0, roughness: 0.5, specularIntensity: 0.42 });
-  const u = { uW: { value: unit(wide) }, uT: { value: unit(thin) }, uG: { value: unit(g) }, uMid: { value: new Vector3(...fin.mid) }, uDim: { value: new Vector3(e[wide], T, e[g]) }, uHeart: { value: Math.max(62, 0.6 * T) }, uPly: { value: new Vector3(each, plies, 0) } };
+  const u = { uW: { value: unit(wide) }, uT: { value: unit(thin) }, uG: { value: unit(g) }, uMid: { value: new Vector3(...fin.mid) }, uDim: { value: new Vector3(e[wide], T, e[g]) }, uHeart: { value: Math.max(62, 0.6 * T) }, uPly: { value: new Vector3(each, plies, 0) }, uTint: { value: new Vector3(...(KIN[id] || KIN.white_oak)) }, uOpen: { value: (KIN[id] || KIN.white_oak)[3] } };
   mat.userData.wood = true; mat.customProgramCacheKey = () => `phlasma-wood-${ply}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS }); soften(sh);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj, vObjN, vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal; vPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj, vObjN, vPhW; uniform vec3 uMidW, uW, uT, uG, uMid, uDim, uPly; uniform float uInv, uHeart; float wdRough, wdRelief;${NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj, vObjN, vPhW; uniform vec3 uMidW, uW, uT, uG, uMid, uDim, uPly; uniform vec3 uTint; uniform float uInv, uHeart, uOpen; float wdRough, wdRelief;${NOISE}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''))
       .replace('#include <color_fragment>', `{ vec3 q = vObj - uMid, o_ = normalize(vObjN), oN = vec3(dot(o_, uW), dot(o_, uT), dot(o_, uG)); vec2 w = vec2(dot(q, uW), dot(q, uT)); float z = dot(q, uG);${ply ? PLY : OAK}
-        diffuseColor.rgb = max(wood, 0.0); wdRough = rough; wdRelief = relief; }`)
+        diffuseColor.rgb = max(wood * uTint, 0.0); wdRough = rough; wdRelief = relief; }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(wdRough, 0.2, 1.0);')
       .replace('#include <normal_fragment_maps>', 'normal = wd_tilt(-vViewPosition, normal, wdRelief, faceDirection);');
   };
