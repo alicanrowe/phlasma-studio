@@ -446,3 +446,13 @@ def test_travel_order_helps():
     rng = np.random.default_rng(1)
     P = [{"op": "CUT_D0", "verts": [(x, y, 0.0), (x + 3, y, 0.0), (x, y + 3, 0.0)], "closed": True} for x, y in rng.uniform(5, 400, (40, 2))]
     assert M._travel(M._order(P)) < 0.45 * M._travel(P)
+
+
+def test_a_rounding_hairline_beside_a_notch_is_not_a_thin_web(tmp_path):
+    from phlasma.cad.laser_p3 import laser_p3
+    job = {"material": "leather", "thickness_mm": 1.3, "test_only": True, "sheet": {"w_mm": 300, "h_mm": 200, "grain": None, "margin_mm": 2}}
+    notch = [[45, 0], [31.85, .94], [31.8477, .9402], [30.7, 5], [28.9, 1.2], [20, 2], [5, 50], [60, 50]]             # two corners 0.002 mm apart at the mouth of a V notch
+    ok = lambda outline, holes=(): laser_p3({**job, "parts": [{"name": "p", "outline": outline, "holes": list(holes)}]}, str(tmp_path), log=lambda *a: None)["checks"]["no_thin_webs"]["pass"]  # noqa: E731
+    assert ok(notch)
+    for w in (.15, .5):                                                         # a real web between two slots still fails
+        assert not ok([[0, 0], [60, 0], [60, 40], [0, 40]], [[[10, 10], [28, 10], [28, 30], [10, 30]], [[28 + w, 10], [50, 10], [50, 30], [28 + w, 30]]])

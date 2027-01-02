@@ -1,5 +1,5 @@
 """A plate with something standing out of it: a peg or a post square to the plate, or a narrow arm whose working face is square to the plate (a hook when something just hangs on it)."""
-from ._build import arm_end, AX, CLR, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick
+from ._build import arm_end, AX, CLR, MILL_R, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, UP
 
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}
 OPENING = {"hook_opening", "opening", "gap", "throat"}
@@ -90,7 +90,7 @@ def _post(p, spec, ribs):
     front = S(pa, K(up, t))
     if f.f is None:
         f.set(k, front, "the shoulder of the peg is the front of the plate")
-    r = p.var("r", 0.5, max(1.5, min(8.0, 0.15 * reach)), {"fillet_r", "fillet"}, ids + [b.id for b in base])
+    r = p.var("r", MILL_R if p.proc in ("cnc", None) else 0.5, max(3.0, min(8.0, 0.15 * reach)), {"fillet_r", "fillet"}, ids + [b.id for b in base])
     fix = stated_feature(p, "fillet", r, [x.id for x in base + load])
     c = f.at()
     if off:
@@ -160,7 +160,7 @@ def _arm(p, spec):
     big = thick(spec, reach, wh - wl, p.tmin)
     h1 = p.var("h_tip", top, max(1.5 * top, 0.6 * big), THICK | ARM_H, ids, wall=True)
     h0 = p.let("h_root", S(h1, p.var("taper", 0.0, max(big, 0.3 * reach))))
-    r = p.var("r", 0.5, max(2.0, min(10.0, 0.15 * reach)), {"fillet_r", "fillet"}, ids + [f.id for f in base])
+    r = p.var("r", MILL_R if p.proc in ("cnc", None) else 0.5, max(3.0, min(10.0, 0.15 * reach)), {"fillet_r", "fillet"}, ids + [f.id for f in base])
     fix = stated_feature(p, "fillet", r, [f.id for f in base + load])
     pb = next(iter(fs)) if fs else None
     if pb is None:          # level with the screws when the arm passes between them, else clear of them on the free side
@@ -170,7 +170,7 @@ def _arm(p, spec):
             pb = S(first.coord(b) or 0.0, K(sb * 0.5, h0))
         else:
             side = max(sb * (f.coord(b) + q[f.uv.index(b)]) + f.head / 2 for f in base for q in f.pts)
-            pb = K(sb, S(side, h0, r, CLR))
+            pb = K(sb, UP(S(side, h0, r, CLR)))
         for f in load:
             f.set(b, pb, "height of this face not stated; placed so the arm clears the screw heads")
     for f in load:
@@ -189,7 +189,8 @@ def _arm(p, spec):
     t = _plate(p, spec, first, base, reach, grow)
     e = p.var("e_tip", 0.0, 5.0)
     out = -sa
-    end = S((max if out > 0 else min)([f.coord(a) + f.span(a)[1 if out > 0 else 0] for f in load]), K(out, e))
+    end = (max if out > 0 else min)([f.coord(a) + f.span(a)[1 if out > 0 else 0] for f in load])
+    end = S(pa, K(out, S(UP(K(out, S(end, N(pa)))), e)))
     tl = None
     if hook:
         lip = p.var("lip", 8.0, 8.0, LIP, ids)          # MY CHOICE: high enough to stop a strap from sliding off

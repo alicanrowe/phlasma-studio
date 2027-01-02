@@ -91,11 +91,20 @@ make-ability for the process. At `final`, also mesh convergence and measurement 
 
 ## 5. Run (`run.py`)
 
+Up to four designs are judged at once, each in a worker process of its own (`$PHLASMA_MAKE_JOBS` sets the number). Designs the search will probably ask for are sent ahead; results are read in the order of the
+search, so the number of workers changes the time and not the part. Each topology is searched by a straight-line fit of its margins and mass (`Topology.model`), then a pattern search on the grid. The final judge and
+its limits are untouched. `opts["start"]` `[{candidate, params}]` are designs an earlier run found good: they are judged first and like any other, so a change that run offered holds when it is chosen. `opts["show"](log, spec, cand, params, mass_g, passes)` is called with each new best design, for a picture of it. Equations are solved by `chol.py`, with SuperLU behind it.
+
 `make(job, out, log, **opts)`: optimize2 over each candidate's `free` (objective mass), final judge of the best of each, lightest passing one wins, and
 writes `make.json`: `{"status": "verified"|"refused"|"failed", "reason", "label", "files": {step, stl, glb, dxf, drawing_svg, drawing_dxf, record, report},
 "requirements": [{"key","value","unit","limit","editable","source"}], "rows": [Row], "candidates": [summary of each tried, with why it lost], "assumed", "parse"}`.
 "refused" = the request was not accepted (missing, unsupported, contradictory, no family). "failed" = nothing in the search met every row; `reason` names
 the blocking row, the best value reached and the limit.
+
+Sizes are searched in whole mm (half where a range is short), so what is judged is what is drawn: nothing is rounded afterwards. A candidate may also have `lean` `{free name: where it stays}` (the other free sizes then move
+together, up a ladder, until the design holds) and `effort` (how much dearer than a plain shape it is to machine; designs are compared by mass x effort). With `opts["start"]` the first listed candidate is searched alone,
+from its own sizes, and the others only when it does not hold or its mass moves by more than `NEAR`; `candidates` says so. `make.json` also has `stock` (`{"form": "plate"|"block", "size_mm", "text"}`, null for a printed or bent
+part) and, with `opts["watch"]`, `roomier` (`{"params", "set", "mass_g", "room"}` or null): the lightest design of the winning shape with about `ROOM` times what the load needs, by the quick mesh. It is an offer, not a verdict.
 
 ## 6. Round 2: two outside readings, and parts described by their shape
 

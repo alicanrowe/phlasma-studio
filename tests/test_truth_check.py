@@ -110,3 +110,20 @@ def test_line_and_cut_width_measurements():
     assert c["status"] == "pass", c
     m["edge"]["mm"] = 420
     assert G.check_state(JOB, {"measurements": m}, st)["measurements"]["status"] == "fail"
+
+
+def test_a_job_drawn_from_the_right_side_is_judged_that_way():
+    def run(st, **k):
+        job = {"patterns": [{**JOB["patterns"][0], "name": "front", **k.pop("piece", {})}], "seams": [], **k}
+        return G.check_state(job, {"pieces": {"front": {}}}, st, body=ball())["faces"]["status"]
+    drawn = dict(view="right side of the leather, up", piece={"start": {"uv": []}})
+    assert run(upright(-1), **drawn) == "pass" and run(upright(1), **drawn) == "fail"
+    assert run(upright(-1), view=drawn["view"]) == "fail"       # laid by `place`: its drawing is towards the skin whatever the job says
+
+
+def test_a_straight_line_over_a_piece_is_added_to_the_lines():
+    X, uv, T = sheet()
+    st = dict(X=X * [1.01, 1.02, 1], uv=uv + 0.2, tris=T, piece=np.zeros(len(X), int), pairs=np.zeros((0, 2), int))
+    m = {"edge and diagonal": {"kind": "line", "lines": [["a", 1]], "across": [["a", 0, 2]], "mm": 408 + 400 * np.hypot(1.01, 1.02), "tol_mm": 1}}
+    c = G.check_state(JOB, {"measurements": m}, st)["measurements"]
+    assert c["status"] == "pass", c

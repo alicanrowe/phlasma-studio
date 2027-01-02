@@ -46,7 +46,7 @@ MATERIAL_WORDS = [
     (r"(?:cold[- ](?:drawn|rolled) )(?:mild |carbon )?steel", "1018_cold_drawn", "cold-drawn steel"),
     (r"stainless(?: steel)?", "304_annealed", "stainless"), (r"(?:mild |carbon |low[- ]carbon )?steel", "1018_cold_drawn", "steel"), (r"alumin(?:i)?um(?: alloy)?|alloy aluminium", "6061_T6", "aluminium"),
     (r"(?:pla|petg|abs|asa|nylon|pa12(?:-cf)?|pa6|tpu|polycarbonate|pom|delrin|acetal|hdpe|ptfe|teflon|acrylic|plexiglass|plastic|resin|brass|bronze|copper|titanium|ti-6al-4v|magnesium|cast iron|"
-     r"wood|plywood|mdf|oak|birch|carbon fib(?:er|re)|rubber|silicone|glass|zinc)(?![-\w])", None, None),
+     r"wood|(?:birch )?ply(?:wood)?|mdf|(?:white )?oak|birch|carbon fib(?:er|re)|rubber|silicone|glass|zinc)(?![-\w])", None, None),
 ]
 _METAL_NAMES = re.compile("|".join(f"(?P<m{i}>{p})" for i, (p, _, _) in enumerate(MATERIAL_WORDS)), re.I)
 

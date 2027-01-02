@@ -208,7 +208,7 @@ def test_cut_file_has_true_arcs_circles_and_splines(tmp_path):
     import collections
     from phlasma.cad.verbs import sketch
     import os
-    for name, want in (("slot.sketch.json", {"ARC": 2, "LINE": 2}), ("spline_plate.sketch.json", {"SPLINE": 1, "CIRCLE": 1, "LINE": 3})):
+    for name, want in (("slot.sketch.json", {"LWPOLYLINE": 1}), ("spline_plate.sketch.json", {"SPLINE": 1, "CIRCLE": 1, "LINE": 3})):
         job = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "cad", name)))
         out = tmp_path / name
         out.mkdir()
@@ -216,6 +216,8 @@ def test_cut_file_has_true_arcs_circles_and_splines(tmp_path):
         assert res["checks"]["cuttable"]["pass"]
         got = collections.Counter(e.dxftype() for e in ezdxf.readfile(res["outputs"]["profile_dxf"]).modelspace())
         assert dict(got) == want
+        for e in ezdxf.readfile(res["outputs"]["profile_dxf"]).modelspace().query("LWPOLYLINE"):          # one closed loop, its two ends true half circles
+            assert e.closed and sorted(round(abs(b), 6) for *_, b in e.get_points("xyb")) == [0, 0, 1, 1]
 
 
 def test_g2_spline_arc_and_curvature():

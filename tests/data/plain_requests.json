@@ -1,0 +1,624 @@
+{
+ "note": "Written by hand before the sentence reader was opened (held out). expect: made = a part can be worked out; ask = one question to the person; no = nothing here makes it, and nothing far-fetched is offered. holds: numbers in mm or N that must be kept or be in the question. left_out: words the answer must say it left out.",
+ "requests": [
+  {
+   "who": "furniture",
+   "text": "A wall bracket for an oak shelf, 200 mm deep, that carries 250 N, fixed with two M5 screws",
+   "expect": "made",
+   "holds": [
+    200,
+    250,
+    5
+   ],
+   "left_out": [
+    "oak"
+   ],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "Shelf bracket, 150 mm deep, holds 20 kg, two M6 screws into the wall",
+   "expect": "made",
+   "holds": [
+    150,
+    196.1,
+    6
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "a strong steel bracket for a heavy shelf, 250 mm deep, carrying 40 kg, screwed to the wall with two M6 screws",
+   "expect": "made",
+   "holds": [
+    250,
+    392.3,
+    6
+   ],
+   "left_out": [
+    "strong",
+    "heavy"
+   ],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "I need a bracket for a walnut shelf 8 inches deep that holds 50 lb, with two M6 screws",
+   "expect": "made",
+   "holds": [
+    203.2,
+    222.4,
+    6
+   ],
+   "left_out": [
+    "walnut"
+   ],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "A nice brass plate 80 by 40 mm, 3 mm thick, with two 5 mm holes 60 mm apart",
+   "expect": "made",
+   "holds": [
+    80,
+    40,
+    3,
+    5,
+    60
+   ],
+   "left_out": [
+    "nice"
+   ],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "A steel plate 300 x 60 x 5 mm with five 6 mm holes along the middle, 60 mm apart",
+   "expect": "made",
+   "holds": [
+    300,
+    60,
+    5,
+    6,
+    60
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "a bracket for my shelf",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "load|carry|deep|size|weight"
+   ]
+  },
+  {
+   "who": "furniture",
+   "text": "a wall bracket that carries 300 N",
+   "expect": "ask",
+   "holds": [
+    300
+   ],
+   "left_out": [],
+   "about": [
+    "deep|far|size|reach|long"
+   ]
+  },
+  {
+   "who": "furniture",
+   "text": "a hinge for a wardrobe door",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "a dining table in cherry, 1800 by 900 mm",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "an aluminium spacer 25 mm outside, 8.5 mm hole, 12 mm long",
+   "expect": "made",
+   "holds": [
+    25,
+    8.5,
+    12
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "furniture",
+   "text": "A small wooden box 200 x 120 x 60 mm with walls 6 mm thick",
+   "expect": "ask",
+   "holds": [
+    200,
+    120,
+    60,
+    6
+   ],
+   "left_out": [],
+   "about": [
+    "wood|material"
+   ],
+   "why": "wood is the material of this part, so it may not be dropped"
+  },
+  {
+   "who": "machinist",
+   "text": "Plate 120 x 80 x 6 mm in 6061 with four 7 mm holes 12 mm in from the corners and a 30 mm hole in the middle",
+   "expect": "made",
+   "holds": [
+    120,
+    80,
+    6,
+    7,
+    12,
+    30
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "6082 plate, 150 by 90 by 10, four M6 tapped holes 130 by 70 apart",
+   "expect": "made",
+   "holds": [
+    150,
+    90,
+    10,
+    6,
+    130,
+    70
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "Aluminium plate 100 mm square, 8 mm thick, with a 22 mm hole in the centre and four 5.5 mm holes 80 mm apart",
+   "expect": "made",
+   "holds": [
+    100,
+    8,
+    22,
+    5.5,
+    80
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "Round flange 120 mm diameter, 10 mm thick, 50 mm bore, six 9 mm holes on a 95 mm bolt circle",
+   "expect": "made",
+   "holds": [
+    120,
+    10,
+    50,
+    9,
+    95
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "Steel flange OD 100, ID 40, 12 thick, 4 holes 8.5 mm on PCD 75",
+   "expect": "made",
+   "holds": [
+    100,
+    40,
+    12,
+    8.5,
+    75
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "spacer OD 20 ID 10.5 length 35 mm stainless",
+   "expect": "made",
+   "holds": [
+    20,
+    10.5,
+    35
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "washer 30 mm outside, 10.5 mm inside, 3 mm thick, steel",
+   "expect": "made",
+   "holds": [
+    30,
+    10.5,
+    3
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "An aluminium plate 160 x 100 x 8 mm with 6 6.6 mm holes",
+   "expect": "ask",
+   "holds": [
+    160,
+    100,
+    8,
+    6.6
+   ],
+   "left_out": [],
+   "about": [
+    "hole|apart|edge|where"
+   ],
+   "why": "six holes with no place given"
+  },
+  {
+   "who": "machinist",
+   "text": "Plate 100 x 60 x 5 mm, 4 holes",
+   "expect": "ask",
+   "holds": [
+    100,
+    60,
+    5
+   ],
+   "left_out": [],
+   "about": [
+    "hole|diameter|size|big"
+   ]
+  },
+  {
+   "who": "machinist",
+   "text": "an L bracket 60 by 60 by 40 mm wide, 5 mm thick aluminium, two 6.6 mm holes in each leg",
+   "expect": "made",
+   "holds": [
+    60,
+    40,
+    5,
+    6.6
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "steel plate 200 x 100 x 10 mm with a 20 mm hole 30 mm from the left end",
+   "expect": "made",
+   "holds": [
+    200,
+    100,
+    10,
+    20,
+    30
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "plate 4 in x 3 in x 1/4 in aluminium with four 1/4 in holes 1/2 in from the edges",
+   "expect": "made",
+   "holds": [
+    101.6,
+    76.2,
+    6.35,
+    12.7
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "machinist",
+   "text": "plate 120 x 80 mm with four 7 mm holes 12 mm in from the corners",
+   "expect": "ask",
+   "holds": [
+    120,
+    80,
+    7,
+    12
+   ],
+   "left_out": [],
+   "about": [
+    "thick"
+   ]
+  },
+  {
+   "who": "machinist",
+   "text": "Plate 50 x 50 x 5 mm with a 60 mm hole in the middle",
+   "expect": "ask",
+   "holds": [
+    50,
+    5,
+    60
+   ],
+   "left_out": [],
+   "about": [
+    "hole|60|fit|larger|bigger|wide"
+   ],
+   "why": "the hole is larger than the plate"
+  },
+  {
+   "who": "machinist",
+   "text": "shaft 20 mm diameter, 150 mm long, steel, with a 6 mm hole through the middle",
+   "expect": "ask",
+   "holds": [
+    20,
+    150,
+    6
+   ],
+   "left_out": [],
+   "about": [
+    "hole|along|across|way"
+   ],
+   "why": "along the axis or across it"
+  },
+  {
+   "who": "hobbyist",
+   "text": "a box for my Raspberry Pi, 95 x 65 x 30 mm inside, 2 mm walls, printed in PLA",
+   "expect": "made",
+   "holds": [
+    95,
+    65,
+    30,
+    2
+   ],
+   "left_out": [
+    "Raspberry Pi"
+   ],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "box with a lid, 100x80x40, 2.5mm wall, PETG",
+   "expect": "made",
+   "holds": [
+    100,
+    80,
+    40,
+    2.5
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "A cute little PLA box 60 mm cube with 2 mm walls please",
+   "expect": "made",
+   "holds": [
+    60,
+    2
+   ],
+   "left_out": [
+    "cute",
+    "little"
+   ],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "a holder for a 25 mm tube that screws to the wall with two M4 screws",
+   "expect": "made",
+   "holds": [
+    25,
+    4
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "phone stand",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "size|phone|wide|thick|angle|load|how"
+   ]
+  },
+  {
+   "who": "hobbyist",
+   "text": "hook for a coat, holds 5 kg, one screw",
+   "expect": "ask",
+   "holds": [
+    49.03
+   ],
+   "left_out": [],
+   "about": [
+    "screw|far|size|reach|deep"
+   ]
+  },
+  {
+   "who": "hobbyist",
+   "text": "a plastic spacer 10mm long with a 4mm hole, 8mm outside",
+   "expect": "made",
+   "holds": [
+    10,
+    4,
+    8
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "Camera mounting plate, 60 x 40 x 6 mm aluminium, with a 6.5 mm hole in the middle",
+   "expect": "made",
+   "holds": [
+    60,
+    40,
+    6,
+    6.5
+   ],
+   "left_out": [
+    "Camera"
+   ],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "three identical plates 40 x 40 x 3 mm in steel with a 5 mm hole in the centre",
+   "expect": "made",
+   "holds": [
+    40,
+    3,
+    5
+   ],
+   "left_out": [],
+   "about": [],
+   "why": "the count of parts must be said, not silently dropped"
+  },
+  {
+   "who": "hobbyist",
+   "text": "a black bracket for a garage shelf, 220 mm deep, for 30 kg, with three M6 screws",
+   "expect": "made",
+   "holds": [
+    220,
+    294.2,
+    6
+   ],
+   "left_out": [
+    "garage",
+    "black"
+   ],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "Steel plate 12 cm by 8 cm, 5 mm thick, four 6 mm holes 1 cm from the corners",
+   "expect": "made",
+   "holds": [
+    120,
+    80,
+    5,
+    6,
+    10
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "a plate about 100 by 50, 4mm thick, two holes 5mm, 80 apart, aluminum",
+   "expect": "made",
+   "holds": [
+    100,
+    50,
+    4,
+    5,
+    80
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "hobbyist",
+   "text": "waterproof box 120 x 80 x 50 mm with 3 mm walls in ABS",
+   "expect": "ask",
+   "holds": [
+    120,
+    80,
+    50,
+    3
+   ],
+   "left_out": [],
+   "about": [
+    "waterproof|seal"
+   ],
+   "why": "waterproof changes the part, so it must not be passed over quietly"
+  },
+  {
+   "who": "hobbyist",
+   "text": "a bracket that carries 300 to 500 N, 180 mm deep, two M5 screws",
+   "expect": "ask",
+   "holds": [
+    180,
+    5
+   ],
+   "left_out": [],
+   "about": [
+    "300|500|load"
+   ],
+   "why": "two loads"
+  },
+  {
+   "who": "nonsense",
+   "text": "make me a sandwich",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "nonsense",
+   "text": "asdf qwer 12",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "nonsense",
+   "text": "a bracket made of love, 180 mm deep, carrying 300 N, two M5 screws",
+   "expect": "ask",
+   "holds": [
+    180,
+    300,
+    5
+   ],
+   "left_out": [],
+   "about": [
+    "love|material"
+   ]
+  },
+  {
+   "who": "nonsense",
+   "text": "a plate -50 x 40 x 5 mm",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "50|size|negative|less"
+   ]
+  },
+  {
+   "who": "nonsense",
+   "text": "a steel plate 100 x 50 x 0 mm",
+   "expect": "ask",
+   "holds": [
+    100,
+    50
+   ],
+   "left_out": [],
+   "about": [
+    "thick|0"
+   ]
+  },
+  {
+   "who": "nonsense",
+   "text": "a helicopter that carries four people",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "who": "nonsense",
+   "text": "",
+   "expect": "no",
+   "holds": [],
+   "left_out": [],
+   "about": []
+  }
+ ]
+}
