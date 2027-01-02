@@ -49,6 +49,9 @@ def _chains(xs):
 TRIES = 400          # MY CHOICE: kernel calls spent on one feature before what is still refused is reported as left
 
 
+BALL_FIRST = "refused ones first, by the ball"
+
+
 class Rounder:
     """rounds (or chamfers) a list of edges of a solid, each given as (edge, side, side) by features._edge_sides, and says which it could not do.
 
@@ -185,11 +188,30 @@ class Rounder:
         self.tight = [{**q, "why": f"a wall beside it curves more tightly than R{self.r:g}"} for q in listed([x for g in tight for x in g if too_tight(x, self.r)])]
         if not groups:
             return None, [], [x for g in tight for x in g], "none"
-        best = None
-        for order in ("all at once", "inside edges first", "outside edges first"):
+        best, hard = None, []
+        for order in ("all at once", *[BALL_FIRST] * 3, "inside edges first", "outside edges first"):
+            self.by_ball = []
             if order == "all at once":
                 body, did, left = self.together(self.solid, groups)
                 body, left = self.after(body, [x for g in did for x in g], left)
+            elif order == BALL_FIRST:          # what was refused beside the others' rounds goes on the body as it was; those rounds then end on it
+                more = [g for g in left if all(g is not q for q in hard)]
+                if self.kind != "fillet" or not more or self.calls >= TRIES:
+                    continue
+                hard += more
+                body, done, left = self.solid, [], []
+                for g in sorted(hard, key=lambda g: -sum(x[0].length for x in g)):
+                    ys = _still_there(body, g) if done else g
+                    new = self.rolled(body, ys, done) if ys else None
+                    body, done, left = (body, done, left + [g]) if new is None else (new, done + g, left)
+                if not done:
+                    continue
+                second = [(g, _still_there(body, g)) for g in groups if all(g is not q for q in hard)]
+                back = {id(q[0]): g for g, q in second if q}
+                body, did2, left2 = self.together(body, [q for _, q in second if q], done)
+                done = done + [x for q in did2 for x in back[id(q[0])]]
+                left = left + [g for g, q in second if not q] + [back[id(q[0])] for q in left2]
+                body, left = self.after(body, done, left)
             else:
                 first = [g for g in groups if turn(g) == (order == "inside edges first")]
                 if not first or len(first) == len(groups) or self.calls >= TRIES:
@@ -204,10 +226,10 @@ class Rounder:
                 body, left = self.after(body, done, left)
             size = sum(x[0].length for g in left for x in g)
             if best is None or size < best[0] - 1e-9:
-                best = (size, body, left, order)
+                best = (size, body, left, order, self.by_ball)
             if not left:
                 break
-        _, body, left, order = best
+        _, body, left, order, self.by_ball = best
         gone = [x for g in [*tight, *left] for x in g]
         done = [x for x in xs if all(x is not y for y in gone)]
         return (body if done else None), done, gone, order

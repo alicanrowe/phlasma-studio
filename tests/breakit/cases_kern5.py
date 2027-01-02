@@ -134,6 +134,14 @@ def beside_drum(w, R, r):
     return -(math.hypot(math.sqrt((R + r) ** 2 - (w + r) ** 2) - math.sqrt(R * R - w * w), r) - r)
 
 
+def under_boss(R=15.0, r=.5, n=2000):
+    """what the round of a top edge that touches a taller boss R does not take: near the point of touch the boss stands within r of the edge, and the round stops against it. The sliver is r - sqrt(r^2 - u^2) high at u
+    from the line of touch; the boss covers u up to sqrt(R^2 - x^2) - (R - r). (Added after the freeze: the first truth left this 0.177 mm3 out and was 1.2 % too high.)"""
+    X = math.sqrt(R * R - (R - r) ** 2)
+    F = lambda u: r * u - (u * math.sqrt(r * r - u * u) + r * r * math.asin(u / r)) / 2
+    return sum(F(min(r, math.sqrt(R * R - ((i + .5) * X / n) ** 2) - (R - r))) for i in range(n)) * X / n
+
+
 def C(name, truth, why, run, split="dev"):
     return Case(f"kern5/{name}", "fillet_rest", truth, why, run, split)
 
@@ -146,7 +154,7 @@ CASES = [
     C("good-webs-flush-with-a-bore-no-floor-round", "good", "the same with sharp pocket floors", lambda: built(star() + [rest(.5, **EDGE)], [((20, 0, 8), .5, 90), ((0, 20, 0), .5, 90)])),
     C("good-rim-that-ends-at-a-step", "good", "R0.5 on all outside edges of a plate 10 high on one side and 8 on the other, the step beginning where the pocket's corner arc begins", lambda: built(stepped(x=55.0) + [rest(.5, **EDGE)], [((60, 25, 8), .5, 90), ((40, 15, 10), .5, 90), ((20, 25, 10), .5, 90), ((80, 25, 8), .5, 90), ((55, 5, 10), .5, 90)])),
     C("good-upright-corner-rib-and-boss", "good", "R1 on every inside edge of a sloped rib against a boss on a plate", lambda: built(ribbed() + [rest(1.0, only="concave", allow_left=True)], [((30, 3, 8), 1, 90), ((math.sqrt(391), 3, 16), 1, beside_drum(3, 20, 1)), ((math.sqrt(391), -3, 16), 1, beside_drum(3, 20, 1)), ((0, 20, 8), 1, 90)])),
-    C("good-straight-edge-volume", "good", "R0.5 on the two top edges of the bar that touches its boss, alone: Pappus over their length, and round the foot of the boss, which the two lower ones run into", lambda: built(bar(30) + [{"id": "f", "type": "fillet", "r": .5, "edges": {"parallel": "x"}}], [((30, 15, 10), .5, 90), ((30, 15, 0), .5, 90)], (30 * 60 * 10 + PI * 225 * 16 - PI * 225 * 10 / 2, SQ * .25 * (240 + PI * (15 - .5 * OFF))), .01)),
+    C("good-straight-edge-volume", "good", "R0.5 on the two top edges of the bar that touches its boss, alone: Pappus over their length, and round the foot of the boss, which the two lower ones run into", lambda: built(bar(30) + [{"id": "f", "type": "fillet", "r": .5, "edges": {"parallel": "x"}}], [((30, 15, 10), .5, 90), ((30, 15, 0), .5, 90)], (30 * 60 * 10 + PI * 225 * 16 - PI * 225 * 10 / 2, SQ * .25 * (240 + PI * (15 - .5 * OFF)) - 2 * under_boss()), .01)),
     C("good-floor-rim-between-two-walls", "good", "R1 on the rim of a groove's floor and along the foot of both its walls, the edges named by a point each; the upright edges stay sharp, so nothing may be left gaping beside the walls", lambda: built(BLOCK + [named([(50, 0, 10), (35, 6, 10), (35, -6, 10)], 1.0)], [((50, 0, 10), 1, 90), ((35, 6, 10), 1, 90), ((50, 6, 15), 1e-9, 90)], (60 * 40 * 20 - 30 * 12 * 10, SQ * (12 - 2 * 30)), .02)),
     C("point-on-no-edge", "bad", "an edge is named by a point that lies on none", lambda: built(BLOCK + [named([(50, 0, 10.5)], 1.0)])),
     C("ball-bigger-than-the-corner", "bad", "R4 on the floor of a pocket with corners of R3, and no leave to skip", lambda: built([box("b", (0, 0, 0), (60, 40, 20)), prism("pk", [[10, 10, 3], [50, 10, 3], [50, 30, 3], [10, 30, 3]], 8, 20, mode="cut"), round_on("pk", "b", 4.0), rest(4, only="concave")])),
