@@ -1089,11 +1089,11 @@ def _buckles(f, M, mat, u, case):
     as long as the part's diagonal and free at one end, pi^2 E / 12 (t / 2 L)^2. Only when that is under SLENDER is the eigenvalue solved"""
     size = np.asarray(M.size, float)
     t = min([float(size.min())] + ([float(M._mw[0])] if getattr(M, "_mw", None) and M._mw[0] else []))
-    most, E = float(f.von_mises(u)[0].max()), mat["E"]
-    if f.wood:                                               # its soft way, and the stress itself, not the pull across the grain it is worth
-        from .fem import _vm
-        most, E = float(_vm(f.sig).max()), min(f.wood[0]["EL"], f.wood[0]["ET"])
-    floor = math.pi ** 2 * E / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(most, 1e-9)
+    from . import fem as F
+    top = float(f.von_mises(u)[0].max())
+    if f.wood:                                               # worth() is a pull across the grain, far below the stress along it: take the stress itself, beside the softest modulus
+        top = float(F._vm(f.sig).max())
+    floor = math.pi ** 2 * mat["E"] / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(top, 1e-9)
     if floor >= SLENDER:
         return (min(floor, 1e6), False)
     v = f.buckle(u, case)

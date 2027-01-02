@@ -4,10 +4,12 @@
   an edge to leave out is a sketch name as in `fillet` ({"of", "cap", "lines"}, {"of", "side"}, {"of", "meets"}), {"of": feature} (edges whose two faces that feature made), {"face": face} (every edge of a face, named as in skin_ext) or {"at": [x, y, z]} (edges
   through that point). Edges where the surface already runs on smoothly are no edges.
 
-All are tried at once. When the kernel refuses, the list is halved, the refused ones tried again on the body as it then is, and inside and outside edges done one after the other (Rounder). What still
+All are tried at once. When the kernel refuses, the list is halved and the refused ones tried again on the body as it then is, each also by ball_ext, which rolls the ball itself; then those by the ball first
+and the rest after, and inside and outside edges one after the other (Rounder). `by_ball` in the history counts the edges done that way, and `why` beside a left edge is what the ball met there. What still
 cannot be done is never dropped quietly: the feature fails and lists them, or, with "allow_left", it is made without them and they stand in the history row under `left` with their position and length.
 The result is measured, not believed (and a radius larger than a wall beside the edge curves is refused): a ball of radius r in a corner of angle q leaves the old edge r / sin(q / 2) - r outside the new surface, and an excepted edge must still lie on it."""
 import math
+import time
 
 import numpy as np
 
@@ -49,6 +51,9 @@ def _chains(xs):
 TRIES = 400          # MY CHOICE: kernel calls spent on one feature before what is still refused is reported as left
 
 
+BALL_FIRST = "refused ones first, by the ball"
+
+
 class Rounder:
     """rounds (or chamfers) a list of edges of a solid, each given as (edge, side, side) by features._edge_sides, and says which it could not do.
 
@@ -58,7 +63,7 @@ class Rounder:
     and the order that leaves the least length wins."""
 
     def __init__(self, solid, r, kind, spared=()):
-        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died, self.tight = solid, r, kind, list(spared), len(solid.solids()), 0, [], []
+        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died, self.tight, self.by_ball, self.why, self.rolls, self.longest, self.hung = solid, r, kind, list(spared), len(solid.solids()), 0, [], [], [], {}, 0, 0.0, False
 
     def cut(self, body, xs, before=()):
         """body with these edges (of that very body) rounded, or None; before: edges rounded earlier, which must keep their round"""
@@ -83,13 +88,60 @@ class Rounder:
             if bad:
                 return None, bad[0]
             return (new, "") if self.ill else KX.settled(new)          # a body whose file was broken before any round is no reason to refuse the round: the finished part is judged, and names the feature
-        state, new, why = KX.guarded(work)
+        t = time.monotonic()
+        state, new, why = KX.guarded(work, max(20, 10 * self.longest)) if self.hung else KX.guarded(work)          # once it has hung, it is given ten times what it took when it did come back
+        self.hung = self.hung or state == "slow"
+        if state == "ok":
+            self.longest = max(self.longest, time.monotonic() - t)
         if state in ("died", "slow"):
             self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]
         return new if state == "ok" else None
 
+    def rolled(self, body, xs, before=()):
+        """the same for one chain the kernel refuses, by ball_ext: the ball's path solved and the faces put together from it. Judged as the kernel's own results are, and by the volume its path asks for"""
+        from . import ball_ext as BE
+        from . import features as F
+        from . import kernel_ext as KX
+        from .skin_ext import gap
+        if self.kind != "fillet" or self.rolls >= TRIES:
+            return None
+        self.rolls += 1
+
+        def work():
+            new, ys, size = body, list(xs), 0.0
+            for g in _chains(ys):          # a neighbour's round may have cut the chain in pieces; faces change with each, so the later pieces are looked up again
+                es = [ys[i] for i in g]
+                es = es if new is body else _still_there(new, es)
+                v0 = new.volume
+                try:
+                    new, info = BE.roll(new, [x[0] for x in es], self.r)
+                except BE.NoRoll:          # the kernel carries a round on along edges that go on smoothly, asked or not: then so does the ball
+                    more = _run_on(new, es)
+                    if len(more) == len(es):
+                        raise
+                    new, info = BE.roll(new, [x[0] for x in more], self.r)
+                size += info["volume"]
+                if abs(new.volume - v0 - info["volume"]) > .1 * abs(info["volume"]) + self.r ** 3 + 3e-6 * v0:
+                    return None, f"the volume changed by {new.volume - v0:.4g} and the ball's path asks for {info['volume']:.4g}"
+            if len(new.solids()) != self.n or (new.volume > body.volume) != (size > 0):
+                return None, "no change, or more than one body"
+            if _missed(new, [*xs, *before], self.spared, self.kind, self.r, gap):
+                return None, "the round is not where it should be"
+            bad = KX.faults(new)
+            if bad:
+                return None, bad[0]
+            return (F._body(new), "") if self.ill else KX.settled(new)
+        state, new, why = KX.guarded(work)
+        if state == "ok" and new is not None:
+            self.by_ball += [_mid(x[0]) for x in xs]
+        else:
+            self.why[_name(xs)] = str(why)
+        return new if state == "ok" else None
+
     def together(self, body, groups, before=()):
         """(body, done, left): the largest set that goes in at once, by halving, and then each refused one again beside it"""
+        if not groups:
+            return body, [], []
         flat = lambda gs: [x for g in gs for x in g]
 
         def split(gs, have, now):
@@ -123,10 +175,20 @@ class Rounder:
                 if not xs:          # a neighbour's round has taken all of it: judged by where the surface is, like every other
                     continue
                 new = self.cut(body, xs, done)
+                new = self.rolled(body, xs, done) if new is None else new
                 if new is not None:
                     body, again, done = new, True, done + g
                     left = [q for q in left if q is not g]
         return body, left
+
+    def rows(self, left):
+        """listed(left), each with what the ball met there when it was tried"""
+        why = {k: v for k, v in self.why.items()}
+        mine = {}
+        for g in _chains(left):
+            for i in g:
+                mine[i] = why.get(_name([left[j] for j in g]))
+        return [{**q, **({"why": mine[i]} if mine.get(i) else {})} for i, q in enumerate(listed(left))]
 
     def run(self, xs):
         """(body or None, [edge triples done], [edge triples left], order used)"""
@@ -140,11 +202,30 @@ class Rounder:
         self.tight = [{**q, "why": f"a wall beside it curves more tightly than R{self.r:g}"} for q in listed([x for g in tight for x in g if too_tight(x, self.r)])]
         if not groups:
             return None, [], [x for g in tight for x in g], "none"
-        best = None
-        for order in ("all at once", "inside edges first", "outside edges first"):
+        best, hard = None, []
+        for order in ("all at once", *[BALL_FIRST] * 2, "inside edges first", "outside edges first"):
+            self.by_ball = []
             if order == "all at once":
                 body, did, left = self.together(self.solid, groups)
-                body, left = self.after(body, [x for g in did for x in g], left) if did else (body, left)
+                body, left = self.after(body, [x for g in did for x in g], left)
+            elif order == BALL_FIRST:          # what was refused beside the others' rounds goes on the body as it was; those rounds then end on it
+                more = [g for g in left if all(g is not q for q in hard)]
+                if self.kind != "fillet" or not more or self.rolls >= TRIES:
+                    continue
+                hard += more
+                body, done, left = self.solid, [], []
+                for g in sorted(hard, key=lambda g: -sum(x[0].length for x in g)):
+                    ys = _still_there(body, g) if done else g
+                    new = self.rolled(body, ys, done) if ys else None
+                    body, done, left = (body, done, left + [g]) if new is None else (new, done + g, left)
+                if not done:
+                    continue
+                second = [(g, _still_there(body, g)) for g in groups if all(g is not q for q in hard)]
+                back = {id(q[0]): g for g, q in second if q}
+                body, did2, left2 = self.together(body, [q for _, q in second if q], done)
+                done = done + [x for q in did2 for x in back[id(q[0])]]
+                left = left + [g for g, q in second if not q] + [back[id(q[0])] for q in left2]
+                body, left = self.after(body, done, left)
             else:
                 first = [g for g in groups if turn(g) == (order == "inside edges first")]
                 if not first or len(first) == len(groups) or self.calls >= TRIES:
@@ -159,13 +240,24 @@ class Rounder:
                 body, left = self.after(body, done, left)
             size = sum(x[0].length for g in left for x in g)
             if best is None or size < best[0] - 1e-9:
-                best = (size, body, left, order)
+                best = (size, body, left, order, self.by_ball)
             if not left:
                 break
-        _, body, left, order = best
+        _, body, left, order, self.by_ball = best
         gone = [x for g in [*tight, *left] for x in g]
         done = [x for x in xs if all(x is not y for y in gone)]
         return (body if done else None), done, gone, order
+
+
+def _name(xs):
+    return tuple(_mid(max((x[0] for x in xs), key=lambda e: e.length)))
+
+
+def _run_on(body, xs):
+    """these edges and those that go on smoothly from them"""
+    from . import features as F
+    all_ = F.select_edges(body, {}, {})
+    return next((g for g in ([all_[i] for i in c] for c in _chains(all_)) if any(x[0].wrapped.IsSame(y[0].wrapped) for x in g for y in xs)), xs)
 
 
 def _still_there(body, xs):
@@ -199,7 +291,7 @@ def named(solid, kind, edges, r):
     if left:
         raise ExtError(f"{kind} {r:g} failed: {len(left)} of {len(xs)} edges cannot take it, in the middle at " + ", ".join(str(q["at"]) for q in listed(left)[:12]) + (" ..." if len(left) > 12 else "")
                        + _reasons(R))
-    return body, {"order": order, **({"kernel_died": R.died[:10]} if R.died else {})}
+    return body, {"order": order, **({"by_ball": len(R.by_ball)} if R.by_ball else {}), **({"kernel_died": R.died[:10]} if R.died else {})}
 
 
 def fillet_rest(solid, f, r, made, names, num):
@@ -233,13 +325,13 @@ def fillet_rest(solid, f, r, made, names, num):
         raise ExtError("fillet_rest: no edge is left to round")
     R = Rounder(solid, r, kind, spared)
     new, done, left, order = R.run(keep)
-    rows, died = listed(left), ({"kernel_died": R.died[:10]} if R.died else {})
+    rows, died = R.rows(left), ({"kernel_died": R.died[:10]} if R.died else {})
     say = "in the middle at " + ", ".join(str(q["at"]) for q in rows[:12]) + (" ..." if len(rows) > 12 else "") + _reasons(R)
     if new is None:
         raise ExtError(f"fillet_rest {r:g}: no edge of {len(keep)} can take it, {say}")
     if rows and not f.get("allow_left"):
         raise ExtError(f"fillet_rest {r:g}: {len(rows)} of {len(keep)} edges cannot take it, {say} (leave them out by name, or say allow_left: true and they are listed in the history)")
-    return new, {"edges": len(done), "excepted": len(spared), "order": order, **died, **({"left": rows} if rows else {})}
+    return new, {"edges": len(done), "excepted": len(spared), "order": order, **({"by_ball": len(R.by_ball)} if R.by_ball else {}), **died, **({"left": rows} if rows else {})}
 
 
 def too_tight(x, r):
@@ -288,12 +380,22 @@ def _missed(new, xs, spared, kind, r, gap):
                 off = gap(q, skin)[0]
                 tol = min(.1, .5 * math.sin(phi / 2)) * want          # with the edge still sharp this point is want * sin(phi / 2) from both walls
                 near = want if off <= tol + 1e-4 else 0.0
-            if near and abs(near - want) <= .1 * want + 1e-4:
+            if near and abs(near - want) <= .1 * want + 1e-4 or kind == "fillet" and _by_ball(x, r, t, skin, gap):
                 ok = True
                 break
         if not ok:
             out.append(x[0])
     return out + [e for e in spared if all(gap(tuple(e.position_at(t)), skin)[0] > 1e-4 for t in TS)]
+
+
+def _by_ball(x, r, t, skin, gap):
+    """is the round where the ball in this corner leaves it? Needed where a wall is about as round as the ball: there the plain formula for two flat walls is off by more than a tenth"""
+    from . import ball_ext as BE
+    try:
+        c, q = BE.ball_at(x, r, t)
+    except BE.NoRoll:
+        return False
+    return gap(q, skin)[0] < 1e-3 * r + 1e-5 and gap(c, skin)[0] > r * (1 - 1e-3) - 1e-5
 
 
 def _param_at(edge, t):
