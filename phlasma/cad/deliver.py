@@ -68,7 +68,7 @@ def stock(shape, material, thickness=None, rho=None):
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
         t, sold = float(thickness), _sold(thickness, material)
         w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
-        return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"That includes {SPARE:g} mm to spare all round for cutting, our choice."}
+        return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"The size includes {SPARE:g} mm to spare all round for cutting, our choice."}
     for i in range(3):
         o = [j for j in range(3) if j != i]
         D = max(ext[j] for j in o)
@@ -77,7 +77,7 @@ def stock(shape, material, thickness=None, rho=None):
             L = math.ceil(ext[i] + FACING)
             return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
-    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"That includes {FACING:g} mm on each size for facing, our choice."}
+    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
 
 def item(name, qty, spec, note=""):

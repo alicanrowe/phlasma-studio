@@ -144,7 +144,7 @@ def _room(c):
 def _answer(c):
     """the value in the answer's own words: "Yes", or "Yes: 2.1x, at least 2x" """
     yes = "No" if c["status"] == "fail" else "Yes"
-    if c.get("limit") == 0 and c.get("value") == 0 and c["op"][0] == "<":
+    if c.get("limit") == 0 and c.get("value") == 0 and c["op"][0] == "<" and not str(c.get("question")).startswith("Can "):
         return f"{yes}: none found"
     if c.get("actual_text"):
         return f"{yes}: {c['actual_text']}" + (f" ({c['asked_text']})" if c.get("asked_text") else "")
