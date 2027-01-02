@@ -90,30 +90,10 @@ _TN = np.column_stack([_TP * (2 * _TP - 1), 4 * _TP[:, 0] * _TP[:, 1], 4 * _TP[:
 
 
 def mesh_part(src, maxh, curvature=1.0, grading=0.35, near=()):
-    """tet mesh of a STEP file or a build123d solid: solid_fea.mesh_geometry with Netgen's curvature refinement exposed (its default 2 doubles the element count of a small bracket with
+    """tet mesh of a STEP file or a build123d solid: solid_fea.mesh_apart with Netgen's curvature refinement exposed (its default 2 doubles the element count of a small bracket with
     screw holes). near: [(point, h)], places where the elements may be no larger than h. -> {"points", "tets"}"""
-    import os
-    import tempfile
-    from build123d import export_step
-    from netgen.meshing import MeshingParameters
-    from netgen.occ import OCCGeometry
-    tmp = None
-    if not isinstance(src, (str, os.PathLike)):
-        fd, tmp = tempfile.mkstemp(suffix=".step")
-        os.close(fd)
-        export_step(src, tmp)
-    try:
-        mp = MeshingParameters(maxh=float(maxh), grading=float(grading), curvaturesafety=float(curvature))
-        for q, h in near:
-            mp.RestrictH(*(float(x) for x in q), h=float(h))
-        m = S._glued(OCCGeometry(str(tmp or src))).GenerateMesh(mp)
-    finally:
-        if tmp:
-            os.unlink(tmp)
-    p, t, _, _ = S._netgen_mesh_to_arrays(m)
-    if not len(t):
-        raise ValueError("the mesher produced no tetrahedra")
-    return {"points": p, "tets": t}
+    m = S.mesh_apart(src, maxh, grading, curvature, [(*q, h) for q, h in near])  # in the mesher's own process: on macOS Netgen can't be loaded beside build123d
+    return {"points": m["points"], "tets": m["tets"]}
 
 
 class Stalled(Exception):

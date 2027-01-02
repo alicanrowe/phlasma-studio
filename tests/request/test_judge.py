@@ -1,6 +1,7 @@
 """request/judge.py, measure.py, fem.py and matdb.py against closed forms and hand-made feature trees.
 
 `python tests/request/test_judge.py` prints the errors against the closed forms at both levels; judge.py's docstring holds those seen on 1 Jan 2027."""
+import importlib.util
 import math
 import time
 
@@ -8,7 +9,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("build123d")
-pytest.importorskip("netgen")
+if importlib.util.find_spec("netgen") is None:  # not imported: on macOS it can't be loaded beside build123d
+    pytest.skip("no netgen", allow_module_level=True)
 pytest.importorskip("skfem")
 
 from phlasma.cad import features as FT  # noqa: E402

@@ -1,4 +1,4 @@
-"""Does an installed PHLASMA open and make a part? Starts `phlasma app`, fetches the page and its files, runs one spring to the end, closes it.
+"""Does an installed PHLASMA open and make a part? Starts `phlasma app`, fetches the page and its files, makes one spring and one loaded bracket, closes it.
 
   python tools/app_smoke.py      from any folder, with the phlasma that is installed; uses PHLASMA_APP_HOME, never your own runs"""
 import json
@@ -39,6 +39,13 @@ def main():
         assert v["status"] == "verified" and v["parts"] and v["checks"], v.get("failure") or v.get("view_error")
         assert get(f"/api/runs/{rid}/files/{v['parts'][0]['glb']}")[:4] == b"glTF"
         assert get(f"/api/runs/{rid}/export.zip")[:2] == b"PK"
+        said = json.loads(get("/api/parse", {"text": "an L bracket for a wall, 60 mm deep, that carries 100 N, two M5 holes"}))
+        assert said.get("verb") == "make", said
+        rid, t = json.loads(get("/api/runs", {"verb": "make", "job": said["job"]}))["id"], time.time()
+        assert b"event: done" in get(f"/api/runs/{rid}/events")
+        v = json.loads(get(f"/api/runs/{rid}/view"))
+        print(v["status"], v["headline"], f"{time.time() - t:.1f} s")
+        assert v["status"] == "verified" and len(v["checks"]) > 10, v.get("failure") or v.get("view_error")          # a loaded part: meshed and solved on this machine
         print("unavailable:", json.loads(get("/api/app"))["unavailable"] or "nothing")
         assert instance.stop() and p.wait(20) == 0
     finally:

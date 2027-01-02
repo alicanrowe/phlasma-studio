@@ -2,6 +2,7 @@
 
 The stress runs are judged against closed forms: F/A + M c/I on the clamp's spine, the Lame thick-wall cylinder, and a simply supported round bar
 (the same formulas the generators cite). The tolerances are MY CHOICE, set from a mesh refinement check on 1 Jan 2027."""
+import importlib.util
 import json
 import math
 import os
@@ -54,6 +55,12 @@ def make(tmp_path, monkeypatch):
     return go
 
 
+def needs_mesher():
+    """without importing it: on macOS Netgen can't be loaded beside build123d, and the app never does"""
+    if importlib.util.find_spec("netgen") is None:
+        pytest.skip("no netgen")
+
+
 def glb_attributes(path):
     b = open(path, "rb").read()
     j = json.loads(b[20:20 + struct.unpack("<I", b[12:16])[0]])
@@ -61,7 +68,7 @@ def glb_attributes(path):
 
 
 def test_clamp_frame_stress_matches_the_beam_formula(make, tmp_path):
-    pytest.importorskip("netgen")
+    needs_mesher()
     out, _ = make("clamp", CLAMP)
     path = str(tmp_path / "frame.glb")
     s = sims.solve("clamp", "frame-stress", CLAMP, out, path)
@@ -85,7 +92,7 @@ def test_clamp_frame_stress_matches_the_beam_formula(make, tmp_path):
 
 
 def test_tube_and_cap(make, tmp_path):
-    pytest.importorskip("netgen")
+    needs_mesher()
     job = {"pressure_mpa": 1, "inner_diameter_mm": 60, "length_mm": 150}
     out, _ = make("pressure_vessel", job)
     assert sims.solve("pressure_vessel", "tube-stress", job, out, str(tmp_path / "t.glb"))["compare"]["ratio"] == pytest.approx(1.0, abs=0.02)
@@ -94,7 +101,7 @@ def test_tube_and_cap(make, tmp_path):
 
 
 def test_shaft_bends_as_a_beam(make, tmp_path):
-    pytest.importorskip("netgen")
+    needs_mesher()
     job = {"radial_load_n": 800, "span_mm": 120, "rpm": 1500, "required_life_h": 20000, "torque_nm": 4}
     out, _ = make("shaft_bearing", job)
     s = sims.solve("shaft_bearing", "shaft-stress", job, out, str(tmp_path / "s.glb"))
