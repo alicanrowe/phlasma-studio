@@ -27,9 +27,13 @@ export function creases(geo, degrees = 28) {
 
 /** the small broken edge every finished part has: a thin band along each sharp outer edge, always facing the camera, so it is the same unbroken line from any side. Its width is set in the
  *  shader (a real 0.5 mm, never thinner than a pixel or so), so it catches the light like a bevel and grows as you come closer. */
-export function bevels(lines) {
+export function bevels(lines, stub = 0) {
   const P = lines.getAttribute('position').array, { one, two } = lines.userData, n = P.length / 6, pos = [], nor = [], along = [], side = [], f1 = [], f2 = [], ix = [];
+  // stub: a run of edge shorter than this is where a curve only just counts as sharp, and would show as a stray white speck
+  const up = new Map(), top = (k) => { while (up.has(k) && up.get(k) !== k) k = up.get(k); return k; }, key = (o) => `${Math.round(P[o] * 1e3)},${Math.round(P[o + 1] * 1e3)},${Math.round(P[o + 2] * 1e3)}`, long = new Map();
+  if (stub) { for (let i = 0; i < n; i++) { const a = top(key(6 * i)), b = top(key(6 * i + 3)); up.set(a, a); up.set(b, a); } for (let i = 0; i < n; i++) { const k = top(key(6 * i)); long.set(k, (long.get(k) || 0) + Math.hypot(P[6 * i + 3] - P[6 * i], P[6 * i + 4] - P[6 * i + 1], P[6 * i + 5] - P[6 * i + 2])); } }
   for (let i = 0; i < n; i++) {
+    if (stub && long.get(top(key(6 * i))) < stub) continue;
     const a = [P[6 * i], P[6 * i + 1], P[6 * i + 2]], b = [P[6 * i + 3], P[6 * i + 4], P[6 * i + 5]], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d); if (l < 1e-6) continue; d.forEach((x, k) => { d[k] = x / l; });
     const n1 = one.slice(3 * i, 3 * i + 3), n2 = two.slice(3 * i, 3 * i + 3), x = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], t1 = x(n1, d);
     if (n2[0] * t1[0] + n2[1] * t1[1] + n2[2] * t1[2] > 0.02) continue; // an inside corner has no edge to break
