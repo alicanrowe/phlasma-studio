@@ -61,7 +61,8 @@ ROWS = {
                       ("has enough metal", "has enough metal under its teeth", "Does the bore leave enough metal under the {0}'s teeth?"))],
                   (r"^pinion lewis", "Pinion teeth are strong enough", "Do the small gear's teeth hold?", GEAR), (r"^gear lewis", "Gear teeth are strong enough", "Do the large gear's teeth hold?", GEAR),
                   (r"hertz contact", "Tooth faces don't pit", "Do the tooth surfaces last?", GEAR), (r"pitch-line speed", "Teeth aren't too fast", "Is the speed right for teeth cut this way?", GEAR), (r"contact ratio", "Teeth hand over smoothly", "Is the next pair of teeth always in touch before the last one lets go?", GEAR),
-                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", GEAR), (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
+                  (r"do not overlap", "Teeth mesh without clashing", "Do the teeth stay out of each other as they turn?", GEAR), (r"is enough to run", "Teeth have room to turn", "Is there enough play between the teeth?", GEAR), (r"no more than usual", "Teeth are not too loose", "Is the play between the teeth no more than it should be?", GEAR),
+                  (r"tooth thickness", "Teeth are the right thickness", "Is the drawn tooth as thick as it should be?", GEAR),
                   (r"at least 17 teeth", "Pinion has enough teeth", "Are there enough teeth to keep their roots full?", GEAR), (r"face width at least", "Gears are wide enough", "Is the face wide enough for the tooth size?", GEAR), (r"face width at most", "Gears are not too wide", "Is the face narrow enough to share the load?", GEAR),
                   (r"tooth ratio", "Ratio is what you asked for", "Is the tooth count close enough to the ratio?", ["ratio"])],
     "pressure_vessel": [(r"flanges hold the end force", "Flanges hold the end force", "Are the tube's flanges thick enough for the pull of the bolts?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' proof", "Bolts hold the caps", "Do the bolts spring back when they are undone?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' separation", "Caps stay shut", "Do the bolts keep the caps clamped at full pressure?", ["pressure_mpa", "inner_diameter_mm", "min_wall_mm", "material", "yield_factor"]), (r"' slip", "Caps don't slide", "Do the bolts stop the caps sliding?", ["pressure_mpa", "inner_diameter_mm"]),
@@ -186,6 +187,12 @@ def _restate(verb, text, row, summary):
     if verb == "spur_gear" and re.search("do not overlap", text) and "mesh_overlap_fraction" in summary:
         from ..cad.spur_gear import OVERLAP_LIMIT
         row.update(value=100 * summary["mesh_overlap_fraction"], limit=100 * OVERLAP_LIMIT, op="<=", unit="% of a tooth")
+    elif verb == "spur_gear" and re.search("play between the teeth", text) and "backlash_mm" in summary:
+        from ..cad.gear_profile import BACKLASH_LEAST, BACKLASH_MOST
+        most = "no more than usual" in text
+        row.update(value=summary["backlash_mm"], limit=(BACKLASH_MOST if most else BACKLASH_LEAST) * float(summary["module_mm"]), op="<=" if most else ">=", unit="mm")
+        row["margin"] = round(row["limit"] / row["value"] if most else row["value"] / row["limit"], 3)
+        return
     elif verb == "spur_gear" and re.search("tooth ratio", text) and "ratio" in summary:
         want = float(summary["requirements"]["ratio"])
         row.update(value=100 * abs(summary["ratio"] - want) / want, limit=100 * float(summary["requirements"].get("ratio_tolerance", 0.03)), op="<=", unit="% off")

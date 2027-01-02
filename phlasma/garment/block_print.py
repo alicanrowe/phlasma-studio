@@ -256,12 +256,14 @@ def words(lines, head, was, edge, windows):
 def _save(path, pages):
     """pages = [(width, height, [drawing operators in mm])]"""
     from ..cad.sheet import pdf_type
-    objs, kids = [b"<< /Type /Catalog /Pages 2 0 R >>", None, *pdf_type(3)], []
+    objs, kids = [b"<< /Type /Catalog /Pages 2 0 R >>", None], []
+    type_ = 3 + 2 * len(pages)          # the two fonts come after the pages
     for w, h, s in pages:
         z = zlib.compress((f"{PT:.6f} 0 0 {PT:.6f} 0 0 cm\n" + "\n".join(s)).encode("latin-1"))
         objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(z) + z + b"\nendstream")
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w * PT:.2f} {h * PT:.2f}] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w * PT:.2f} {h * PT:.2f}] /Resources << /Font << /R {type_} 0 R /B {type_ + 1} 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
         kids.append(f"{len(objs)} 0 R")
+    objs += pdf_type(type_)
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()
     out, at = bytearray(b"%PDF-1.4\n"), []
     for i, b in enumerate(objs):
