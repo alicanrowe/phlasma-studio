@@ -160,7 +160,7 @@ def fit(ink, E, o, k):
     for dx in (0, -3, 3):
         for dy in (0, -3, 3):
             q = go(*go(o + np.array([dx, dy], float), k, few, 6.0, 5), few, 3.0, 5)
-            tries.append((round(cost(*q, few), 4), len(tries), q))
+            tries.append((round(cost(*q, few) + 10 * abs(q[1] / k0 - 1), 4), len(tries), q))          # between equals, the one that keeps the stated scale
     return go(*min(tries)[2], many, 3.0, 8)
 
 
@@ -268,6 +268,12 @@ def annotation(S, t, explained, cut, place):
             why[h["on"]] = "dimension or leader"
         if h.get("touches") is not None and (i in paired or explained.get(h["on"], 1) < 0.5):
             touched.setdefault(h["touches"], []).append(h["tip"])
+    for s in S:                     # an arc that stops at an arrow pointing along it is the line of an angle
+        if s["kind"] == "arc" and s["key"] not in why and explained[s["key"]] < 0.5:
+            for p, q in ((s["q"][0], s["q"][min(6, len(s["q"]) - 1)]), (s["q"][-1], s["q"][-min(7, len(s["q"]))])):
+                g = (p - q) / max(1e-9, np.hypot(*(p - q)))
+                if any(np.hypot(*(h["tip"] - p)) < 1.3 * h["len"] and h["dir"] @ g > 0.9 for h in t["heads"]):
+                    why[s["key"]] = "dimension or leader"
     ends = {s["key"]: (s["q"][0], s["q"][-1]) for s in S}
 
     def joined(p, me, skip=()):
@@ -352,7 +358,7 @@ def compare(ink, shape, v, name):
         ok = (p[:, 0] > m) & (p[:, 1] > m) & (p[:, 0] < x1 - x0 - m) & (p[:, 1] < y1 - y0 - m)
         return ok & (np.hypot(*(p + off - v["within"][:2]).T) < v["within"][2] - 3) if v.get("within") else ok
     at = lambda q: o + k * np.c_[q[:, 0], -q[:, 1]]
-    use = [q[s:e + 1] for q in E["sharp"] or solid for s, e in runs(inside(at(q)), 0) if e - s > 4]
+    use = [q[s:e + 1] for q in solid for s, e in runs(inside(at(q)), 0) if e - s > 4]
     if sum(len(q) for q in use) < 40:
         raise BadJob(f"view {name}: with this anchor and scale hardly any edge of the part falls inside the box: wrong place, scale or direction")
     from scipy.ndimage import map_coordinates
@@ -446,9 +452,12 @@ def compare(ink, shape, v, name):
     cuts = lambda p: (p[:, 0] < 1) | (p[:, 1] < 1) | (p[:, 0] > x1 - x0 - 2) | (p[:, 1] > y1 - y0 - 2)
     if v.get("within"):                                       # a detail is cut off at its circle: what goes on beyond it is not the part
         cuts = lambda p: np.hypot(*(p + off - v["within"][:2]).T) > v["within"][2] + 8
-    if v.get("within") or not any((q[[0, -1]] < 4).any() or (q[[0, -1]] > [x1 - x0 - 5, y1 - y0 - 5]).any() for _, q in edges):
-        for s in S:
-            if s["key"] not in why and cuts(s["q"]).any():
+    ends = cKDTree(np.concatenate([q[[0, -1]] for _, q in edges]))
+    for s in S:
+        c = cuts(s["q"])
+        if s["key"] not in why and c.any():
+            i = np.nonzero(c[:-1] != c[1:])[0]
+            if v.get("within") or not len(i) or ends.query(s["q"][i])[0].min() > 8:
                 why[s["key"]] = "runs out of the view"
     # and so does what lies on the same straight line as one of those
     L = [s for s in S if s["kind"] == "line"]
