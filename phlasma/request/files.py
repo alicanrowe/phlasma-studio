@@ -146,7 +146,7 @@ def write_all(spec, cand, params, fin, out, log):
     rows.append(_row("delivered STL file: volume against the judged part", abs(abs(m.volume) - vol) / vol, STL_TOL, "<=", "fraction", "STL opened again, volumes compared", "Does the STL hold the same part?"))
     files["stl"], files["glb"] = p(".stl"), p(".glb")
 
-    flat = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None)
+    flat, way = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None), None
     if flat:
         from ..cad.buildable import dxf_outline
         area = flat_dxf(solid, flat["normal"], p(".dxf"), spec.get("material"))
@@ -169,7 +169,18 @@ def write_all(spec, cand, params, fin, out, log):
         got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
-        say = WS.note(spec, q)
+        say, way = WS.note(spec, q), q["way"]
+        if q["sawn"]:          # a wooden part sawn from one board: its outline at full size, with a cross on every hole, to stick on the wood
+            from ..cad import blank
+            blank.pattern(solid, q["sawn"], p(".dxf"))
+            files["dxf"] = p(".dxf")
+        elif q["plate"]:          # an outline out of a plate, drilled across afterwards: the file to cut it from
+            from ..cad.buildable import dxf_outline
+            area = flat_dxf(solid, q["face"], p(".dxf"), spec.get("material"))
+            poly = dxf_outline(p(".dxf"))
+            rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
+                             "DXF opened again, closed loops found, area compared with the solid's section", "Does the DXF outline match the part?"))
+            files["dxf"] = p(".dxf")
         if q.get("blank"):          # a bent part is cut flat first: its cutting file, and the same flat pattern on the sheet
             from ..cad.buildable import dxf_outline
             from ..cad.unfold import write_flat
@@ -213,7 +224,7 @@ def write_all(spec, cand, params, fin, out, log):
     rec, ok, why = seal_record(spec, cand, params, fin, rows, files, out)
     files["record"] = rec
     log("files", written=sorted(files), record_ok=ok)
-    return files, {"rows": rows, "record_ok": ok, "record_why": why}
+    return files, {"rows": rows, "record_ok": ok, "record_why": why, "way": way}
 
 
 def _verify_kind(r, src):

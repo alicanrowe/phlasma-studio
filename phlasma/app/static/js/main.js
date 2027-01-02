@@ -523,7 +523,7 @@ function finished(s) {
   else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: v.files_say || 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = Math.max(fam.findIndex((r) => r.id === v.id), 0) || Math.max(0, fam.findIndex((r) => r.version === v.version));
   if (report) acts.push(h('button', { type: 'button', class: 'line', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb, howto.of(v) ? (howto.a.files || []).length - (v.howto?.files || []).length : 0), text: 'Files' }));
-  if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${at + 1} of ${fam.length}`));
+  if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${v.version || at + 1} of ${fam.length}`));
   if (!report && fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), 'aria-label': `Show version ${fam.length}, the newest`, text: 'Newest' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
   if (howto.of(v)) kids.push(howto.el);

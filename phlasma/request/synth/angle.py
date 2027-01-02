@@ -9,7 +9,7 @@ import math
 
 from ..grain import AXES, at_angle
 from ..matdb import MATERIALS
-from ._build import AX, arm_end, bend, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
+from ._build import AX, arm_end, bar, BAR_T, bend, SHEET_T, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
 
 LEG_MIN = 3.0          # mm, the thinnest leg or rib of a milled bracket. MY CHOICE: two to four times what shops quote as the least they can cut in aluminium (0.8 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining), so it is clamped and milled without care
 WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about the thinnest board a joiner would screw through. MY CHOICE
@@ -116,7 +116,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     lowA, lowB = (max([least] + [f.tneed for f in L]) for L in (A, B))
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
-        tA = tB = p.var("t", max(lowA, lowB), max(6.0, lowA, lowB), THICK, idA + idB, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
+        tA = tB = p.var("t", max(lowA, lowB, 6.5 if bar(spec) else 0.0), max(BAR_T[spec["material"]] if bar(spec) else SHEET_T, lowA, lowB), THICK, idA + idB, wall=True)
     elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said:
         deep = min([math.floor(DRILL * f.d) for f in A if f.kind == "bolt_pattern"] + [STOUT[2]])
         tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, most / 1.5))), max(1.2 * lo, min(STOUT[1] * t, most)), THICK, ids, wall=True) for n, low, ids, t, most in

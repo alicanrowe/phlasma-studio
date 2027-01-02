@@ -206,7 +206,9 @@ def _family(rid, a):
     try:
         unit = units.of_run(a)
         diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
-        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+        got = _count(*_counted())
+        first_ = got["same"].get(first, first)
+        return {"root": got["asked"].get(first_, first_), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
         return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
 
@@ -220,8 +222,9 @@ def _counted():
 @functools.lru_cache(2)
 def _count(top, mtime_ns, answered):
     """run id -> its number in its family, oldest first. The fix search's own runs get none until someone takes one.
-    "same": {run id: the earlier run with the same numbers and the same outcome, which stands for both}"""
-    at, fam, same, seen_ = {}, {}, {}, {}
+    "same": {run id: the earlier run with the same numbers and the same outcome, which stands for both}
+    "asked": {first run of a family: the first run of an older one that was asked for in the same words}: both are versions of one part, on the screen, in the folder's name and on the drawing alike"""
+    at, fam, same, seen_, asked, words_ = {}, {}, {}, {}, {}, {}
     for d in os.listdir(top):
         r = root_of(d)
         a = _asked(r) if r else {}
@@ -241,8 +244,11 @@ def _count(top, mtime_ns, answered):
             if seen_.setdefault(key, d) != d:
                 same[d] = seen_[key]
                 continue
-        fam.setdefault(first, []).append(d)
-    return {**{d: n for ids in fam.values() for n, d in enumerate(ids, 1)}, "same": same}
+        said = " ".join(re.findall(r"[a-z0-9.,]+", str(at[first].get("request") or "").lower()))
+        if said and at[first].get("origin") != "agent":
+            asked.setdefault(first, words_.setdefault((at[first]["verb"], said), first))
+        fam.setdefault(asked.get(first, first), []).append(d)
+    return {**{d: n for ids in fam.values() for n, d in enumerate(ids, 1)}, "same": same, "asked": asked, "many": {k: len(v) for k, v in fam.items()}}
 
 
 def version(rid):
@@ -260,7 +266,11 @@ def version(rid):
 def drawing(rid):
     """what goes in the title block of a run's sheets: the number all its versions share, and which version this is"""
     a = _asked(root_of(rid) or "") if root_of(rid) else {}
-    return f"PH-{_family(rid, a)['root'][-6:].upper()} {version(rid) or 1}" if a else ""
+    if not a:
+        return ""
+    first = _family(rid, a)["root"]
+    n = version(rid) or _count(*_counted())["many"].get(first, 0) + 1          # one the fix search made is the next version once someone takes it
+    return f"PH-{first[-6:].upper()} {n}"
 
 
 def about(verb):

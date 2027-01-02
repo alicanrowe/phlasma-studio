@@ -2064,19 +2064,9 @@ BENT = ("A36", "S235", "A1008_CS", "galvanised_CS", "5052_H32", "304_annealed", 
 
 
 def _too_thin(s, key):
-    """True when a hand sum says that no sheet a shop bends will do, so that a search isn't spent on it: with one screw above the other the upper one is pulled by the load's moment over their distance, and the
-    sheet bends round its washer by 6 T / t^2 or more (the final check of two such brackets read 6.1 and 8.4 with M5 and M8 washers on 4.75 mm aluminium, 2 Jan 2027). Only chooses what to look for first"""
-    from .matdb import MATERIALS as tab
-    i = next((i for i in s.get("interfaces") or [] if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern"), None)
-    f = (s.get("loads") or [{}])[0].get("force_n") if len(s.get("loads") or []) == 1 else None
-    on = f and next((x for x in s["interfaces"] if x["id"] == s["loads"][0]["on"]), None)
-    if not (i and on and i.get("layout") == "line" and i.get("dy") and not i.get("dx") and (i.get("count") or 0) > 1):
-        return False
-    k = "xyz".index(i["normal"][1])
-    at, t = (on.get("at") or [None] * 3)[k], max([x for x in stock_mm(key, s.get("grid") == "in")[0] if x <= 6.0], default=6.0)
-    if not isinstance(at, (int, float)):
-        return False
-    return 6 * math.hypot(*(x for n, x in enumerate(f) if n != k)) * abs(at) / (i["dy"] * (i["count"] - 1)) / t ** 2 > tab[key]["sy"] / ((s.get("limits") or {}).get("min_safety_factor") or tab[key]["sf"])
+    """no sheet or flat bar of this metal that a shop bends will do (synth/_build.py), so a search isn't spent on it"""
+    from .synth._build import BAR_T, SHEET_T, too_thin
+    return too_thin(s, key, BAR_T.get(key) or max([x for x in stock_mm(key, s.get("grid") == "in")[0] if x <= SHEET_T], default=SHEET_T))
 
 
 def _bent(spec, stages, opts):
@@ -2282,7 +2272,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         log("files_error", "error", error=f"{type(e).__name__}: {e}")
         doc.update(status="failed", reason=f"the design passed the final judge but its files could not be written and checked: {type(e).__name__}: {e}")
         return
-    doc["files"], doc["rows"] = files, fin["rows"] + extra["rows"]
+    doc["files"], doc["rows"], doc["way"] = files, fin["rows"] + extra["rows"], extra.get("way")
     doc["warnings"] += [str(r["warning"]) for r in extra["rows"] if r.get("warning")]
     bad = [r for r in doc["rows"] if not r["ok"]]
     if bad or not extra["record_ok"]:

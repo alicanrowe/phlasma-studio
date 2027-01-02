@@ -107,7 +107,7 @@ def read(job):
                 th = []
         fits = [{"d": i.get("d_mm"), "fit": i["fit"]} for i in spec.get("interfaces") or [] if i.get("fit") in ("H7", "press")]
         return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True, "m": {"spec": spec}, "root": root, "inch": spec.get("grid") == "in",
-                "asked": not any(a.get("key") == "process" for a in doc.get("assumed") or [] if isinstance(a, dict))}
+                "way": (doc.get("way") or {}).get("way"), "asked": not any(a.get("key") == "process" for a in doc.get("assumed") or [] if isinstance(a, dict))}
     if not isinstance(job.get("step"), str):
         raise BadJob('howto: give "run", a folder of `phlasma cad make`, or "step" and "material"')
     p = os.path.join(base, job["step"])
@@ -221,7 +221,11 @@ def thickest(material):
 
 def _sheet_cut(p, src, t, out, bent=None, whole=True):
     """`whole`: the file makes every hole, so its area can be held against the solid's"""
-    if t > thickest(p["material"]) + 0.05:
+    from ..request.ways import carried
+    who = carried(p["material"], t)          # no route is given that no cutting service's own list carries, unless a laser is what was asked for
+    if who is None and not (p["process"] == "laser" and p["asked"]) and bent is None:
+        return {"ok": False, "why": [f"No cutting service's list read here has {_mm(t)} mm {plain(p['material'])} for a laser."]} if t <= thickest(p["material"]) + 0.05 else {"ok": False, "why": [f"{_mm(t)} mm is thicker than any sheet of it on the cutting service's list, which ends at {_mm(thickest(p['material']))} mm."]}
+    if who is None and t > thickest(p["material"]) + 0.05:
         return {"ok": False, "why": [f"{_mm(t)} mm is thicker than any sheet of it on the cutting service's list, which ends at {_mm(thickest(p['material']))} mm."]}
     bad, lacks, warn = _shop(p, src, t, out, step=bent is None and whole)
     if bad:
@@ -231,11 +235,11 @@ def _sheet_cut(p, src, t, out, bent=None, whole=True):
         shutil.copyfile(src, dst)
     what = f"{_mm(t)} mm {plain(p['material'])}"
     ass = ["The outline is the finished size. The shop allows for the width of its own cut."]
-    if lacks:
+    if who is None:
         more = thicker(p["material"], t)
         ass.append(f"SendCutSend does not list {what}. Ask a shop that stocks it" + (f", or ask for the part again at {_mm(more)} mm, the next thicker sheet it lists." if more else "."))
-    return {"ok": True, "result": "bend" if bent else "laser", "headline": f"Laser cut it from {what}" + (", then bend it." if bent else "."), "why": ["Every wall and hole passes the cutting rules."], "machine": {"name": "Metal-cutting laser at a cutting service", "source": VENDOR}, "tools": [],
-            "assumes": ass, "stock_checked": not lacks, "warnings": warn, "by_hand": after(p, "laser"), "files": [_file(dst, out, "cut", "DXF cutting file", "The outline at full size, in mm." + (" Bend lines are on their own layer and are not cut." if bent else ""))]}
+    return {"ok": True, "result": "bend" if bent else "laser", "headline": f"Laser cut it from {what}" + (", then bend it." if bent else "."), "why": ["Every wall and hole passes the cutting rules."], "machine": {"name": "Metal-cutting laser at a cutting service", "source": who} if who else {"name": "Laser or waterjet at a shop that stocks it", "source": "not on a list read here, so ask"}, "tools": [],
+            "assumes": ass, "stock_checked": who is not None, "warnings": warn, "by_hand": after(p, "laser"), "files": [_file(dst, out, "cut", "DXF cutting file", "The outline at full size, in mm." + (" Bend lines are on their own layer and are not cut." if bent else ""))]}
 
 
 THICKEST = 25.4          # mm of metal this looks at a laser or a waterjet for (ours): the thickest sheet on the vendor's list is 19 mm
@@ -705,7 +709,11 @@ def howto(job, out, log, **opts):
             ways.append(("bench", lambda: by_bench(p, out, solid, failed)))
         elif p["process"] == "cnc" and not job.get("crib"):
             ways.insert(0, ("turn", lambda: by_lathe(p, out, solid)))
-        if p["process"] == "cnc" and p["asked"] and GROUP.get(p["material"]) != "wood":          # whoever asked for machining gets machining first
+        if p.get("way") in ("mill", "laser", "turn", "saw"):          # the way the part's own list and steps were written for comes first
+            ways.sort(key=lambda w: w[0] != {"mill": "cnc3"}.get(p["way"], p["way"]))
+            if p["way"] == "mill" and job.get("way") != "cnc3":
+                ways = [w for w in ways if w[0] != "laser"]
+        elif p["process"] == "cnc" and p["asked"] and GROUP.get(p["material"]) != "wood":          # whoever asked for machining gets machining first
             ways.sort(key=lambda w: w[0] == "laser")
     for way, go in ways:
         log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "bench": "Checking whether it can be finished by hand.", "turn": "Checking whether it can be turned from bar.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
