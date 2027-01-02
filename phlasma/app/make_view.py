@@ -251,6 +251,10 @@ def _face(r, N, iid, rest, yes):
         pull = re.search(r"([\d.]+) N (?:pull\b|on a)", r.get("method") or "") if rest in ("screw strength", "head pull-through") else None
         if pull:          # the same figure as the line above the checks and the report give, to the same two figures
             how += f" That pull is {_two(float(pull[1]))} N."
+            p, side = N.m.get("pull") or {}, re.search(r"and ([\d.]+) N shear", r.get("method") or "")
+            if p.get("by") == "balance" and float(pull[1]) > 1.05 * p["each_n"]:          # two figures for one screw: say which is which
+                how += (f" It is on the safe side: the calculation holds the rims of the holes fast, so the screws also work against each other. Balancing the load alone takes {_two(p['each_n'])} N"
+                        + (f", and the side push here, {_two(float(side[1]))} N, has the same cause" if side and float(side[1]) > 1.05 * p.get("side_n", 1e9) else "") + ". Choose wall plugs by that figure.")
         return {"name": n, "question": ask, "inputs": N.strong() + N.mine(iid, "screw", "count"), "say": how + " Worked out by hand, with the forces from the same calculation as the strength."}
     if rest == "screw withdrawal":
         kind, _ = timber.behind(N.spec)
@@ -929,6 +933,12 @@ def caveat_more(m, spec):
     who = "The screw" if p["screws"] == 1 else "Each screw" if p["hardest"] >= p["screws"] else "The screw that works hardest"
     t, low = p.get("taller"), p.get("lever_n") or p["each_n"]
     wide = p["each_n"] >= 1.5 * low          # the two ends of what the wall may do: only the washer carries the bending, or the whole back leg leans on the wall
+    if p.get("by") == "balance":
+        two = [x for x in p.get("each") or [] if x > 0.1 * p["each_n"]]
+        sides = f" The wall pushes back {p['below_mm']:.0f} mm below {'it' if len(two) == 1 else 'them' if p['hardest'] >= p['screws'] else 'that screw'}, and {_two(p['push_n'])} N there balances the pull." if p.get("below_mm") and p.get("push_n") else ""
+        return (f"The load tips the bracket away from what it is screwed to, with a turning moment of {_two(p['moment_nmm'] / 1000)} N m. {who} is pulled out with about {_two(p['each_n'])} N to hold that.{sides}"
+                " This counts on a wall as firm as wood and screws that don\u2019t give; plastic plugs give a little, and that eases the pull. A metal anchor in concrete can be pulled up to twice as hard."
+                + (f" With a back leg {t['by_mm']:g} mm taller it is about {_two(t['each_n'])} N." if t else ""))
     return f"The load tips the bracket away from what it is screwed to, and the screws hold it back. {who} is pulled out with {'up to ' if wide else ''}about {_two(p['each_n'])} N." + (f" That counts on the wall giving no support below the screws. Where the back leg bears on it right down to its lower edge, the pull is nearer {_two(low)} N. Nobody can promise that of a real wall, so go by the higher figure." if wide else "") + (f" With a back leg {t['by_mm']:g} mm taller it is {'at most ' if wide else ''}about {_two(t['each_n'])} N." if t else "")
 
 
@@ -973,7 +983,11 @@ def notes(m, job):
         warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
     p = m.get("pull") or {}
     if p.get("each_n"):
-        how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull" if p.get("by") == "washer" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
+        lever = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most"
+        how = {"leverage": lever, "balance": f"what balances the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, with the wall pushing back {p.get('below_mm') or 0:.0f} mm below the screw that works hardest",
+               "washer": "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull"}.get(p.get("by"), "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends")
+        if p.get("checked_n", 0) > 1.05 * p["each_n"]:
+            how += f". The screws and the part under their heads are checked for more, {_two(p['checked_n'])} N, because that calculation holds the rims of the holes fast"
         warn.append(f"Pull on the wall screws: up to {_two(p['each_n'])} N each. That is {how}. Tightening isn\u2019t counted.")
     if warn:
         out.append({"id": "warnings", "title": "Worth knowing", "items": list(dict.fromkeys(warn))})
@@ -1082,6 +1096,7 @@ def _drawn(root, spec, c, params, sub, ins):
     spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
     spec = settle(spec, solid)
     N = Names(spec, ins)
+    N.m = m
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
 
 

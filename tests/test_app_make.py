@@ -349,6 +349,10 @@ def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     assert v["caveat"] == "Wall plugs aren\u2019t checked: each must hold about 370\u202fN (38 kg)." and "54 mm taller it is about 110\u202fN (11 kg)" in v["caveat_more"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
     assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
     assert not seen()["caveat_more"] and "taller" not in seen()
+    even = {**pull, "each_n": 2097.3, "moment_nmm": 129447.8, "screws": 2, "hardest": 1, "by": "balance", "each": [0.0, 2097.3], "push_n": 2097.1, "below_mm": 61.7, "checked_n": 4460.7, "side_n": 294.2, "taller": None}
+    v = seen(pull=even)
+    assert "must hold about 2,100" in v["caveat"] and "turning moment of 130 N m" in v["caveat_more"] and "62 mm below it" in v["caveat_more"]
+    assert any("checked for more, 4,500 N" in x for n in v["notes"] for x in n["items"])
 
 
 def test_a_change_can_name_the_stock_it_starts_from():

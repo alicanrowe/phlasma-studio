@@ -1325,6 +1325,7 @@ def pulled(t, rec, fin):
     had = (fin.get("detail") or {}).get("pull")
     if not had or not t.space or "e_fixed" not in rec["free"]:
         return had
+    from .judge import balance
     s = next(s for s in t.space.specs if s["name"] == "e_fixed")
     now, arm = float(rec["params"]["e_fixed"]), had["arm_mm"]
     load = math.hypot(*(next(iter(t.spec["loads"]))["force_n"] or [0]))
@@ -1338,7 +1339,14 @@ def pulled(t, rec, fin):
             continue
         r = t.judge(t.spec, t.cand, {**rec["params"], "e_fixed": v}, "coarse")
         p = (r.get("detail") or {}).get("pull")
-        if "error" not in r and p and all(w["ok"] for w in r["rows"]) and p["each_n"] <= EASED * had["each_n"]:
+        if "error" in r or not p or not all(w["ok"] for w in r["rows"]):
+            continue
+        if had["by"] == "balance":                                # worked out the same way as the one it is set beside
+            try:
+                p = balance(t.spec, t.cand, {**rec["params"], "e_fixed": v}, p)
+            except (ValueError, ArithmeticError, RuntimeError):          # numpy's LinAlgError is a ValueError
+                continue
+        if p["each_n"] <= EASED * had["each_n"]:
             return {**had, "taller": {"set": {"e_fixed": v}, "by_mm": round(v - now, 3), "each_n": p["each_n"], "mass_g": r["mass_g"], "params": {**rec["params"], "e_fixed": v}}}
     return had
 
