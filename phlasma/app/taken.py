@@ -4,6 +4,8 @@ The run's record keeps its own wording for an audit. `say(entry, spec)` turns on
 know is given in the record's words with the shop talk taken out, so nothing that was assumed is ever lost."""
 import re
 
+from ..request import timber
+
 THE = {"mount": "screw", "holes": "screw", "load": "load", "bore": "hole", "held": "hole", "seat": "seat", "slot": "slot", "pocket": "pocket", "window": "opening", "lid": "lid screw", "peg": "peg"}
 SIDE = {"wall": "a wall", "floor": "something flat under it", "ceiling": "a ceiling"}
 
@@ -12,12 +14,13 @@ def _mm(v):
     return f"{float(v):.{4 if abs(v) >= 100 else 3}g} mm" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
 
 
-SCREW, EDGES = {}, [False]          # of the part that is being told about, set by `about`
+SCREW, EDGES, WOOD = {}, [False], [False]          # of the part that is being told about, set by `about`
 
 
 def about(spec):
     """what the lines lean on besides their own entry: the size of each group of screws, and whether the request placed its holes from an edge or a corner"""
     SCREW.clear()
+    WOOD[0] = timber.solid(spec)
     for f in spec.get("interfaces") or []:
         d = re.fullmatch(r"M([\d.]+)", str(f.get("screw") or ""))
         if d:
@@ -48,7 +51,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"material$", r"names no material|no material stated", lambda v, m, k: f"Material: {_material(v)}, because you didn\u2019t name one." if v else ""),
     (r"material$", r"'(.+?)' is taken as", lambda v, m, k: "" if _same(m[1], v) else f"Material: {_material(v)}, because you said only \u201c{m[1]}\u201d."),
     (r"process$", r"one thickness throughout", lambda v, m, k: "How it\u2019s made: bent from sheet, because you didn\u2019t say and it is one thickness all over. Milling it from a block would turn most of the block into chips."),
-    (r"process$", r"", lambda v, m, k: f"How it\u2019s made: {({'cnc': 'machined', 'laser': 'laser cut', 'sheet': 'bent from sheet', 'fdm': '3D printed'}).get(v, v)}, because you didn\u2019t say."),
+    (r"process$", r"", lambda v, m, k: f"How it\u2019s made: {({'cnc': 'sawn and sanded' if WOOD[0] else 'machined', 'laser': 'laser cut', 'sheet': 'bent from sheet', 'fdm': '3D printed'}).get(v, v)}, because you didn\u2019t say."),
     (r"loads$|context\.things$|units$|orientation$|size\.order$|base\.\w$|context\.(?:grid|held_mm|length_meaning|screw_length|clears_mm|pivot|motor|bearing|\w+_screw(?:_mm)?)$|approximate$", r"", lambda v, m, k: ""),
     (r"^grain$", r"not stated", lambda v, m, k: "Grain: along the arm, because you didn\u2019t say. Wood is many times stronger that way, and the arm is the longest part that carries the load." if "part that carries" in m.string else "Grain: along the longest side, because you didn\u2019t say."),
     (r"context\.board$", r"is the board's", lambda v, m, k: f"Board: {_mm(v)} thick, as you said. The bracket is sawn from it in one piece, so that is how wide it is seen from the front."),
@@ -56,6 +59,13 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"size_mm\.y$", r"planed board", lambda v, m, k: ""),
     (r"\.d[xy]$", r"follow the height of the back", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. Screws farther apart pull less, so they follow the height of the back."),
     (r"\.d[xy]$", r"stated height leaves room", lambda v, m, k: f"Space between the screws: {_mm(v)}, as far apart as the height you gave leaves room for."),
+    (r"\.counterbored$", r"longest screw", lambda v, m, k: "Screw heads: sunk in a counterbore, because the back is too thick there for the longest screw of this size to reach deep enough into what is behind it."),
+    (r"context\.behind$", r"", lambda v, m, k: "What the screws go into: a stud, as you said. It is taken as softwood, such as spruce or pine, with 12.7 mm of plasterboard in front of it." if str(v).startswith("stud") else "What the screws go into: timber, as you said. It is taken as softwood, such as spruce or pine." if str(v).startswith("timber") else ""),
+    (r"context\.depth$", r"", lambda v, m, k: "Depth: the one length you gave, read as how far the bracket stands out from the wall."),
+    (r"interfaces\.leg\.at$", r"up into the shelf", lambda v, m, k: f"Where the shelf screws go: {_mm(v)} out from the wall in the middle, toward the front of the arm, because you didn\u2019t say."),
+    (r"interfaces\.leg\.layout$", r"", lambda v, m, k: ""),
+    (r"interfaces\.leg\.screw$", r"", lambda v, m, k: f"Screws in the arm: {v}" + (" wood screws" if str(v).startswith("#") or "mm" in str(v) else "") + ", because you didn\u2019t name a size."),
+    (r"interfaces\.leg\.dx$", r"into the shelf", lambda v, m, k: f"Space between the shelf screws: {_mm(v)}, because you didn\u2019t give one."),
     (r"\.screw$", r"a wood screw", lambda v, m, k: f"Screws: {v} wood screws, because you didn\u2019t name a size."),
     (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one." + _spaced(v, k) if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
     (r"\.edge$", r"", lambda v, m, k: f"Holes to the edge: {_mm(v)}, because you didn\u2019t say. That is twice the hole\u2019s width."),
@@ -67,8 +77,8 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"\.screw$", r"no screw size", lambda v, m, k: f"Screws: {v}, because you didn\u2019t name a size."),
     (r"\.count$", r"not stated", lambda v, m, k: f"Number of screws: {v}, because you didn\u2019t say."),
     (r"\.count$", r"", lambda v, m, k: ""),
-    (r"interfaces\.mount$", r"how it is fixed", lambda v, m, k: f"Fixed with: {v}, because you didn\u2019t say how."),
-    (r"(?:^|\.)mount$", r"not stated", lambda v, m, k: f"Fixed to: {SIDE.get(v, v)}, because you didn\u2019t say what it goes on."),
+    (r"interfaces\.mount$", r"how it is fixed", lambda v, m, k: f"Held by: {v}, because you didn\u2019t say how."),
+    (r"(?:^|\.)mount$", r"not stated", lambda v, m, k: f"Mounted on: {SIDE.get(v, v)}, because you didn\u2019t say what it goes on."),
     (r"(?:^|\.)mount$", r"", lambda v, m, k: ""),
     (r"hole_d$", r"^(M[\d.]+) clearance", lambda v, m, k: f"Holes for the {m[1]} screws: {_mm(v)}, the standard size that lets the screw slide through (ISO 273)."),
     (r"hole_d$", r"tap drill for (M[\d.]+)", lambda v, m, k: f"Holes to be threaded {m[1]}: drilled {_mm(v)}."),

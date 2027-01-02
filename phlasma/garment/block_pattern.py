@@ -257,13 +257,23 @@ def order(verb, pieces, sa, leather, zip_mm, setback, unit="cm"):
     return sew
 
 
+HIDE = (1500.0, 1800.0)          # the usable rectangle of a whole cowhide, mm: Garrett Leather, as in block.HIDE_LENGTH
+
+
+def hides(width, used, unit="cm"):
+    """how many hides the layout in the cut file takes, in words: each typical whole cowhide gives HIDE. A count by the length used, so a layout longer than one hide has to be split by hand -> (how many, why)"""
+    n = max(1, int(np.ceil(used / HIDE[1] - 1e-9)))
+    per = f"{_bare(HIDE[0], unit)} x {cm(HIDE[1], unit)}"
+    return ("1 whole cowhide" if n == 1 else f"{n} whole cowhides"), f"Laid out as in the cut file, the pieces take {_bare(width, unit)} x {cm(used, unit)}, and a typical whole cowhide gives {per}" + ("." if n == 1 else ", so share the pieces out between the hides.")
+
+
 def shopping(verb, pieces, sa, width, used, leather, label, colour, area, zip_mm, seams_mm, t_mm, unit="cm"):
     """-> [{name, qty, spec, note}]"""
     up = (lambda v, s: float(np.ceil(v / s - 1e-9) * s))
     m2, inch = up(area * 1.3, 0.1), unit == "in"
     size = lambda a: f"{a * 10.7639:.0f} sq ft" if inch else f"{a:.1f} m²"  # noqa: E731
     roll = _inches(up((used + 50) / 914.4, 0.125) * 25.4, 8).removesuffix(" in")          # yards, to the next eighth
-    sheet = {"name": f"{colour.capitalize()} garment leather", "qty": 1, "spec": f"{t_mm:g} mm thick, " + (f"{size(m2)}" if inch else f"{m2:.1f} m² ({m2 * 10.7639:.0f} sq ft)"), "note": f"The pieces are {f'{area * 10.7639:.1f} sq ft' if inch else f'{area:.2f} m²'}; the other 30 % is for holes and edges (ours). Check that each piece fits the hide before buying."} if leather else \
+    sheet = {"name": f"{colour.capitalize()} garment leather", "qty": 1, "spec": f"{t_mm:g} mm thick, {hides(width, used, unit)[0]}, at least " + (f"{size(m2)}" if inch else f"{m2:.1f} m² ({m2 * 10.7639:.0f} sq ft)"), "note": f"The pieces are {f'{area * 10.7639:.1f} sq ft' if inch else f'{area:.2f} m²'}; the other 30 % is for holes and edges (ours). {hides(width, used, unit)[1]} Check that each piece fits the hide before buying."} if leather else \
             {"name": f"{colour.capitalize()} cotton twill", "qty": 1, "spec": f"8 oz, {roll} yd off a roll {_inches(width, 8)} wide" if inch else f"8 oz, {up(used + 50, 100) / 1000:.1f} m off a roll {width:g} mm wide", "note": "Length of the layout in the cut file. Wash it first: the pattern has nothing added for shrinkage."}
     thread = up(seams_mm * 3 / 1000, 10)
     return [sheet, {"name": "Separating metal zip" if verb == "vest" else "Closed-end metal zip", "qty": 1, "spec": f"5 mm teeth, {cm(zip_mm, unit) if inch else f'{zip_mm:.0f} mm'} long", "note": "Buy the next length up and shorten it at the top."},

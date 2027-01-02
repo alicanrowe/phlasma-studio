@@ -20,7 +20,7 @@ import re
 from ..cad import design as D
 from ..cad.threads import tap_drill
 from ..core.jobs import BadJob
-from .timber import SCREWS as WOOD_SCREWS
+from .timber import HOLES as WOOD_HOLES, SCREWS as WOOD_SCREWS
 from .units import G0, LB, SCREWS, quantities
 
 SCHEMA = "phlasma.request/1"
@@ -207,7 +207,7 @@ def _interface(raw, n):
             f["points"] = [[_num(c, f"{key}.points[{i}]") for c in p] for i, p in enumerate(pts)]
         if f["countersunk"] and f["counterbored"]:
             raise BadJob(f"{key} cannot be both countersunk and counterbored")
-        if f["counterbored"] and not f["screw"]:
+        if f["counterbored"] and not f["screw"] and not f.get("wood_screw"):
             raise BadJob(f"{key}: a counterbored hole needs a screw size")
     elif kind == "bore":
         _pick(f["fit"], FITS, key + ".fit")
@@ -1284,7 +1284,7 @@ def ground(spec, text=None, collect=False):
             continue
         if path in inter:
             continue
-        if key == "d_mm" and any(path == f"interfaces.{i['id']}.d_mm" and i.get("wood_screw") and _holds(WOOD_SCREWS[i["wood_screw"]], v) for i in s["interfaces"]):          # the shank of the wood screw that was asked for or assumed
+        if key == "d_mm" and any(path == f"interfaces.{i['id']}.d_mm" and i.get("wood_screw") and (_holds(WOOD_HOLES[i["wood_screw"]], v) or _holds(WOOD_SCREWS[i["wood_screw"]], v)) for i in s["interfaces"]):          # the hole for the wood screw that was asked for or assumed, or in an older request its shank
             continue
         der = [d for d in s["derived"] if _under(path, d["key"]) and _holds(d["value"], v)]
         if any(_under(path, a["key"]) and _holds(a["value"], v) for a in s["assumed"]):

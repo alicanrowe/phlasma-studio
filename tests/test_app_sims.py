@@ -133,7 +133,7 @@ def test_charts_pass_through_the_recorded_point(make, verb, job):
 
 
 def test_the_motors_are_charted_by_what_limits_them(tmp_path, monkeypatch):
-    """heat at 1.21x its limit and torque at 29x: the chart is the heat, through the recorded temperature; with torque closer, or two unlike motors, it is not one shared heat chart"""
+    """heat at 1.32x what its check asks (95 degrees over the room, where it warms up 72) and torque at 29x: the chart is the heat, through the recorded temperature; with torque closer, or two unlike motors, it is not one shared heat chart"""
     from phlasma.cad.lifecycle import thermal_check
     monkeypatch.setenv("PHLASMA_APP_STRICT", "1")
     work = tmp_path / "verify" / "work"
@@ -147,7 +147,7 @@ def test_the_motors_are_charted_by_what_limits_them(tmp_path, monkeypatch):
     (work / "thermal.json").write_text(json.dumps(hot))
     (work / "drives.json").write_text(json.dumps(drives((44.0, 29.0))))
     c, = charts.build("stage", {}, str(tmp_path))
-    assert c["id"] == "heat" and c["limit"]["value"] == 130 and c["limit"]["met"] is True and c["point"]["y"] == pytest.approx(hot[0]["value"], rel=1e-4) and "1.21" in c["point"]["label"] and "19\u00d7" in c["note"]
+    assert c["id"] == "heat" and c["limit"]["value"] == 130 and c["limit"]["met"] is True and c["point"]["y"] == pytest.approx(hot[0]["value"], rel=1e-4) and "1.32" in c["point"]["label"] and "19\u00d7" in c["note"]
     (work / "drives.json").write_text(json.dumps(drives((1.6, 29.0))))
     assert [c["id"] for c in charts.build("stage", {}, str(tmp_path))] == ["motor-x", "heat-y"]
 

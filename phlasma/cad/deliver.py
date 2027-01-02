@@ -54,11 +54,13 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None, rho=None, turned=False):
-    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger"""
+def stock(shape, material, thickness=None, rho=None, turned=False, sold=None):
+    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger.
+    `sold`: the thickness of the plate to buy, where the caller knows the list it is on"""
     from .drawing import holes
     from .materials import MATERIALS
-    from .sheet import look, size as fig
+    from .sheet import _plain, look
+    fig = lambda v: _plain(v, 2)          # always mm: the window puts a list into inches
     hs = holes(shape)
     bb = shape.bounding_box()
     ext = [bb.size.X, bb.size.Y, bb.size.Z]
@@ -67,7 +69,7 @@ def stock(shape, material, thickness=None, rho=None, turned=False):
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
-        t, sold = float(thickness), _sold(thickness, material)
+        t, sold = float(thickness), sold or _sold(thickness, material)
         w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
         return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"The size includes {SPARE:g} mm to spare all round for cutting, our choice."}
     for i in range(3):
@@ -77,7 +79,7 @@ def stock(shape, material, thickness=None, rho=None, turned=False):
             D += TURNING if turned else 0.0
             got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
             L = math.ceil(ext[i] + FACING)
-            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
+            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, "long": L, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
     return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
@@ -90,6 +92,16 @@ def size(label, value, a, b, side="", unit="mm"):
     return {"label": label, "value": round(float(value), 3), "from": [float(x) for x in a], "to": [float(x) for x in b], "unit": unit, "side": side}
 
 
+def _bar(mine, material):
+    """one row for everything sawn from round bar of one size: the length to buy, and what each piece of it becomes"""
+    from .sheet import _plain
+    d, n = mine[0]["stock"]["d"], sum(m["quantity"] for m in mine)
+    say = lambda m: f"{m['quantity']} x {m['title'][:1].lower() + m['title'][1:] if m['title'][1:2].islower() else m['title']}, {m['stock']['long']:g} mm" + (" each" if m["quantity"] > 1 else "")
+    kg = [m["stock"]["kg"] * m["quantity"] for m in mine if m["stock"].get("kg")]
+    return {**item(f"Round bar, {material(mine[0]['material'])}", 1, f"{_plain(d, 2)} mm across, {sum(m['stock']['long'] * m['quantity'] for m in mine):g} mm long",
+                   f"One length, sawn into {n} pieces: {'; '.join(map(say, mine))}. Each piece includes {FACING:g} mm for the saw and for facing its ends, our choice."), **({"kg": round(sum(kg), 3)} if len(kg) == len(mine) else {})}
+
+
 def lists(out, buy, todo):
     """write both lists -> {"buy": path, "todo": path}. The metal for every part made here (made.json, from `part`) comes first, then what the generator names; equal rows become one"""
     from .sheet import material
@@ -98,9 +110,17 @@ def lists(out, buy, todo):
             made = json.load(f)
     except (OSError, ValueError):
         made = {}
-    rows = []
+    rows, bars = [], {}
+    for m in made.values():
+        if (m.get("stock") or {}).get("d") and m["stock"].get("long"):          # round bar of one size is bought as one length, and the pieces are sawn from it
+            bars.setdefault((material(m["material"]), m["stock"]["d"]), []).append(m)
     for m in made.values():
         if m.get("stock"):
+            mine = bars.get((material(m["material"]), m["stock"].get("d")), [])
+            if sum(x["quantity"] for x in mine) > 1:
+                if m is mine[0]:
+                    rows.append(_bar(mine, material))
+                continue
             q, t = m["stock"], m["title"]
             rows.append({**item(f"{q['shape'].capitalize()}, {material(m['material'])}", m["quantity"], q["say"], f"For the {t[:1].lower() + t[1:] if t[1:2].islower() else t}." + (f" {'Each' if m['quantity'] > 1 else 'It'} weighs {weight(m['kg'])} when finished." if m.get("kg") else "") + (f" {q['spare']}" if q.get("spare") else "")), **({"kg": round(q["kg"] * m["quantity"], 3)} if q.get("kg") else {})})
     for r in buy:
@@ -255,13 +275,14 @@ def threads(text):
 
 def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, log=None, bought=False, **kw):
     """<name>.step, and <name>.svg and .dxf of `draw` (the solid itself when left out) -> (files, sheet report). A drawing that fails is reported, never hidden.
+    finish="profile": an outline cut from plate whose edges may stay as cut, save the ones `fine` names.
     bought: the metal for it is already on the generator's own shopping list. data, rings: a gear's table and circles (drawing.sheet)"""
     from . import drawing as DR
     from .materials import MATERIALS
     files = {f"{name}_step": step(solid, os.path.join(out, name + ".step"), title)}
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
     shape, mat, qty = draw if draw is not None else solid, kw.get("material"), int(kw.get("quantity") or 1)
-    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": "cut" if mat in MATERIALS or mat in DENSITY else None}
+    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": kw.get("finish") or ("cut" if mat in MATERIALS or mat in DENSITY else None), "fine": kw.get("fine")}
     got = None
     try:
         got = None if bought or not mat else stock(shape, mat, kw.get("thickness"), turned=bool(kw.get("turned")))

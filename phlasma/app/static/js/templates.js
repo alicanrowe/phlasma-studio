@@ -10,10 +10,10 @@ const T = {
   shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} {~radial_load_n} at {rpm} for {required_life_h}',
     tail: 'Turning against {torque_nm}, loaded {load_position} along, at least {min_bore_mm} thick, in {shaft_material}' },
   screw_jack: { main: 'A screw jack that lifts {load_n} {~load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
-  spur_gear: { main: 'A {ratio} gear pair for {torque_nm} at {pinion_rpm}', tail: 'Built so the teeth, keys and shafts hold {design_factor} that torque, in {material}' },
+  spur_gear: { main: 'A {ratio} gear pair for {torque_nm} {?torque_nm:on the small gear} at {pinion_rpm}', tail: 'Built so the teeth, keys and shafts hold {design_factor} that torque, in {material}' },
   pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
-  vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} seams cut from a {width_mm} width' },
-  skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} seams cut from a {width_mm} width' },
+  vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} of seam allowance. Cut from cloth {width_mm} wide' },
+  skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} of seam allowance. Cut from cloth {width_mm} wide' },
   shaft_key: { main: 'A key for a {shaft_diameter_mm} shaft, carrying {torque_nm} in a {hub_length_mm} hub', tail: 'Built for {safety_factor} the load, with a key {min_key_length_mm}' },
 };
 
@@ -23,12 +23,12 @@ export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
-const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
+const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{\?\w+:[^}]+\}|\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '?' ? { place: t.slice(t.indexOf(':') + 1, -1), of: t.slice(2, t.indexOf(':')) } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
 /** small counts are words, so "four 5 mm holes" never reads as 45 */
 export const inWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 /** what an amount feels like, said right after it in the sentence */
 const LOADS = ['force_n', 'radial_load_n', 'load_n'];
-export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
+export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 && /^lb/.test(as || '') ? ` (${num(Number((v / 4.448 / 0.1016).toPrecision(2)))}\u00a0lb on a 4\u00a0in handle)` : k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {
@@ -49,7 +49,8 @@ export function compose(verb, title, inputs) {
     const name = title || 'Part';
     return { main: [{ text: `${/^[aeiou]/i.test(name) ? 'An' : 'A'} ${low(name)}` }, ...listed(lead, ' with ')], tail: tail.length ? listed(tail, 'With ') : [] };
   }
-  const main = split(t.main), tail = split(t.tail);
+  const hide = by.get('material')?.value === 'leather'; // leather is bought by the hide, cloth off a roll
+  const main = split(t.main), tail = split(hide ? t.tail.replace('Cut from cloth', 'Cut from hides') : t.tail);
   const ok = (toks) => toks.every((k) => !k.key || by.has(k.key));
   if (!ok(main)) return compose(null, title, inputs);
   const shown = new Set([...main, ...tail].map((k) => k.key));
@@ -84,7 +85,7 @@ export function choiceLabel(input, v) {
 /** the sentence as plain text, kept as the request of an edited run */
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
-  const say = (t) => { if (t.text) return t.text; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
+  const say = (t) => { if (t.text) return t.text; if (t.place) return by.get(t.of)?.placed ? t.place : ''; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
     const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || (i.count && inWords[i.value]) || [inWriting(i, i.value), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('').replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
 }

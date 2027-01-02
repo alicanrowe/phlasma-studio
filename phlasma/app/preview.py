@@ -38,7 +38,7 @@ def _stage(job, s, man, design):
 def _spring(job, s, man, design):
     from ..cad import spring as SP
     G = float(job["g_gpa"]) if "g_gpa" in job else 0.5 * sum(SP.G_BAND)
-    b = SP.design(float(job["force_n"]), float(job["deflection_mm"]), s["wire_mm"], s["index"], G * 1000.0, float(job.get("clash", 0.15)))
+    b = SP.design(float(job["force_n"]), float(job["deflection_mm"]), s["wire_mm"], s["index"], G * 1000.0, float(job.get("clash", 0.15)), aim=True)
     return {**s, "mean_diameter_mm": b["D"], "active_coils": b["Na"], "total_coils": b["Nt"], "rate_n_per_mm": b["k"], "free_length_mm": b["L0"], "solid_length_mm": b["Ls"], "force_at_solid_n": b["Fs"]}, man, None, None
 
 

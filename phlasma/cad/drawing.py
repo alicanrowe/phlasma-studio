@@ -134,7 +134,7 @@ def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, f
     if not hasattr(shape, "project_to_viewport"):           # a generic Shape from a STEP read
         from build123d import Compound
         shape = Compound(shape.wrapped)
-    was = S.INCH.set(S._inch() if inch is None else bool(inch))
+    was = S.INCH.set(("wood" if (meta or {}).get("finish") == "wood" else True) if (S._inch() if inch is None else inch) else False)          # wood is measured with a tape: fractions too
     try:
         pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped, threads, rings, picture, notes, zones)
     finally:

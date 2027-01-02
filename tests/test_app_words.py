@@ -85,7 +85,7 @@ def test_versions_are_named_by_what_changed(tmp_path, monkeypatch):
     v, _ = runs.new_run("garment", "vest", {"chest_mm": 1000, "length_mm": 620}, request="a vest, 100 cm chest, 62 cm long")
     w, _ = runs.new_run("garment", "vest", {"chest_mm": 1040, "length_mm": 620}, parent=v, request="a vest, 100 cm chest, 62 cm long")
     rows = {r["id"]: r for r in runs.listing()}
-    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width fixed at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer fixed"]
+    assert [rows[i]["label"] for i in ids] == ["First version", "Opening 80 \u2192 100 mm", "Frame material 6061-T6 aluminium \u2192 304 stainless and frame width locked at 30 mm", "Frame material 304 stainless \u2192 6061-T6 aluminium and frame width no longer locked"]
     assert {rows[i]["root"] for i in ids} == {ids[0]} and rows[w]["label"] == "Chest 100 \u2192 104 cm" and rows[w]["root"] == v
     assert rows[ids[0]]["summary"] == "opening 80 mm, throat 60 mm, clamp force 2000 N"
 
@@ -102,7 +102,7 @@ def test_what_changed_reports_values_and_verdicts():
     c = v(check(125, 100, unit="mm", name="Screw reaches the full opening"), check(1.5, 2, name="Frame spine holds the load"))
     r = W.compare(b, a)
     assert r["sentence"] == "Every check still passes. Nearest its limit of those that moved: screw reaches the full opening, 105 mm \u2192 125 mm." and [q["name"] for q in r["checks"]] == ["Screw reaches the full opening"]
-    assert W.compare(c, b)["sentence"].startswith("Back of the frame holds the load: this check passed before and fails now.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
+    assert W.compare(c, b)["sentence"].startswith("The back of the frame bends for good under the load. This passed before.") and W.compare(b, c)["sentence"].startswith("Every check passes now.")
     assert W.compare(b, b) == {"checks": [], "results": [], "sentence": "Every check still passes."}
 
 
@@ -115,7 +115,7 @@ def test_what_changed_names_the_biggest_drop_in_margin():
             W._check(c, {}, None)
         return out
     said = W.compare(v(1.98, 2.2), v(2.6, 2.4))["sentence"]
-    assert said.startswith("Every check still passes; the biggest drop in margin is screw stays straight, from 2.6\u00d7 to 1.98\u00d7 what\u2019s needed.")
+    assert said.startswith("Every check still passes; the screw\u2019s resistance to bowing fell most, from 2.60\u00d7 to 1.98\u00d7 what\u2019s needed.")
     assert "drop" not in W.compare(v(2.6, 2.4), v(1.98, 2.2))["sentence"]
 
 
@@ -196,7 +196,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load: no, only 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "It bends for good the first time it is tightened: 0.41\u00d7 what's needed."
     assert server.words is W
 
 
@@ -232,7 +232,7 @@ def test_a_refusal_that_leaves_no_design_stays_a_refusal(tmp_path):
     for verb, error in (("clamp", "clamp: no M6-M12 screw makes 5000 N"), ("stage", "stage: even a 30 mm base plate sags more"), ("clamp", "clamp: no frame with arm a [14, 14] mm")):          # the last one left nothing behind
         assert nearest.make(str(tmp_path), verb, CLAMP, {"status": "bad_job", "error": error}) is False and nearest.folder(str(tmp_path)).endswith("out")
     r = W.refusal("clamp", {**CLAMP, "a_mm": [9, 9]}, error, [])
-    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width fixed at 9 mm."
+    assert r["reason"] == "No frame here takes 2000 N with a 60 mm throat and the frame width locked at 9 mm."
 
 
 def test_lighter_never_buys_less_safety():
@@ -347,7 +347,7 @@ def test_a_failure_is_said_in_plain_words():
 
 def test_sizes_let_go_together_are_said_together():
     d = W.changes("clamp", {**CLAMP, "a_mm": [14, 14], "t_mm": [12, 12]}, {**CLAMP, "force_n": 1000})
-    assert W.label(d).endswith("rame width and plate thickness no longer fixed")
+    assert W.label(d).endswith("rame width and plate thickness no longer locked")
 
 
 def test_how_good_the_figure_is_says_what_is_left_after_allowing_for_it():
@@ -371,3 +371,93 @@ def test_sentences_about_a_part_read_in_inches():
     u = units.Units({"size_x": "in"}, [{"key": "size_x", "unit": "mm"}])
     assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.004 in"
     assert units.say("at least 120.65 \u00d7 76.2 mm", u) == "at least 4 3/4 \u00d7 3 in"
+
+
+# ---- what a check compares (round ten)
+def _bare_check(name, value, limit, op=">=", unit="x", **kw):
+    return {"id": name, "name": name, "question": "", "status": "pass" if (value >= limit if op == ">=" else value <= limit) else "fail", "value": value, "limit": limit, "op": op, "unit": unit, "margin": None, "yes_no": False, "method": "", "source": "", "assumes": "", "inputs": [], **kw}
+
+
+def test_a_motor_is_judged_by_how_much_warmer_than_the_room_it_gets():
+    c = _bare_check("X motor stays cool enough", 107.0, 130.0, "<=", "\u00b0C", method="copper loss 9.10 W (2 phases x I^2 x R, R +10 %) over the motor's outer area at h = 10 W/m2K: +72 K on 35 C; limit is the winding's insulation class (x)")
+    W.restate(c)
+    assert (c["value"], c["limit"]) == (72.0, 95.0) and c["recorded"]["value"] == 107.0
+    assert abs(W.room(c) - 95 / 72) < 1e-9          # by hand: (130 - 35) / (107 - 35) = 1.32, not 130 / 107 = 1.21
+    W.restate(c)          # a view is dressed again each time it is read
+    assert c["value"] == 72.0
+
+
+def test_a_clamp_that_stays_bent_has_no_figure_for_repeated_use():
+    v = {"verb": "clamp", "checks": [_bare_check("Inside corners hold the load", 0.5, 2.0), _bare_check("Frame survives repeated use", 0.04, 1.0)]}
+    for c in v["checks"]:
+        c["short"] = W.short(c)
+    worst = W.bent(v)
+    tired = v["checks"][1]
+    assert worst["short"] == "0.25\u00d7 what's needed" and tired["yes_no"] and tired["status"] == "fail" and "first time" in tired["reason"]
+    assert [c["name"] for c in W.rank(v["checks"])][0] == "Inside corners hold the load"
+    v = {"verb": "clamp", "checks": [_bare_check("Inside corners hold the load", 1.4, 2.0), _bare_check("Frame survives repeated use", 0.7, 1.0)]}          # too weak for the margin, but it springs back: its wear does mean something
+    assert W.bent(v) is None and not v["checks"][1]["yes_no"]
+
+
+def test_a_margin_inside_the_figures_own_error_is_too_close_to_call():
+    c, back = _bare_check("Holds the load", 2.06, 2.0), _bare_check("Strength figure is good enough to go by", 7.8, 10.0, "<=", "%", back=True)
+    for q in (c, back):
+        q["short"] = W.short(q)
+    got = W.closest([c, back])
+    assert got["unsure"] and got["text"] == "Too close to call: how well it holds the load, 1.03\u00d7 what's needed, and that figure is only good to about 8%."
+    c.update(value=2.3)
+    c["short"] = W.short(c)
+    assert not W.closest([c, back]).get("unsure")
+
+
+def test_the_clamps_screw_says_how_its_ends_are_held():
+    from phlasma.app import working
+    from phlasma.cad import clamp
+    from phlasma.cad.materials import MATERIALS
+    m = MATERIALS["8.8_steel"]
+    _, man, *_ = clamp.build_jobs({"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}, clamp.screw_for({"opening_mm": 80, "force_n": 2000, "hand_torque_nm": 5}))
+    row = next(f for f in man["stages"]["formulas"] if f["name"].startswith("screw does not bow"))
+    s = working.say("Screw stays straight", row["source"], "", "")["method"]
+    # by hand: M8, d3 = 8 - 1.2269 x 1.25 = 6.466 mm, 87 mm long, pi^3 E d3^4 / (64 L^2) / 4 = 5793 N over the hand's 5000 / (0.2 x 8) = 3125 N
+    d3 = 8 - 1.2269 * 1.25
+    loose = 3.141592653589793 ** 3 * m["E"] * 1000 * d3 ** 4 / (64 * 87 ** 2) / 4 / 3125
+    assert abs(loose - 1.85) < 0.01 and "held from moving sideways" in s and "1.85" in s
+    assert "87 mm" in working.say("Screw stays straight", row["source"].replace("free to slide sideways", "x"), "", "")["method"]          # a run saved before
+
+
+def test_gear_torque_is_on_the_small_gear_unless_the_large_one_is_named():
+    from phlasma.app import parse
+    at = lambda t: parse.parse(t)
+    assert at("A 3 to 1 gear pair for 5 N m at 600 rpm")["job"]["torque_nm"] == 5
+    got = at("A 3 to 1 gear pair for 15 N m on the large gear at 600 rpm")
+    assert got["job"]["torque_nm"] == 5 and "on the large gear" in next(a["why"] for a in got["assumed"] if a["key"] == "torque_nm")
+
+
+def test_a_pull_is_said_in_what_plugs_are_sold_by():
+    said = "Each screw is pulled out with about 370 N, so choose plugs for that."
+    kg, lb = (units.Units({"load0": u}, [{"key": "load0", "unit": "N"}]) for u in ("kg", "lb"))
+    assert "370\u202fN (38 kg)" in W.plugs(said, None)
+    assert "about 38 kg (370\u202fN)" in W.plugs(said, units.Units({}, []), [{"key": "load0", "unit": "kg"}])
+    assert "38 kg (370\u202fN)" in units.say(W.plugs(said, kg), kg) and "83 lb (370\u202fN)" in units.say(W.plugs(said, lb), lb)
+
+
+def test_no_number_is_finer_than_the_part():
+    assert W.num(0.00437) == "0.004" and W.num(0.437) == "0.437" and W.pair(0.0043, 0.004) == ("0.0043", "0.004")
+
+
+def test_every_check_can_say_what_goes_wrong():
+    from phlasma.app import checks, wrong
+    names = {row[1] for rows in checks.ROWS.values() for row in rows} - set(W.OLD.values())          # a run saved under an old name is renamed before it is read
+    for n in {n.format('X', 'tipping') for n in names} | set(W.FRAME):
+        assert wrong.wrong(n) != n.replace("'", "\u2019") and "{" not in wrong.wrong(n), n
+
+
+def test_a_stress_that_has_not_settled_is_said_plainly():
+    from phlasma.app.make_view import _plainly
+    for raw in ("mesh convergence (stress): reached 0.2648, needs <= 0.1. Round it.", "mesh convergence (stress): reached 0.2648 , needs <= 0.1 (angle_plain). Round it."):
+        said = _plainly(raw)
+        assert "still changes by 26%, and 10% is the most" in said and "mesh convergence" not in said and "<=" not in said
+
+
+def test_less_than_nothing_is_said_as_none():
+    assert W.times(-0.09) == "0\u00d7" and W.times(0.41) == "0.41\u00d7" and W.times(1.1) == "1.10\u00d7"

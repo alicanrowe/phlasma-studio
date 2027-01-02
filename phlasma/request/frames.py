@@ -5,6 +5,7 @@ import math
 import re
 
 from .lexicon import BEARING_SOURCE, BEARINGS, NEMA, NEMA_SOURCE
+from . import timber as TB
 from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -100,9 +101,11 @@ class Frame:
                 p.unsupported.append(f"inch thread {u} (only metric threads are in the screw table)")
             if abs(inch - 0.25) < 1e-6:
                 d, why = 0.281 * 25.4, "1/4 in screw: 0.281 in (9/32 drill), ASME B18.2.8 normal fit as quoted at eng-tips.com/threads/523458"
+            elif m and "#" + m[1] in TB.BITS:
+                d, why = TB.HOLES["#" + m[1]], f"{u} screw, {inch:.3f} in across: its hole is drilled with a {TB.BITS['#' + m[1]]} in bit, MY CHOICE"
             else:
                 d, why = inch * 25.4 * 1.1, f"{u} screw, {inch:.3f} in across: its hole is a tenth wider, MY CHOICE"
-            d = round(d, 2)
+            d = round(d, 3 if m else 2)
             p.assume(f"interfaces.{iid}.d_mm", d, why)
             p.assume(f"context.{iid}_screw", f"{u}", "inch screw, its hole is a plain hole in the spec")
             return {**out, "hole": "plain", "d_mm": d, "screw": None}, inch * 25.4
@@ -272,7 +275,8 @@ class Frame:
 
     def bore(self, f, iid, role, normal, at, fit=None, **extra):
         f.used = True
-        want = f.get("fit") or fit or ("plain" if f.get("own") and f["what"] in ("hole", "bore", "id") else "clearance")
+        bare = f.get("own") and f["what"] in ("hole", "bore", "id") and not f.get("clears") and not f.get("pass_")          # "a 30 mm hole": the hole's own size and nothing about what goes in it, so no fit is made up
+        want = f.get("fit") or ("plain" if bare else fit or "clearance")
         if not f.get("fit") and want in ("clearance", "H7") and f["what"] != "hole":
             self.p.assume(f"interfaces.{iid}.fit", want, f"fit not stated for the {f['what']}: {want}, MY CHOICE")
         if f.get("blind") or f.get("depth"):
@@ -644,6 +648,9 @@ def flange(fr):
 def spacer(fr):
     p = fr.p
     split_boxes(p)
+    if not p.find("dim", a="diameter") and not p.find("dim", a="od") and p.find("dim", a="length"):          # "30 mm across, 40 mm long": as for a disc, across can only be its diameter
+        for f in p.find("dim", a="width")[:1]:
+            f["a"] = "diameter"
     od = fr.dim("od", "diameter")
     bores = p.find("bore")
     idd = bores[0] if bores else None
@@ -957,7 +964,7 @@ def bracket(fr):
     two = bool(re.search(r"(?:^| )(?:l|angle|corner|right-angle|90|l-shape|l-bracket|angle-bracket)(?: |$|-)", word + " ")) or bool(re.search("angle|corner", word))
     hs = p.find("holes")
     both = next((h for h in hs if h.get("legs") == "both"), None)
-    second = next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
+    second = next((h for h in hs if p.shelf and h.get("legs") == "upper"), None) or next((h for h in hs if h is not both and h.get("legs") in ("other", "second", "horizontal", "top", "upper", "long") or h is not hs[0] and not both), None) if hs else None
     main = both or next((h for h in hs if h is not second), None)
     ld = p.find("load")
     arm = fr.dim("length", of=("arm",)) or fr.dim("reach", "depth", *(() if R and H else ("length",)), of=(None, "arm"))
@@ -997,9 +1004,21 @@ def bracket(fr):
         rs = [f["reach"] for f in ld if f.get("reach")]
         if rs:
             at[AX[horiz[0]]] = rs[0] if side != "ceiling" else -rs[0]
-        fr.bolts(cp, "leg", "load" if ld else "mate", up, at, direction="dy", default=dflt)
+        on_top = bool(p.shelf)          # screws that only hold the shelf down: what it carries stays at the full depth, or where the request puts it
+        if on_top:
+            at[AX[horiz[0]]] = None
+            cp["n"] = cp.n or (1 if cp.one else 2)
+            if cp["n"] > 1 and R and not cp.get("pat"):
+                step = 12.7 if p.default != 1.0 else 5.0
+                d = round(max(1, round(0.25 * R / (cp["n"] - 1) / step)) * step, 3)
+                cp["pat"] = type(p.head)("pat", k="pair", d=d, o=None)
+                p.assume("interfaces.leg.dx", d, "spacing of the screws into the shelf not stated: spread over a quarter of the bracket's depth, MY CHOICE")
+            if R and side == "wall" and not rs:          # toward the front, clear of the corner, which is thick where the arm is heavily loaded
+                at[AX[horiz[0]]] = round(0.75 * R, 3)
+                p.assume("interfaces.leg.at", at[AX[horiz[0]]], "where the screws go up into the shelf not stated: toward the front, MY CHOICE")
+        fr.bolts(cp, "leg", "load" if ld and not on_top else "mate", up, at, direction="dx" if on_top else "dy", default="M5" if on_top else dflt)
         src.used = True
-        tgt = "leg"
+        tgt = None if on_top else "leg"
         if both:
             for a in [x for x in p.assumed if x["key"].startswith("interfaces.mount.")]:
                 p.assume(a["key"].replace("mount", "leg"), a["value"], a["why"])

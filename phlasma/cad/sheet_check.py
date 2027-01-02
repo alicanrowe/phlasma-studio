@@ -26,7 +26,15 @@ def read(svg):
             t, tag = notes.setdefault(at.get("note") or f"_{len(notes)}", ([], {}))
             t.append(html.unescape(m[2]))
             tag.update({k: html.unescape(v) for k, v in at.items() if k != "note"})
-    return gather(("\n".join(t), tag) for t, tag in notes.values())
+    out = gather(("\n".join(t), tag) for t, tag in notes.values())
+    out["wrong"] += [f"a sign the sheet can't print, in {t!r}" for t in blanks(svg)]
+    return out
+
+
+def blanks(svg):
+    """every text of a finished sheet with a character its typefaces don't have"""
+    from .sheet import unprintable
+    return [t for w, t in ((m[1], html.unescape(m[2])) for m in re.finditer(r"<text ([^>]*)>([^<]*)</text>", svg)) if unprintable(t, "font-weight" in w)]
 
 
 def gather(notes):
@@ -76,7 +84,7 @@ def metric(text):
     def one(m):
         a, b = float(m[1]), float(m[2])
         return m[2] if abs(a * 25.4 - b) < 0.0125 + 0.006 else m[0]          # half of the last place of either
-    return re.sub(rf"({NUM})\s\[({NUM})\]", one, text)
+    return re.sub(rf"({NUM})\s\[({NUM})\]", one, re.sub(rf"(?:\d+ )?\d+/\d+ \(({NUM})\)(?= \[)", r"\1", text))          # a wooden part's "5 1/2 (5.5) [139.7]" says its fraction first
 
 
 def tag(axis, points):

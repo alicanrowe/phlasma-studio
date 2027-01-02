@@ -86,7 +86,7 @@ def _cand(cid, effort=1.0, lo=3.0, hi=33.0):
     return {"id": cid, "family": "x", "design": {"params": {"t": lo}, "features": []}, "free": {"t": [lo, hi], "e_w": [0.0, 20.0]}, "lean": {"e_w": 0.0}, "effort": effort, "interfaces": {}, "walls": [], "flat": None, "assumed": []}
 
 
-def search(cands, need, grams, start=()):
+def search(cands, need, grams, start=(), loads=False):
     calls = []
 
     def judge(spec, cand, params, level="coarse"):
@@ -94,7 +94,7 @@ def search(cands, need, grams, start=()):
         return {"rows": _rows(params["t"], need[cand["id"]], level), "mass_g": grams[cand["id"]] * params["t"] * (1 + params["e_w"] / 20), "detail": {}}
     say = lambda *a, **k: None
     J = R.Judge(judge, say, isolate=False, mass=lambda s, c, p: grams[c["id"]] * p["t"] * (1 + p["e_w"] / 20))
-    tops = R.search_all({"process": "cnc"}, cands, J, say, 54, 0, start=start)
+    tops = R.search_all({"process": "cnc", **({"loads": [{}]} if loads else {})}, cands, J, say, 54, 0, start=start)
     return (*R.finalists(tops, J, say), calls, tops)
 
 
@@ -125,11 +125,35 @@ def test_a_small_change_asks_the_same_shape_again_and_a_large_one_asks_them_all(
 
 
 def test_more_room_is_a_design_that_was_judged_and_holds_a_quarter_more():
-    won, rec, fin, _, _ = search([_cand("a")], {"a": 10.0}, {"a": 20.0})
+    won, rec, fin, _, _ = search([_cand("a")], {"a": 10.7}, {"a": 20.0})
     got = R.roomier(won, rec, fin, won.judge)
-    final = _rows(got["params"]["t"], 10.0, "final")[0]["margin"]
+    final = _rows(got["params"]["t"], 10.7, "final")[0]["margin"]
     assert 1.25 <= final < 1.6 and got["set"] == {"t": got["params"]["t"]} and got["mass_g"] > rec["mass_g"]
-    assert R.roomier(won, rec, {"rows": _rows(20.0, 10.0, "final")}, won.judge) is None          # there is room already
+    assert R.roomier(won, rec, {"rows": _rows(20.0, 10.7, "final")}, won.judge) is None          # there is room already
+
+
+def test_sizes_the_program_chooses_keep_something_in_hand():
+    for need in (3.4, 7.2, 15.5, 28.1):
+        won, rec, fin, calls, _ = search([_cand("a")], {"a": need}, {"a": 20.0}, loads=True)
+        share = R._strong(fin["rows"])["strength (main)"]
+        before = _rows(rec["params"]["t"] - 1, need, "final")[0]["margin"]
+        assert share >= R.CLOSE and before < 1.15 / 0.95, (need, share, before)          # and no more than it takes
+        assert sum(c[2] == "coarse" for c in calls) <= 9 and sum(c[2] == "final" for c in calls) <= 2
+    less = R.lighter(won, rec, fin)
+    assert less is None or less["mass_g"] <= R.LIGHTER * rec["mass_g"] and _rows(less["params"]["t"], need, "final")[0]["margin"] >= 1
+
+
+def test_what_is_held_leaves_less_in_hand_and_still_passes():
+    won, rec, fin, calls, _ = search([_cand("a", hi=11.0)], {"a": 10.0}, {"a": 20.0}, loads=True)          # the thickest allowed has 1.15 by the final judge; what it needs never moves
+    assert rec["params"]["t"] == 11 and fin["rows"][0]["ok"]
+    won, rec, fin, calls, _ = search([_cand("a", hi=11.0)], {"a": 10.7}, {"a": 20.0}, loads=True)
+    assert rec["params"]["t"] == 11 and 1 <= fin["rows"][0]["margin"] < 1.01
+
+
+def test_a_bracket_hangs_from_screws_with_leg_below_them():
+    s, cands = read("A steel angle bracket 100 mm deep that holds 30 kg at its end, two M8 bolts to the wall")
+    got = built(next(c for c in cands if c["id"] == "angle_plain"), s, 0.0)
+    assert -got["solid"].bounding_box().min.Z >= 49          # the screws are at z = 0: half of the 100 mm reach below them, not 11 mm
 
 
 def test_the_stock_is_the_one_on_the_shopping_list(tmp_path):
@@ -155,6 +179,19 @@ def test_an_l_of_one_thickness_is_bent_from_sheet_when_no_process_is_named():
     assert set(sold) <= set(R.stock_mm("A36")[0])          # a sheet someone sells
     for other in ("An oak shelf bracket 200 mm deep that holds 10 kg", "A 6061 aluminium angle bracket 120 mm deep and 80 mm wide that holds 5 kg, three M6 screws", "A steel angle bracket 120 mm deep with a rib that holds 25 kg, three M6 screws"):
         assert R._bent(_spec(other), R.default_stages(), {}) is None, other
+
+
+def test_a_held_bend_is_looked_for_in_the_bent_shape_too(tmp_path, monkeypatch):
+    """the lighter design that is offered holds sizes of the bent shape; the request names no process, and the milled shape has no bend"""
+    tried = []
+    monkeypatch.setattr(R, "_hunt", lambda spec, cands, *a: tried.append((a[-1], cands)) or (spec, [], None, None, None, None))
+    go = lambda hold: R._make(_spec("A steel angle bracket 120 mm deep that holds 25 kg, three M6 screws"), {}, str(tmp_path), lambda *a, **k: None, R.default_stages(), type("J", (), {})(), {"hold": hold})
+    with pytest.raises(R.Refused, match="held: bend"):          # and when the bent one fails, that is said
+        go({"bend": 1.0, "e_width": 0.0})
+    assert [w for w, _ in tried] == ["sheet"] and all(c["free"]["bend"] == [1.0, 1.0] and c["free"]["e_width"] == [0.0, 0.0] for c in tried[0][1])
+    with pytest.raises(R.Refused, match="held: nothing_like_it"):
+        go({"nothing_like_it": 1.0})
+    assert len(tried) == 1
 
 
 def test_a_load_no_bendable_sheet_holds_is_not_searched_in_sheet():

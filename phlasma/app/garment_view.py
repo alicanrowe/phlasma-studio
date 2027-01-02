@@ -42,11 +42,11 @@ def _files(root, verb, sm):
     handover.shopping(o)
     if sm and not os.path.exists(os.path.join(o, "report.html")):
         open(os.path.join(o, "report.html"), "w").close()          # view.write fills it in, once there is a view to read
-    for name, label in (("pattern.dxf", "Cut file, full size"), ("pattern.pdf", "Pattern to print, full size"), ("pattern-large.pdf", "Pattern to print at a copy shop"), ("buy.csv", "Shopping list"), ("report.html", "Report"), ("pattern.svg", "Pattern drawing, full size"), ("garment.glb", "Draped garment"), (f"{verb}.json", "Measurements and checks")):
+    for name, label in (("pattern.dxf", "Cut file, full size"), ("pattern.pdf", "Pattern to print, full size"), ("pattern-letter.pdf", "Pattern to print, full size"), ("pattern-a4.pdf", "Pattern to print, full size"), ("pattern-large.pdf", "Pattern to print at a copy shop"), ("buy.csv", "Shopping list"), ("report.html", "Report"), ("pattern.svg", "Pattern drawing, full size"), ("garment.glb", "Draped garment"), (f"{verb}.json", "Measurements and checks")):
         p = os.path.join(o, name)
         if os.path.exists(p):
-            out.append({"name": name, "label": label, "path": f"out/{name}", "size": os.path.getsize(p), "group": "make" if name in ("pattern.dxf", "pattern.pdf", "pattern-large.pdf", "buy.csv") else "proof" if name.endswith((".json", ".html")) else "drawing",
-                        **({"sheets": sm["print_sheets"], "paper": sm.get("print_paper", "A4")} if name == "pattern.pdf" and sm.get("print_sheets") else dict(sm["large"]) if name == "pattern-large.pdf" and sm.get("large") else {})})
+            out.append({"name": name, "label": label, "path": f"out/{name}", "size": os.path.getsize(p), "group": "make" if name in ("pattern.dxf", "buy.csv") or name.endswith(".pdf") else "proof" if name.endswith((".json", ".html")) else "drawing",
+                        **({"sheets": sm["print_sheets"], "paper": sm.get("print_paper", "A4")} if name == "pattern.pdf" and sm.get("print_sheets") else dict(sm["large"]) if name == "pattern-large.pdf" and sm.get("large") else dict(sm["print_other"], name=name) if name == (sm.get("print_other") or {}).get("name") else {})})
     return out
 
 

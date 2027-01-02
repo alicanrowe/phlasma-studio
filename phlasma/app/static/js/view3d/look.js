@@ -4,6 +4,7 @@ css.replaceSync(`
 .dim-lines path{fill:none;stroke:#fff;stroke-width:1;stroke-linecap:round}
 .dim-lines .under{stroke:#000;stroke-opacity:.45;stroke-width:3.5}
 .dim-lines .ext{stroke-opacity:.34}.dim-lines .lead{stroke-opacity:.34}.dim-lines .run{stroke-opacity:.82}.dim-lines .ticks{stroke-width:1.5}
+.dim-lines .was{stroke-opacity:.5}.dim-labels .dim.was{color:#a6a6a6}
 .dim-lines .hid{stroke-opacity:.3;stroke-dasharray:2 5}
 .dim-lines .tape{stroke-opacity:0;transition:stroke-opacity .18s}.dim-lines .tape.inner{stroke-dasharray:4 4}.dim-lines .hot .tape,.dim-lines .lit .tape{stroke-opacity:.9}
 .dim-lines .behind .run,.dim-lines .behind .ticks{stroke-opacity:.28}.dim-lines .behind .under{stroke-opacity:0}

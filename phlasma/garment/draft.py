@@ -116,7 +116,7 @@ def vest(m):
     hps_i, tip_i = hps + u * 0.05 * L, tip - u * 0.10 * L
     under_y = -(waist_y - 0.905 * armpit)
     spare = max(0.0, m["chest"] + m["ease"] - 1.08 * m["waist"]) / 4.0  # a quarter of what the waist must lose to keep Wahid's 8 % ease there
-    take, dart = min(16.0, (0.25 if who == "man" else 0.4) * spare), min(22.0, 0.6 * spare)  # per edge. Wahid shares it over twelve edges; the four of its back darts are not here, so the eight that are take it all, the front darts more than the side seams and, on a straight form, a little left in
+    take, dart = (min(12.0, 0.3 * spare), min(12.0, 0.3 * spare)) if who == "man" else (min(16.0, 0.4 * spare), min(22.0, 0.6 * spare))  # per edge. Wahid shares it over twelve edges; the four of its back darts are not here, so the eight that are take it. On a curved form the front darts take most. On a straight one a deep dart would raise a bust where there is none, and a deep side seam an hourglass: each takes a little and the rest stays in as room, so it hangs nearly straight (ours; draped three ways)
     nb = 0.15 * m["neck"]  # deeper than Brian's 5 %, a shirt's: the edge lies level below the neck's base instead of riding up it and puckering (ours; 5, 7.5, 12 and 15 % were draped)
     fall = 0.018 * m["chest"]  # the front travels over the chest, so its hem is cut lower toward the centre (ours; set by draping it level)
     hem_y = hps_i[1] - m["length"]
@@ -166,7 +166,7 @@ def vest(m):
     a, b = half / np.pi * 1.12, half / np.pi * 0.90
     wrap = {"half": half / 1000, "a": a / 1000, "b": b / 1000}
     back = Piece("back", full, g, notch, wrap={**wrap})
-    dc, top = max(quarter * 0.5, hps_i[0] + dart + 12.0), -waist_y + 0.35 * waist_y  # dart centre and tip: Wahid's `constructMainDart`, moved out on a small size so the length runs clear of it
+    dc, top = max(quarter * 0.5, hps_i[0] + dart + 12.0), -waist_y + (0.28 if who == "man" else 0.35) * waist_y  # dart centre and tip: Wahid's `constructMainDart`, moved out on a small size so the length runs clear of it, and ending lower on a straight form (ours)
     leg = chain(np.array([[dc - dart, hem_y], [dc - dart, -waist_y - 20]]), bez([dc - dart, -waist_y - 20], [dc - dart, -waist_y + 0.35 * (top + waist_y)], [dc - 0.15 * dart, top - 0.35 * (top + waist_y)], [dc, top]))
     leg2 = np.c_[2 * dc - leg[:, 0], leg[:, 1]][::-1]
 

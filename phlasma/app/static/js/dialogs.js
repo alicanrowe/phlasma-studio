@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { h, mark } from './dom.js';
 import { bytes, count, low, plural, regroup, when, withUnit } from './format.js';
+import { sketch } from './sketch.js';
 import { picture } from './thumbs.js';
 
 const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
@@ -21,7 +22,7 @@ class Sheet {
   }
   zoom(on, e) { const b = this.paper, r = this.img.getBoundingClientRect(), u = e?.clientX ? (e.clientX - r.left) / r.width : 0.5, v = e?.clientY ? (e.clientY - r.top) / r.height : 0.5; this.big = on; b.classList.toggle('big', on); b.setAttribute('aria-label', on ? 'Show the whole sheet' : 'Look closer'); if (on) { b.scrollLeft = u * b.scrollWidth - b.clientWidth / 2; b.scrollTop = v * b.scrollHeight - b.clientHeight / 2; } }
   show(n) {
-    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}${f.says ? ` ${f.says}` : ''}`;
+    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'Check data', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}${f.says ? ` ${f.says}` : ''}`;
     Object.assign(this.save, { href: url, download: f.save_as || f.name }); this.save.textContent = `Save the ${k.ext}`; this.paper.hidden = false; this.no.hidden = true; this.img.src = src; this.img.alt = `${this.h1.textContent}, ${k.name}`; this.turn.hidden = l.length < 2; this.at.textContent = `${this.n + 1} of ${l.length}`; this.zoom(false);
   }
   open(list, f) { this.list = list; this.show(list.findIndex((x) => x.f === f)); this.d.showModal(); this.save.focus(); }
@@ -32,7 +33,7 @@ let sheet;
 export function shelf(id, list, white = false) {
   const url = (f) => `${api.file(id, f.path)}?download`, have = new Set(list.map((f) => f.path)),
     /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
-    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
+    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace(/pattern-(large|letter|a4)\.svg$/, 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
     link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
   /** one file on a line of its own: what it is, then how big */
   const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
@@ -56,18 +57,18 @@ export class Files extends Pane {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
     const { link, row } = shelf(view.id, view.files);
     /** one part on a line, with its files side by side */
-    const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => link(f, [kindOf(f).ext, h('span', { class: 'sr', text: `, ${p}, ${kindOf(f).name}` })], 'f-kind')))))); };
+    const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => { const k = kindOf(f), two = l.filter((x) => kindOf(x).ext === k.ext).length > 1; return link(f, [two ? `${k.name} ${k.ext}` : k.ext, h('span', { class: 'sr', text: two ? `, ${p}` : `, ${p}, ${k.name}` })], 'f-kind'); }))))); };
     const sec = (title, say, body) => h('section', {}, h('h2', { text: title }), say ? h('p', { class: 'f-say', text: say }) : null, body), cut = take('cut'), send = take('send'), print = take('print'), more = take('more'), proof = take('proof'), made = [];
-    if (cut.length) made.push(sec('Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : [cut[0].about?.includes('board') ? 'The outline at full size, as a pattern to saw along.' : 'The outline at full size, for a laser, waterjet or router.', ...new Set(cut.map((f) => f.lacks).filter(Boolean))].join(' '), byPart(cut)));
-    if (print.length) made.push(sec(cloth ? 'Print it at home' : 'Print it', '', h('ul', { class: 'files' }, print.map(row))));
-    if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.'].filter(Boolean).join(' '), byPart(send)));
+    if (cut.length) made.push(sec(['saw', 'mill'].includes(view.way) ? 'Full-size pattern' : 'Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : [cut[0].about?.includes('board') ? 'The outline at full size, as a pattern to saw along.' : cut[0].about?.includes('bend lines') ? 'The flat sheet before bending, for a laser or waterjet. The bend lines are on a layer of their own: don’t cut them.' : (view.way === 'mill' ? 'The outline at full size, to stick on the plate and saw along, or for a waterjet.' : 'The outline at full size, for a laser, waterjet or router.'), ...new Set(cut.map((f) => f.lacks).filter(Boolean))].join(' '), byPart(cut)));
+    if (print.length) made.push(sec('Print it', '', h('ul', { class: 'files' }, print.map(row))));
+    if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.', send.some((f) => /tooth outline/i.test(f.label)) && 'DXF is the tooth outline, for reference: have the teeth hobbed or wire cut.'].filter(Boolean).join(' '), byPart(send)));
     const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
     this.top.textContent = bad ? 'Files from a version that fails' : cloth ? 'Files for this garment' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
     this.body.replaceChildren(...[
       h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check, so don’t make it from these.') : null, h('a', { class: bad ? 'line' : 'solid', href: api.zip(view.id), download: '', autofocus: true, text: bad ? 'Save them to look at' : 'Save them all' }), h('p', { class: 'f-say', text: `${plural((view.packed || view.files.length) + extra, 'file')} in one folder${bad ? '. There is no cutting file in it, and nothing for a shop.' : extra || view.howto?.files?.length ? ', with the ones from “How to make it”.' : ', sorted as below.'}` }))),
       ...made, shop,
-      left.length && !bad ? sec(todo.length ? 'Do by hand' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
+      left.length && !bad ? sec(todo.length ? 'What to do' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
       proof.length ? sec(bad ? 'What fails, and why' : 'Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
       more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More formats' }), h('p', { class: 'f-say', text: 'The same things again, for other programs.' }), byPart(more), h('p', { class: 'f-say' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')) : null].filter(Boolean));
     this.body.querySelector('.f-more')?.addEventListener('toggle', () => this.edge());
@@ -81,16 +82,18 @@ export class Files extends Pane {
 export const WORD = { queued: 'Waiting', running: 'Working', verified: 'Passes', failed: 'Fails a check', refused: 'Can’t be built', error: 'Didn’t finish', cancelled: 'Stopped', done: 'Finished' };
 export const SHAPE = { verified: 'pass', failed: 'fail', refused: 'fail', error: 'fail' };
 
-/** runs that came from one another count as versions of one part */
+/** runs that came from one another count as versions of one part, and so does the same request made again */
 export function family(runs) {
-  const out = new Map(); for (const r of runs) out.set(r.root, [...(out.get(r.root) || []), r]);
+  const out = new Map(), first = new Map(), lead = new Map(), same = (r) => (r.request && r.origin !== 'agent' ? `${r.verb} ${r.request.toLowerCase().replace(/[^a-z0-9.,]+/g, ' ').trim()}` : r.root);
+  for (const r of [...runs].sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1))) if (r.id === r.root || !lead.has(r.root)) { const k = same(r); if (!first.has(k)) first.set(k, r.root); if (!lead.has(r.root)) lead.set(r.root, first.get(k)); }
+  for (const r of runs) { const k = lead.get(r.root); out.set(k, [...(out.get(k) || []), k !== r.root && r.label === 'First version' ? { ...r, label: r.again || 'The same request, worked out again' } : r]); }
   for (const l of out.values()) l.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
   return out;
 }
 export const familyOf = (runs, id) => [...family(runs).values()].find((l) => l.some((r) => r.id === id)) || [];
 /** what a version is: its number, where it came from when that isn't the one before, and what was changed */
 export const versionName = (r) => regroup(r.label);
-export function versionFrom(l, r) { const n = l.indexOf(r), p = r.from_version ? r.from_version - 1 : l.findIndex((x) => x.id === r.parent); return p >= 0 && p !== n - 1 ? `from version ${p + 1}` : ''; }
+export function versionFrom(l, r) { const n = l.indexOf(r), q = l.findIndex((x) => x.id === r.parent), p = q >= 0 ? q : (r.from_version || 0) - 1; return p >= 0 && p !== n - 1 ? `from version ${p + 1}` : ''; }
 
 const at = (r) => { const w = when(r.created); return w.day === 'Today' ? w.time : `${w.day === 'Yesterday' ? 'yesterday' : w.day} at ${w.time}`; };
 /** the list of versions, opened from the line that says which one this is */
@@ -105,32 +108,46 @@ export class Versions {
   }
 }
 
+/** runs that ended with nothing to look at */
+const CUT = ['cancelled', 'error'];
+/** how a run came out. A part that was given no load passes only what could be checked */
+export const stateOf = (r) => (r.status === 'verified' && r.unchecked ? `Passes, ${r.unchecked} not checked` : WORD[r.status] || r.status);
+const drawn = new Map(); // id -> the sizes that were asked for, read once
+/** what stands where a part has no photograph: its own request in a few lines. Never the picture of another part, not even for a moment */
+export async function lines(el, r) {
+  if (!drawn.has(r.id)) drawn.set(r.id, api.view(r.id).then((v) => v.inputs || [], () => { drawn.delete(r.id); return []; }));
+  const o = sketch(r.verb, await drawn.get(r.id)); if (o && !el.querySelector('img')) el.replaceChildren(o);
+}
+
 /** everything made so far: one picture for each part, its versions folded inside */
 export class Wall {
   constructor({ onOpen }) {
     this.onOpen = onOpen; this.opened = new Set();
     this.q = h('input', { type: 'search', placeholder: 'Find a part', 'aria-label': 'Find a part', autocomplete: 'off', oninput: () => this.list() });
-    this.count = h('p', { class: 'dim-text', role: 'status' }); this.ul = h('ul', { class: 'wall' });
-    this.el = h('main', { class: 'parts', id: 'main' }, h('div', { class: 'parts-head' }, h('h1', { text: 'Earlier parts' }), h('search', {}, this.q)), this.count, this.ul);
-    this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); picture(e.target.dataset.run, (u) => { if (u) { const im = h('img', { src: u, alt: '' }); e.target.replaceChildren(im); } else e.target.classList.add('none'); }, !!e.target.dataset.saved); } }, { rootMargin: '300px' });
+    this.count = h('p', { class: 'dim-text', role: 'status' }); this.ul = h('ul', { class: 'wall' }); this.cut = h('section', { class: 'wall-cut', hidden: true });
+    this.el = h('main', { class: 'parts', id: 'main' }, h('div', { class: 'parts-head' }, h('h1', { text: 'Earlier parts' }), h('search', {}, this.q)), this.count, this.ul, this.cut);
+    this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); this.show(e.target, e.target.run); } }, { rootMargin: '300px' });
   }
+  /** the photograph when there is one or one can be taken; the sketch when there is none, or while it is being taken */
+  show(el, { show, top }) { if (!show) { lines(el, top); return; } if (!show.thumb) lines(el, show); picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
   open(runs) { this.q.value = ''; this.load(runs); this.q.focus({ preventScroll: true }); clearInterval(this.t); this.t = setInterval(() => { if (!this.el.isConnected) return clearInterval(this.t); api.runs().then((r) => this.load(r)).catch((e) => { this.count.textContent = e.message; }); }, 4000); }
-  load(runs) { const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.label])); if (sig === this.sig && this.ul.childNodes.length) return; this.sig = sig; this.runs = runs; this.list(); }
+  load(runs) { const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.label, r.unchecked, r.thumb])); if (sig === this.sig && this.ul.childNodes.length) return; this.sig = sig; this.runs = runs; this.list(); }
   list() {
-    const q = this.q.value.trim().toLowerCase(), all = [...family(this.runs || []).values()].map((l) => ({ l, top: l.at(-1) })).sort((a, b) => b.top.created - a.top.created);
-    const hit = all.filter(({ l }) => !q || l.some((r) => q.split(/\s+/).every((w) => `${r.request || ''} ${r.title} ${r.label || ''} ${WORD[r.status]} ${r.origin === 'agent' ? 'ai agent' : ''}`.toLowerCase().includes(w))));
+    const q = this.q.value.trim().toLowerCase(), all = [...family(this.runs || []).values()].map((l) => ({ l, top: [...l].reverse().find((r) => !CUT.includes(r.status)) || l.at(-1) })).sort((a, b) => b.top.created - a.top.created);
+    const hit = all.filter(({ l }) => !q || l.some((r) => q.split(/\s+/).every((w) => `${r.request || ''} ${r.title} ${r.label || ''} ${stateOf(r)} ${r.origin === 'agent' ? 'ai agent' : ''}`.toLowerCase().includes(w))));
     this.count.textContent = !all.length ? 'Nothing yet. Parts you design are kept here, and so are ones an AI agent starts.' : q ? `${plural(hit.length, 'part')} found.` : '';
-    const same = new Map(); for (const x of all) { const k = this.title(x.top).toLowerCase(); same.set(k, [...(same.get(k) || []), x]); }
-    this.ul.replaceChildren(...hit.map(({ l, top }) => this.card(l, top, same.get(this.title(top).toLowerCase()).length > 1)));
+    const same = new Map(), cut = hit.filter((x) => CUT.includes(x.top.status)); for (const x of all) { const k = this.title(x.top).toLowerCase(); same.set(k, [...(same.get(k) || []), x]); }
+    this.ul.replaceChildren(...hit.filter((x) => !cut.includes(x)).map(({ l, top }) => this.card(l, top, same.get(this.title(top).toLowerCase()).length > 1)));
+    this.cut.hidden = !cut.length; this.cut.replaceChildren(h('h2', { text: 'Stopped before they finished' }), h('ul', {}, cut.map(({ top }) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(top.id) }, h('span', { text: this.title(top) }), h('small', { text: `${WORD[top.status]}, ${at(top)}` }))))));
   }
   title(top) { return cap(regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', '))); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
   apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
-    const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show) this.see.observe(pic);
+    const pic = h('span', { class: 'pic' }); pic.run = { show, top }; if (show?.thumb) this.show(pic, pic.run); else this.see.observe(pic);
     const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: this.title(top) }), this.apart(l, top, twin) ? h('span', { class: 'card-apart', text: this.apart(l, top, twin) }) : null,
-      h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), WORD[top.status] || top.status, h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
+      h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), stateOf(top), h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
     if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: l.length === 2 ? 'Both versions' : `All ${count(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `${l.indexOf(r) + 1}` }), ` ${versionName(r)}${versionFrom(l, r) ? `, ${versionFrom(l, r)}` : ''}`)))))); li.append(d); }
     return li;
   }

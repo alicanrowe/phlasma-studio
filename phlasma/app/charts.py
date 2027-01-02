@@ -20,7 +20,7 @@ def _r(v):
 
 PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "heat": "Motor heat", "heat-x": "X motor heat", "heat-y": "Y motor heat", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
-DRAWN = 4             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
+DRAWN = 5             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
 
@@ -103,9 +103,11 @@ def spare(point, limit, load=1):
     return f", {times((point[1] / limit[1] if limit[2] == 'above' else limit[1] / point[1]) ** load)} what's needed"
 
 
-def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1, fix=None):
+def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1, fix=None, room=None):
+    """`room`: how many times what's needed the point has, where its check isn't counted from zero on this chart"""
     if point:
-        point = (*point[:2], point[2] + spare(point, limit, load))
+        from .words import times
+        point = (*point[:2], point[2] + (spare(point, limit, load) if room is None else f", {times(room)} what's needed"))
     return lay({"id": id_, "kind": "chart", "drawn": DRAWN, "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
             "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, **({"fix": {"x": _r(fix[0]), "y": _r(fix[1]), "label": fix[2]}} if fix else {}), "note": note})
 
@@ -172,7 +174,7 @@ def clamp(job, out, s):
 def _motor(id_, title, name, xs, have, need, here, label, what, margin, amps):
     """a motor's torque over its speed, as times what's needed (`need` has the margin in it), so that one line at 1 says what it has to clear. The torques themselves are in the note"""
     return chart(id_, title, ("Motor speed", "rpm", xs), [(f"{name} motor", [h / need for h in have])], ("Times what's needed", "x"), ("What's needed", 1.0, "above"), (here[0], here[1] / need, label),
-                 f"At that speed it gives {here[1]:.3g} N m. {what[:1].upper() + what[1:]} takes {need / margin:.2g} N m, or {need:.2g} N m with the {margin:g}× margin. From the maker's chart, at {amps:.3g} A.")
+                 f"At that speed it gives {here[1]:.3g} N m. {what[:1].upper() + what[1:]} takes {need / margin:.2g} N m, or {need:.2g} N m with the {margin:g}× margin. The line joins the points read off the maker's own chart, so its kinks are the motor's. It is drawn for {amps:.3g} A.")
 
 
 def _heat(id_, title, r, row, spare_):
@@ -185,14 +187,20 @@ def _heat(id_, title, r, row, spare_):
     _same(at(amps), row["value"], 1e-6)
     xs = _xs(0, 1.1 * amps * max(1.0, math.sqrt(max(0.0, row["limit"] - room) / (row["value"] - room))))
     return chart(id_, title, ("Current through the motor", "A", xs), [("Inside the motor", [at(i) for i in xs])], ("Temperature", "\u00b0C"), ("Most its insulation is made for", row["limit"], "below"), (amps, row["value"], f"At its {amps:.3g} A, {row['value']:.0f} \u00b0C"),
-                 f"Held on without a break, in still air at {room:g} \u00b0C. Turning force is not what limits it: there is {spare_:.0f}\u00d7 what's needed.")
+                 f"Held on without a break, in still air at {room:g} \u00b0C. Turning force is not what limits it: there is {spare_:.0f}\u00d7 what's needed. The limit here is on how far it warms up over the room, so that is what the figure counts.", room=_cool(row))
+
+
+def _cool(row):
+    """how many times over its rise a motor may warm up: degrees over the room, as the check is shown"""
+    room = float(re.search(r" K on (-?[\d.]+) C", row["what"])[1])
+    return (row["limit"] - room) / max(row["value"] - room, 1e-9)
 
 
 def stage(job, out, s):
     from ..cad import vendor as V
     res, drives = [], _read(os.path.join(out, "verify", "work", "drives.json"), [])
     hot = {r["name"][:1]: r for r in _read(os.path.join(out, "verify", "work", "thermal.json"), []) if "motor winding" in r["name"]}
-    close = [(r, hot[r["name"][:1]]) for r in drives if r["name"][:1] in hot and hot[r["name"][:1]]["limit"] / hot[r["name"][:1]]["value"] < r["margin"] / r["required_margin"]]          # heat is nearer its limit than torque: that is the one to draw
+    close = [(r, hot[r["name"][:1]]) for r in drives if r["name"][:1] in hot and _cool(hot[r["name"][:1]]) < r["margin"] / r["required_margin"]]          # heat is nearer its limit than torque: that is the one to draw
     if len(close) == 2 and len({(r["motor"], r["run_current_a"], h["value"]) for r, h in close}) == 1:
         return [_heat("heat", "How hot the motors get", *close[0], min(r["margin"] / r["required_margin"] for r, _ in close))]          # two alike motors at the same current: one chart
     for r in drives:

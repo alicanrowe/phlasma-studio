@@ -16,10 +16,16 @@ from collections import deque
 from . import runs, units
 from .runs import _obj, _write
 
+# how a part with a generator of its own comes about, in one line. What to buy and what to do come from its own lists (buy.json, todo.json), as the files window has them
+MADE = {"clamp": "Cut the frame from plate, turn the small parts, and fit a threaded rod.", "stage": "Cut and drill the plates, then bolt on the rails, screws and motors you buy.", "shaft_bearing": "Turn the shaft, mill the housing, and press in two bought bearings.",
+        "screw_jack": "Fit a ready-rolled screw with a bronze nut, on a bought thrust bearing and motor.", "spur_gear": "Turn the two blanks, then have the teeth hobbed or wire cut.", "pressure_vessel": "Turn the tube and its flanges from one piece, or weld the flanges on, then bolt it together.",
+        "spring": "Buy one in these sizes, or have a spring maker wind it from the drawing.", "shaft_key": "Saw it from key steel and file the ends, then cut a seat in the shaft and one in the hub.", "vest": "Cut the pieces from the pattern, then sew them in this order.", "skirt": "Cut the pieces from the pattern, then sew them in this order."}
+STOCK = ("plate", "sheet", "block", "round bar", "board", "birch plywood", "filament", "key steel", "flat bar or plate", "threaded rod")          # rows of a shopping list that are material to start from, not parts to fit
+
 LIVE = ("waiting", "working")
 CLOSED = "PHLASMA was closed before this finished."
 BROKE = "Something inside PHLASMA broke while this was worked out. The part and its checks are not affected."
-WAY = {"laser": "A laser was ruled out", "bend": "Cutting and bending one sheet was ruled out", "cnc3": "A 3-axis mill was ruled out", "print": "Printing was ruled out"}
+WAY = {"laser": "A laser was ruled out", "bend": "Cutting and bending one sheet was ruled out", "cnc3": "A 3-axis mill was ruled out", "print": "Printing was ruled out", "turn": "A lathe was ruled out"}
 SPOT = re.compile(r"\bat x (-?[\d.]+), y (-?[\d.]+), z (-?[\d.]+) mm")
 INSIDE = ("no STEP given",)          # notes of the verb to itself, about what it chose not to hand to a check
 PLAIN = [(re.compile(a), b) for a, b in (          # the cutting rules' own words (cad/buildable.py) -> a sentence anyone can read, same figures
@@ -55,6 +61,24 @@ def files(root):
     """[(name, path from the run's folder)] of what was worked out, to go into the folder with everything"""
     d = folder(root)
     return [(f["name"], f["path"]) for f in dress(_obj(os.path.join(d, "howto.json")), d, root)["files"]] if d else []
+
+
+def given(rid, root):
+    """the answer a part comes with: the way chosen when it was worked out (request/ways.py), and the very lists of the files window. None for an older part that was made before there was one, and for one that fails"""
+    from . import words
+    i = runs.info(rid)
+    if not i or i["status"] != "verified":
+        return None
+    way = _obj(os.path.join(root, "out", "make.json")).get("way") if i["verb"] == "make" else {"way": "parts", "headline": MADE[i["verb"]]} if i["verb"] in MADE else None
+    unit = units.of_run(_obj(os.path.join(root, "app.json")))
+    steps, buy = words.to_do(root, unit)
+    if not way or not steps:
+        return None
+    m, one = way.get("machine"), i["verb"] == "make"
+    start = [r for r in buy if str(r["name"]).lower().startswith(STOCK)][:1 if one else None]
+    return {"state": "done", "given": True, "result": way["way"], "because": None, "headline": _say(way["headline"], unit), "why": [_say(x, unit) for x in way.get("why") or []], "instead": [], "machine": {"name": m["name"], "source": f"Source: {m['source']}." if m.get("source") else ""} if m else None,
+            "start": [{"name": r["name"], "spec": r["spec"], "qty": r.get("qty", 1)} for r in start], "steps": steps, "setups": [], "also": way.get("also") if offered(rid, root) else None, "second": False, "tools": [], "by_hand": [], "assumes": [], "sources": [], "files": [], "spots": [], "more_spots": 0, "suggest": [], "label": "",
+            "seconds": 0, "again": False}
 
 
 def offered(rid, root):
@@ -119,14 +143,23 @@ def dress(doc, d, root, unit=None):
         if os.path.isabs(rel) or rel.split(os.sep)[0] == ".." or not os.path.isfile(p):
             continue
         files.append({"path": f"{at}/{rel.replace(os.sep, '/')}", "name": f["name"], "group": f["group"], "label": f["label"], "about": _sentence(f.get("about") or ""), "size": os.path.getsize(p)})
-    m = doc.get("machine") or {}
-    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in doc.get("why") or []],
-            "instead": [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and t.get("why") != doc.get("why")],
-            "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith("assumed") else f"Source: {m['source']}")} if m else None,
+    m, wood = doc.get("machine") or {}, _wooden(doc.get("material"))
+    work = lambda x: units.work(_sentence(x), unit)          # as the files window writes the same lines
+    sets = [{**{k: units.work(q[k], unit) for k in ("name", "stock", "zero", "up", "hold")}, "cutters": [_cutter(x, unit) for x in q["cutters"]], "move": q["move"], "block": q["block"]} for q in doc.get("setups") or [] if q.get("move")]
+    s0 = doc.get("start")
+    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in [*(doc.get("why") or []), *([f"The simulated cut takes about {max(1, round(doc['minutes_cutting']))} minutes."] if doc.get("minutes_cutting") else [])]],
+            "instead": [] if doc["result"] in ("saw", "turn", "laser") else [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and not (wood and t["way"] == "laser") and t.get("why") != doc.get("why")],
+            "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith(("assumed", "not on")) else f"Source: {m['source']}")} if m else None,
+            "start": [{"name": s0["name"], "spec": units.work(s0["spec"], unit, up=True), "qty": 1}] if s0 else [], "steps": [work(x) for x in doc.get("steps") or []], "setups": sets, "also": doc.get("also"), "second": bool(doc.get("second") or _obj(_state(root)).get("way")),
             "tools": [{"name": _cutter(t["name"], unit), "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [_by_hand(_sentence(x), unit) for x in doc.get("by_hand") or []],          # a drill keeps the size it is sold in
             "assumes": [_say(x, unit) for x in [*(doc.get("assumes") or []), *(w for w in doc.get("warnings") or [] if not str(w).startswith(INSIDE))]], "sources": [_sentence(x) for x in doc.get("sources") or []],
             "files": files, "spots": [{"text": _say(s["text"], unit), "at": s["at"]} for s in doc.get("spots") or [] if s.get("at")], "more_spots": doc.get("more_spots") or 0, "suggest": [_say(x, unit) for x in doc.get("suggest") or []],
             "label": _sentence(doc.get("label") or "simulation only, nothing built"), "seconds": doc.get("seconds"), "again": doc.get("because") == "time"}
+
+
+def _wooden(material):
+    from ..request.matdb import MATERIALS
+    return (MATERIALS.get(material) or {}).get("family") == "wood"
 
 
 # ---------------------------------------------------------------- in the worker
@@ -134,7 +167,7 @@ def work(root):
     """ask the verb, in this process, writing down each step as it says it"""
     from ..cad.howto import howto
     path, d = _state(root), os.path.join(root, "howto")
-    st = {"state": "working", "started": _obj(path).get("started") or time.time(), "steps": []}
+    st = {"state": "working", "started": _obj(path).get("started") or time.time(), "steps": [], **({"way": w} if (w := _obj(path).get("way")) else {})}
 
     def log(ev, *a, **k):
         if ev == "progress" and k.get("text") and (not st["steps"] or st["steps"][-1]["text"] != k["text"]):
@@ -142,7 +175,8 @@ def work(root):
             _write(path, st)
     _write(path, st)
     try:
-        howto({"run": os.path.join(root, "out")}, d, log)
+        way = _obj(path).get("way")
+        howto({"run": os.path.join(root, "out"), **({"way": way} if way in ("cnc3", "turn") else {})}, d, log)
         st["state"] = "done"
     except Exception as e:  # noqa: BLE001 - it ends here: the part stands as it was
         st.update(state="error", detail=f"{type(e).__name__}: {e}")
@@ -160,28 +194,38 @@ class Maker:
 
     def get(self, rid, root):
         """{state: "none"|"waiting"|"working"|"done"|"stopped"|"error", ...}, or None for a run this isn't offered for"""
+        first = given(rid, root)
         if not offered(rid, root):
-            return None
+            return first
         with self.lock:
             on = rid in self.live or rid in self.queue
         st, d = _obj(_state(root)), folder(root)          # in this order: the answer is there before the state says so
         if d and (not on or st.get("state") == "done"):          # its process may still be closing
             return dress(_obj(os.path.join(d, "howto.json")), d, root, units.of_run(_obj(os.path.join(root, "app.json"))))
         state = st.get("state")
+        back = {"back": True} if first else {}
         if state in LIVE and not on:          # whoever was at it is gone
-            return {"state": "stopped", "why": CLOSED}
-        if state == "done":          # its folder was taken away
-            return {"state": "none"}
+            return {"state": "stopped", "why": CLOSED, **back}
+        if state == "done" or first and state not in (*LIVE, "stopped", "error"):          # nothing was asked for, or its folder was taken away
+            return first or {"state": "none"}
         if state in LIVE:
             return {"state": state, "started": st.get("started"), "steps": [s["text"] for s in st.get("steps") or []]}
-        return {"state": state or "none", **({"why": st.get("why") or BROKE} if state in ("stopped", "error") else {})}
+        return {"state": state or "none", **back, **({"why": st.get("why") or BROKE} if state in ("stopped", "error") else {})}
 
-    def start(self, rid, root, again=False):
-        """ask, unless it is being worked out or known already; -> the same as get"""
+    def start(self, rid, root, again=False, way=None):
+        """ask, unless it is being worked out or known already; -> the same as get. `way` "cnc3": a milling program, where the first answer is another one"""
+        first = given(rid, root)
+        if first and way not in ("cnc3", "p3", "turn") or not offered(rid, root):          # back to the answer the part came with
+            with self.lock:
+                if rid not in self.live and rid not in self.queue:
+                    shutil.rmtree(os.path.join(root, "howto"), ignore_errors=True)
+                    with contextlib.suppress(OSError):
+                        os.remove(_state(root))
+            return self.get(rid, root)
         with self.lock:
             if not self.closed and rid not in self.live and rid not in self.queue and (again or not folder(root)):
                 shutil.rmtree(os.path.join(root, "howto"), ignore_errors=True)
-                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": []})
+                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": [], **({"way": way} if way in ("cnc3", "p3", "turn") else {})})
                 self.queue.append(rid)
                 self._next()
         return self.get(rid, root)

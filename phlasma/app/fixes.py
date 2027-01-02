@@ -201,9 +201,9 @@ def candidates(verb, job, q, stated=None, unit=None):
     names = {k: HELD.get(k, _label(k)) for k in held}
     for k in held:
         if q.works(merged(job, {k: None})):
-            yield {"text": f"Unfix the {names[k].lower()}, now {job[k][0]:g} mm", "set": {k: None}, "change": 0.0, "far": False}
+            yield {"text": f"Unlock the {names[k].lower()}, now {job[k][0]:g} mm", "set": {k: None}, "change": 0.0, "far": False}
     if len(held) > 1 and not any(q.works(merged(job, {k: None})) for k in held) and q.works(merged(job, dict.fromkeys(held))):
-        yield {"text": "Unfix the sizes you fixed: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0, "far": False}
+        yield {"text": "Unlock the sizes you locked: " + " and ".join(n.lower() for n in names.values()), "set": dict.fromkeys(held), "change": 0.0, "far": False}
     for k, i in spec.items():
         if i["type"] == "choice":
             now = job.get(k, i["default"])
@@ -290,14 +290,14 @@ def _told_apart(fixes):
         if free:
             was = ", now " + f["text"].split(", now ")[1] if ", now " in f["text"] else ""
             names = " and ".join(HELD[k].lower() for k in free)
-            f = {**f, "text": f"Unfix the {names}{was}" if not size else f"Unfix the {names}: " + " and ".join(f"{size[k]:g} mm comes out lightest" if len(size) == 1 else f"{HELD[k].lower()} {size[k]:g} mm" for k in size)}
+            f = {**f, "text": f"Unlock the {names}{was}" if not size else f"Unlock the {names}: " + " and ".join(f"{size[k]:g} mm comes out lightest" if len(size) == 1 else f"{HELD[k].lower()} {size[k]:g} mm" for k in size)}
             got.update(size)
         k = next(iter(f["set"]), None)
         x = f["set"].get(k)
         if k in HELD and isinstance(x, list):
             if k in got and abs(got[k] - x[0]) <= 1.0:
                 continue
-            f = {**f, "text": f"Keep the {HELD[k].lower()} fixed, at {_g(x[0])} mm"}
+            f = {**f, "text": f"Keep the {HELD[k].lower()} locked, at {_g(x[0])} mm"}
         out.append(f)
     return out
 

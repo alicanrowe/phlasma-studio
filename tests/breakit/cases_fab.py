@@ -725,6 +725,10 @@ def _():
     b = c[0].bounds
     o = np.array([c[1].centroid.x - (b[0] + b[2]) / 2, c[1].centroid.y - (b[1] + b[3]) / 2])
     subs = re.findall(r"M([^Z]+)Z", open(s).read())
+    ring = re.match(r"\s*(\S+) (\S+) a(\S+) ", subs[1])          # a drilled hole is written as a true circle, two arcs from its left edge: read it as points here
+    if ring:
+        x, y, k = map(float, ring.groups())
+        subs[1] = "L".join(f"{x + k - k * math.cos(t)} {y + k * math.sin(t)}" for t in np.linspace(0, 2 * math.pi, 48, endpoint=False))
     P = [np.array([[float(x) for x in re.split(r"[ ,]+", q.strip())] for q in t.split("L")]) for t in subs[:2]]
     q = Polygon(P[1]).centroid.coords[0] - (P[0].min(0) + P[0].max(0)) / 2
     q = np.array([q[0], -q[1]])

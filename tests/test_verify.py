@@ -274,8 +274,8 @@ def test_design_derived_parameters_and_clamp_end_to_end(tmp_path):
         ri, rn = 0.4 * a_, a_ / math.log(1.4 / 0.4)
         M, e = 1500 * (40 + a_ / 2), 0.9 * a_ - rn
         return 276.0 / (1500 / (a_ * t) + M * (rn - ri) / (a_ * t * e * ri))
-    need = CL.ROOM * max(2.0, 4000 / 1.2 / 1500)          # twice the clamping force, or once the 3333 N of a hard twist (2.22 times 1500): the twist asks for more here, and 1.1 times it is left where it is free
-    assert corner(a) >= need > corner(a - 0.5) and 2.0 > corner(a - 3.0)
+    need = CL.ROOM * max(2.0, 4000 / 1.2 / 1500)          # twice the clamping force, or once the 3333 N of a hard twist (2.22 times 1500): the twist asks for more here, and 1.15 times it is left where it is free
+    assert corner(a) >= need > corner(a - 0.5) and 2.0 > corner(a - 3.5)
     mech, _ = DS.build_design(json.load(open(tmp_path / "o" / "c_clamp.design.json")), {"a": a - 3.0, "t": t})
     from phlasma.cad import optimize as OP
     man = json.load(open(tmp_path / "o" / "c_clamp.verify.json"))
@@ -420,6 +420,8 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
         bn = "base plate sag under carriages, payload and process force"
         assert bn in fm and fm[bn]["value"] > 0
         W = (sum(s["masses_kg"][k] for k in ("xcar", "ycar", "hardware_x", "hardware_y")) + 2.0) * 9.81 + 20.0          # with the brackets, motors and screws that ride on the plates
+        W += 5 / 8 * s["base_own_weight_n"]          # and its own weight, spread evenly: 5 W L^3 / (384 E I) against W L^3 / (48 E I) for a load in the middle
+        assert s["base_own_weight_n"] > 20
         ex = fm[bn]["expr"].split("*")[0]
         assert float(ex) == pytest.approx(W, rel=1e-3)
 

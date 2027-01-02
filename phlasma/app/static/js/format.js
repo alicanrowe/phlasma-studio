@@ -1,11 +1,11 @@
 // Numbers, units and times as a person would write them.
-const UNIT = { 'N m': 'N m', h: 'hours', x: 'times', 'x safety factor': 'times', 'x margin': 'times', deg: '°', C: '°C', kg: 'kg', ': 1': 'to 1', pass: '' };
+const UNIT = { 'N m': 'N m', 'lb in': 'in-lb', 'lb ft': 'ft-lb', h: 'hours', x: 'times', 'x safety factor': 'times', 'x margin': 'times', deg: '°', C: '°C', kg: 'kg', ': 1': 'to 1', pass: '' };
 
 /** commas from a thousand up, in the sentence, on the part and in the proof alike */
 const group = (t) => { const [i, f] = String(t).split('.'); return i.replace(/\B(?=(\d{3})+$)/g, ',') + (f ? `.${f}` : ''); };
 export const THIN = '\u2060\u2009\u2060';
 /** the same commas for a measured number inside a sentence that came from the solver; names like 6061 are left alone */
-export const regroup = (t) => String(t ?? '').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/(\d)( ?)x( ?)(?=\d)/g, '$1$2×$3').replace(/(?<![.\d])\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W|lb|kg|psi|bar)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s|in|lb|psi|bar)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line
+export const regroup = (t) => String(t ?? '').replace(/\b(\d{4})-([TH]\d)/g, '$1\u2011$2').replace(/(\w)'(\w|(?=\s|$))/g, '$1’$2').replace(/(\d)( ?)x( ?)(?=\d)/g, '$1$2×$3').replace(/(?<![.\d])\b(\d{4,})(?=(?: (?:to|→) [\d.,]+)?[ \u00a0\u2009](?:N|mm|MPa|rpm|g|hours?|h|W|lb|kg|psi|bar)\b)/g, (n) => group(n)).replace(/(\d) (?=(?:N m|N|mm|cm|MPa|rpm|kg|g|°C|mm\/s|in|lb|oz|psi|bar|in-lb|ft-lb)(?![\w]))/g, '$1\u00a0').replace(/\u00a0N m\b/g, '\u00a0N\u00a0m'); // a number never parts from its unit at the end of a line, nor a grade from its temper
 
 export function num(v) {
   if (v == null || v === '') return '';
@@ -24,7 +24,7 @@ export const exact = (v) => (typeof v === 'number' ? group(Math.abs(v) >= 1000 ?
 const IN = {
   mm: { mm: 1, cm: 10, m: 1000, in: 25.4, inch: 25.4, inches: 25.4, '"': 25.4, '”': 25.4, ft: 304.8, foot: 304.8, feet: 304.8, "'": 304.8, '’': 304.8 },
   N: { n: 1, kn: 1000, lbf: 4.4482216152605, lb: 4.4482216152605, lbs: 4.4482216152605, kgf: 9.80665, kg: 9.80665 },
-  'N m': { nm: 1, 'n m': 1, 'n·m': 1, ncm: 0.01, 'n cm': 0.01, 'lb ft': 1.35582, 'ft lb': 1.35582, 'lb in': 0.112985, 'in lb': 0.112985 },
+  'N m': { nm: 1, 'n m': 1, 'n·m': 1, ncm: 0.01, 'n cm': 0.01, 'lb ft': 1.35582, 'ft lb': 1.35582, 'lb in': 0.112985, 'in lb': 0.112985, 'in-lb': 0.112985, 'ft-lb': 1.35582 },
   MPa: { mpa: 1, bar: 0.1, kpa: 0.001, psi: 0.00689476, pa: 1e-6 }, kg: { kg: 1, g: 0.001, lb: 0.453592, lbs: 0.453592 },
   'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'm/min': 1000 / 60, 'in/s': 25.4 }, rpm: { rpm: 1 }, h: { h: 1, hour: 1, hours: 1, hr: 1, hrs: 1, day: 24, days: 24, year: 8760, years: 8760 },
 };
@@ -48,15 +48,24 @@ export function measure(text, base, k = 1) {
 }
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
-export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
+export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : typeof v === 'number' && v && Math.abs(v) < 0.01 ? String(Number(v.toPrecision(1))) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
 /** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
-const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
+const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665, oz: LBF / 9.80665 / 16 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 }, 'mm/s²': { 'mm/s²': 1, 'in/s²': 25.4 } };
 export const scaleOf = (i) => SCALE[i?.unit]?.[i.show_unit] || 1;
 /** the unit that is worth this much of the engine's one */
 const unitWorth = (base, k) => Object.entries(SCALE[base] || {}).find(([, f]) => Math.abs(f / k - 1) < 1e-4)?.[0];
 /** before there is a run to say it: garments are read in the unit that was typed, else centimetres (words.py length_unit) */
 export function lengthUnit(spec, text) { if (spec?.module !== 'garment') return undefined; const m = /\d\s*(cm|centimet|in\b|inch|"|mm|millimet)/i.exec(text || ''); return m ? { c: 'cm', m: 'mm' }[m[1][0].toLowerCase()] || 'in' : 'cm'; }
+/** a job is in inches or in millimetres, and everything said about it is in that system (units.py Units.system). What no input holds, such as a stress or the weight of a design being tried, goes by this */
+const US = { mm: 'in', N: 'lb', 'N m': 'lb in', MPa: 'psi', kg: 'lb', 'mm/s': 'in/s', 'mm/s²': 'in/s²' }, OTHER = ['in', 'ft', 'lb', 'oz', 'lb in', 'lb ft', 'psi', 'in/s', 'in/min', 'in/s²']; let inches_ = false;
+export const setSystem = (x) => { inches_ = x === 'in'; };
+/** is this unit from the other system than this input is shown in? */
+export const foreign = (u, i) => OTHER.includes(u) !== OTHER.includes(shownUnit(i));
+/** a number in the engine's unit, said in the job's */
+export const own = (v, base) => { const u = inches_ && typeof v === 'number' && US[base]; if (!u) return withUnit(v, base); const x = v / SCALE[base][u]; return withUnit(Number(x.toPrecision(3)), u); };
+/** the weight of a design, from grams */
+export const mass = (g) => { const oz = (g / 1000) * 16 * 9.80665 / LBF; return inches_ ? (oz >= 16 ? withUnit(oz / 16, 'lb') : withUnit(oz, 'oz')) : g >= 1000 ? `${(g / 1000).toFixed(2)}${THIN}kg` : withUnit(g >= 10 ? Math.round(g) : Number(g.toFixed(1)), 'g'); };
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
 /** a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places */
 const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, Math.abs(x) / 10) ? Math.round(x * 64) / 64 : Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3)));
@@ -67,8 +76,8 @@ export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? N
 export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
 /** the same as text: inches the way a tape reads them */
 export const inWriting = (i, v) => (typeof v === 'number' && i?.unit === 'mm' && i.show_unit === 'in' ? inches(shown(i, v)) : exact(shown(i, v)));
-/** an older value said beside a new one: in the unit of the new one, so the two can be compared */
-export const before = (i, v) => inWriting(i, v);
+/** an older value said beside a new one. It is the number that was on screen, so with its own unit when that was another one (o: the input as it was) */
+export const before = (i, v, o) => (o && typeof v === 'number' && shownUnit(o) !== shownUnit(i) ? sized({ ...o, value: v }) : inWriting(i, v));
 /** the two ends of an input's range, as someone would say them in the unit it is shown in, rounded inwards: 10 to 300 mm is 1/2 to 11 3/4 in (units.py ends) */
 export function ends(i) {
   const f = scaleOf(i), u = shownUnit(i); if (f === 1) return [num(i.min), withUnit(i.max, u)];
@@ -109,7 +118,7 @@ export const nice = (x) => { const t = String(x ?? '').replace(/_+|-+(?!\w*\d)/g
 /** lower-case the first word, unless it's a name like X or M6 */
 export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 /** how many times what's needed, the one way every margin is said. A failure never rounds up to enough */
-export const times = (r) => (r == null ? '' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
+export const times = (r) => (r == null ? '' : r <= 0 ? '0×' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
 const ONES = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 export const count = (n) => ONES[n] || String(n);
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

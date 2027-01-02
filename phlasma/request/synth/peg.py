@@ -1,4 +1,7 @@
 """A plate with something standing out of it: a peg or a post square to the plate, or a narrow arm whose working face is square to the plate (a hook when something just hangs on it)."""
+import re
+
+from ..matdb import MATERIALS
 from ._build import arm_end, AX, CLR, MILL_R, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, UP
 
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}
@@ -23,6 +26,7 @@ def _split(p, spec):
     if not load:
         raise No("nothing stands out of the plate")
     return first, base, load
+BRACKET = 1.25        # a request for a bracket is answered with a plain L unless an arm with a lip saves a fifth of its weight: it is cut out of a block, and it is not what the word means. OUR CHOICE
 
 
 def _variants(spec):
@@ -133,6 +137,8 @@ def _post(p, spec, ribs):
 
 
 def _arm(p, spec):
+    if spec.get("process") in ("cnc", None) and re.search(r"\bbrackets?\b", str(spec.get("text") or ""), re.I) and not re.search(r"\b(?:hooks?|pegs?|arms?|hang\w*)\b", str(spec.get("text") or ""), re.I):
+        p.effort = BRACKET
     first, base, load = _split(p, spec)
     lead = load[0]
     a, b = first.k, lead.k          # along the arm; square to its working face
@@ -154,7 +160,11 @@ def _arm(p, spec):
     ids = [f.id for f in load]
     reach = max([abs(f.coord(a) - pa) + f.span(a)[1] for f in load if f.coord(a) is not None] + [25.0])
     wl, wh = min(f.coord(w) + f.span(w)[0] for f in load), max(f.coord(w) + f.span(w)[1] for f in load)
-    wa = p.var("w_arm", max(wh - wl, 2 * p.tmin), max(2.0 * (wh - wl), 0.4 * reach), ARM_W, ids)
+    board = ((spec.get("size_mm") or {}).get(AX[w]) or {}).get("eq") if (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood" else None
+    if board and not any(d["what"] in ARM_W for d in spec.get("stated_dims") or []):          # sawn in one piece from the board or the sheet whose thickness this is: the arm is as wide as the plate
+        wa = p.let("w_arm", float(board))
+    else:
+        wa = p.var("w_arm", max(wh - wl, 2 * p.tmin), max(2.0 * (wh - wl), 0.4 * reach), ARM_W, ids)
     mid = (wl + wh) / 2
     top = max([2 * p.tmin] + [f.tneed for f in load])
     big = thick(spec, reach, wh - wl, p.tmin)

@@ -47,7 +47,7 @@ def plate(t=6.0, hole=8.0, L=80, W=50):
 def test_steel_plate_goes_to_the_laser_and_says_who_stocks_it(tmp_path):
     from phlasma.cad.buildable import dxf_outline
     d = ask(tmp_path, plate(), "A36")
-    assert d["result"] == "laser" and d["machine"]["source"] and not d["stock_checked"] and any("does not list 6 mm" in a for a in d["assumes"])
+    assert d["result"] == "laser" and "RapidDirect" in d["machine"]["source"] and d["stock_checked"]          # SendCutSend has no 6 mm
     assert dxf_outline(str(tmp_path / "out" / "cut.dxf")).area == pytest.approx(80 * 50 - 2 * np.pi * 16, rel=1e-3)
     assert ask(tmp_path, plate(6.35), "A36")["stock_checked"]
 
@@ -60,10 +60,83 @@ def test_plywood_goes_to_the_p3_and_thick_plywood_does_not(tmp_path):
     assert not r["ok"] and "20 mm the maker claims" in r["why"][0]
 
 
-def test_a_hole_narrower_than_the_sheet_is_not_sent_to_the_laser(tmp_path):
-    from build123d import import_step
-    r = H.by_laser({"material": "A36", "step": step(tmp_path, plate(6.0, 3.0)), "threads": [], "fits": []}, str(tmp_path), import_step(str(tmp_path / "p.step")))
-    assert not r["ok"] and "narrower" in r["why"][0] and not os.path.exists(tmp_path / "cut.dxf")
+def test_small_holes_in_a_plate_are_drilled_after_the_laser(tmp_path):
+    """narrower than the sheet is thick: a cross in the cutting file, and a step. Milling is the second choice"""
+    import ezdxf
+    from phlasma.cad.buildable import read_cut_dxf
+    d = ask(tmp_path, plate(6.35, 3.0), "A36", process="laser")
+    assert d["result"] == "laser" and d["headline"].endswith("then drill 2 holes of 3 mm.") and d["also"] == "cnc3"
+    f = str(tmp_path / "out" / "cut.dxf")
+    cut = read_cut_dxf(f)
+    assert not cut["problems"] and cut["parts"][0].area == pytest.approx(80 * 50, rel=1e-6)
+    marks = [e for e in ezdxf.readfile(f).modelspace() if e.dxf.layer == "CENTRE"]
+    assert sorted({round((e.dxf.start.x + e.dxf.end.x) / 2, 3) for e in marks}) == [-25, 25] and len(marks) == 4
+    assert any("only crosses" in x for x in d["steps"]) and any(x.startswith("Drill 2 holes 3 mm across, right through, at the crosses") for x in d["steps"])
+
+
+def bracket(t=36.0):
+    """an L sawn from a board `t` thick, with two screw holes that run in from its back"""
+    with BuildPart() as b:
+        with BuildSketch(Plane.XZ):
+            with Locations((75, 90)):
+                Rectangle(150, 20)
+            with Locations((15, 50)):
+                Rectangle(30, 100)
+        extrude(amount=t / 2, both=True)
+        for z in (20, 60):
+            with Locations(Plane((15, 0, z), z_dir=(1, 0, 0)).location):
+                Cylinder(2.5, 40, mode=Mode.SUBTRACT)
+    return b.part
+
+
+@pytest.mark.parametrize("material", ["walnut", "birch_ply"])
+def test_wood_in_one_thickness_is_sawn_and_drilled(tmp_path, material):
+    import ezdxf
+    from phlasma.cad.buildable import read_cut_dxf
+    d = ask(tmp_path, bracket(), material)
+    assert d["result"] == "saw" and "milled" not in json.dumps(d["headline"]) and not d["suggest"]
+    assert any(x.startswith("Saw it out") for x in d["steps"]) and any(x.startswith("Drill 2 holes 5 mm across, right through") for x in d["steps"])
+    if material == "birch_ply":
+        assert "18 mm thick, 2 pieces to glue together" in d["start"]["spec"] and d["steps"][0].startswith("Glue 2 pieces of 18 mm plywood")
+    f = str(tmp_path / "out" / "pattern.dxf")
+    cut = read_cut_dxf(f)
+    assert not cut["problems"] and cut["parts"][0].area == pytest.approx(150 * 20 + 30 * 80, rel=1e-6)
+    lines = [e for e in ezdxf.readfile(f).modelspace() if e.dxf.layer == "CENTRE"]
+    assert len(lines) == 2 and all(abs(e.dxf.start.y - e.dxf.end.y) < 1e-6 for e in lines)
+
+
+def test_wood_that_nothing_makes_is_not_sent_to_a_metal_printer():
+    a = H.suggest({"material": "white_oak"}, {"spots": [{"kind": "deep narrow place"}]})
+    assert "metal" not in " ".join(a) and "plastic" not in " ".join(a)
+
+
+def test_a_round_part_is_turned(tmp_path):
+    with BuildPart() as b:
+        Cylinder(15, 40)
+        Hole(5)
+    d = ask(tmp_path, b.part, "6061_T6")
+    assert d["result"] == "turn" and "30 mm across" in d["start"]["spec"] and (d.get("steps") or any(f["label"].startswith("Lathe program") for f in d["files"]))
+
+
+def test_a_closed_void_is_never_a_hole_to_drill():
+    from phlasma.cad import blank, howto_setups as HS
+    from phlasma.cad.drawing import holes
+    from phlasma.cad.sheet import _stacks
+    with BuildPart() as b:
+        Box(30, 30, 40)
+        with Locations((5, 0, 0)):
+            Cylinder(2, 36, mode=Mode.SUBTRACT)
+    hs = _stacks([h for h in holes(b.part) if h["kind"] == "hole"], b.part)
+    assert hs and not HS.plug(b.part, hs)[1] and blank.of(b.part) is None
+
+
+def test_a_filled_hole_gives_back_exactly_its_own_metal():
+    from phlasma.cad import howto_setups as HS
+    from phlasma.cad.drawing import holes
+    from phlasma.cad.sheet import _stacks
+    p = bracket()
+    got, done = HS.plug(p, _stacks([h for h in holes(p) if h["kind"] == "hole"], p))
+    assert len(done) == 2 and got.volume == pytest.approx((150 * 20 + 30 * 80) * 36, rel=1e-6) and HS.drill_lines(done) == ["Drill 2 holes 5 mm across, right through. The program leaves them out."]
 
 
 def angle(hole_at, r=3.0, t=3.0):
@@ -103,6 +176,11 @@ def test_a_small_part_is_milled_and_the_program_is_there(tmp_path):
             Cylinder(5, 4, mode=Mode.SUBTRACT)
     d = ask(tmp_path, b.part, "6061_T6", process="cnc", crib=FEW)
     assert d["result"] == "cnc3" and d["machine"]["source"] == "assumed" and {t["source"] for t in d["tools"]} == {"given"}
+    from phlasma.cad import deliver
+    top = d["setups"][0]
+    assert top["name"] == "Top side" and [f["name"] for f in d["files"]][0] == "top-side.nc" and top["cutters"] and top["hold"] and "stock" in top["zero"]
+    size = sorted(b - a for a, b in zip(top["block"][:3], top["block"][3:]))
+    assert deliver.stock(b.part, "6061_T6")["say"] == "at least 27 x 21 x 9 mm" and size == pytest.approx([9, 21, 27], abs=0.01)          # the stock of the shopping list
     assert [f for f in d["files"] if f["group"] == "cut"] and any("Nothing holds the part" in a for a in d["assumes"])
     assert d["block"]["size_mm"][0] >= 24 and d["block"]["size_mm"][2] >= 6 and d["block"]["text"] == d["assumes"][0] and "chips" not in d["assumes"][0]
 
@@ -118,6 +196,7 @@ def test_a_refusal_names_the_spot_in_the_coordinates_of_the_step(tmp_path):
     assert d["result"] == "refused" and d["because"] == "unreachable" and d["spots"] and any("PETG" in s for s in d["suggest"])
     from scipy.spatial.transform import Rotation
     R = Rotation.from_euler("xz", [30, 20], degrees=True).as_matrix()
+    assert not any(" x " in s["text"] and ", y " in s["text"] for s in d["spots"])          # the window shows the place; its numbers say nothing to a reader
     for s in d["spots"]:
         q = R.T @ (np.array(s["at"]) - [100, -40, 7])
         assert abs(np.hypot(q[0] - 5, q[1]) - 0.6) < 0.1 or abs(abs(q[2]) - 18) < 0.1, q
@@ -140,6 +219,13 @@ def test_speeds_follow_the_charts(material, d, rpm, feed_per_tooth):
     crib, *_ = H.crib_for(material)
     t = next(t for t in crib if t["name"] == f"flat {d:g}")
     assert _tool(t).rpm == pytest.approx(rpm, rel=1e-3) and t["fz_mm"] == pytest.approx(feed_per_tooth, rel=1e-3)
+
+
+def test_an_inch_job_names_inch_cutters():
+    crib, *_ = H.crib_for("6061_T6", inch=True)
+    from phlasma.app import howto, units
+    names = [howto._cutter(H.tool_name(t["name"]), units.Units(common={"mm": "in"})) for t in crib]
+    assert "1/4 in flat end mill" in names and "1/8 in ball end mill, long flutes" in names and "17/64 in drill" in names and not any("mm" in n for n in names if "mill," in n)
 
 
 def test_every_material_has_speeds_or_is_printed_or_says_so():

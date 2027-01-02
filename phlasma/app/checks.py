@@ -237,9 +237,9 @@ def caveat(verb, job, s):
         od, play = float(job["max_od_mm"]), float(s["hole_play_mm"])
         return f"This spring is loose in a {od:g} mm hole: {play:.1f} mm of play. No wider one passes." if play > max(0.12 * od, 1.0) else ""
     if verb == "spur_gear" and s.get("surface_strength_mpa") is None:
-        return f"The shafts are checked for twist only, not for bending. Wear of the tooth faces isn't checked either: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}."
+        return f"The shafts are checked for twist only, not for bending, and the teeth for one hard push, not for cracks at the root after millions of turns. Wear of the tooth faces isn't checked either: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}."
     if verb == "spur_gear":
-        return "The shafts are checked for twist only. Bending isn't checked, because it depends on where your bearings go: keep them close to the gears."
+        return "The shafts are checked for twist only. Bending isn't checked, because it depends on where your bearings go: keep them close to the gears. Cracks at the root of the teeth after millions of turns aren't checked either."
     if verb == "pressure_vessel":
         return "" if s.get("wall_bend_mpa") else "Where each flange meets the wall, the wall bends. The checks don't cover that; the stress picture shows it."
     return ""

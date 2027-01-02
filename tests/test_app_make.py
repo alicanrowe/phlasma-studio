@@ -146,6 +146,30 @@ def test_a_bore_is_drawn_where_the_search_put_it():
     assert make_view.settle(spec, solid)["interfaces"][0]["at"] == pytest.approx([12, 0, 3]) and spec["interfaces"][0]["at"][0] is None
 
 
+def test_screw_holes_are_marked_where_the_search_put_them():
+    bd = pytest.importorskip("build123d")
+    hole = lambda y: bd.Pos(32, y, 0) * bd.Cylinder(2.75, 20)          # noqa: E731
+    solid = bd.Box(120, 60, 10) - hole(-20) - hole(20)
+    f = {"id": "leg", "kind": "bolt_pattern", "normal": "+z", "at": [None, 0, None], "screw": "M5", "d_mm": None, "count": 2, "layout": "line", "dy": 40.0}
+    assert make_view.settle({"interfaces": [f]}, solid)["interfaces"][0]["at"] == pytest.approx([32, 0, 5])
+    assert make_view.settle({"interfaces": [{**f, "dy": 30.0}]}, solid)["interfaces"][0]["at"] == [None, 0, None]          # no such holes: the place stays open
+
+
+def test_the_ring_round_a_screw_is_as_wide_as_the_judge_leaves_out(tmp_path):
+    import numpy as np
+    from phlasma.request.judge import washer_d
+    fix = {"id": "wall", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M5", "d_mm": 5.5, "count": 2, "layout": "line", "dy": 40.0, "hole": "clearance"}
+    spec = {"material": "6061_T6", "interfaces": [fix, {"id": "end", "role": "load", "kind": "bolt_pattern", "normal": "+z", "at": [50, 0, 5], "screw": "M5", "d_mm": 5.5, "count": 1, "layout": "line", "hole": "clearance"}], "loads": [{"on": "end", "force_n": [0, 0, -100], "case": "main"}]}
+    p = np.array([[0, 0, 0], [60, 0, 0], [0, 30, 0], [0, 0, 10.0]])
+    got = {"case": np.array("main"), "p": p, "tri": np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]), "u": np.zeros((4, 3)), "vm": np.array([40.0, 5, 5, 5]), "at": np.array([0, 0, 0.0]), "peak": np.array(40.0), "disp": np.array(0.1), "tets": np.array(1), "out": np.zeros(4, bool)}
+    field = tmp_path / "f.npz"
+    (tmp_path / "view").mkdir()
+    np.savez(field, **{f"main|{k}": v for k, v in got.items()})
+    sim = make_view.pictures(str(tmp_path), str(field), {"rows": []}, spec)[0]
+    wide = round(float(washer_d(fix, 5.5)), 1)
+    assert [h["ring"] for h in sim["fixed"]] == [wide, wide] and [h["ring"] for h in sim["rings"]] == [wide] and f"{wide:g} mm across" in sim["note"]
+
+
 def test_more_room_says_what_it_comes_to_and_goes_once_it_is_there(seen):
     v = seen(roomier={"params": {"t": 5.0}, "set": {"t": 5.0}, "mass_g": 96.2, "room": 1.3})
     assert v["closest"]["more"] == {"set": {"hold_t": [5.0, 5.0]}, "text": "Give it more room: thickness 5 mm, about 96 g", "run": True}
@@ -322,9 +346,18 @@ def test_cures_of_a_wooden_bracket_are_named_by_the_values_of_its_sentence(tmp_p
 def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     pull = {"on": "mount", "case": "main", "each_n": 367.7, "total_n": 1103.0, "screws": 3, "hardest": 3, "arm_mm": 24.0, "moment_nmm": 26478.0, "screw": "M6", "by": "leverage", "taller": {"set": {"e_fixed": 70.0}, "by_mm": 54.0, "each_n": 113.2, "mass_g": 667.0, "params": {}}}
     v = seen(pull=pull)
-    assert "Each screw is pulled out with about 370 N" in v["caveat"] and "54 mm taller it is about 110 N" in v["caveat"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
+    assert v["caveat"] == "Wall plugs aren\u2019t checked: each must hold about 370\u202fN (38 kg)." and "54 mm taller it is about 110\u202fN (11 kg)" in v["caveat_more"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
     assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
-    assert "pulled" not in seen()["caveat"] and "taller" not in seen()
+    assert not seen()["caveat_more"] and "taller" not in seen()
+
+
+def test_a_change_can_name_the_stock_it_starts_from():
+    """ "from flat bar, bent" was not understood (2 Jan 2027)"""
+    from phlasma.app import parse
+    job = parse.parse("A steel wall bracket that holds 400 N, 150 mm from the wall, with two M8 screws")["job"]
+    for words, process in (("from flat bar, bent", "sheet"), ("use angle", "sheet"), ("mill it", "cnc"), ("from plate", "cnc")):
+        r = parse.edit(words, "make", job, None)
+        assert r["job"].get("process") == process or r["set"].get("process") == process, (words, r)
 
 
 def test_reach_is_the_depth_and_an_assumed_load_goes_with_it():
@@ -363,3 +396,28 @@ def test_the_load_arrow_says_the_unit_that_was_asked_for():
         return s["loads"][0]["label"]
     assert said("N", "kg", 196.133, 196.133) == "20 kg" and said("kg", None, 20, 196.133) == "20 kg"
     assert said("N", None, 300, 300) == "300 N" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
+
+
+def test_a_check_with_nothing_to_look_at_is_left_out_and_an_open_hole_gets_no_fit():
+    from phlasma.app import make_view
+    row = lambda said: {"name": "make (inside corners)", "value": 10.0, "limit": 1.0, "op": ">=", "unit": "x need", "ok": True, "margin": 10.0, "method": said, "source": "rule"}
+    assert make_view._free(row("cnc: 0 corners only an upright cutter can reach")) and make_view._free(row("0 corners")) and not make_view._free(row("cnc: 4 corners only an upright cutter can reach")) and not make_view._free(row("cnc: 10 corners"))
+    from phlasma.request.parse import parse
+    hole = lambda t: next(i for i in parse(t)["job"]["spec"]["interfaces"] if i["kind"] == "bore")
+    plate = "A flat aluminium plate 120 by 80 mm, 6 mm thick, with four M5 holes 10 mm in from the corners and a 30 mm hole in the middle"
+    assert hole(plate)["fit"] == "plain"
+
+
+def test_a_row_that_was_never_reached_is_not_called_a_failure(seen, made):
+    """when the shape itself does not fit, the strength of it was not worked out: that is open, neither a pass nor a fail"""
+    from phlasma.app import words
+    from phlasma.request.judge import _skipped
+    m = {"rows": [_skipped("buckling (main)", "x", 1.0, ">=", 0.0, "the shape does not fit", "assumed")]}
+    assert m["rows"][0]["ok"] is False
+    assert [c["status"] for c in make_view.checks(m, make_view.Names({"interfaces": [], "loads": []}, []), {})] == ["open"]
+    assert words.headline(2, 10, 3) == "2 checks fail, 5 pass, 3 not worked out yet" and words.headline(1, 2) == "1 check fails, 1 passes"
+
+
+def test_a_spacer_may_be_told_across_and_long():
+    job = parse.parse("An aluminium spacer 30 mm across, 40 mm long, with an M8 clearance hole")["job"]
+    assert job["spec"]["size_mm"] == {k: {"eq": v} for k, v in (("x", 30.0), ("y", 30.0), ("z", 40.0))}

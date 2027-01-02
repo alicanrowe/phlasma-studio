@@ -1,6 +1,6 @@
 // The first page: say what you need, see it understood, or start from a request that is known to work.
 import { api } from './api.js';
-import { family } from './dialogs.js';
+import { family, lines } from './dialogs.js';
 import { h } from './dom.js';
 import { count, lengthUnit, regroup } from './format.js';
 import { Sentence } from './sentence.js';
@@ -15,7 +15,7 @@ export function inputsFrom(spec, parsed, text) {
   const why = new Map((parsed.assumed || []).map((a) => [a.key, a]));
   const unit = lengthUnit(spec, text);
   return spec.inputs.map((q) => {
-    const i = { ...q, show_unit: unit || parsed.units?.[q.key] };
+    const i = { ...q, ...parsed.show?.[q.key], ...(unit ? { show_unit: unit } : {}) };
     if (parsed.job && i.key in parsed.job && !why.has(i.key)) return { ...i, value: parsed.job[i.key], source: 'stated', why: '' };
     const a = why.get(i.key);
     return { ...i, value: a ? a.value : i.default, source: a ? 'assumed' : 'default', why: a?.why || '' };
@@ -40,7 +40,7 @@ export class Home {
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.' }); }
+  hint() { return h('p', { class: 'hint' }, 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.', h('span', { class: 'can', text: 'It makes brackets, plates, boxes and the kinds of parts below, but not furniture.' })); }
   /** a number never parts from its unit at the end of a line: the space between them is swapped for one that holds, as it is typed. insertText keeps the browser's own undo */
   join(e) {
     if (this.joining || e?.isComposing || /^history/.test(e?.inputType || '')) return; const ta = this.ta, was = ta.value, now = glue(was); if (now === was) return;
@@ -58,9 +58,9 @@ export class Home {
   examples(runs = this.runs) {
     this.runs = runs; if (!this.cat) return;
     const same = (t) => String(t || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim();
-    const mark_ = [this.cat.find((c) => c.free), this.cat.find((c) => c.verb === 'stage'), this.cat.find((c) => c.module === 'garment'), ...['spur_gear', 'spring', 'clamp'].map((v) => this.cat.find((c) => c.verb === v))], rank = (c) => (mark_.includes(c) ? mark_.indexOf(c) : 9), order = [...this.cat].sort((a, b) => rank(a) - rank(b)), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), mine = this.lately(runs, same), sig = JSON.stringify([list.map((x) => [x.c.verb, x.run?.id]), mine.map((r) => r.id), this.all]); if (sig === this.sig) return; this.sig = sig;
+    const mark_ = [this.cat.find((c) => c.free), this.cat.find((c) => c.verb === 'stage'), this.cat.find((c) => c.module === 'garment'), ...['spur_gear', 'spring', 'clamp'].map((v) => this.cat.find((c) => c.verb === v))], rank = (c) => (mark_.includes(c) ? mark_.indexOf(c) : 9), order = [...this.cat].sort((a, b) => rank(a) - rank(b)), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), mine = this.lately(runs, same), sig = JSON.stringify([list.map((x) => [x.c.verb, x.run?.id]), mine.map((r) => [r.id, r.unchecked]), this.all]); if (sig === this.sig) return; this.sig = sig;
     const some = this.all ? list : list.slice(0, mine.length ? BESIDE : FEW); this.ex.textContent = mine.length ? 'Or start from an example' : 'Open one to start from it'; this.more.textContent = this.all ? 'Show fewer' : `Show all ${count(list.length)}`; this.more.setAttribute('aria-expanded', String(this.all)); this.more.hidden = list.length <= (mine.length ? BESIDE : FEW); this.el.classList.toggle('pair', !!mine.length && !this.all);
-    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); }, !!r.thumb); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', text: cap(regroup(r.request || r.title)) }), r.fixed || r.status === 'failed' ? h('small', { text: [r.fixed && cap(r.fixed), r.status === 'failed' && 'Fails a check'].filter(Boolean).join('. ') }) : null)); }));
+    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); if (!r.thumb) lines(pic, r); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); }, !!r.thumb); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', title: r.request || null, text: cap(regroup(r.request || r.title)) }), r.fixed || r.unchecked || r.status === 'failed' ? h('small', { text: [r.fixed && cap(r.fixed), r.status === 'failed' ? 'Fails a check' : r.unchecked && `${cap(r.unchecked)} not checked`].filter(Boolean).join('. ') }) : null)); }));
     this.grid.replaceChildren(...some.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
       h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.free ? 'Makes it now, in about a minute' : c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
@@ -139,6 +139,6 @@ export class Home {
     const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
     const stated = p.inputs ? [] : Object.keys(job).filter((k) => !(k in why));
     this.go.disabled = true;
-    try { await this.onStart({ verb: p.verb, job, request: text, stated, why, units }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
+    try { await this.onStart({ verb: p.verb, job, request: text, stated, why, units, show: p.show }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
   }
 }

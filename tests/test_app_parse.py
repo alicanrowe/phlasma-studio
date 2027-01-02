@@ -169,3 +169,19 @@ def test_the_request_module_is_asked_only_about_what_the_window_does_not_know(mo
     m.parse = boom
     assert P.parse("a clamp that opens 80 mm")["verb"] == "clamp"
     assert P.parse("a toaster")["refused"]
+
+
+def test_a_load_is_placed_in_words_and_what_it_already_is_is_no_change():
+    from phlasma.app import parse
+    a = parse.parse("An oak shelf bracket 10 inches deep that holds 40 lb, three #10 wood screws into a stud, two screws up into the shelf")
+    edit = lambda t: parse.edit(t, "make", a["job"])
+    texts = lambda r: [c["text"] for c in r["changes"]]
+    same = edit("put the 40 lb load 10 inches from the wall")
+    assert not same["changes"] and not same["refused"] and not same["unread"] and "already" in same["understood"]
+    for t in ("put the 40 lb load 6 inches from the wall", "load 6 in out", "load at 6 inches"):
+        assert texts(edit(t)) == ["Distance from the wall 10 \u2192 6 in"]
+    assert "Shelf screws: distance apart" in texts(edit("shelf screws 2 inches apart"))[0]
+    moved = texts(edit("make it 8 inches deep"))          # the size that was asked for first, then every one that moves with it
+    assert moved[0] == "Depth 10 \u2192 8 in" and any(x.startswith("Wall screws: distance apart") for x in moved) and any(x.startswith("Distance from the wall") for x in moved)
+    no = edit("make it wavy")
+    assert no["refused"] and no["job"] == a["job"] and not no["changes"]

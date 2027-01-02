@@ -9,7 +9,7 @@ import math
 
 from ..grain import AXES, at_angle
 from ..matdb import MATERIALS
-from ._build import AX, arm_end, bend, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
+from ._build import AX, arm_end, bar, BAR_T, bend, SHEET_T, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
 
 LEG_MIN = 3.0          # mm, the thinnest leg or rib of a milled bracket. MY CHOICE: two to four times what shops quote as the least they can cut in aluminium (0.8 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining), so it is clamped and milled without care
 WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about the thinnest board a joiner would screw through. MY CHOICE
@@ -19,8 +19,10 @@ WIDE = 20.0
 WOOD_R = 20.0          # the largest curve sawn into the corner of a wooden bracket unasked: the corner is pressed together, so a larger one only lifts the arm off its screws. MY CHOICE
 DRILL = 19.9          # hole diameters, the thickest back a screw hole is drilled through, half way from each side: the judge's rule for the depth of a hole
 STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
+FOOT = 19.0          # mm, the back of such a bracket below its slope, and its arm beyond it, at least: a board of an inch as it is sold, planed. MY CHOICE
+SLOPE = (0.2, 0.7)          # how far along the arm the slope in its corner may reach, as shares of the reach. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
-DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+DROP = 1 / 2           # the leg on the wall goes on below its top screws for this share of the reach when nothing is said. It turns about its lower edge, so the pull on the screws is the load's moment over that distance: 11 mm of it under a load 100 mm out pulled each of two screws with six times the load. OUR CHOICE
 DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
 CUTTER = 10.5          # a milled inside corner is its depth over this in radius: the judge asks for a twelfth (judge.py, "inside corners"), and the round edge runs on a little past the rib's tip
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
@@ -69,7 +71,9 @@ def _variants(spec):
         if rib:
             raise No("a bent sheet bracket has no rib")
         return out
-    if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("grain"):          # sawn in one piece from the board whose thickness this is: no gusset to glue in
+    if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood":          # sawn in one piece from the board or the sheet whose thickness this is: no gusset to glue in
+        if MATERIALS[spec["material"]].get("grain") and not any(d["what"] in LIP | THICK for d in spec.get("stated_dims") or []) and any(i.get("role") == "fixed" and i.get("wood_screw") and i.get("counterbored") for i in spec["interfaces"]):
+            return [("angle_corner", "an L with its corner filled by a slope, sawn from one board: a thin back of solid wood is weak across its grain, and the slope makes it thick where it bends", lambda p: _make(p, spec, 0, fill=True))]
         return out
     return out + [("angle_rib", "an L with one rib in the middle of its width, which carries bending at the corner with little metal", _ways(spec, 1)),
                   ("angle_gussets", "an L with a gusset along each side, the stiffest form, with the screws between them", _ways(spec, 2))]
@@ -88,7 +92,7 @@ def _stout(spec, mat, along, reach, width):
     return math.sqrt(6 * F * reach / (width * may))
 
 
-def _make(p, spec, ribs, g=(0.9, 0.9)):
+def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
     first, A, B = _legs(p, spec)
     a, b = A[0].k, B[0].k
     w = 3 - a - b
@@ -116,8 +120,12 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     lowA, lowB = (max([least] + [f.tneed for f in L]) for L in (A, B))
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
-        tA = tB = p.var("t", max(lowA, lowB), max(6.0, lowA, lowB), THICK, idA + idB, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
-    elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said:
+        tA = tB = p.var("t", max(lowA, lowB, 6.5 if bar(spec) else 0.0), max(BAR_T[spec["material"]] if bar(spec) else SHEET_T, lowA, lowB), THICK, idA + idB, wall=True)
+    elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said and fill:          # the slope carries the corner: the back is as thin as a board that is screwed through, the arm as what bends along its grain asks
+        t = _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width)
+        tA = p.var("t_fixed", lo := max(lowA, FOOT), 1.6 * lo, THICK, idA, wall=True)
+        tB = p.var("t_load", lo := max(lowB, FOOT, math.ceil(STOUT[0] * t)), max(1.5 * lo, STOUT[1] * t), THICK, idB, wall=True)
+    elif mat.get("grain") and not said:
         deep = min([math.floor(DRILL * f.d) for f in A if f.kind == "bolt_pattern"] + [STOUT[2]])
         tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, most / 1.5))), max(1.2 * lo, min(STOUT[1] * t, most)), THICK, ids, wall=True) for n, low, ids, t, most in
                   (("t_fixed", lowA, idA, _stout(spec, mat, b, reach, (size.get(AX[w]) or {}).get("eq") or width), deep), ("t_load", lowB, idB, _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width), STOUT[2])))
@@ -180,9 +188,15 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     qa, qb = qa.pop(), qb.pop()
     inside = qa == -sb and qb == -sa
     stands = abs(now(_far(A, b, qa, 0.0)) - now(pb))
-    eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", 0.0, max(6.0, 0.6 * reach))
+    light = bool((spec.get("limits") or {}).get("max_mass_g"))
+    push = sum((w.get("force_n") or [0, 0, 0])[b] for w in spec.get("loads") or []) * qa          # > 0: the free end of the leg is pressed on the wall, so what it has below its screws is a lever that eases them
+    row = [abs(now(f.coord(b)) + min((q[f.uv.index(b)] for q in f.pts), key=lambda v: abs(now(f.coord(b)) + v - now(pb))) - now(pb)) for f in A if f.kind == "bolt_pattern"]
+    stands -= min(row) if push > 0 and row and not light else 0.0          # the lever, from the screws nearest the corner
+    drop = max(0.0, math.ceil((DROP_LIGHT if light else DROP) * reach - stands))
+    firm = drop if push > 0 and row and not light and "max" not in size.get(AX[b], {}) else 0.0          # a search for the least weight would take it away again, because nothing here checks the wall
+    eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", firm, max(6.0, 0.6 * reach, firm + 6.0))
     ew = 0.0 if "eq" in size.get(AX[w], {}) else p.var("e_width", 0.0, max(20.0, width, 2 * hi))
-    p.lean = {"e_fixed": max(0.0, math.ceil((DROP_LIGHT if (spec.get("limits") or {}).get("max_mass_g") else DROP) * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
+    p.lean = {"e_fixed": drop, "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
     tg = None
     if ribs:
         if not inside:
@@ -272,6 +286,17 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         rr = p.let("r_in", MAX(0, MIN(MAX(r, UP(K(0.5 / CUTTER, S(whi, N(wlo))))), *free)))
     if not sheet and not soft and free:
         p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
+    seat = None
+    if fill:
+        if not inside:
+            raise No("the slope in its corner would stand where one of the mating parts sits")
+        deep = min([10.0 * f.sunk["cbore"]["d"] + f.under for f in A if getattr(f, "under", None)] or [FAR])          # as far as a bit still reaches through the slope: the judge's ten diameters (judge.py, "hole depth")
+        out_ = p.var("corner", SLOPE[0] * reach, max(1.2 * SLOPE[0] * reach, min(SLOPE[1] * reach, deep - p.params[tA])))
+        x0, y0 = S(pa, K(-sa, tA)), S(pb, K(-sb, tB))
+        pts = [[S(pa, K(-sa / 2, tA)), far_a], [x0, far_a], [S(x0, K(-sa, out_)), y0], [S(x0, K(-sa, out_)), S(pb, K(-sb / 2, tB))], [S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))]]
+        p.poly("corner", w, pts if a < b else [[y, x] for x, y in pts], (wlo, whi))
+        seat = S(tA, out_)
+        slope = lambda q, r: f"({tA} + {out_} * ({far_a} - ({S(q[b], qa * r)})) / ({far_a} - ({y0})))"
     if sheet:
         c0, c1 = [0] * 3, [0] * 3
         c0[a], c1[a], c0[b], c1[b], c0[w], c1[w] = la[a], ha[a], lb[b], hb[b], wlo, whi
@@ -280,7 +305,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
             hole_to_bend(p, f, b, pb if inside else backB, tA, r)
         for f in B:
             hole_to_bend(p, f, a, pa if inside else backA, tA, r)
-    else:
+    elif not fill:
         p.fillet("leg_fixed", "leg_load", rr, optional=soft)
     if ribs:
         # legs measured from the outside of the corner, so what is seen of them beyond the other leg is whole too
@@ -306,7 +331,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         else:
             p.poly("rib", w, tri, (S(c, K(-0.5, tg)), S(c, K(0.5, tg))))
     for f in A:
-        f.make(tA, others=A + B)
+        f.make(seat or tA, others=A + B, **({"face": slope} if fill else {}))
     for f in B:
         f.make(tB, others=A + B, **({"mate": False} if lip and f.kind == "pad" else {}))
     for f in [f for f in B if lip and f.kind == "pad"]:          # as on a hook: what hangs there is no wider than the lip lets it be

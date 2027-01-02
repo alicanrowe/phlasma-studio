@@ -10,13 +10,14 @@ import math
 
 from . import _shared as SH
 from ..schema import turn
-from ..timber import END, HEAD
+from ..timber import END, HEAD, SCREWS as WOOD, pocket as wood_pocket
 from ._shared import No
 
 AX = "xyz"
 UV = {0: (1, 2), 1: (0, 2), 2: (0, 1)}          # face axes of CONTRACT.md by normal axis
 FAR = 500.0          # mm, "without end" for the space of a mating part
 CLR = 0.5          # mm between a screw head or driver and the next wall. MY CHOICE: ISO 2768-m is +-0.2 on a 6-30 mm size, both sides, rounded up
+SHALLOW = 3.175          # mm, the least a wood screw's head is sunk where it gets a counterbore: an eighth of an inch. MY CHOICE
 DRIVER = lambda d: _f(3.4 * d + 13)          # mm of free space behind a screw's seat: its head plus the short arm of a hex key. MY CHOICE (34 mm for M6)
 MILL_R = 2.0          # mm, the smallest root radius offered on a milled part: what a 4 mm cutter leaves, and the judge asks for depth / 12. MY CHOICE
 ARC = 32          # segments per quarter circle in the 2D check
@@ -558,7 +559,9 @@ class Face:
         self.tap = i["hole"] == "tapped"
         self.pts = [tuple(q) for q in SH.points(i, p)]
         self.fill.update(d_mm=self.d, points=[list(q) for q in self.pts], screw=sc or i.get("screw"))
-        sunk, D, h = SH.head_of(i, self.d, sc, p)
+        under = i.get("wood_screw") if i.get("counterbored") else None          # a wood screw in a thick back: its counterbore is as deep as its length asks for, so it follows the thickness (make)
+        D, self.under = wood_pocket(p.spec, under) if under else (0.0, None)
+        sunk, D, h = ({"cbore": {"d": D, "depth": 0.0}}, D, 0.0) if under else SH.head_of(i, self.d, sc, p)
         self.sunk = {k: v for k, v in sunk.items() if v}
         row = SH.SCREWS.get(sc)
         self.head = 0.0 if self.tap or self.role == "free" else _f(max(row["washer"] if row else 1.8 * self.d, D) + 2 * CLR)
@@ -567,7 +570,7 @@ class Face:
             self.tneed = self.blind + p.tmin
         self.need = max(SH.edge_min(self.d, sc, p.tmin), self.head / 2, D / 2 + p.tmin if D else 0.0)
         if i.get("wood_screw"):          # a wood screw near the end of a board splits it
-            self.head, self.need = _f(HEAD * self.d + 2 * CLR), UP(END * self.d, 0.5)
+            self.head, self.need = _f(HEAD * WOOD[i["wood_screw"]] + 2 * CLR), UP(END * WOOD[i["wood_screw"]], 0.5)
         self.hard = max(self.d, D) / 2 + p.tmin          # the least that leaves a wall: used along an axis whose stated size is too tight for the usual distance (the judge holds the edge rule)
 
     def _pad(self):
@@ -635,8 +638,8 @@ class Face:
         x, y = S(self.f, K(self.s, a)), S(self.f, K(self.s, b))
         return [x, y] if self.s > 0 else [y, x]
 
-    def make(self, t, mate=True, others=(), head_len=None, depth=None, pocket=None):
-        """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part"""
+    def make(self, t, mate=True, others=(), head_len=None, depth=None, pocket=None, face=None):
+        """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part. `face(point, r)`: the thickness where the back is a slope, at the thin side of a round of radius r, so that every head gets a flat seat"""
         p, i = self.p, self.i
         p.register(i, self.at(), **self.fill)
         skin = self.blind or (depth if depth is not None else t)
@@ -649,6 +652,12 @@ class Face:
                 else:          # drilled from the back, where the head sits; 1 mm past the face
                     f = {"type": "hole_at", "at": self._on(q, S(self.f, K(-self.s, t))), "axis": self._dir(self.s), "d": self.d, "depth": S(t, 1.0)}
                     f.update(getattr(self, "sunk", {}))
+                    if getattr(self, "under", None):
+                        left = S(t, -self.under)
+                        if face:          # a head sunk only as deep as the screw's length asks would stand on the slope
+                            thin = S(t, N(face(self._on(q, 0), f["cbore"]["d"] / 2)), SHALLOW)
+                            left = f"max({left}, {thin})" if isinstance(left, str) or isinstance(thin, str) else max(left, thin)
+                        f["cbore"] = {"d": f["cbore"]["d"], "depth": f"max({SHALLOW}, {left})" if isinstance(left, str) else max(SHALLOW, left)}
                 p.cut(f, pr, self.id)
                 if pocket is not None and self.head and not self.blind:          # the head goes down an open pocket, from the part's far side to its seat
                     f["at"], w = self._on(q, S(self.f, K(-self.s, pocket))), self.out(N(pocket), N(t))
@@ -697,10 +706,35 @@ class Face:
 
 
 # ---------------------------------------------------------------- bent sheet
+SHEET_T = 6.0          # mm: about the thickest plate a job shop bends. MY CHOICE
+BAR_T = {"A36": 12.0}          # mm: flat bar and plate bent cold past that, for a load no sheet holds. The thickest on the A36 list in cad/buildable_rules.json; the AISI bending table that judge.BAR_BEND reads goes on to 3/4 in
+
+
+def bar(spec):
+    """True when a bracket in this metal is bent from flat bar: a hand sum says that no sheet a shop bends will do"""
+    return spec.get("material") in BAR_T and spec.get("process") == "sheet" and too_thin(spec, spec["material"], SHEET_T)
+
+
+def too_thin(s, key, t):
+    """True when a hand sum says that metal this thick will not do: with one screw above the other the upper one is pulled by the load's moment over their distance, and the metal bends round its washer by
+    6 T / t^2 or more (the final check of two such brackets read 6.1 and 8.4 with M5 and M8 washers on 4.75 mm aluminium, 2 Jan 2027). Only chooses what to look for first"""
+    from ..matdb import MATERIALS as tab
+    i = next((i for i in s.get("interfaces") or [] if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern"), None)
+    f = (s.get("loads") or [{}])[0].get("force_n") if len(s.get("loads") or []) == 1 else None
+    on = f and next((x for x in s["interfaces"] if x["id"] == s["loads"][0]["on"]), None)
+    if not (i and on and i.get("layout") == "line" and i.get("dy") and not i.get("dx") and (i.get("count") or 0) > 1):
+        return False
+    k = "xyz".index(i["normal"][1])
+    at = (on.get("at") or [None] * 3)[k]
+    if not isinstance(at, (int, float)):
+        return False
+    return 6 * math.hypot(*(x for n, x in enumerate(f) if n != k)) * abs(at) / (i["dy"] * (i["count"] - 1)) / t ** 2 > tab[key]["sy"] / ((s.get("limits") or {}).get("min_safety_factor") or tab[key]["sf"])
+
+
 def bend_least(spec):
     """least inside bend radius over thickness, from the judge's table so that both read one number"""
-    from ..judge import BEND_T
-    return BEND_T.get(spec.get("material"), (1.0,))[0]
+    from ..judge import BAR_BEND, BEND_T
+    return max(BEND_T.get(spec.get("material"), (1.0,))[0], BAR_BEND[0] if bar(spec) else 0.0)
 
 
 def sheet_r(p, t, ids):
@@ -813,7 +847,7 @@ def family(name, variants):
         return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
-        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain")}, sort_keys=True))
+        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain", "grid")} | {"assumed": [a for a in spec.get("assumed") or [] if isinstance(a, dict) and str(a.get("key")).startswith("context.")]}, sort_keys=True))
 
     def match(spec):
         out, why = go(spec)

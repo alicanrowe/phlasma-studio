@@ -29,8 +29,8 @@ def _picked(e):
 
 
 class Progress:
-    def __init__(self, verb):
-        self.verb, self.tried = verb, 0
+    def __init__(self, verb, unit=None):
+        self.verb, self.unit, self.tried = verb, unit, 0
         self.pct, self.finals = 0, 0
         self.best, self.grades, self.shapes, self.relaxing = None, 0, set(), False          # of a made part
 
@@ -79,7 +79,7 @@ class Progress:
             n = len(e.get("ids") or [])
             return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
         if ev == "finals":
-            return say("Checking the lightest again, in more detail", f"{_weight(e['mass_g'])}. This is the slow part", 62)
+            return say("Checking the lightest again, in more detail", f"{_weight(e['mass_g'], self.unit)}. This is the slow part", 62)
         if ev == "judged":
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))
@@ -88,12 +88,12 @@ class Progress:
             at = min(60, 5 + int(55 * self.tried / e["of"])) if e.get("of") and not self.relaxing else None
             if e.get("level") == "final":
                 self.finals += 1
-                return say("Checking the lightest again, in more detail", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried, **trial)
+                return say("Checking the lightest again, in more detail", f"{_weight(m, self.unit)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried, **trial)
             if m and not e.get("failed") and not e.get("error") and not self.relaxing:
                 self.best = min(m, self.best or m)
             if self.relaxing:
                 return say("Looking for what would make it pass", f"{self.tried} designs tried", tried=self.tried)
-            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best)}" if self.best else "none passes yet"), at, tried=self.tried, **trial)
+            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best, self.unit)}" if self.best else "none passes yet"), at, tried=self.tried, **trial)
         if ev == "grade" and not e.get("passes"):
             self.best = None
             return say("Trying a stronger grade", "The more common one doesn't hold")
@@ -106,5 +106,9 @@ class Progress:
         return None
 
 
-def _weight(g):
+def _weight(g, unit=None):
+    """a weight; in ounces or pounds for a job in inches (units.Units)"""
+    from . import units
+    if units.system_of(unit) == "in":
+        return units.weighed(g, unit)
     return f"{g / 1000:.2f} kg" if g >= 1000 else f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"

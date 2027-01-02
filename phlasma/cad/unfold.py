@@ -194,13 +194,15 @@ def unfold(shape, k=0.4, thickness=None):
                 laid.append(_tri_polys(faces[B], flat_plane(T[B])))
                 solid_v += area[B] * t
     poly = unary_union([p.buffer(1e-4) for p in laid]).buffer(-1e-4)
-    holes = []
+    holes, drilled = [], sorted({2 * kind[i][1][2] for i in cyls})
     for ring in (poly.interiors if poly.geom_type == "Polygon" else [r for g in poly.geoms for r in g.interiors]):
         h = Polygon(ring)
         d = 2 * math.sqrt(h.area / math.pi)
         circ = abs(ring.length - math.pi * d) / (math.pi * d) < 0.03
         minx, miny, maxx, maxy = h.bounds
-        holes.append({"type": "hole" if circ else "cutout", "d": round(d, 3) if circ else None, "w": round(maxx - minx, 3), "h": round(maxy - miny, 3),
+        true = next((q for q in drilled if abs(q - d) < 0.05), None) if circ and abs((maxx - minx) - (maxy - miny)) < 0.02 else None          # a round hole of the solid, not one a bend pulled long
+        d = true or d
+        holes.append({"type": "hole" if circ else "cutout", "round": true is not None, "d": round(d, 3) if circ else None, "w": round(maxx - minx, 3), "h": round(maxy - miny, 3),
                       "x": round((minx + maxx) / 2, 3), "y": round((miny + maxy) / 2, 3)})
     flat_area = poly.area
     ratio = solid_v / shape.volume
@@ -225,6 +227,7 @@ def unfold(shape, k=0.4, thickness=None):
 
 def write_flat(res, out_dxf, out_svg=None, name="part"):
     import ezdxf
+    from shapely.geometry import Polygon
     poly = res["polygon"]
     geoms = [poly] if poly.geom_type == "Polygon" else list(poly.geoms)
     doc = ezdxf.new("R2010")
@@ -240,6 +243,13 @@ def write_flat(res, out_dxf, out_svg=None, name="part"):
         msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CUT_OUTER"})
         svg.append("M" + " L".join(f"{x:.3f} {Y(y):.3f}" for x, y in pts) + "Z")
         for r in g.interiors:
+            x0, y0, x1, y1 = Polygon(r).bounds
+            o = next((h for h in res["holes"] if h["round"] and math.hypot(h["x"] - (x0 + x1) / 2, h["y"] - (y0 + y1) / 2) < 0.01), None)
+            if o:
+                msp.add_circle((o["x"], o["y"]), o["d"] / 2, dxfattribs={"layer": "CUT_INNER"})
+                k = o["d"] / 2
+                svg.append(f"M{o['x'] - k:.3f} {Y(o['y']):.3f} a{k:.3f} {k:.3f} 0 1 0 {2 * k:.3f} 0 a{k:.3f} {k:.3f} 0 1 0 {-2 * k:.3f} 0Z")
+                continue
             hp = list(Polygon_simplify(r))
             msp.add_lwpolyline(hp, close=True, dxfattribs={"layer": "CUT_INNER"})
             svg.append("M" + " L".join(f"{x:.3f} {Y(y):.3f}" for x, y in hp) + "Z")

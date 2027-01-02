@@ -71,7 +71,7 @@ import time
 import numpy as np
 
 from ..cad.design import _num as _dnum
-from . import grain as GR, matdb
+from . import grain as GR, matdb, timber
 from .measure import Measured, basis, normal
 from .timber import HEAD as WOOD_HEAD, SCREWS as WOOD_SCREWS
 
@@ -584,7 +584,7 @@ class _Given:
         return self._dim(r, r"rad|bend|round|fillet|^\w*_r\b|^r\b|\br\s?\d") or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
 
 
-_PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "fixed face", "thread length")
+_PHYSICS = ("bearing", "tear-out", "pull-through", "screw strength", "screw withdrawal", "fixed face", "thread length")
 
 
 def _soften(rows, warn):
@@ -601,6 +601,10 @@ def _soften(rows, warn):
 
 BEND_T = {"6061_T6": (3.0, "MY CHOICE: 3 t for 6061-T6, between the 2 to 4 t of Aircraft Spruce's cold-bend chart (extract)"), "7075_T6": (6.0, "MY CHOICE: 7075-T6 is normally not bent cold"),
           "304_annealed": (1.0, "fictiv.com sheet metal table, stainless 304 1.0 to 2.0 t (extract)"), "304L_annealed": (1.0, "as 304, fictiv.com (extract)"), "5052_H32": (1.0, "sendcutsend.com 5052 page, as low as 1 t (extract)")}
+
+# plate and flat bar of A36 over 6 mm, where the sheet tables above stop: 1.5 t up to 3/4 in, whichever way the bend lies. AISI RP98-1, Fabrication Guidelines for Cold Bending, Table 7, "Suggested Minimum Inside Bend Radii for Cold
+# Forming" (buildusingsteel.org, republished May 2022; read 2 Jan 2027)
+BAR_BEND = (1.5, "AISI RP98-1 Table 7, A36 plate up to 3/4 in: 1.5 t")
 
 
 def _wall_limit(mat, process, spec):
@@ -684,6 +688,8 @@ def _process(M, mat, process, spec, cand):
         bends = [c for c in inner if any(g["kind"] == "boss" and g["arc_deg"] < 350 and abs(g["d"] / 2 - c["d"] / 2 - T) < 0.02 and abs(g["axis"] @ c["axis"]) > 1 - 1e-6 and np.linalg.norm(g["at"] - c["at"]) < 0.02 for g in M.cyls)]
         sharp = [e for e in M.concave_edges() if e["straight"] and e["length"] > 2 * T]
         K, why = BEND_T.get(mat["key"], (1.0, "fictiv.com sheet metal table, cold rolled steel and 5052 0.5 to 1.0 t (extract); the cautious end, and MY CHOICE for metals it does not list"))
+        if mat["key"] == "A36" and T > 6.0 + 1e-6:
+            K, why = BAR_BEND
         even = sum(x["area"] for x in w if abs(x["t"] - T) < 0.02) * 2
         from shapely.geometry import Polygon
         # a sheet edge is a strip T wide, straight or L-shaped: L T / (L + T) < T. Holes are ignored, or a perforated face would look like a strip
@@ -940,7 +946,7 @@ def _ring_fillets(M):
     return M._rings
 
 
-def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
+def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False, straight=None):
     from . import fem as F
     t0 = time.time()
     h = F.mesh_size(M.volume, M.area, target[0])
@@ -1007,7 +1013,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                     n, mine = W[iid]["n"], [x for x in rc if x[0][0] == iid]
                     side = sum(x[1] - n * (x[1] @ n) for x in mine) / len(mine)
                     rc = [(x[0], n * (x[1] @ n) + side, *x[2:]) if x[0][0] == iid else x for x in rc]
-            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free, _buckles(f, M, mat, u, ci)))
+            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free, (straight or {}).get(c) or _buckles(f, M, mat, u, ci)))
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
     inz = lambda p: np.any([z(p) for z in Z], axis=0) if Z else np.zeros(len(p), bool)
     out = inz(f.p)
@@ -1071,6 +1077,11 @@ def _gather(rc):
 
 SLENDER = 20.0           # a part that could only buckle at this many times its load or more isn't worked out. MY CHOICE
 BUCKLE_MIN = 2.0         # the least buckling factor, when the request asks for less than that against yield: a real bar is never quite straight, and the linear factor knows nothing of it. MY CHOICE
+
+
+def _straight(res):
+    """{case: its buckling answer} where a mesh has already found the part nowhere near buckling: the next one need not work it out again. The factor moves by a few percent between meshes, and on a fine mesh of wood this takes longer than all the rest"""
+    return {c: r["buckling"] for c, r in res.items() if r["buckling"][1] and r["buckling"][0] >= SLENDER}
 
 
 def _buckles(f, M, mat, u, case):
@@ -1234,9 +1245,9 @@ def _prised(w, d, N, Mo):
     return abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (washer_d(w, d) / 2)
 
 
-def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
+def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None, spec=None):
     """`least` {interface: N}: the pull leverage alone gives its hardest-pulled screw; no screw there is checked for less"""
-    worst = {}
+    worst, held = {}, {}
 
     def put(name, factor, method, plain, assumes=""):
         if name not in worst or factor < worst[name][0]:
@@ -1248,14 +1259,15 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
         n = w["n"]
         hs = [found[iid][i]] if w["kind"] == "bolt_pattern" else found[iid]
         d, t = hs[0]["d"], sum(h["length"] for h in hs)
+        shank = min(d, WOOD_SCREWS.get(w.get("wood_screw"), d))          # a wood screw presses with its shank, not with the hole's width
         N, V = float(F @ n), F - n * (F @ n)
         Vm = float(np.linalg.norm(V))
         lab = "bolt" if w["kind"] == "bolt_pattern" else "bore"
         if Vm > 1e-6:
             e = V / Vm
-            sb = Vm / (d * t)
+            sb = Vm / (shank * t)
             sc = GR.at_angle(g["crush"], g["crush_across"], run, e) if g else sy
-            put(f"{iid}: {lab} bearing", sc / sb, f"{Vm:.0f} N on {d:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sc:.4g} (" + ("the wood's crushing strength in the direction of the push, by Hankinson's formula, FPL-GTR-282 eq. 5-2, n = 2" if g else "Shigley ch. 8, bearing on the members: F / (t d)") + f"); case {case}", "Will the hole be crushed?",
+            put(f"{iid}: {lab} bearing", sc / sb, f"{Vm:.0f} N on {shank:.2f} x {t:.2f} mm = {sb:.1f} MPa against {sc:.4g} (" + ("the wood's crushing strength in the direction of the push, by Hankinson's formula, FPL-GTR-282 eq. 5-2, n = 2" if g else "Shigley ch. 8, bearing on the members: F / (t d)") + f"); case {case}", "Will the hole be crushed?",
                 "the whole side load goes through the hole wall, as if friction had slipped")
             o = [h["at"] + h["axis"] * (h["lo"] + h["hi"]) / 2 + e * d / 2 for h in hs]
             lc = min(M.extent_hit(x + e * 0.02, e) + 0.02 for x in o)
@@ -1278,6 +1290,14 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
         else:
             put(f"{iid}: head pull-through", ty / max(tau, 1e-9), f"{T:.0f} N on a {D:g} mm ring x {t:.2f} mm: {tau:.1f} MPa shear against 0.577 x {sy:g}; case {case}", "Will the screw head pull through?",
                 "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)")
+        st = timber.stud_screw(spec, {**w, "id": iid}, t, T) if spec and w.get("role") == "fixed" else None
+        if st:
+            k_ = st["holds_n"] / max(T, 1e-9)
+            if f"{iid}: screw withdrawal" not in worst or k_ < worst[f"{iid}: screw withdrawal"][0]:
+                worst[f"{iid}: screw withdrawal"] = (k_, f"{T:.0f} N pull on a {st['name']} screw {st['length']:.4g} mm long with {st['deep']:.1f} mm of its thread in the wood: {st['holds_n']:.0f} N is allowed, {'1800 G^1.5 D^0.75, NDS 2015 eq. 12.2-1' if st['name'] in timber.LAGS else '2850 G^2 D lb/in, NDS 2015 eq. 12.2-2'}"
+                                                     f"{', a fifth of what the average screw held in tests (commentary C12.2.2.1)' if st['name'] not in timber.LAGS else ''}, with G = {timber.STUD_G} and 0.9 for a load that stays; case {case}", "Do the screws hold in the wood behind?",
+                                                     f"softwood of specific gravity {timber.STUD_G} (spruce-pine-fir), {'%.1f mm of plasterboard before it, ' % st['gap'] if st['gap'] else ''}the screw in the middle of the timber's face, not in its end grain")
+                held[f"{iid}: screw withdrawal"] = {**st, "pull_n": float(T)}
         if w.get("screw"):
             sz = _size(w)
             As = math.pi / 4 * (sz - 0.9382 * SCREWS[sz][3]) ** 2              # ISO 898-1 tensile stress area, as cad/fits.py
@@ -1298,7 +1318,7 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
                     continue
                 put(f"{iid}: strength at the fixed face", sy / max(vm, 1e-9), f"N/A + M c/I = {sig:.1f} MPa and 1.5 V/A = {tau:.1f} MPa on the face's own section, {vm:.1f} MPa against {sy:g}; case {case}", "Is it strong enough where it is held?",
                     "twist of the section is not included")
-    return [row(k, f, sf, ">=", "x", sf_src, m, a, p) for k, (f, m, p, a) in worst.items()]
+    return [row(k, f, 1.0, ">=", "x", "rule", m, a, p) | {"screw": held[k]} if k.endswith(": screw withdrawal") else row(k, f, sf, ">=", "x", sf_src, m, a, p) for k, (f, m, p, a) in worst.items()]
 
 
 def _names(W, fixed, cases, lim, level):
@@ -1432,7 +1452,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         detail["process_notes"] = M.process_notes
     _advice(M, W, found, mat, cases, fixed, rows, warn)
     if cases and (p := pull(M, W, found, fixed, cases)):
-        detail["pull"] = p
+        detail["pull"] = {**p, "lever_n": p["each_n"]}            # by leverage alone, as if the face were stiff and bore on the wall right to its edge: the least it can be
     base = (f"linear elastic, solved with the grain of the wood along {mat['runs']}: {mat['grain']['EL']:g} MPa stiff along it and {mat['grain']['ET']:g} across; strengths {mat['grain']['tension']:g} MPa in bending, {mat['grain']['crush']:g} crushed "
             f"along, {mat['grain']['shear']:g} sheared along, {mat['grain']['tension_across']:g} pulled apart across and {mat['grain']['crush_across']:g} crushed across, put together by the Tsai-Hill criterion" if mat["runs"] else f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the face grain" if mat["family"] == "wood" else "") + ")")
     base = (base + "; steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the usual one for this material"))
@@ -1465,13 +1485,13 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
 
 
 def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail, spec):
-    runs = []
+    runs, rough = [], None
     for target in MESH[level]:
-        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]) if runs else ()))
+        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"], _straight(runs[-1][0])) if runs else ()))
         runs.append((res, info, sec))
     if level == "final" and runs[-1][1]["tets"] <= MORE_MAX and all(mat["sy"] / max(r["von_mises_mpa"], 1e-9) >= sf and not (lim.get("max_deflection_mm") or math.inf) < r["deflection_mm"] for r in runs[-1][0].values()) \
             and max(abs(runs[-1][0][c]["von_mises_mpa"] / max(runs[-2][0][c]["von_mises_mpa"], 1e-12) - 1) for c in cases) > CONV_STRESS:
-        runs.append(_fea(src, M, W, found, mat, cases, fixed, MORE, runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]))
+        runs.append(_fea(src, M, W, found, mat, cases, fixed, MORE, runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"], _straight(runs[-1][0])))
         runs = runs[-2:]
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k not in ("reactions", "also")} for c, r in res.items()},
@@ -1494,6 +1514,9 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         if lim.get("max_deflection_mm"):
             rows.append(row(f"deflection ({c})", r["deflection_mm"], lim["max_deflection_mm"], "<=", "mm", "stated", f"FEA: largest movement of any point, give at the supports included", held, "Is it stiff enough?"))
         q = [x[0][c]["buckling"] for x in runs if x[0][c]["buckling"][0] >= 0]
+        if not q:                                            # too many elements for the factor this needs: the quick mesh of the search answers it, to a few percent
+            rough = rough or _fea(src, M, W, found, mat, cases, fixed, MESH["coarse"][-1])[0]
+            q = [x for x in [rough[c]["buckling"]] if x[0] >= 0]
         if not q:
             raise ValueError("the part is too large for the buckling check")
         k, done = min(q)
@@ -1504,7 +1527,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None, spec)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]

@@ -149,7 +149,7 @@ def test_spring_generator_optimum_passes_its_own_verify_record(tmp_path, monkeyp
     monkeypatch.setattr(SP, "WIRES", [wire])
     r = SP.spring(dict(req, name="opt", max_od_mm=round(wire * (C + 1) / (1 - SP.PLAY), 2)), str(tmp_path / "opt"), lambda *a, **k: None)
     s = json.load(open(r["outputs"]["summary"]))
-    assert s["verified"] is True and s["record_status"] == "verified" and s["wire_mm"] == wire and C - 0.51 <= s["index"] <= C + 0.1          # within one step of the optimizer's: the generator first wants 1.1 times the stability it needs, which the lightest spring lacks
+    assert s["verified"] is True and s["record_status"] == "verified" and s["wire_mm"] == wire and C - 0.55 <= s["index"] <= C + 0.1          # the width is now set to give the asked force exactly, which moves the index by up to 0.04 more; within one step of the optimizer's: the generator first wants 1.1 times the stability it needs, which the lightest spring lacks
     # and a heavier wire the optimizer did not pick is not better: its volume is larger or it fails a row
     other = J({"wire_mm": 1.5, "index_step": b["params"]["index_step"]})
     assert other["objectives"][0] > b["objectives"][0] or max(other["constraints"].values()) > 0

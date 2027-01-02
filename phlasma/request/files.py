@@ -93,30 +93,10 @@ def threads(cand, params):
     return list(merged.values())
 
 
-def flat_dxf(solid, normal, path):
-    """the cut outline of a flat part as true lines and arcs: the section with the most material near either face or at mid thickness (so a countersink does not widen its hole).
-    Returns the section area in mm2"""
-    from build123d import ExportDXF, Plane, Unit, section
-    i = "xyz".index(normal)
-    bb = solid.bounding_box()
-    lo, hi = tuple(bb.min)[i], tuple(bb.max)[i]
-    c = list(bb.center())
-    best = None
-    for f in (0.5, 0.02, 0.98):
-        o = list(c)
-        o[i] = lo + f * (hi - lo)
-        z = [0, 0, 0]
-        z[i] = 1
-        pl = Plane(origin=tuple(o), x_dir=(0, 1, 0) if i == 0 else (1, 0, 0), z_dir=tuple(z))
-        s = section(solid, section_by=pl)
-        if best is None or s.area > best[0].area * (1 + 1e-9):
-            best = (s, pl)
-    s, pl = best
-    ex = ExportDXF(unit=Unit.MM)
-    ex.add_layer("CUT")
-    ex.add_shape(pl.to_local_coords(s).edges(), layer="CUT")
-    ex.write(path)
-    return s.area
+def flat_dxf(solid, normal, path, material=None):
+    """the cut outline of a flat part as true lines and arcs, with a cross for every hole too small to cut in this material (cad/blank.py). Returns the area inside the cut lines in mm2"""
+    from ..cad import blank
+    return blank.file(solid, normal, path, material)
 
 
 def mesh_files(solid, stl, glb, material):
@@ -184,10 +164,10 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
     rows.append(_row("delivered STL file: volume against the judged part", abs(abs(m.volume) - vol) / vol, STL_TOL, "<=", "fraction", "STL opened again, volumes compared", "Does the STL hold the same part?"))
     files["stl"], files["glb"] = p(".stl"), p(".glb")
 
-    flat = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None)
+    flat, way = cand.get("flat") or ({"normal": profile_axis(solid)} if profile_axis(solid) else None), None
     if flat:
         from ..cad.buildable import dxf_outline
-        area = flat_dxf(solid, flat["normal"], p(".dxf"))
+        area = flat_dxf(solid, flat["normal"], p(".dxf"), spec.get("material"))
         poly = dxf_outline(p(".dxf"))
         rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
                          "DXF opened again, closed loops found, area compared with the solid's section", "Does the DXF outline match the part?"))
@@ -206,10 +186,29 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
         text = spec.get("text") or ""
         made = {**cand, "_at": params}
         q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
-        got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
+        got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q, fin.get("rows"))
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
-        say = WS.note(spec, q)
+        say, way = WS.note(spec, q), q["way"]
+        if q["sawn"]:          # a wooden part sawn from one board: its outline at full size, with a cross on every hole, to stick on the wood
+            from ..cad import blank
+            blank.pattern(solid, q["sawn"], p(".dxf"))
+            files["dxf"] = p(".dxf")
+        elif q["plate"]:          # an outline out of a plate, drilled across afterwards: the file to cut it from
+            from ..cad.buildable import dxf_outline
+            area = flat_dxf(solid, q["face"], p(".dxf"), spec.get("material"))
+            poly = dxf_outline(p(".dxf"))
+            rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
+                             "DXF opened again, closed loops found, area compared with the solid's section", "Does the DXF outline match the part?"))
+            files["dxf"] = p(".dxf")
+        if q.get("blank"):          # a bent part is cut flat first: its cutting file, and the same flat pattern on the sheet
+            from ..cad.buildable import dxf_outline
+            from ..cad.unfold import write_flat
+            write_flat(q["blank"], p(".dxf"), name=WS.title(spec))
+            poly, area = dxf_outline(p(".dxf")), q["blank"]["flat_area"]
+            rows.append(_row("delivered DXF file: cut area against the part's section", abs(poly.area - area) / area if poly is not None else 1.0, 5e-3, "<=", "fraction",
+                             "DXF opened again, closed loops found, area compared with the solid unfolded", "Does the DXF outline match the part?"))
+            files["dxf"] = p(".dxf")
         if any(w["kind"] == "finish" for w in W.asks(text)):          # the note below says which
             say = say.replace(", no coating", "")
         for t in th:          # a thread the holes themselves can't tell is said in words
@@ -221,7 +220,7 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
         held[:] = [str(t["class"]) for t in tol if t.get("class")]
         for t in spec.get("outside_threads") or []:
             say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
-        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": _pieces(text), "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}." + _wishes(text, spec, held, rooms)}
+        meta = {**({"flat": q["blank"]} if q.get("blank") else {}), **({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": _pieces(text), "finish": WS.finish(spec, q), "note": say + f" Weighs {_grams(fin['mass_g'])}." + _wishes(text, spec, held, rooms)}
         draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = right(SC.check(solid, p(".drawing.svg"))), []
@@ -251,7 +250,7 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
     rec, ok, why = seal_record(spec, cand, params, fin, rows, files, out)
     files["record"] = rec
     log("files", written=sorted(files), record_ok=ok)
-    return files, {"rows": rows, "record_ok": ok, "record_why": why, "clearances": rooms, "fits": held}
+    return files, {"rows": rows, "record_ok": ok, "record_why": why, "clearances": rooms, "fits": held, "way": way}
 
 
 def _verify_kind(r, src):

@@ -11,7 +11,7 @@ Steps, each one a named method with its source:
      Dimensions are expressions of the requirements, so the history rebuilds for any (a, t).
   3. search (optimize.py, grid) over (a, t) for the least mass with every row of the manifest passing: spine bending (sigma = F/A + M c/I, n >= 2 on yield), the inside corners as curved
      beams (Winkler, Shigley Table 3-4), arm bending, thread stripping in the frame, wall beside the hole, and a waterjet web rule. t is a plate thickness that is sold, a goes in steps
-     of 0.5 mm. The frame's strength rows are given 1.1 times what they need wherever the search is free to (ROOM, a choice made here); what passes stays as it was.
+     of 0.5 mm. The frame's strength rows are given 1.15 times what they need wherever the search is free to (ROOM, a choice made here); what passes stays as it was.
   4. verify (verify.py) on that design: clash over the screw travel, the same rows, one sealed record with explain.md.
   5. STEP files and drawings of every part that is made (frame, screw, pad, handle hub and bar), the flat cut file (DXF) with its corner arcs, a shopping list and what is left to do.
 Simulation only: nothing is built. The thread is modelled as a plain rod at its nominal diameter; the frame's repeated use is checked at its
@@ -31,7 +31,8 @@ K_TORQUE = 0.2            # Shigley 10th ed. Table 8-15, "non-plated, black fini
 SP_88 = 600.0             # MPa proof strength, ISO 898-1 class 8.8
 # plate thicknesses sold in millimetres, mm. 2 to 6, 8, 10, 15, 20, 25, 30: McMaster-Carr, metric 6061 sheets and bars; 12, 16, 40: 1st Choice Metals, 6082-T6 plate (both read 1 Jan 2027)
 PLATE = [2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 16.0, 20.0, 25.0, 30.0, 40.0]
-ROOM = 1.1                # what a size that is free to change is given over what it needs: a choice made here, not a limit. A design that only just passes still passes
+ROOM = 1.15               # what a size that is free to change is given over what it needs, as for made parts (request/run.py IN_HAND): a choice made here, not a limit. A design that only just passes still passes
+SCREW_ROOM = 1.1          # the same for the screw, which comes in steps: an M6 with 1.14 times what it needs is not worth an M8 and its bigger hole
 N_TWIST, N_BOW = 1.5, 2.0  # factors chosen here. 1.5 on yield is what the pull alone was held to; 2.0 is a little over AISC 360 ch. E for a slender column, 1.67 / 0.877 = 1.90 on the Euler load
 
 
@@ -110,10 +111,10 @@ def winds_to(d, pitch, torque_nm, opening_mm=None):
 
 def pick_screw(force_n, torque_nm, proof_factor=N_TWIST, fatigue_force_n=None, fatigue_factor=1.5, opening_mm=None):
     """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, (b) holds the pull and the twist of that whole torque with `proof_factor` on yield, (c) lasts at `fatigue_force_n`
-    when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with ROOM to spare is preferred to a smaller one that only just passes."""
+    when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with SCREW_ROOM to spare is preferred to a smaller one that only just passes."""
     from .materials import MATERIALS
     T, m = torque_nm * 1000.0, MATERIALS["8.8_steel"]
-    for room in (ROOM, 1.0):
+    for room in (SCREW_ROOM, 1.0):
         for name, d, pitch, At in ISO_COARSE:
             f_hand = T / (K_TORQUE * d)
             if f_hand < force_n or f_hand > hand_limit_n(d, pitch, proof_factor * room):
@@ -242,6 +243,7 @@ def build_jobs(req, screw):
     d3, steel = root_d(screw["d"], screw["pitch"]), MATERIALS["8.8_steel"]
     lf = free_length(float(req["opening_mm"]), screw["d"], float(req["hand_torque_nm"]))
     bow = column_load(d3, lf, steel["sy"], steel["E"] * 1000.0)[1]
+    hand_n = float(req["hand_torque_nm"]) * 1000.0 / (K_TORQUE * screw["d"])
     often = float(req.get("tighten_cycles", 20000))
     s_rep, su_rep, n_rep, p_rep, src_rep = frame_repeats(mat, often, 0.808 * math.sqrt(a_hi * t_hi))          # the equivalent diameter of a bent rectangle, Shigley eq. 6-25
     half = f"(F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2)) / 2"          # from nothing to full: the swing and the mean are each half of the corner's stress
@@ -288,7 +290,7 @@ def build_jobs(req, screw):
                 {"name": "screw holds the pull and the twist of the full hand torque", "expr": "Sy_screw / sqrt((4 * Fh / (pi * d3 ** 2)) ** 2 + 3 * (16 * Th / (pi * d3 ** 3)) ** 2)", "limit": N_TWIST, "op": ">=", "unit": "x",
                  "source": f"von Mises at the thread's root d3 = d - 1.2269 P = {d3:.3f} mm: pull 4 F / (pi d3^2) and twist 16 T / (pi d3^3) as in Shigley 11th ed. problem 8-7 (a C-clamp), class 8.8 yield {steel['sy']:g} MPa (ISO 898-1); all of the torque with all of the force, which no one place in the screw carries; factor {N_TWIST:g} chosen"},
                 {"name": "screw does not bow at the hand-torque force", "expr": "pi ** 3 * E_screw * d3 ** 4 / (64 * Lf ** 2) / Fh" if bow == "Euler" else "pi * d3 ** 2 / 4 * (Sy_screw - (2 * Sy_screw * Lf / (pi * d3)) ** 2 / E_screw) / Fh", "limit": N_BOW, "op": ">=", "unit": "x",
-                 "source": f"{bow} column, length {lf:g} mm from the top arm to the floor of the pad with the jaws closed, root diameter {d3:.3f} mm, both ends free to turn (C = 1; Shigley takes 1.2 for a C-clamp's screw, 11th ed. problem 8-7, Table 4-2), pad held from sliding by its grip; factor {N_BOW:g} chosen, AISC 360 ch. E comes to 1.67 / 0.877 = 1.90"},
+                 "source": f"{bow} column, length {lf:g} mm from the top arm to the floor of the pad with the jaws closed, root diameter {d3:.3f} mm, both ends held from moving sideways and free to turn (C = 1; Shigley takes 1.2 for a C-clamp's screw, 11th ed. problem 8-7, Table 4-2), the thread holds the top end and the pad's grip the lower one; were the pad free to slide sideways (C = 1/4) it would be {column_load(d3, lf, steel['sy'], steel['E'] * 1000.0, 0.25)[0] / hand_n:.3g} times the hand's force; factor {N_BOW:g} chosen, AISC 360 ch. E comes to 1.67 / 0.877 = 1.90"},
                 {"name": "thread stripping in the frame at the hand-torque force", "expr": "0.577 * Sy_frame * 0.5 * pi * d * a / Fh", "limit": 1.5, "op": ">=", "unit": "x",
                  "source": "shear area about 0.5 pi d L_e over the arm thickness; shear yield 0.577 Sy (distortion energy; Shigley ch. 5)"},
                 {"name": "wall beside the screw hole", "expr": "(t - d) / 2", "limit": "0.5 * d", "op": ">=", "unit": "mm", "source": "stated design rule of thumb (boss wall at least half the screw diameter), not a standard"},
@@ -369,7 +371,7 @@ def clamp(job, out, log, **opts):
     S = DL.size
     pin, fits = DL.spring_pin(max(1.5, round(d / 3 * 2) / 2), k["hub_d"])
     inch = _inch()          # two units side by side leave no room for the longer words
-    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}"},
+    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}", "finish": "profile", "fine": "the inside of the lower jaw, where the work sits, and the two inside corners, where cracks start"},
              [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open{'' if inch else ' with the pad on'})"}, {**S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), "text": f"({T:g} throat)"},
               {**S("Hole from the back", names["XS"], (0, H, t / 2), (names["XS"], H, t / 2), "top"), "basic": True}, {**S("Hole from face A", t / 2, (names["XS"], H, 0), (names["XS"], H, t / 2), "left"), "basic": True}, S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),

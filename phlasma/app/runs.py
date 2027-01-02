@@ -179,7 +179,7 @@ def root_of(rid):
 @functools.lru_cache(4096)
 def _ask(path, mtime_ns, size):
     a = _obj(path)
-    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated", "units")}
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated", "units", "units_was")}
 
 
 def _asked(root):
@@ -190,6 +190,32 @@ def _asked(root):
     except OSError:
         return {}
     return _ask(p, st.st_mtime_ns, st.st_size)
+
+
+def _words(a):
+    """a request as the window compares two of them (family in dialogs.js)"""
+    return (a.get("verb"), re.sub(r"[^a-z0-9.,]+", " ", a["request"].lower()).strip()) if a.get("request") and a.get("origin") != "agent" else None
+
+
+@functools.lru_cache(2)
+def _first_asked(top, mtime_ns, answered):
+    """request -> the first run that was made from it and not from another run"""
+    got = {}
+    for d in sorted(os.listdir(top)):
+        a = _asked(root_of(d)) if root_of(d) else {}
+        if _words(a) and not a.get("parent") and a.get("origin") != "fix":
+            got.setdefault(_words(a), d)
+    return got
+
+
+def _again(rid, a, unit):
+    """what sets a run apart from the first one with the same request, in words; "" for that first one"""
+    from . import words
+    one = _first_asked(*_counted()).get(_words(a)) if _words(a) and not a.get("parent") else None
+    if not one or one == rid:
+        return ""
+    diff = words.changes(a["verb"], _asked(root_of(one)).get("job") or {}, a.get("job") or {}, unit)
+    return words.label(diff) if diff else "The same request, worked out again"
 
 
 def _family(rid, a):
@@ -205,10 +231,12 @@ def _family(rid, a):
         first, at = os.path.basename(up), b
     try:
         unit = units.of_run(a)
-        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
-        return {"root": _count(*_counted()).get("same", {}).get(first, first), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit, units.of_run(_asked(parent))) if first != rid else []
+        got = _count(*_counted())
+        first_ = got["same"].get(first, first)
+        return {"root": got["asked"].get(first_, first_), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit), "system": units.system_of(unit), "again": _again(rid, a, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
-        return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+        return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": "", "system": "mm"}
 
 
 def _counted():
@@ -220,8 +248,9 @@ def _counted():
 @functools.lru_cache(2)
 def _count(top, mtime_ns, answered):
     """run id -> its number in its family, oldest first. The fix search's own runs get none until someone takes one.
-    "same": {run id: the earlier run with the same numbers and the same outcome, which stands for both}"""
-    at, fam, same, seen_ = {}, {}, {}, {}
+    "same": {run id: the earlier run with the same numbers and the same outcome, which stands for both}
+    "asked": {first run of a family: the first run of an older one that was asked for in the same words}: both are versions of one part, on the screen, in the folder's name and on the drawing alike"""
+    at, fam, same, seen_, asked, words_ = {}, {}, {}, {}, {}, {}
     for d in os.listdir(top):
         r = root_of(d)
         a = _asked(r) if r else {}
@@ -241,8 +270,11 @@ def _count(top, mtime_ns, answered):
             if seen_.setdefault(key, d) != d:
                 same[d] = seen_[key]
                 continue
-        fam.setdefault(first, []).append(d)
-    return {**{d: n for ids in fam.values() for n, d in enumerate(ids, 1)}, "same": same}
+        said = " ".join(re.findall(r"[a-z0-9.,]+", str(at[first].get("request") or "").lower()))
+        if said and at[first].get("origin") != "agent":
+            asked.setdefault(first, words_.setdefault((at[first]["verb"], said), first))
+        fam.setdefault(asked.get(first, first), []).append(d)
+    return {**{d: n for ids in fam.values() for n, d in enumerate(ids, 1)}, "same": same, "asked": asked, "many": {k: len(v) for k, v in fam.items()}}
 
 
 def version(rid):
@@ -260,7 +292,11 @@ def version(rid):
 def drawing(rid):
     """what goes in the title block of a run's sheets: the number all its versions share, and which version this is"""
     a = _asked(root_of(rid) or "") if root_of(rid) else {}
-    return f"PH-{_family(rid, a)['root'][-6:].upper()} {version(rid) or 1}" if a else ""
+    if not a:
+        return ""
+    first = _family(rid, a)["root"]
+    n = version(rid) or _count(*_counted())["many"].get(first, 0) + 1          # one the fix search made is the next version once someone takes it
+    return f"PH-{first[-6:].upper()} {n}"
 
 
 def about(verb):
@@ -301,7 +337,7 @@ def _plan(path, verb):
 def _head(path, mtime_ns, size):
     v = _obj(path)
     kg = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
-    return {**{k: v.get(k) for k in ("title", "status", "seconds", "headline")}, "weight": {"value": kg["value"], "unit": kg["unit"]} if kg and v["status"] != "refused" else None} if v.get("status") else None
+    return {**{k: v.get(k) for k in ("title", "status", "seconds", "headline", "unchecked")}, "weight": {"value": kg["value"], "unit": kg["unit"]} if kg and v["status"] != "refused" else None} if v.get("status") else None
 
 
 def _view_head(root):
@@ -314,7 +350,40 @@ def _view_head(root):
     return _head(p, st.st_mtime_ns, st.st_size)
 
 
+def ahead(rid, created):
+    """what a waiting run waits for: {"say": "the oak bracket", "more": how many others stand in between}, or None when nothing is before it"""
+    got = []
+    for d in sorted(os.listdir(runs_dir()), reverse=True)[:60]:          # names begin with the time, so the live ones are among the last
+        r = root_of(d) if d != rid else None
+        a = _obj(os.path.join(r, "app.json")) if r else {}
+        if a.get("state") in LIVE and (a.get("created") or 0) <= (created or 0) and held(r):
+            got.append((a["state"] != "running", a.get("created") or 0, a))
+    return {"say": called(min(got, key=lambda q: q[:2])[2]), "more": len(got) - 1} if got else None
+
+
+def called(a):
+    """a run in a few words, for a sentence about it, such as the walnut shelf bracket"""
+    from . import words
+    title, spec = words.low(str(a.get("title") or "part before it")), (a.get("job") or {}).get("spec") or {}
+    if spec.get("material"):
+        from ..request import timber
+        from .make_spec import material
+        if timber.solid(spec) or "ply" in spec["material"]:
+            title = f"{words.low(material(spec['material'])).removeprefix('white ').removeprefix('hard ').removeprefix('black ')} {title}"
+    return f"the {title}"
+
+
+def drawn(rid):
+    """{input key: mm}: the sizes of a made part as they are on its picture, also the ones nobody gave"""
+    r = root_of(rid) if rid else None
+    dims = (_obj(os.path.join(r, "view", "view.json")) if r else {}).get("dims") or []
+    got = {d["id"]: d["value"] for d in dims if re.fullmatch(r"size_[xyz]", str(d.get("id"))) and isinstance(d.get("value"), (int, float))}
+    thick = next((d["value"] for d in dims if d.get("label") == "Thickness" and isinstance(d.get("value"), (int, float))), None)
+    return {**got, **({"thick": thick} if thick else {})}
+
+
 def info(rid):
+    from . import units
     root = root_of(rid)
     if not root:
         return None
@@ -325,18 +394,23 @@ def info(rid):
         status = FINISHED.get(_obj(os.path.join(root, "out", "run.json")).get("status"))
         if not status:
             status, error = ("cancelled", STOPPED) if a else ("error", "This run's file can't be read.")
-    v, parent = v or {}, a.get("parent")
+    v, parent = dict(v or {}), a.get("parent")
     n, m = version(rid), version(parent) if root_of(parent) and _asked(root_of(parent)).get("verb") == a.get("verb") else None
+    w, kin = v.get("weight"), _family(rid, a)
+    if w and kin["system"] == "in":
+        v["weight"] = units.weight(w["value"] * (1000 if w["unit"] == "kg" else 1), units.Units(system_="in"))
     return {"id": rid, "version": n, "from_version": m, "thumb": bool(thumb(root)), "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), **_family(rid, a)}
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), "unchecked": v.get("unchecked"), "started": a.get("started"), "after": ahead(rid, a.get("created")) if status == "queued" else None, **kin}
 
 
 THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts
 
+PICTURE = "thumb-2"          # the number goes up when parts are drawn another way: pictures of an earlier look are then taken again
+
 
 def thumb(root):
     """the run's small picture, or None"""
-    return next((p for p in (os.path.join(root, "view", f"thumb.{k}") for k in THUMB) if os.path.isfile(p)), None)
+    return next((p for p in (os.path.join(root, "view", f"{PICTURE}.{k}") for k in THUMB) if os.path.isfile(p)), None)
 
 
 def set_thumb(root, data):
@@ -344,15 +418,15 @@ def set_thumb(root, data):
     kind = next((k for k, head in THUMB.items() if data.startswith(head) and (k != "webp" or data[8:12] == b"WEBP")), None)
     if not kind:
         return False
-    path = os.path.join(root, "view", f"thumb.{kind}")
+    path = os.path.join(root, "view", f"{PICTURE}.{kind}")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     part = f"{path}.{secrets.token_hex(4)}.part"
     with open(part, "wb") as f:
         f.write(data)
     os.replace(part, path)
-    for k in THUMB:          # one picture per run: another kind would be an older one
-        old = os.path.join(root, "view", f"thumb.{k}")
-        if k != kind and os.path.isfile(old):
+    for name in [f"{p}.{k}" for p in ("thumb", PICTURE) for k in THUMB]:          # one picture per run: any other is an older one
+        old = os.path.join(root, "view", name)
+        if old != path and os.path.isfile(old):
             os.remove(old)
     return True
 

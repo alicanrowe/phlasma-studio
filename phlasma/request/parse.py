@@ -177,6 +177,7 @@ def grammar(p):
                    (r"(?:to be |will be |is |can be )*(?:cnc(?:[- ](?:machined|milled|cut|mill|part))?|cnc-machined|machined|milled|turned(?! down| to)|lathe|machine it|mill it|billet)", "cnc"),
                    (r"(?:bent |folded |press-brake |a )*(?:sheet[- ]metal|sheetmetal|bent|folded|sheet(?= ,| \.|$))(?: part)?", "sheet")):
         R(rx, lambda m, pr=pr: Fact("process", v=pr))
+    R(r"(?:(?:made |cut |bent |folded )?(?:from |out of |of |in )(?:a )?)?(?:@material\d+ )?angle (?:iron|bar|section)", lambda m: p.fact_of(re.search(r"@material\d+", m[0])[0]) if "@material" in m[0] else None)          # what it starts from
     R(r"(?:finish(?:ed)? (?:in |is )?)?(?:hard |clear |black |powder |white |matte |red |silver |gray )*(?:anodi[sz]ed?|anodi[sz]ing|powder[- ]coat(?:ed)?|painted|brushed|polished|galvani[sz]ed|zinc plated|zinc-plated|plated|black(?: oxide)?|white|passivated|bead[- ]blasted|deburred?|deburr|raw finish)(?: (?:finish|edge|all edge))*", lambda m: Fact("context", key="finish", why="surface finish is recorded only, no rule uses it"))
     R(r"(?:i need |need |make |give me |want |order |quantity |qty )(?:a set of |of |: )*(?P<n>C\d+)(?= (?:of (?:them|these|those)|identical|off|copies|x )| (?:[a-z-]+ ){0,3}?(?:bracket|plate|spacer|washer|standoff|stand-off|bushing|link|hook)s? )(?: (?:of (?:them|these|those)|identical|off|copies|piece))*", lambda m: Fact("context", key="quantity", value=val(m["n"]), why="one part is designed; make this many") if val(m["n"]) > 1 else None)
     R(r"(?:i need |need |make |qty |quantity |x )*(?P<n>C\d+)(?: off| copies| of (?:them|these|those)| piece| identical)", lambda m: Fact("context", key="quantity", value=val(m["n"]), why="one part is designed; make this many"))
@@ -535,6 +536,7 @@ def _places(p):
     R(r"(?:one )?(?:at|on|near|in) (?:each|both|either|the two|opposite) (?:end|side)(?: of (?:the |it)\w*)?|one (?:each|per|on each) (?:end|side)|one each side", lambda m: give(m, "ends", True, "holes|bore|bearing"))
     R(r"(?:(?:in|on|through|at|for) )?(?:each|both|either|per|the two) (?:leg|flange|arm|face|plate|side)(?: of (?:the |it)\w*)?", lambda m: give(m, "legs", "both", "holes"))
     R(r"(?:(?:in|on|through|at|for) )(?:the )?(?P<w>other|second|horizontal|top|upper|bottom|lower|vertical|back|first|long|short|wall|one|base)(?: (?:leg|flange|arm|face|plate|side))(?: of (?:the |it)\w*)?", lambda m: give(m, "legs", m["w"], "holes|bore"))
+    R("shelfward", lambda m: give(m, "legs", "upper", "holes"))          # shelf.py
     R(r"(?:in|on) (?:a |one )?(?:single )?(?:vertical|horizontal)? ?(?:row|line|column)(?: along (?:the |its )?(?:center|middle|length|long side))?", lambda m: give(m, "line", "v" if re.search("vertical|column", m[0]) else "h" if "horizontal" in m[0] else True, "holes"))
     R(r"(?:arranged |stacked |set |lined up )*(?:one above the other|one over the other|stacked|vertically|above each other|on top of each other)", lambda m: give(m, "line", "v", "holes"))
     R(r"(?:arranged |set )*(?:side by side|side-by-side|horizontally|next to each other)", lambda m: give(m, "line", "h", "holes"))
@@ -871,15 +873,23 @@ def reword(text):
 def parse(text):
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
-    from . import timber
+    from . import shelf, timber
     way, rest = timber.asked(text)
+    rest, wall = shelf.reword(rest)
     p = Parser(reword(rest))
+    p.shelf = wall["shelf"]
     p.frame = p.head = None
     grammar(p)
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": p.assumed, "missing": p.missing, "refused": None}
     if p.frame is None and p.find("bore") and p.find("mount"):
         p.frame, p.head = "holder", Fact("part", frame="holder", word="holder")
     two_bearings = re.search(r"\bshaft\b.*\b(?:two|2|pair of)\b[^.]*\bbearings?\b|\bbearings?\b.*\bshaft\b", text, re.I | re.S) and any(t["k"] == "W" for t in p.tok)
+    if wall["behind"]:
+        p.assume("context.behind", f"{wall['behind']}: {wall['said']}", "what the screws go into, as the request says")
+    if wall["shelf"] and not wall["counted"]:
+        p.assume("interfaces.leg.count", 2, "the number of screws into the shelf is not stated: two, MY CHOICE")
+    if wall["deep"]:
+        p.assume("context.depth", "the one length", "a shelf bracket with one length and no word for it: how deep it is")
     verb = p.frame[5:] if p.frame and p.frame.startswith("verb:") else "shaft_bearing" if two_bearings else None
     if verb:
         job = _verb_job(p, verb)
@@ -957,7 +967,7 @@ def parse(text):
     try:
         for f in spec["interfaces"]:
             if f.get("role") == "fixed" and f.get("kind") in ("bolt_pattern", "pad"):
-                f["backed"] = S.backed(text)
+                f["backed"] = True if S.backed(text) is None and wall["behind"] in ("stud", "plugs") else S.backed(text)          # the boards on a stud wall are in front of its studs
         timber.settle(spec, text, way)
         if way and not spec.get("grain"):
             spec["unsupported"].append("grain")
