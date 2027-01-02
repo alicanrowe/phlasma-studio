@@ -213,7 +213,7 @@ def full():
     b["start"] = start((-310, -10, 10, 870), dx=600.)
     s["start"] = start((-5, -5, 265, 610), dx=250., dy=140.)
     t.update(start=start((0, 0, 40, 20), 100., 300., 1.0), glue_to=["front"], line_names=["e0", "e1", "e2", "e3"])
-    j["cut"].update(lining={"raise_mm": 4.0, "pleat": {"back": ["neck", "inner"]}}, stitch={"open": [["tab", ["e2"]]]})
+    j["cut"].update(lining={"raise_mm": 4.0, "pleat": {"back": ["neck", "inner"]}}, stitch={"open": [["tab", "top"]]})
     return j
 
 
@@ -305,3 +305,14 @@ def test_no_two_holes_are_closer_than_the_gap(whole):
     from scipy.spatial import cKDTree
     for p in whole[0]["pieces"]:
         assert len(p["holes"]) < 2 or cKDTree(p["holes"]).query(p["holes"], k=2)[0][:, 1].min() > 2.99, p["name"]
+
+
+def test_sewn_edges_by_direction_or_name():
+    p = c.from_job(full()).parts["tab"]
+    assert c.extras._edges(p, "top") == ["e2"] and c.extras._edges(p, "bottom") == ["e0"] and c.extras._edges(p.mirrored("m"), "top") == ["e2"] and c.extras._edges(p, ["e1"]) == ["e1"] and c.extras._edges(p, [1, -.2]) == ["e1"]
+
+
+def test_piece_below_can_be_named_by_kind():
+    j = full()
+    j["patterns"][0]["name"] = "front_L"
+    assert c.extras.below(j, "tab") == ["front_L"]

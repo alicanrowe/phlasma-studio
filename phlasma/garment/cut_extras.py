@@ -126,12 +126,11 @@ class Chart:
 
 def place(job, name, P, charts, max_off=12.0):
     """[(base piece, point in it) or None] for points P of the applied piece `name`: the nearest of the pieces it lies on"""
-    spec = next(p for p in job["patterns"] if p["name"] == name)
-    bases = [b for b in spec.get("glue_to", []) if b in charts]
+    bases = [b for b in below(job, name) if b in charts]
     out = []
     for x in P:
         y = charts[name].to3d(x)[0]
-        hit = [(d, b, uv) for b in bases[:1] or [] for uv, d in [charts[b].to2d(y)]] + [(d + 2, b, uv) for b in bases[1:] for uv, d in [charts[b].to2d(y)]]
+        hit = [(d, b, uv) for b in bases for uv, d in [charts[b].to2d(y)]]
         d, b, uv = min(hit, key=lambda h: h[0], default=(1e9, None, None))
         out.append((b, uv) if d < max_off else None)
     return out
@@ -147,7 +146,7 @@ def inset(poly, d):
 
 def holes(g, cut, job, opts):
     """{piece: n x 2 points}, [records], {piece: [(name, outline)]} of applied pieces. Every seam between leather pieces, every applied piece round its raw edge, and the
-    same holes in the piece below it wherever that edge is sewn down (opts["stitch"]["open"]: [[piece, [edges that stay open]]])."""
+    same holes in the piece below it wherever that edge is sewn down (opts["stitch"]: "open": [[piece, edges that stay open]], "sewn": [[piece, the only edges sewn down]])."""
     o = {**STITCH, **opts.get("stitch", {})}
     H, rec, put = {n: [] for n in g.parts}, [], {n: [] for n in g.parts}
     far = lambda n, x: all((x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 > o["min_gap_mm"] ** 2 for y in H[n])  # noqa: E731
@@ -191,10 +190,11 @@ def holes(g, cut, job, opts):
         r = dict(applied=n, length_mm=round(L, 1), pitch_mm=round(L / k, 2), holes=len(keep), skipped=len(X) - len(keep))
         if n + "_under" in g.parts:
             H[n + "_under"] += [x * [-1, 1] for x in keep]
-        free = next((e for a, e in o.get("open", []) if fnmatch.fnmatch(n, a)), [])
+        free, only = ([x for a, x in o.get(k, []) if fnmatch.fnmatch(n, a)] for k in ("open", "sewn"))
+        free = {e for x in free for e in _edges(p, x)} | ({*p.edges} - {e for x in only for e in _edges(p, x)} if only else set())
         edge = lambda x: min(p.edges, key=lambda e: LineString(p.edges[e]).distance(Point(x)))  # noqa: E731
         down = [x for x in keep if edge(x) not in free]
-        base = next(q for q in job["patterns"] if q["name"] == n).get("glue_to", [])
+        base = below(job, n)
         if n in starts and base:
             for b in [n, *base]:
                 if b in starts and b not in charts:
@@ -217,6 +217,27 @@ def holes(g, cut, job, opts):
             r["on"] = []
         rec.append(r)
     return {n: np.array(h).reshape(-1, 2) for n, h in H.items()}, rec, put
+
+
+def _edges(p, which):
+    """Edge names, or "top", "bottom" or a direction [x, y]: the edge over 15 mm that faces that way most. Edge names of traced pieces change from version to version, directions don't."""
+    if not isinstance(which, str) and isinstance(which[0], str):
+        return list(which)
+    d = np.asarray({"top": (0, 1), "bottom": (0, -1)}[which] if isinstance(which, str) else which, float)
+    ccw = 1 if p.polygon().exterior.is_ccw else -1
+
+    def facing(e):
+        v = p.edges[e][-1] - p.edges[e][0]
+        L = np.linalg.norm(v)
+        return ccw * (v[1] * d[0] - v[0] * d[1]) / max(L, 1e-9) * min(1., L / 15)
+    return [max(p.edges, key=facing)]
+
+
+def below(job, name):
+    """the pieces an applied piece lies on: the job names them, or only their kind ("front" for front_R)"""
+    p = next(q for q in job["patterns"] if q["name"] == name)
+    have = {q["name"] for q in job["patterns"]}
+    return [b if b in have else f"{b}_{p.get('side', 'L')}" for b in p.get("glue_to", []) if b in have or f"{b}_{p.get('side', 'L')}" in have]
 
 
 def _runs(ring, b):

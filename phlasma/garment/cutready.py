@@ -11,7 +11,7 @@ Options (job["cut"], all optional):
   second_layer  [piece glob]                            facing_w, hem_facing_w  mm (0 = none)
   bed           {"w_mm", "h_mm", "margin_mm", "max_tilt_deg"}
   hardware      [piece glob], bought parts (zips): listed, not cut
-  stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, [edges not sewn down]]]}
+  stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, E]], "sewn": [[glob, E]]}; E = the edges not, or the only ones, sewn down: [names], "top", "bottom" or a direction [x, y]
   turn_of_cloth false = leave the turned layers as large as the ones below
   lining        {"pleat": {piece: [edge, edge]}, "pleat_mm", "raise_mm", "hem_ease_mm"} or true; left out = no lining. The pleat runs from the end of one edge to the end of the other
   move_seam     [{"from": [pieces], "edge": name, "max_mm": {next edge: mm, other next edge: mm}, "why": text}]: a seam that may be moved into `from`, by no
