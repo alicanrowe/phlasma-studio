@@ -1,4 +1,4 @@
-"""Materials the request path can judge: cad/materials.py plus the common ones it lacks. One isotropic record per material, in MPa and g/cm3.
+"""Materials the request path can judge: cad/materials.py plus the common ones it lacks. One record per material, in MPa and g/cm3.
 
 `checked` says what was done with the source on 1 Jan 2027:
   "read"     the figure was read in the named document
@@ -6,10 +6,12 @@
   "cad"      the record comes from cad/materials.py and carries that table's own note
 Typical values, not design minimums, unless the source gives a minimum. For a real part use the mill certificate or the filament maker's sheet.
 
-Direction. The FEA is isotropic, so a material that is not is judged on its WEAKEST direction everywhere, whatever the print or grain direction:
+Direction. Solid wood has a grain, and is solved and judged with it (`grain` of its record, and grain.py). Every other material is solved as isotropic, so one that is not is judged on its
+WEAKEST direction everywhere, whatever the print direction:
   printed plastics   `sy` = the strength across the layers (Z). `layer_knockdown` = Z / in-plane from the same sheet. `sy_inplane` is kept for information only.
   plywood            `sy` = the lowest of the characteristic tension, compression and bending strengths across the face grain.
-  solid wood         `sy` = tension perpendicular to the grain, E = the tangential modulus. Very cautious: a well oriented oak part is far stronger.
+  solid wood         `sy` = tension perpendicular to the grain and `E` = the tangential modulus, for the hand rules that know no direction. The judge reads every stress with its direction and gives
+                     it as the pull across the grain that would use up as much of the wood's strength (grain.py), so that `sy` is what it is held to.
 `sy` is what the safety factor is taken against. For plastics and wood it is the breaking or yield strength the source gives (`basis` says which).
 `sf` is the safety factor used when the request states none: 2 for ductile metals, 3 for plastics and wood (MY CHOICE: the plastics creep, the printed and
 wood values scatter by tens of percent between batches, and neither yields gently)."""
@@ -29,6 +31,18 @@ def _m(family, E, nu, sy, sut, rho, source, nu_source, checked="read", basis="yi
 
 def _printed(E, nu, sz, sxy, rho, source, nu_source, **kw):
     return _m("printed", E, nu, sz, sz, rho, source, nu_source, sy_inplane=sxy, layer_knockdown=round(sz / sxy, 3), isotropic=False, **kw)
+
+
+ROLLING = 0.18          # shear strength across the grain over that along it: 18 to 28 % in the few tests there are, FPL-GTR-282 page 5-15 ("rolling shear strength"); the lower is used
+
+
+def _wood(tree, g, strength, ratio, mu, note=""):
+    """a solid wood with its grain. EL is the bending modulus as printed: the handbook adds 10 % to take the shear out of it, which is left out (MY CHOICE, on the soft side). Across the grain the ring
+    direction of a board is not known, so the wood is taken as equally soft and weak every way across (the tangential modulus, the softer one)"""
+    mor, el, cl, cr, s, t = strength
+    return _m("wood", el * ratio[0], 0.30, t, t, g * 1.12, f"{tree}: FPL-GTR-282 Wood Handbook ch. 5, research.fs.usda.gov/treesearch/62244, tables 5-1 to 5-3a, 12 % moisture, averages of clear straight-grained wood" + (f"; {note}" if note else "")
+              + ". Specific gravity is ovendry weight on the volume at 12 %, so a dry board weighs 1.12 times that", MY + ": 0.30, for hand rules that know no direction; the judge solves with the two of table 5-2, mu_LT and mu_RT, in `grain`", basis="break across the grain", isotropic=False,
+              grain={"EL": float(el), "ET": round(el * ratio[0], 1), "GLT": round(el * ratio[1], 1), "nuLT": mu[0], "nuTT": mu[1], "tension": float(mor), "crush": float(cl), "tension_across": float(t), "crush_across": float(cr), "shear": float(s), "shear_across": round(ROLLING * s, 2)})
 
 
 def _cad(key, nu, nu_source):
@@ -79,8 +93,18 @@ MATERIALS = {
     # ------------------------------------------------------------ wood
     "birch_ply": _m("wood", 8400, 0.30, 27.1, 36.4, 0.68, _RIGA + ": characteristic compression across the face grain 27.1, tension 36.4, bending 38.0 (tables 4.4 to 4.6); E across 8400 (table 4.10). No load-duration or moisture factor applied; "
                     "the much weaker rolling shear between plies is NOT checked. Density from cad/part.py", MY + ": 0.30, a crossbanded panel's in-plane value is lower", basis="characteristic strength", isotropic=False),
-    "white_oak": _m("wood", 890, 0.30, 5.5, 5.5, 0.68, "FPL Wood Handbook ch. 5 (research.fs.usda.gov 62244): white oak 12 % moisture, tension perpendicular to grain 5500 kPa (table 5-3a); E = 12300 x ET/EL 0.072 (table 5-1); specific gravity 0.68",
-                    "table 5-2, mu_TR 0.300", basis="break across the grain", isotropic=False),
+    # solid wood: FPL-GTR-282, Wood Handbook (2021), chapter 5 (research.fs.usda.gov/treesearch/62244, read 2 Jan 2027), averages of clear, straight-grained samples at 12 % moisture. Figures: specific
+    # gravity | bending strength, modulus of elasticity, compression along the grain, compression across it (at its proportional limit), shear along the grain, tension across the grain (table 5-3a) |
+    # ET/EL, the lower of GLR/EL and GLT/EL (table 5-1) | mu_LT, mu_RT (table 5-2)
+    "white_oak": _wood("White oak", 0.68, (105.0, 12300, 51.3, 7.4, 13.8, 5.5), (0.072, 0.081), (0.428, 0.618), "GLT of white oak is not in table 5-1: red oak's 0.081, the lower of what is listed for oaks"),
+    "red_oak": _wood("Northern red oak", 0.63, (99.0, 12500, 46.6, 7.0, 12.3, 5.5), (0.082, 0.081), (0.448, 0.560)),
+    "ash": _wood("White ash", 0.60, (106.0, 12000, 51.1, 8.0, 13.2, 6.5), (0.080, 0.077), (0.440, 0.684)),
+    "walnut": _wood("Black walnut", 0.55, (101.0, 11600, 52.3, 7.0, 9.4, 4.8), (0.056, 0.062), (0.632, 0.718)),
+    "hard_maple": _wood("Sugar maple", 0.63, (109.0, 12600, 54.0, 10.1, 16.1, 4.6), (0.065, 0.063), (0.476, 0.774), "its tension across the grain is not in table 5-3a: black maple's 4.6, the other tree sold as hard maple"),
+    "cherry": _wood("Black cherry", 0.50, (85.0, 10300, 49.0, 4.8, 11.7, 3.9), (0.086, 0.097), (0.428, 0.695)),
+    "beech": _wood("American beech", 0.64, (103.0, 11900, 50.3, 7.0, 13.9, 7.0), (0.050, 0.061), (0.403, 0.682), "beech is not in tables 5-1 and 5-2: sweetgum's ratios, the lowest listed there for a hardwood this heavy or nearly (MY CHOICE)"),
+    "yellow_pine": _wood("Loblolly pine, the weakest of the four sold as southern yellow pine", 0.51, (88.0, 12300, 49.2, 5.4, 9.6, 3.2), (0.078, 0.081), (0.292, 0.382)),
+    "white_pine": _wood("Eastern white pine", 0.35, (59.0, 8500, 33.1, 3.0, 6.2, 2.1), (0.038, 0.048), (0.344, 0.410), "eastern white pine is not in tables 5-1 and 5-2: western white pine's ratios"),
 }
 
 # everyday names -> key. A bare family name takes the commonest grade; `resolve` says so, so that the caller can list it in `assumed`.
@@ -95,16 +119,19 @@ ALIASES = {
     "carbon fiber plate": "cfrp_plate", "cfrp": "cfrp_plate", "pa66": "nylon_PA6", "nylon 66": "nylon_PA6", "nylon 6": "nylon_PA6", "copolymer acetal": "delrin", "plexiglas": "acrylic_cast", "perspex": "acrylic_cast",
     "aluminum alloy": "6061_T6", "aluminium alloy": "6061_T6", "alu": "6061_T6", "carbon steel": "A36", "structural steel": "A36",
     "birch plywood": "birch_ply", "plywood": "birch_ply", "ply": "birch_ply", "birch ply": "birch_ply", "oak": "white_oak", "white oak": "white_oak",
+    "red oak": "red_oak", "northern red oak": "red_oak", "ash": "ash", "white ash": "ash", "walnut": "walnut", "black walnut": "walnut", "maple": "hard_maple", "hard maple": "hard_maple", "sugar maple": "hard_maple", "rock maple": "hard_maple",
+    "cherry": "cherry", "black cherry": "cherry", "american cherry": "cherry", "beech": "beech", "american beech": "beech", "european beech": "beech", "southern yellow pine": "yellow_pine", "southern pine": "yellow_pine", "yellow pine": "yellow_pine",
+    "pine": "white_pine", "white pine": "white_pine", "eastern white pine": "white_pine",
 }
 # words that name no one material: what the request has to say instead. resolve() refuses them with this sentence
 TOO_WIDE = {"plastic": "say which plastic: printed PLA, PETG, ABS or nylon, or machined acetal (Delrin) or acrylic; their strengths differ by a factor of five", "metal": "say which metal: aluminium, steel, stainless steel, brass, bronze or titanium",
-            "wood": "say which wood: birch plywood or white oak are on record", "resin": "no printed or cast resin is on record", "rubber": "rubber is not a linear elastic material, so this judge cannot check it",
+            "wood": "say which wood: oak, ash, walnut, maple, cherry, beech, pine or birch plywood are on record", "resin": "no printed or cast resin is on record", "rubber": "rubber is not a linear elastic material, so this judge cannot check it",
             "composite": "say which composite: carbon fibre plate is on record"}
 # a bare family name in a request is met by any of these
 GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235"),
           "aluminium": ("6061_T6", "5052_H32", "7075_T6"), "stainless": ("304_annealed", "316_annealed")}
 GROUPS.update({"stainless steel": GROUPS["stainless"], "aluminum": GROUPS["aluminium"], "aluminium alloy": GROUPS["aluminium"], "aluminum alloy": GROUPS["aluminium"], "alu": GROUPS["aluminium"], "carbon steel": GROUPS["steel"],
-               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "nylon_PA6"), "wood": ("birch_ply", "white_oak")})
+               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "nylon_PA6"), "wood": ("birch_ply", "white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine"), "oak": ("white_oak", "red_oak"), "pine": ("white_pine", "yellow_pine")})
 PROCESSES = {"composite": ("laser", "cnc"), "metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
 
 

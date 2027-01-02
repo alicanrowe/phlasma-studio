@@ -164,7 +164,7 @@ It must also be makeable, and this is checked: a milled slot has round ends (hul
 Folded sheet: one prism of the thin profile, sharp outside corners rounded to inside radius + t.
 
 INTERFACES: where the part meets something: {{"id", "role", "kind", "normal", "at", "quote", ...}}. role "fixed" (held), "load", "mate" or "free". normal points OUT of the part toward what it touches: on a wall "-x", on a floor "-z", under a ceiling "+z". at [x,y,z] = centre on that face.
-  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
+  bolt_pattern   screw "M5" and hole "clearance"|"tapped", or hole "plain" with d_mm (inch screws); wood_screw "#10" or "5 mm" with hole "plain", only when wood screws are asked for; count; layout "single"|"line"|"rect" (4 holes)|"circle"|"points"; dx, dy spacing along (u,v), only one of them for a line; bcd_mm; points [[u,v],...]; countersunk, counterbored
   bore           d_mm: a round hole that holds a shaft, pin, pipe or bearing. normal is its axis. Optional fit "H7"|"clearance"|"press"|"plain", min_length_mm
   boss           d_mm, length_mm: a round peg.   pad: a flat face, w_mm h_mm or d_mm, or none of them
   backed         on a fixed bolt_pattern or pad: is there a solid surface behind the whole face? The check lets that surface carry load only when this is true, so decide it from the words alone.

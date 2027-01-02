@@ -37,7 +37,7 @@ CUT = {"aluminium": (600, 250, 1.0, 1.0, UPENN), "plastic": (600, 250, 1.0, 1.0,
        "bronze": (250, 100, 1.0, 0.5, UFL), "medium steel": (150, 60, 1.0, 0.5, UFL), "stainless steel": (200, 20, 0.5, 0.5, UPENN), "titanium": (150, 20, 0.5, 0.5, UPENN)}
 GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
          "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic",
-         "acrylic_cast": "plastic", "birch_ply": "wood", "white_oak": "wood"}
+         "acrylic_cast": "plastic", "birch_ply": "wood", **{k: "wood" for k in ("white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine")}}
 SHOP = {"6061_T6": "6061", "5052_H32": "5052", "304_annealed": "304", "A36": "A36"}          # material key -> name in buildable_rules.json
 # "From thick 20mm basswood and 25mm acrylic to fine fabrics": the maker's claim, xtool.com/pages/xtool-p3-the-flagship-80w-co2-laser-cutter (read 2 Jan 2027). The basswood figure is used for plywood, which xTool gives no figure for
 P3_MM = {"acrylic_cast": ("cast acrylic", 25.0), "birch_ply": ("birch plywood", 20.0)}
@@ -104,7 +104,7 @@ def read(job):
             except (OSError, ValueError):
                 th = []
         fits = [{"d": i.get("d_mm"), "fit": i["fit"]} for i in spec.get("interfaces") or [] if i.get("fit") in ("H7", "press")]
-        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True,
+        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True, "m": {"spec": spec},
                 "asked": not any(a.get("key") == "process" for a in doc.get("assumed") or [] if isinstance(a, dict))}
     if not isinstance(job.get("step"), str):
         raise BadJob('howto: give "run", a folder of `phlasma cad make`, or "step" and "material"')
@@ -156,8 +156,9 @@ def by_printer(p, out):
 
 
 def grain(p):
-    if p["material"] == "white_oak" and p.get("run"):                                # matdb: its strength is the one across the grain, the weakest
-        return ["Run the grain along the longest side. The strength check used the weakest direction, across the grain, so the other way holds too."]
+    if GROUP.get(p["material"]) == "wood" and p["material"] != "birch_ply" and p.get("run"):
+        from ..request import timber
+        return [f"Run the grain {timber.grain_words((p.get('m') or {}).get('spec') or {'material': p['material']})}. The strength check counted on that direction."]
     if p["material"] == "birch_ply":
         return ["Cut it from a sheet or glued-up block of plywood with its layers flat on the table."]
     return []

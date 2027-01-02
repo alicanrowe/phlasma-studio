@@ -731,7 +731,7 @@ def dress(v, root):
     if v.get("checks"):
         r = v.get("record") or {}
         kept = r.setdefault("sealed", {k: r.get(k) or [] for k in ("limits", "skipped")}) if r else {}
-        v["uncovered"] = working.uncovered(verb, kept.get("skipped", []))
+        v["uncovered"] = working.uncovered(verb, kept.get("skipped", []), verb == "make" and handover.wooden(v))
         if r:
             r.update(limits=v["uncovered"], skipped=[])
     if v["status"] not in ("failed", "refused", "error"):

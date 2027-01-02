@@ -150,7 +150,7 @@ def question(w, why, t):
     at = _find(m[1] if m else w, t)
     name = m[1] if m else w
     if re.fullmatch(WOOD, name, re.I):
-        return ("Which wood should it be" if re.fullmatch("wooden|wood|timber", name, re.I) else f"Which material should it be? I have no figures for {_q(name)}. Of the woods") + (", white oak or birch plywood? Those are the two I have figures for." if re.fullmatch("wooden|wood|timber", name, re.I) else " I know white oak and birch plywood.")
+        return ("Which wood should it be" if re.fullmatch("wooden|wood|timber", name, re.I) else f"Which material should it be? I have no figures for {_q(name)}. Of the woods") + ("? I have figures for oak, ash, walnut, maple, cherry, beech, pine and birch plywood." if re.fullmatch("wooden|wood|timber", name, re.I) else " I know oak, ash, walnut, maple, cherry, beech, pine and birch plywood.")
     if m or at and MADE_OF.search(t[:at[0]]) and re.fullmatch(r"[A-Za-z][A-Za-z -]*", w) and not COULD.search(w):
         return f"Which material should it be? I have no figures for {_q(name)}, but I do for aluminium, steel, stainless, brass, oak, birch plywood and the plastics people print with."
     m = re.match(r"(\d+) holes on a ([\d.]+) x ([\d.]+) pattern", w)

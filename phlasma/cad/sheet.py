@@ -1637,6 +1637,8 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
                     at = next((q for q in spots if q[1] > y0 + 2 and not pg.hits(box(*q, label, SMALL, "middle"), 1.2)), None)
                     ok = ok and at is not None
                     pg.text(*(at or spots[0]), label, SMALL, "middle", grey=0.35)
+                if meta.get("grain"):
+                    _grain(pg, views, "xyz".index(meta["grain"]), (x0, y0, x1, y1))
                 _block(pg, title, meta, s, paper, info, bool((gdt or {}).get("datums")), fast)
                 ok = ok and pg.low <= H - EDGE
                 if last is None or ok:
@@ -1661,6 +1663,28 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     if gdt:
         out["gdt"] = facts["gdt"]
     return pg, out, s
+
+
+def _grain(pg, views, k, area):
+    """which way the grain of a wooden part runs: a double arrow with its word, beside or inside the first view that shows it. The note says it too, so a full sheet goes without"""
+    for v in views:
+        ux, uy = float(v.V["x"][k]), -float(v.V["u"][k])
+        if abs(ux) + abs(uy) < 0.99:
+            continue
+        L, flat = 11.0, abs(ux) > 0.5
+        W, H = (v.b[2] - v.b[0]) * v.s, (v.b[3] - v.b[1]) * v.s
+        spots = [(v.px + W * a, v.py + H * b) for b in (0.5, 0.35, 0.65, 0.2, 0.8, 0.12, 0.9) for a in (0.5, 0.3, 0.7, 0.15, 0.85)] + [(v.px + W * a, v.py + H + d) for d in (6, 12, 18, 24, 30) for a in (0.5, 0.2, 0.8)] + [(v.px + W + d, v.py + H * b) for d in (8, 14, 20, 28) for b in (0.5, 0.8, 0.2)]
+        for x, y in spots:
+            b = (x - L, y - 4.5, x + L, y + 1.5) if flat else (x - 4.5, y - L, x + 1.5, y + L)
+            if b[0] < area[0] or b[1] < area[1] or b[2] > area[2] or b[3] > area[3] or pg.hits(b, 0.8):
+                continue
+            e = (1.0, 0.0) if flat else (0.0, 1.0)
+            pg.line("d", [(x - e[0] * L, y - e[1] * L), (x + e[0] * L, y + e[1] * L)])
+            arrow(pg, x + e[0] * L, y + e[1] * L, *e)
+            arrow(pg, x - e[0] * L, y - e[1] * L, -e[0], -e[1])
+            pg.text(*((x, y - 1.4) if flat else (x - 1.4, y)), "Grain", SMALL, "middle", turn=not flat)
+            return True
+    return False
 
 
 def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):

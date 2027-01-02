@@ -183,7 +183,7 @@ def write_all(spec, cand, params, fin, out, log):
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
         for t in spec.get("outside_threads") or []:
             say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
-        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {fin['mass_g']:.3g} g."}
+        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {fin['mass_g']:.3g} g."}
         draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = SC.check(solid, p(".drawing.svg")), []

@@ -193,9 +193,9 @@ SKIPPED = {"No wall too thin": "How thin each wall is for the way it is made isn
            "Does its job at both ends": "There is no separate check of the job it does at each end of its travel.", "Fits have the right clearance": "The gaps between parts that slide or press together aren't checked."}
 
 
-def uncovered(verb, skipped=()):
+def uncovered(verb, skipped=(), wooden=False):
     """what a proof doesn't cover, as sentences"""
     first = ["Everything here is worked out on a computer. " + ("Nobody has sewn this pattern or worn it, so make a trial in cheap cloth first." if verb in ("vest", "skirt") else "Nobody has built this part and put a load on it, so test yours before you rely on it.")]
     if verb not in ("vest", "skirt"):
-        first.append("The strengths used are typical published values. The metal you buy can be weaker.")
+        first.append("The strengths used are published averages for clear, dry wood. The wood you buy can be weaker, above all near a knot." if wooden else "The strengths used are typical published values. The metal you buy can be weaker.")
     return first + COVERS.get(verb, []) + [SKIPPED[s] for s in skipped if s in SKIPPED]

@@ -13,6 +13,7 @@ import threading
 from ..cad import fits
 from . import anchors, make_spec, taken
 from .make_spec import material
+from ..request import grain as GR, timber
 from ..request.units import G0
 from .runs import _obj, _read, _write
 
@@ -142,7 +143,7 @@ def told(r, N):
             s = re.search(r"von Mises ([\d.]+) MPa.*? against ([\d.]+) MPa", r.get("method") or "")
             basis = " Close around the screws the figure is left out, because the washers there carry the load into the part, and that is checked by itself."
             return {"name": "Holds the load" + of, "question": "Is it strong enough for the load?", "inputs": N.strong(),
-                    "say": (f"The part is cut into small blocks on the computer and loaded as you asked. The highest stress found is {float(s[1]):.3g} MPa, and {material(N.spec.get('material'))} gives way at {float(s[2]):.3g} MPa." if s else "The part is cut into small blocks on the computer and loaded as you asked.") + basis}
+                    "say": (f"The part is cut into small blocks on the computer, stiff along the grain and soft across it, and loaded as you asked. Where it is worked hardest, the wood has as much to take as from a pull of {float(s[1]):.3g} MPa across the grain, and {material(N.spec.get('material'))} splits at {float(s[2]):.3g} MPa." if s and timber.solid(N.spec) else f"The part is cut into small blocks on the computer and loaded as you asked. The highest stress found is {float(s[1]):.3g} MPa, and {material(N.spec.get('material'))} gives way at {float(s[2]):.3g} MPa." if s else "The part is cut into small blocks on the computer and loaded as you asked.") + basis}
         return {"name": "Doesn\u2019t bend too much" + of, "question": "Does it move less than you allow under the load?", "inputs": ["limit_max_deflection_mm", *N.strong()], "say": "The furthest any point moves, in the same calculation as the strength."}
     m = re.match(r"mesh convergence \((.*)\)$", name)
     if m:
@@ -217,7 +218,7 @@ def _face(r, N, iid, rest, yes):
     if rest == "thread length":
         return {"name": "Enough thread for the screws", "question": "Is there enough thread to hold?", "inputs": N.mine(iid, "screw", "hole") + N.holds, "say": "How deep the thread is, in screw diameters, against a rule of thumb for this material."}
     if rest == "edge distance":
-        return {"name": f"{Hs} are far enough from the edge", "question": "Is there enough metal between each hole and the nearest edge?" if N.spec.get("process") != "fdm" else "Is there enough material between each hole and the nearest edge?", "inputs": N.mine(iid, "screw", "dx", "dy") + [k for k in N.keys if k.startswith("size_")], "say": "From the middle of the hole to the nearest edge, in hole diameters. The steel building code asks for 1.2.", "rule": True}
+        return {"name": f"{Hs} are far enough from the edge", "question": "Is there enough metal between each hole and the nearest edge?" if N.spec.get("process") != "fdm" and not timber.solid(N.spec) else "Is there enough material between each hole and the nearest edge?", "inputs": N.mine(iid, "screw", "dx", "dy") + [k for k in N.keys if k.startswith("size_")], "say": "From the middle of the hole to the nearest edge, in hole diameters. The steel building code asks for 1.2." if not timber.solid(N.spec) else "From the middle of the hole to the nearest edge, in hole diameters. The Wood Handbook asks for 1.5.", "rule": True}
     if rest == "strength at the fixed face":
         return {"name": "Strong enough where it is held", "question": "Does the section at the mounting hold?", "inputs": N.strong(), "say": "Worked out by hand for the section where the part is held, as a beam that is pulled and bent."}
     hand = {"bolt bearing": ("Screws don\u2019t crush the holes", "Is there enough material behind each screw?", "The side push on each screw, over the area it presses on."), "bolt tear-out": ("Screws don\u2019t tear out to the edge", "Is there enough material between each screw and the edge?", "The side push on each screw, over the two strips it would have to tear out."),
@@ -640,7 +641,7 @@ def build(root, a, run):
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
                 finish = "plate" if spec.get("process") in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
-                specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else {}))]
+                specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else _run_of(spec)))]
                 parts, _ = view.write_parts(specs, [], root)
                 N.holds = [f"{make_spec.HOLD}{k}" for k, v in free.items() if _searched(v) and k in make_spec.PARAM and isinstance((params or {}).get(k), (int, float))]
                 places = spots(spec, design, params, parts[0]["bbox"])
@@ -750,7 +751,8 @@ def _weak(m):
         face = (hold.get("at") or [0, 0, 0])[k] or 0
         where = "in the corner, where the arm meets the back" if t and abs(at[k] - face) <= 2.5 * t else "along the arm"
     name, most, n = material(spec["material"]), mat["sy"] / r["limit"], float(s[1])
-    what = f"{name[:1].upper() + name[1:]} splits along the grain {where}" if mat["family"] == "wood" else f"It is too weak {where}"
+    how = re.search(r"; there it ([a-z ]+)[;,]", r["method"])
+    what = f"{name[:1].upper() + name[1:]} {how[1]} {where}" if how else f"{name[:1].upper() + name[1:]} splits along the grain {where}" if mat["family"] == "wood" else f"It is too weak {where}"
     return {"text": f"{what}: {n:.2g} MPa there, and {most:.2g} MPa is the most this part may take.", "keys": [], "key": None, "label": ""}
 
 
@@ -945,11 +947,16 @@ def _drawn(root, spec, c, params, sub, ins):
     from ..request.run import in_numbers
     from . import assembly, view
     solid = make(c, params)
-    parts, joints = view.write_parts([assembly.part("part", make_spec.title(spec), solid, spec["material"])], [], root, sub)
+    parts, joints = view.write_parts([assembly.part("part", make_spec.title(spec), solid, spec["material"], **_run_of(spec))], [], root, sub)
     spec = in_numbers(spec, {**_plain(c["design"].get("params") or {}), **params})
     spec = settle(spec, solid)
     N = Names(spec, ins)
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
+
+
+def _run_of(spec):
+    """{"grain"} of a part in solid wood, as a direction, so that it is drawn the way it was worked out"""
+    return {"grain": list(GR.AXES[spec["grain"]])} if timber.solid(spec) and spec.get("grain") in GR.AXES else {}
 
 
 def _put(w, by, spec):
@@ -962,6 +969,8 @@ def _put(w, by, spec):
             put[f"load{p[1]}"] = round(to / (G0 if i.get("unit") == "kg" else 1.0), 4)
         elif p[0] == "interfaces" and p[-1] == "screw":
             put[f"i{p[1]}_screw"] = to
+        elif p[0] == "interfaces" and p[-1] in ("wood_screw", "dy", "count"):
+            put[f"i{p[1]}_{'wscrew' if p[-1] == 'wood_screw' else p[-1]}"] = to
         elif p[0] == "stated_dims":
             put[f"dim_{p[1]}"] = to
         elif p[0] == "interfaces" and p[-1] == "at":
@@ -1011,11 +1020,16 @@ def cures(root, job):
         if 0.5 <= f < 1 and to >= i["min"]:
             out.append({"text": say(i, i["value"], to), "set": {i["key"]: round(to, 6)}, "change": round(1 - f, 4), "says": "Worked out from the closest design, which carries this much."})
     tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}
-    had = [w for w, k in tried.items() if any(str(t).startswith(k) for t in d.get("tried") or [])]
+    wood = bool(m["spec"].get("grain"))
+    if wood:          # the board and its screws, in a maker's words
+        tried = {"with wider spacing": r"interfaces\.\d+\.dy", "with one more screw": r"interfaces\.\d+\.count", "with larger screws": r"interfaces\.\d+\.(wood_)?screw", "from a thicker board": r"size_mm\.y|stated_dims", "with another reach or height": r"size_mm\.[xz]|interfaces\.\w+\.at"}
+    had = [w for w, k in tried.items() if any(re.match(k, str(t)) for t in d.get("tried") or [])]
     if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
-        note = (note + f" Nothing {' or '.join(had)} that was tried in {material(m['spec']['material'])} passed every check.").strip()
+        note = (note + f" Nothing {', '.join(had[:-1]) + ' or ' * (len(had) > 1) + had[-1]} that was tried in {material(m['spec']['material'])} passed every check.").strip()
     if not out and not note and bad and d.get("tried") is not None:
         note = f"Nothing that was tried makes this work in {material(m['spec']['material'])}: no single change of a size, the screws or the load, within reason, holds it."
+    if wood:          # what nobody asked for gives way first, and the load last of all
+        return sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
     return sorted(out, key=lambda f: f["change"]), note
 
 
@@ -1057,7 +1071,8 @@ def pictures(root, f, m, spec):
         url = f"view/stress{n if len(cases) > 1 else ''}.glb"
         p, tri, vm, u, out_ = c["p"], c["tri"], np.where(c["out"], np.minimum(c["vm"], float(c["peak"])), c["vm"]), c["u"], c["out"]
         if "s" in c:          # runs made before 2 Jan 2027 kept only the one figure
-            p, tri, vm, u, _, made = between(p, tri, vm, u, c["s"])
+            g, run = mat.get("grain"), GR.AXES.get(spec.get("grain") or "")
+            p, tri, vm, u, _, made = between(p, tri, vm, u, c["s"], **({"figure": lambda s: GR.worth(s.T, g, run)} if g and run else {}))
             for a, b in made[len(out_):]:
                 out_ = np.append(out_, out_[a] | out_[b])
             vm = np.where(out_, np.minimum(vm, float(c["peak"])), vm)
@@ -1078,11 +1093,12 @@ def pictures(root, f, m, spec):
                 at, holes, *_ = _world(i)
                 fixed += [{"at": h.tolist(), "label": "screwed down"} for h in holes] or [{"at": at.tolist(), "label": "held"}]
         peak, sy = float(c["peak"]), float(mat["sy"])
-        way = {"yield": "gives way", "break": "breaks"}.get(mat.get("basis"), "gives way")
+        way = {"yield": "gives way", "break": "breaks"}.get(str(mat.get("basis")).split(" ")[0], "gives way")
         row = next((r for r in m.get("rows") or [] if r["name"] == f"strength ({case})"), None)
-        note = f"The highest stress is {peak:.3g} MPa. {material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(peak, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
+        solid_wood = timber.solid(spec)
+        note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {peak:.3g} MPa. " if solid_wood else f"The highest stress is {peak:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(peak, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
         out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(peak, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
-                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or peak <= sy else note + " It would stay bent or break.", "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
+                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or peak <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2), **({"breaks": True} if solid_wood else {})})
     return out
 
 
