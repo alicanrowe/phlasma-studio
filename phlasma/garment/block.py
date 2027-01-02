@@ -40,7 +40,7 @@ FIT_TOL = 20.0  # mm of girth: half the 4 cm step between sizes in EN 13402-3 (h
 LENGTH_TOL = 10.0  # ours
 FLARE = 180.0  # mm added round the hem when nobody asked for a width. Ours
 SIM = dict(h=0.012, dt=1 / 1440, iters=2, thick=0.002, sew_s=0.5, settle_s=0.5, settle_iters=3, settle_iters_end=6, settle_more_s=2.2, settle_damp=0.98 ** (1 / 3), seam_last=True, bend_release="settle", pose_s=0.0, pose_from=50.0, pose_to=50.0, render=False)  # short steps with few sweeps: the same work as 480 a second with three times the sweeps, and far less false stretch
-SKIRT_SIM = dict(bend_release=None, h=0.014, dt=1 / 720, iters=4, sew_s=0.8, settle_s=1.2, settle_iters=6, settle_iters_end=6, settle_more_s=3.0, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
+SKIRT_SIM = dict(bend_release=None, h=0.014, dt=1 / 720, iters=4, sew_s=0.8, settle_s=1.2, settle_iters=6, settle_iters_end=6, settle_more_s=4.0, settle_damp=0.98)  # held by a whole waistband, not by two shoulder points: it has no such stretch to work out, and folds need time rather than sweeps
 LIMITS = {"chest_mm": (760, 1400), "waist_mm": (560, 1360), "hip_mm": (760, 1520), "length_mm": (300, 1100), "ease_mm": (0, 300), "waist_ease_mm": (10, 80), "shoulder_mm": (340, 580), "neck_drop_mm": (70, 330), "flare_mm": (0, 1200), "allowance_mm": (0, 25), "width_mm": (500, 2000), "band_mm": (20, 70)}
 
 
@@ -266,7 +266,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     from . import pattern
     G = warm[0] if warm else pattern.build(sew, h=o["h"], log=log)
     skin = K.Skin(G["meshes"], G["pairs"], seams, M["t_mm"] / 1000.0, o["h"])
-    w = K.Live(live, log, skin, "out/live/body.glb", every=max(1, round(0.025 / o["dt"])))
+    w = K.Live(live, log, skin, "out/live/body.glb", every=max(1, round(K.FRAME_S / o["dt"])))
     kw = dict(o)
     what = json.dumps([body_spec, mat], sort_keys=True)
     kw = {"bend_G": M["G"], "bend_seam_flat": M["G"], **kw}
@@ -359,7 +359,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
         got = girth["hip"] - body.girths["hip"]
         checks["hip_ease"] = chk("Room round the hips", "Is there at least the room asked for at the hips?", got, m["ease"] - FIT_TOL, ">=", "mm", got >= m["ease"] - FIT_TOL, f"length of the cloth round the hips on the drape, less the body's girth: {got:.0f} mm of room, {m['ease']:.0f} mm asked for", "half of the 4 cm step between sizes in EN 13402-3", ["hip_mm", "ease_mm"], measured=round(got, 1), asked=m["ease"])
     checks["length"] = chk("Length as asked", "Is it as long as asked once it hangs?", abs(length - m["length"]), LENGTH_TOL, "<=", "mm", abs(length - m["length"]) <= LENGTH_TOL, f"along the cloth {'from the neck point straight down the front' if verb == 'vest' else 'at centre front, from the top of the waistband'} to the hem: {length:.0f} mm", "", ["length_mm"], measured=round(length, 1))
-    checks["at_rest"] = chk("Hanging still", "Has the cloth stopped moving?", w.moves[-1] if w.moves else 0.0, K.STILL, "<", "mm", w.still(), "furthest any point moved in the last fortieth of a second")
+    checks["at_rest"] = chk("Hanging still", "Has the cloth stopped moving?", w.speed(), K.STILL, "<", "mm/s", w.still(), f"speed of the fastest point of the cloth over the last fortieth of a second; 95 % of its points have to be under {K.STILL / 2:g} mm/s, and here they are under {(w.most[-1] if w.most else 0.0) / K.FRAME_S:.1f}")
     still = c["settled"]
     checks["at_rest"]["pass"] = bool(checks["at_rest"]["pass"] and still["pass"])
     checks["at_rest"]["method"] += f"; and its mean place over the last quarter second drifts by less than 25 mm a second (95 % of points; {still.get('p95_mm_s', 0):.0f} here)"

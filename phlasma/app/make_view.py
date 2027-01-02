@@ -823,7 +823,7 @@ def _results(m, spec, N, parts):
     if not mass and parts:
         from ..request.matdb import MATERIALS
         mass = parts[0]["volume_mm3"] * 1e-3 * MATERIALS[spec["material"]]["rho"] if spec.get("material") in MATERIALS else None
-    out = [R("Weight", mass / 1000 if mass >= 1000 else mass, "kg" if mass >= 1000 else "g")] if mass else []
+    out = [R("Weight", mass / 1000, "kg", 2) if mass >= 999.5 else R("Weight", mass, "g", 0 if mass >= 9.95 else 1)] if mass else []          # as deliver.weight writes it in the files
     for r in m.get("rows") or []:
         s = re.search(r"von Mises ([\d.]+) MPa", r.get("method") or "") if r["name"].startswith("strength (") else None
         if s and not any(x["label"] == "Highest stress" for x in out):

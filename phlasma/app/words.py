@@ -223,7 +223,8 @@ def _check(c, job, unit, verb=None, asked=None):
         c["name"], c["question"] = PLAIN[c["id"]]
     if c["id"] == "at_rest":
         c.setdefault("recorded", {k: c[k] for k in ("value", "limit", "op", "unit")})
-        c["yes_no"] = True          # the drape runs on until the cloth moves less than this, so how near it came says nothing
+        c["yes_no"] = True          # the drape runs on until the cloth moves slower than this, so how near it came says nothing
+        speed = c["value"] / 0.025 if c["unit"] == "mm" else c["value"]          # older runs kept the millimetres moved in the last fortieth of a second
     if c["name"] in OLD or c["name"] in RULES or verb in FULL:          # runs made before the list changed are told by today's
         c.pop("rule", None) if c["name"] not in RULES else c.update(rule=True)
     restate(c)
@@ -235,6 +236,10 @@ def _check(c, job, unit, verb=None, asked=None):
     c["kind"] = "match" if said else "match" if c["name"] in MATCH and not c["yes_no"] and c["value"] is not None else "margin"
     c.pop("actual_text", None)
     c["short"] = short(c)
+    if c["id"] == "at_rest" and c["status"] == "pass":
+        c["short"] = f"{'still' if speed <= 10 else 'nearly still'}, {max(speed, 1):.0f} mm/s"          # 10 mm/s: block_skin.STILL, which older runs were not held to
+    if c["yes_no"] and c["status"] == "pass" and c["name"].startswith("Doesn\u2019t buckle"):          # from 20 on it isn't worked out (judge.SLENDER), and that much is known
+        c["short"] = "over 20\u00d7 your load"
     if c["yes_no"] or c["value"] is None:
         c["value_text"], c["limit_text"] = c["short"], ""
     else:
@@ -261,7 +266,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
         c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = "meets the rule" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = f"{c['value_text']}, needs {c['limit_text'].removeprefix('at least ')}" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -345,7 +350,7 @@ def closest(checks, verb=None, job=None):
         return None
     r, c = min(near, key=lambda q: q[0])
     if r >= 2:
-        every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
+        every = "every check of strength" if any(q["name"] in ("Key fits in the hub", "Fits the hole") and q["status"] == "pass" for q in checks) else "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
     aside = ", rules of thumb aside" if any(q.get("rule") and q["status"] == "pass" and (room(q) or 9) < r for q in checks) else ""          # one of those stands below with less to spare
     err = figure_error(checks) if c["name"].startswith("Holds the load") else 0.0
@@ -800,14 +805,20 @@ def once(note, compare):
 
 
 def as_asked(s, v):
-    """a load of a requested part, said on its arrow in the unit it was asked in: 20 kg, and not the 196 N it comes to. Changes `s`"""
+    """a load of a requested part, said on its arrow in the unit it was asked in and in newtons or kilograms too: 20 kg (196 N). Changes `s`"""
+    if v.get("verb") == "pressure_vessel":          # the force is the whole cap's, and the arrow stands at one bolt
+        n = next((m[1] for r in v.get("results") or [] if r.get("label") == "Bolts per cap" and (m := re.match(r"(\d+) of ", str(r.get("value"))))), None)
+        for q in s.get("loads") or []:
+            if n and str(q.get("label")).startswith("Bolts pull, "):
+                q["label"] = f"{n} bolts pull, {q['label'].removeprefix('Bolts pull, ')} in all"
     for i in v.get("inputs") or []:
         u = i.get("show_unit") or i.get("unit")
-        if v.get("verb") == "make" and re.match(r"load\d*$", i.get("key") or "") and u in ("kg", "lb") and isinstance(i.get("value"), (int, float)):
+        if v.get("verb") == "make" and re.match(r"load\d*$", i.get("key") or "") and u in ("kg", "lb", "N") and isinstance(i.get("value"), (int, float)):
             n = i["value"] * {"kg": units.G0, "N": 1.0}.get(i["unit"], 0.0)
             for q in s.get("loads") or []:
                 if q.get("kind") is None and n and abs(math.hypot(*q["vec"]) - n) < 0.005 * n:
-                    q["label"] = f"{num(n / (units.G0 if u == 'kg' else units.LBF), 3)} {u}"
+                    newtons = f"{n:,.0f}\u202fN"          # the thin space keeps units.say from turning the newtons over as well
+                    q["label"] = f"{num(n, 4)} N ({num(n / units.G0, 2 if n < 981 else 3)}\u202fkg)" if u == "N" else f"{num(n / (units.G0 if u == 'kg' else units.LBF), 3)} {u} ({newtons})"
 
 
 def stress(s, unit):
@@ -818,7 +829,7 @@ def stress(s, unit):
         for k in keys:
             if isinstance(q, dict) and q.get(k):
                 q[k] = say(q[k])
-    said = re.search(r"[\d.,]+ (?:lb|kg|kN)$", (s.get("loads") or [{}])[0].get("label") or "")          # the load as it was typed: the case's own label was rounded before it was converted
+    said = re.search(r"^[\d.,]+ (?:lb|kg|kN)(?= \(|$)", (s.get("loads") or [{}])[0].get("label") or "")          # the load as it was typed: the case's own label was rounded before it was converted
     for c in s.get("cases") or []:
         if said and c.get("id") == "asked" and isinstance(unit, units.Units):
             c["label"] = f"Your {said[0]}"
@@ -864,6 +875,13 @@ def dress(v, root):
     unit = units.of_run({**a, "verb": verb, "request": v.get("request") or a.get("request")})
     worded(v)
     _say_checks(v, job, unit)
+    for r in v.get("results") or []:          # a saved run's weight, rounded as in its files
+        if r.get("label") in ("Weight", "Frame weight") and r.get("unit") == "g" and isinstance(r.get("value"), float) and r["value"] >= 9.95:
+            r["value"] = round(r["value"])
+    arm = next((p["bbox"] for p in v.get("parts") or [] if p.get("id") == "handle_balls" and p.get("bbox")), None) if verb == "clamp" else None
+    for i in v.get("inputs") or []:          # how hard a hand pushes follows from the handle this clamp has: from the screw to the middle of a ball
+        if arm and i["key"] == "hand_torque_nm":
+            i["arm_mm"] = round((arm[1][0] - arm[0][0]) / 2 - (arm[1][2] - arm[0][2]) / 2, 1)
     v["held"] = held_sizes(job)
     for h in v["held"]:
         h["show_unit"] = units.pick(unit, "mm") or "mm"

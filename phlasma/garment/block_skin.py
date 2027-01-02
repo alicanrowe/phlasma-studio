@@ -359,7 +359,8 @@ def grain_map(path, kind="leather", n=1024, seed=3):
     Image.fromarray(np.uint8(N * 127.5 + 127.5)).save(path, quality=90)
 
 
-STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s), and three times what 95 % of them may. Ours
+FRAME_S = 0.025  # seconds between two frames
+STILL = 10.0  # mm a second the fastest point of the cloth may still move, and twice what 95 % of its points may. Ours: left to run on, a vest and a skirt creep at 1 to 4 mm a second in the end (measured 2 Jan 2027), so this is about as still as the solver gets in a reasonable time
 
 
 class Live:
@@ -371,7 +372,11 @@ class Live:
         os.makedirs(root, exist_ok=True)
 
     def still(self):
-        return not self.moves or self.moves[-1] < STILL and self.most[-1] < STILL / 3
+        return not self.moves or self.speed() < STILL and self.most[-1] / FRAME_S < STILL / 2
+
+    def speed(self):
+        """mm a second, the fastest point over the last frame"""
+        return self.moves[-1] / FRAME_S if self.moves else 0.0
 
     def start(self, X, total, **_):
         self.skin.orient(X)

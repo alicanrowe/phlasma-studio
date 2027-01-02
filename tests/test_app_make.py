@@ -398,8 +398,8 @@ def test_the_load_arrow_says_the_unit_that_was_asked_for():
         s = {"loads": [{"vec": [0, 0, -newtons], "label": f"{newtons:.0f} N"}]}
         W.as_asked(s, {"verb": "make", "inputs": [{"key": "load", "unit": unit, "show_unit": show, "value": value}]})
         return s["loads"][0]["label"]
-    assert said("N", "kg", 196.133, 196.133) == "20 kg" and said("kg", None, 20, 196.133) == "20 kg"
-    assert said("N", None, 300, 300) == "300 N" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
+    assert said("N", "kg", 196.133, 196.133) == "20 kg (196\u202fN)" and said("kg", None, 20, 196.133) == "20 kg (196\u202fN)"
+    assert said("N", None, 300, 300) == "300 N (31\u202fkg)" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
 
 
 def test_a_check_with_nothing_to_look_at_is_left_out_and_an_open_hole_gets_no_fit():
