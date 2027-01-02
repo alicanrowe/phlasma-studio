@@ -1888,6 +1888,7 @@ def stock_of(out):
 
 
 SHEET_BUDGET = 16         # designs a bent version may take before a milled one is looked for. MY CHOICE
+PROVED_BUDGET = 14        # designs a run may take to better one that is known to pass. MY CHOICE
 SHEET_TRIES = 2           # and how many of them go to the final judge. MY CHOICE
 BENT = ("A36", "S235", "A1008_CS", "galvanised_CS", "5052_H32", "304_annealed", "316_annealed")          # metals a job shop bends at a radius of about their thickness (judge.BEND_T)
 
@@ -1948,7 +1949,7 @@ def _hunt(spec, cands, doc, stages, judge, opts, log, budget, seed, more, way=No
     while True:
         judge.stop_at = time.time() + (search_s if not grades else max(0.0, t0 + search_s + grade_s - time.time()))
         tops = search_all(spec, cands, judge, log, budget, seed, start=opts.get("start") or ())
-        win, rec, fin = finalists(tops, judge, log, *((SHEET_TRIES,) if way == "sheet" else ()), seconds=more * FINAL_S)
+        win, rec, fin = finalists(tops, judge, log, *((SHEET_TRIES,) if way == "sheet" else (1,) if way == "proved" else ()), seconds=more * FINAL_S)
         again = [t.cand for t in tops if t.skipped] if win is None else []
         if again:                                                 # the plain shapes it was measured against do not hold after all
             tops, had = [t for t in tops if not t.skipped], fin
@@ -1971,6 +1972,22 @@ def _hunt(spec, cands, doc, stages, judge, opts, log, budget, seed, more, way=No
         why = f"the request names no grade; the grades are tried from the most common up, and {' and '.join(g['material'] for g in grades[:-1])} did not pass ({grades[-2]['why']}). Yield {tab[spec['material']]['sy']:g} MPa: {tab[spec['material']]['source']}"
         spec["assumed"] = [x for x in spec.get("assumed") or [] if not (isinstance(x, dict) and x.get("key") == "material")] + [{"key": "material", "value": spec["material"], "why": why}]
     return spec, tops, win, rec, fin, grades
+
+
+def _again(spec, cands, had, judge, log):
+    """the design that passed before, through the quick and the final judge once more -> what _hunt returns, or None when it does not pass after all"""
+    c = next((c for c in cands if c["id"] == had.get("candidate")), None)
+    if c is None:
+        return None
+    t = Topology(c, spec, judge, log)
+    free = {s["name"]: had["params"][s["name"]] for s in (t.space.specs if t.space else []) if s["name"] in had["params"]}
+    if t.space and len(free) < len(t.space.specs):
+        return None
+    rec = t.ev(free)
+    fin = judge(spec, c, rec["params"], "final") if "error" not in rec else rec
+    if "error" in fin or not all(w["ok"] for w in fin["rows"]):
+        return None
+    return spec, [t], t, rec, fin, []
 
 
 def _make(spec, doc, out, log, stages, judge, opts):
@@ -1997,8 +2014,20 @@ def _make(spec, doc, out, log, stages, judge, opts):
             log("sheet", passes=False)
             got, judge.top, opts["not_bent"] = None, None, True
             doc.pop("grades", None)
-    if got is not None:
+    if got is None and opts.get("proved"):                        # a change the run before this one saw pass: a short look for something lighter, and otherwise that very design, judged again
+        got = _hunt(spec, cands, doc, stages, judge, opts, log, PROVED_BUDGET, seed, more, "proved")
+        if got[2] is None:
+            log("proved", lighter=False)
+            got = _again(spec, cands, opts["proved"], judge, log)
+            doc.pop("grades", None)
+        if got is None:
+            judge.top = None
+        else:
+            flat = None
+    if flat is not None and got is not None:
         cands, out_of_shape, left_out = flat[1], [], []
+    elif got is not None:
+        pass
     else:
         got = _hunt(spec, cands, doc, stages, judge, opts, log, budget, seed, more)
     spec, tops, win, rec, fin, grades = got

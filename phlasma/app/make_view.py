@@ -34,6 +34,8 @@ def ready(root, a):
     start = _known(a.get("parent"))
     if start:
         opts["start"] = start
+        if proved := _proved(a.get("parent"), job):
+            opts["proved"] = proved
     if r["hold"]:
         opts["hold"] = r["hold"]
     if r.get("facts") is not None:
@@ -871,6 +873,17 @@ def _known(parent):
     d = m.get("diagnosis") or {}
     got = [{"candidate": m.get("winner"), "params": m.get("params")}, {"candidate": d.get("candidate"), "params": d.get("params")}, *({k: x.get(k) for k in ("candidate", "params")} for x in d.get("would_pass_with") or [])]
     return [g for g in got if g["candidate"] and isinstance(g["params"], dict)]
+
+
+def _proved(parent, job):
+    """the design behind the change that was chosen, when this job is the failed one before it with just that change"""
+    from . import runs
+    root = runs.root_of(parent) if parent else None
+    m, had = (_obj(os.path.join(root, "out", "make.json")), _obj(os.path.join(root, "app.json")).get("job") or {}) if root else ({}, {})
+    if m.get("status") != "failed" or not isinstance(had.get("spec"), dict):
+        return None
+    by, new = {i["key"]: i for i in make_spec.inputs(had)}, {k: v for k, v in job.items() if v != had.get(k)}
+    return next(({k: w[k] for k in ("candidate", "params")} for w in (m.get("diagnosis") or {}).get("would_pass_with") or [] if isinstance(w.get("params"), dict) and new and (_put(w, by, m["spec"]) or ({"material": w["to"]} if w["change"] == "material" else None)) == new), None)
 
 
 class Tries:
