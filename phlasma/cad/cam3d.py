@@ -91,13 +91,23 @@ def load_part(job):
     return m.triangles.astype(float), m
 
 
+def _full(o):
+    """every digit of a value, for a key: repr() shortens long arrays and polygons"""
+    if isinstance(o, dict):
+        return {str(k): _full(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_full(v) for v in o]
+    return o.tolist() if hasattr(o, "tolist") else o.wkb_hex if hasattr(o, "wkb_hex") else {type(o).__name__: _full(vars(o))} if hasattr(o, "__dict__") else repr(o)
+
+
 def _again(memo, prog, hf, top, t, **kw):
     """cam_rough.rough, which gives the same moves for the same input: with `memo` (a dict) the answer of an earlier call is played back. cam3d_auto plans a part several times and mostly changes the later ops"""
     if memo is None:
         return rough(prog, hf, top, t, **kw)
+    memo = memo.setdefault("rough", {})
     import copy
     import hashlib
-    h = hashlib.sha256(repr((prog.pos, prog.safe_z, prog.clear_z, prog.tool is t, hf.x0, hf.y0, hf.px, hf.z.shape, top, t, sorted((k, v) for k, v in kw.items() if k != "stock"))).encode())
+    h = hashlib.sha256(repr(_full([prog.pos, prog.safe_z, prog.clear_z, prog.tool is t, hf.x0, hf.y0, hf.px, hf.z.shape, top, t, sorted((k, v) for k, v in kw.items() if k != "stock")])).encode())
     h.update(np.ascontiguousarray(hf.z).tobytes())
     st = kw.get("stock")
     h.update(b"" if st is None else repr((st.x0, st.y0, st.px)).encode() + np.ascontiguousarray(st.z).tobytes())
@@ -732,21 +742,36 @@ def many_setups(job, cid, out, log):
     mesh = load_part(job)[1]
     block, hold = block_of(job, mesh), float(job.get("hold_min_mm", 0.5))
     outs, checks, done, paths, rows, moves, pl = {}, {}, [], [], [], [], None
+    memo = None if job.get("_memo") is None else job["_memo"].setdefault("setups", {})
+    key = cid + repr(_full({k: v for k, v in base.items() if k != "_memo"}))
     for k, s in enumerate(S):
-        pose = pose_of(s, mesh)
-        try:
-            stock = S3.stock_top(pose, done, block, px)
-        except ValueError as e:
-            raise BadJob(f"cam3d: {e}") from None
-        j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
-        pl = plan(j, stock, pose)
-        pl["under"] = S3.stock_under(pose, done, block, px) if done else None
-        log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
-        x, y, z = pose.origin
-        opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
-        sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
-        done.append((pose, S3.swept(mv, pl["tools"], pl["points"], pose, block, px)))
-        paths.append(S3.Path(pose, mv, pl["tools"], pl["points"]))
+        key = key + repr(_full(s))
+        was = memo.get(k) if memo is not None else None
+        if was and was[0] == key:                                   # this setup and all before it are those of the last try, and so is what they leave
+            _, pose, pl, sim, rules, mv, cut, path, files = was
+            for n, (f, text) in files.items():
+                outs[n] = f
+                with open(f, "w", newline="") as h:
+                    h.write(text)
+            log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
+        else:
+            pose = pose_of(s, mesh)
+            try:
+                stock = S3.stock_top(pose, done, block, px)
+            except ValueError as e:
+                raise BadJob(f"cam3d: {e}") from None
+            j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
+            pl = plan(j, stock, pose)
+            pl["under"] = S3.stock_under(pose, done, block, px) if done else None
+            log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
+            x, y, z = pose.origin
+            opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
+            sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
+            cut, path = S3.swept(mv, pl["tools"], pl["points"], pose, block, px), S3.Path(pose, mv, pl["tools"], pl["points"])
+            if memo is not None:
+                memo[k] = key, pose, pl, sim, rules, mv, cut, path, {n: (f, open(f, newline="").read()) for n, f in outs.items() if n.startswith(f"setup{k + 1}_")}
+        done.append((pose, cut))
+        paths.append(path)
         ch = setup_checks(sim, rules)
         last = k == len(S) - 1
         held = S3.holding(mesh, block, done, hold)
