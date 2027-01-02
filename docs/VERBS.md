@@ -62,6 +62,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `solid_bolted` | `verbs.py` | phlasma cad solid_bolted: bolted joints with preload between solid parts (mortar contact, two meshes, smallest and largest preload). Simulation only, nothing built. |
 | `solid_buckling` | `verbs.py` | phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_contact` | `verbs.py` | phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built. |
+| `solid_fatigue` | `verbs.py` | phlasma cad solid_fatigue: fatigue of a STEP/STL part under repeated load (critical plane, sourced S-N data, rainflow, Miner; quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets on two meshes: peak stress, factor of safety, sharp corners, buckling under compression, displacement, reaction balance; simulation only. |
 | `solid_modal` | `verbs.py` | phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built. |
 | `solid_plastic` | `verbs.py` | phlasma cad solid_plastic: collapse load, plastic strain and permanent set of a STEP/STL part (von Mises, quadratic tets, two meshes). Simulation only, nothing built. |

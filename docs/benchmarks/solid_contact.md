@@ -380,6 +380,52 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 | punch, edge size 1.0 / 0.25 mm | 0.83 / 0.06 | rejected / accepted |
 | contact missed by the mesh | no pressure, so no allowance | rejected |
 
+## Everyday contacts (2 Jan 2027)
+
+A blind set by an author who had not seen the code (`docs/benchmarks/blind_solid.md`) passed 0 of 3 sound contacts. Same cases, unchanged, now
+(`python tools/blind_solid.py <id>`; one process, one core of a shared 4-core machine):
+
+| blind case | margin by hand | before | now | time | peak memory |
+|---|---|---|---|---|---|
+| con_r01 levelling foot, crown R 100, 70 N | 1.99 | killed at 8.5 GB after 272 s | passes; peak 200.8 MPa, Hertz 200 | 42 s | 3.4 GB |
+| con_r02 two pads, 50 kN | 2.16 | refused on the clamped rim | passes | 5 s | 0.8 GB |
+| con_r03 press fit, flush ends | 2.03 | refused (/ 8, and a hub that spins) | passes; hub 184.6 MPa, Lame 184 | 13 s | 1.3 GB |
+| con_w01 roller on rail, 4 kN | 0.455 | no verdict in 300 s | refused; peak 1426 MPa, Hertz 1400, allowed 1000 | 46 s | 2.7 GB |
+| con_w02, con_w03 | 0.47, 0.41 | refused | refused | 7 s, 12 s | 0.9 GB |
+
+What changed:
+- Solver: multifrontal Cholesky (from `solid_buckling`) instead of SuperLU, and the unit-force solves visit only the blocks between the contact nodes and the
+  root. The mesh asked for is judged against a coarser one when it has over 35 000 unknowns or its refinement would be too large.
+- Hertz: a ball or a parallel roller against a flat, a ball or a roller, no friction, patch under a tenth of the radius, no other face within 4 half-widths
+  or 2 facets. Peak pressure and von Mises come from the closed form for the force found; the largest stress of the mesh around that zone is added. It then
+  takes facets of about 0.7 half-widths instead of 0.2: a crown on a plate took 7 s instead of 40 s.
+- Rim of a clamped face: read from one wall thickness away and led back, as `solid_common` does; nodes nearer to a contact, and holes and fillets, keep their own
+  stress. A cantilever pushed through a contact came out at 247.7 MPa at its root (bending formula 246.8).
+- The x8 band for a rough peak beside a contact needs a place where the facing area really ends: not where both parts end together, not where the gap opens
+  smoothly, not beside a support point.
+- A turn or shift of a whole body along which no load and no contact pushes more than 1 % of its force is left out of the mesh-change row, and named there.
+
+Eight sound contacts of our own (margin 2.3 to 2.8) and eight wrong twins (0.52 to 0.75), `python tests/breakit/contact_everyday.py`, margins worked out by hand: **8 of 8
+pass, 8 of 8 are refused**. On the first run 1 of the 8 passed; the set was then used to mend the tool, so it is no blind test. One case was changed: the lug first
+had a pin longer than the lug, whose bending puts the load on the lug's edges, which the hand margin had left out.
+
+| contact | margin | judged factor | twin | judged factor |
+|---|---|---|---|---|
+| half pin in a lug | 2.32 | 1.92 | 0.52 | 0.48 |
+| machine foot on a plate (dent accepted) | 2.37 | 2.64 | 0.55 | 0.62 |
+| three stacked plates, 1.2 asked | 2.61 | 2.09 | 0.75 | 0.60 |
+| hub on a longer shaft (dent accepted) | 2.41 | 1.67 | 0.64 | 0.52 |
+| roller on a hard rail | 2.57 | 1.47 | 0.64 | 0.37 |
+| two clamped plates | 2.61 | 1.92 | 0.71 | 0.53 |
+| shaft in a v-block | 2.69 | 1.57 | 0.63 | 0.37 |
+| crowned foot on a plate, both elastic | 2.75 | 2.09 | 0.69 | 0.52 |
+
+The foot's margin is on the pressure beside its edge, the judged factor is on von Mises. The Hertz cases lose about a third because the stress around the patch is added to
+a closed form that holds part of it: a roller with a true margin under about 1.75 is refused.
+
+Not covered: Hertz with friction, crossed rollers, a ball in a groove, or a ball or roller whose `surface_a` / `surface_b` is not given (the mesh must then resolve the
+patch); a square-ended roller on a longer elastic rail (its ends are edges drawn sharp); a pin that bends in its lug; a job over the limits above.
+
 ## Known limits
 
 - Small displacement and small sliding; the gap and partner facets come from the unloaded shape. No self-contact. Linear elastic.
@@ -397,7 +443,7 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
 - With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
 - Friction has no published check where a body slips as a whole; only benchmark 1 is checked to better than 1 %.
-- The stiffness factorisation dominates: 66 k dofs per body took 33 s and about 1.3 GB. Above 200 k dofs per body it refuses.
+- The stiffness factorisation dominates: 56 k dofs in one compact body took 30 s and 1.0 GB. It is counted from the pattern first; above 2.5 GB for all bodies or about 50 s for one (our choice) the job is refused and nothing is solved.
 
 ## Sources (read 1 Jan 2027)
 

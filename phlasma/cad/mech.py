@@ -322,12 +322,13 @@ class Mech:
 
     def check_mates(self):
         import trimesh
+        # 100 points at a time: all 4000 at once held every triangle near any of them, over 6 GB for two parts far apart
+        near = lambda m, P: min(float(trimesh.proximity.closest_point(m, P[i:i + 100])[1].min()) for i in range(0, len(P), 100))  # noqa: E731
         W = self.pose()
         out, ok = {}, True
         for a, b, gap, why in getattr(self, "mates", []):
             A, B = self._world_mesh(a, W), self._world_mesh(b, W)
-            d = min(float(trimesh.proximity.closest_point(B, A.sample(4000))[1].min()),
-                    float(trimesh.proximity.closest_point(A, B.sample(4000))[1].min()))
+            d = min(near(B, A.sample(4000)), near(A, B.sample(4000)))
             good = d <= gap
             out[f"{a}/{b}"] = {"pass": good, "gap_mm": round(d, 3), "max_gap_mm": gap, "why": why}
             ok &= good
