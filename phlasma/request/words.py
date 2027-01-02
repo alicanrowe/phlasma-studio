@@ -144,7 +144,8 @@ def names_grade(text):
     """do the words name a grade, a temper or a filling at all? "Steel" or "oak" does not: then there is nothing to hold the record against, and a check that looked at nothing is none"""
     from . import matdb
     grades = sorted({k.split("_")[0] for k in matdb.MATERIALS if re.fullmatch(r"[A-Z]?\d{2,4}[A-Z]?", k.split("_")[0])} | {k.split("_")[1] for k in matdb.MATERIALS if re.fullmatch(r"[A-Z]\d{2,4}", (k.split("_") + [""])[1])})
-    return bool(text) and bool(_FILL.search(text) or _BRASS.search(text) or _SOFT.search(text) or re.search(rf"(?<![\w.])(?:{'|'.join(re.sub(r'^([A-Z])', r'\1[ -]?', g) for g in grades)})(?!\d|\.\d|\s*(?:mm|n|kg|g|lb|rpm|x)\b)", text, re.I)
+    names = "|".join(re.sub(r"^([A-Z])", r"\1[ -]?", g) for g in grades)
+    return bool(text) and bool(_FILL.search(text) or _BRASS.search(text) or _SOFT.search(text) or re.search(rf"(?<![\w.])(?:{names})(?!\d|\.\d|\s*(?:mm|n|kg|g|lb|rpm|x)\b)", text, re.I)
                                or any(re.search(x, text, re.I) for x in (*_L.values(), *_ODD.values())))
 
 
