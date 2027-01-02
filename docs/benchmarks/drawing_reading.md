@@ -232,3 +232,48 @@ All four rewritten jobs pass the benchmark's own gate (OCP 7.9), 124 for the fir
 
 What changed: `ball_ext.py` rolls the ball itself when the kernel refuses and puts the faces together from its path; `rounds_ext` does the refused edges first and the rest after. The old refusal on 121 was our own check, which took the
 walls for flat. Cost: nothing where the kernel works at once; 0.2 to 2 s for each run of edges the ball does; 124's last feature takes about 6 minutes, 2 of them one kernel call that never comes back.
+
+## The verdict on a finished part (lane verdict6)
+
+Question: does `cad part_check` say ok on a right part without an invented volume, and not ok on a wrong one, with the place? Changes: `phlasma/cad/sheet_evidence.py`, and the rows described in `docs/READING_DRAWINGS.md`, section 6c.
+
+**Planted cases** (`tests/breakit/cases_verdict6.py`, parts and sheets made by the test, frozen before the fix):
+
+| | Cases (bad/good) | False passes before → after | False alarms before → after | Crashes |
+|---|---|---|---|---|
+| dev | 20 (14/6) | 1 → 0 | 5 → 1 | 0 |
+| held out | 17 (12/5) | 1 → 0 | 5 → 1 | 0 |
+
+Two things about these numbers. After the freeze one point was moved: the opening in two dev cases had been put where the picture does not look through the window. And held-out `bracket-nose` (a round on an edge drawn sharp) still passed
+after the first version and was caught after the next one, so the held-out false pass count is not fully blind. The two false alarms left are in `tests/breakit/open.json`; both come from dimension ink close to the outline.
+
+**The sixteen parts of the fourth sample.** Practice, not blind: sheets, answers and the examiners' verdicts were known while this was built. Inputs are the builders' own readings, views and rows, with their volume row kept but no longer counted.
+Rerun with `tools/bench_verdict.py`.
+
+| Examiner says | ok | refused |
+|---|---|---|
+| complete (8) | **0** | 8: six `check_failed`, two `not_fully_checked` (105, 114) |
+| not complete (8) | 0 | 8, all `check_failed` |
+
+**So on real sheets the verdict still does not tell right from wrong by its status word.** It refuses everything. What is better is what it names.
+
+| Wrong part | True miss | Does the verdict name it? |
+|---|---|---|
+| 104 | R1.2, a missing R1 and R2, an R1 built as R2 | yes, all four by arrow: three as wrong, one as open. One more callout (R10) is called wrong and is not |
+| 110 | R13.8, 46.2, dia 35.5, 25.3, 86.8 | the first three as failed rows. 25.3 and 86.8 only as "left out, not measured" |
+| 130 | 60.6, R2.2, window closed by a 1 mm skin | 60.6 open, with 60.498 measured; R2.2 as failed. The skin only as a face that no view shows, "1.00 mm of metal behind it". With the two pictures laid over by hand: named as wrong in three rows |
+| 139 | 1 mm blend left off at the internal corners | yes, as open: 171 sharp edges, 5588 mm, let off by the job |
+| 148 | 106.3, off by 0.051 | listed as left out and not settled, not as wrong |
+| 134, 137, 140 | 281, 6.00 (4X), 101 (the sheet contradicts itself) | **no**. They are refused for other reasons. In 137 a right size (10.27) is called wrong |
+
+| Right part | Why it is refused |
+|---|---|
+| 105 | nothing wrong found. Detail C not laid over, four small differences, hole-mouth chamfers seen in no view |
+| 114 | nothing wrong found. The flat pattern can't be laid over a folded part, so 12 of its lengths stay open |
+| 146 | one view is called different; some sizes open |
+| 109, 125, 133, 136, 141 | the overlay finds differences in shape that no number on the sheet states (125 loft creases, 133 blends and ribs 0.3 to 0.9 mm off, 141 a boss outline about 2 mm off), mixed with false alarms from text and extension lines |
+
+Added by hand to the builders' inputs: nothing for the tables above. For 130, two isometric views (box, direction, up, scale, anchor each, found with a pose search) and one opening. For 105, one picture, which did not help: the overlay
+called six places in it wrong, so the right part went from `not_fully_checked` to `check_failed`. The other fourteen were not completed by hand.
+
+Limits. A sheet that contradicts itself is not noticed. The count in "(4X)" on a diameter is not compared with the holes. Arrow places read by eye (up to 20 px off) give open items, not verdicts. 109, a part with a modelled thread, takes 20 to 30 minutes.
