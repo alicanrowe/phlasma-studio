@@ -59,51 +59,13 @@ SHELL_PATCH = 3.0              # MY CHOICE: a thin curved patch smaller than 3 R
 CG_TOL, CG_MAXITER = 1e-11, 400
 
 
-CORNER_CAD = 25.0              # degrees. MY CHOICE: a fillet facet that spans 90 degrees still reads tangent to within 6 (120 degrees: 11), so more than this is a corner
-CORNER_FLAT = 75.0             # degrees. MY CHOICE: flat facets round a 90 degree fillet turn by at most 45 an edge, so only more than this is surely a corner; less counts in full
-# Known error of the peak stress after it is moved by the change between the two meshes, measured 1 Jan 2027 on parts with a known answer at 8-14 starting sizes each,
-# the largest as big as the part (table in docs/benchmarks/solid_buckling.md). The peak is raised by it before it meets its limit; a spec may raise it, never lower it.
-STRESS_BAND = 0.40             # STEP/BREP: worst 25.3 % low, true / judged 1.34 (0.4 mm web, 7 mm elements); holes, notches and fillets at worst 11.1 % low, 1.13
-STRESS_BAND_FACETS = 0.50      # STL, whose flat facets leave out part of a fillet: worst 28.9 % low, true / judged 1.41 (hole d 8, elements as big as the part)
 SCRAP_ELEMENTS, SCRAP_VOLUME = 10, 1e-3  # MY CHOICE: a mode with half its energy in so few elements AND in so small a share of the part is a wrinkle of a sliver,
 SCRAP_SURE = 1e-6              # or in this small a share whatever their number (slivers of the K mold: 1-9 elements, 1e-9 to 1e-3; its real modes: over 88 elements, over 1e-2; a d 4 to 8 pin on a 100 mm block: 12 or more)
-SLIVER = 2e-4                  # MY CHOICE: an STL facet lower than this x the part size is called a sliver in a message
 
 BucklingError = SC.SolidError
+STRESS_BAND, STRESS_BAND_FACETS = SC.STRESS_BAND, SC.STRESS_BAND_FACETS  # known error of a peak stress
+stl_facts, _rigid_modes, _no_area = SC.stl_facts, SC.rigid_modes, SC.no_area
 
-
-# ---------------------------------------------------------------- what an STL file itself says
-def _on_segments(x, seg, tol):
-    """for points x (k, n, 3): True for each n whose k points all lie within tol of some segment in seg (m, 2, 3)"""
-    from scipy.spatial import cKDTree
-    if len(seg) == 0 or x.shape[1] == 0:
-        return np.zeros(x.shape[1], dtype=bool)
-    a, d = seg[:, 0], seg[:, 1] - seg[:, 0]
-    L = np.linalg.norm(d, axis=1)
-    step = max(float(np.median(L)), tol)
-    n = np.maximum(np.ceil(L / step).astype(int), 1)
-    own = np.repeat(np.arange(len(seg)), n)
-    t = (np.arange(len(own)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[own]
-    tree = cKDTree(a[own] + t[:, None] * d[own])
-    ok = np.ones(x.shape[1], dtype=bool)
-    for p in x:
-        for i, near in enumerate(tree.query_ball_point(p, 0.5 * step + tol)):
-            if ok[i]:
-                j = np.unique(own[near]) if near else []
-                ok[i] = bool(len(j)) and float(np.linalg.norm(p[i] - a[j] - np.clip(np.einsum("ij,ij->i", p[i] - a[j], d[j]) / L[j] ** 2, 0, 1)[:, None] * d[j], axis=1).min()) <= tol
-    return ok
-
-
-def stl_facts(path):
-    """{"corners": inside edges of the file that turn by more than CORNER_FLAT, (m, 2, 3); "slivers": facets lower than SLIVER x the part; "thinnest_mm"}"""
-    import trimesh
-    m = trimesh.load(str(path), file_type="stl", process=False)
-    t = m.triangles
-    high = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / np.maximum(np.linalg.norm(t - np.roll(t, 1, axis=1), axis=2).max(axis=1), 1e-300)
-    limit = SLIVER * float(np.ptp(t.reshape(-1, 3), axis=0).max())
-    m.merge_vertices()
-    k = (m.face_adjacency_angles > math.radians(CORNER_FLAT)) & ~m.face_adjacency_convex
-    return {"corners": m.vertices[m.face_adjacency_edges[k]], "slivers": int((high < limit).sum()), "sliver_mm": limit, "thinnest_mm": float(high.min())}
 
 
 # ---------------------------------------------------------------- closed-form helpers used by the checks
@@ -287,36 +249,15 @@ class _SPDSolver:
         return x
 
 
-def _rigid_modes(comp, x):
-    B = np.zeros((len(comp), 6))
-    for c in range(3):
-        B[comp == c, c] = 1.0
-    for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
-        B[comp == a, 3 + k] = -x[b, comp == a]
-        B[comp == b, 3 + k] = x[a, comp == b]
-    return B
-
-
 # ---------------------------------------------------------------- model
-class BucklingModel(SF.Model):
-    """solid_fea.Model with curved elements, constant and scaled load sets, gravity, and the buckling eigenproblem."""
+class BucklingModel(SC.CurvedModel):
+    """solid_common.CurvedModel with constant and scaled load sets, gravity, and the buckling eigenproblem."""
+
+    tool = "solid_buckling"
 
     def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, **_):  # **_: so that a mesh dict can be passed whole
-        super().__init__(points, tets, faces, face_ids)
-        self._mid = mid or {}
-        self.from_cad = cad_volume is not None and self._face_of is not None  # solid_common.mesh_curved gives it for STEP/BREP only: face_ids are then real CAD faces
-        self.stl_corners = stl_corners
-        self.exact_facets = mid is None and faces is None  # a mesh built by hand, not by a mesher from a file: its facets are the part
-        from skfem import Basis
+        super().__init__(points, tets, faces, face_ids, mid, cad_volume, stl_corners)
         self.density = density
-        self.straightened = 0
-        self.curved = False
-        order = 3  # straight tets: grad . sigma . grad is cubic
-        if mid:
-            self.mesh, self.straightened = SC.curve_mesh(self.mesh, mid)
-            order = 4
-            self.curved = True
-        self.basis = Basis(self.mesh, self.elem, intorder=order)
         self.sets = {False: np.zeros(self.basis.N), True: np.zeros(self.basis.N)}  # key: constant?
         self.pressures = []
         self.fixed_buckling = {}
@@ -360,29 +301,6 @@ class BucklingModel(SF.Model):
         mask[D] = False
         return np.nonzero(mask)[0]
 
-    def _check_held(self, D, what):
-        X = self.basis.doflocs
-        R = _rigid_modes(D % 3, (X[:, D] - X.mean(axis=1, keepdims=True)) / self.scale) if len(D) else np.zeros((1, 6))
-        if np.linalg.matrix_rank(R, tol=1e-6) < 6:
-            raise ValueError(f"solid_buckling: the {what} leave the part free to move as a rigid body")
-
-    def area(self, fac):
-        """area of the curved faces: using the flat-triangle area would overload a round end face (4.6 % on a 12-sided cylinder mesh)."""
-        from skfem import FacetBasis
-        return float(FacetBasis(self.mesh, self.elem, facets=fac, intorder=4).dx.sum())
-
-    def _strain_q(self, u, basis=None):
-        G = np.asarray((basis or self.basis).interpolate(u).grad)
-        return 0.5 * (G + np.transpose(G, (1, 0, 2, 3)))
-
-    def _stress_q(self, u, basis=None):
-        eps = self._strain_q(u, basis)
-        s = 2 * self.mu * eps
-        tr = self.lam * (eps[0, 0] + eps[1, 1] + eps[2, 2])
-        for i in range(3):
-            s[i, i] += tr
-        return s
-
     def geometric_stiffness(self, s):
         from skfem import BilinearForm
 
@@ -406,6 +324,29 @@ class BucklingModel(SF.Model):
                 out = out + p * kl.assemble(FacetBasis(self.mesh, self.elem, facets=fac, intorder=4)).tocsr()
         return 0.5 * (out + out.T), 0.5 * (out - out.T)
 
+    def _stiffness(self, free, solver):
+        """(K, its solver on the free dofs), kept for the next call with the same supports and material"""
+        key = (self.lam, self.mu, solver, free.tobytes())
+        if getattr(self, "_kept", (None,))[0] != key:
+            from skfem.models.elasticity import linear_elasticity
+            K = linear_elasticity(self.lam, self.mu).assemble(self.basis).tocsr()
+            self._kept = key, K, _SPDSolver(K, free, self.basis.doflocs, solver)
+        return self._kept[1:]
+
+    def solve(self, E, nu, solver="auto"):
+        """plain static answer to all loads together, as solid_fea.Model.solve, with the faster solver of this module"""
+        from skfem.models.elasticity import lame_parameters
+        self.E, self.nu = float(E), float(nu)
+        self.lam, self.mu = lame_parameters(self.E, self.nu)
+        self.D = np.array(sorted(self.fixed), dtype=np.int64)
+        free = self._free(self.D)
+        self.K, lin = self._stiffness(free, solver)
+        self.u = np.zeros(self.basis.N)
+        for _ in range(2):  # the second pass takes out the round-off of very slender parts
+            self.u[free] += lin.solve((self.f - self.K @ self.u)[free])
+        self.solver = lin.info
+        return self.u
+
     def buckle(self, E, nu, modes=3, solver="auto", bound=None, prove_reverse=False, sy=None, symmetry=False, reverse=True):
         """solve; returns a dict with the positive factors (ascending), the lowest-magnitude negative factor, residual bounds and stresses.
 
@@ -414,7 +355,7 @@ class BucklingModel(SF.Model):
         `cut` is where the typical stress reaches the larger of 0.1 E and 4 x yield (`sy`): beyond it nothing is searched.
         reverse = False skips the search for the negative factor. symmetry: also solve with every combination of the symmetry planes made antisymmetric, and report the lowest modes of all of them.
         When the follower pressure is not conservative here, everything is solved again with dead pressure and the lower answer is reported."""
-        from skfem.models.elasticity import lame_parameters, linear_elasticity
+        from skfem.models.elasticity import lame_parameters
         if not (E > 0 and -1 < nu < 0.5):
             raise ValueError("solid_buckling: needs E > 0 and -1 < nu < 0.5")
         self.E, self.nu = float(E), float(nu)
@@ -428,8 +369,7 @@ class BucklingModel(SF.Model):
         free = self._free(D)
         if np.abs(self.sets[False][free]).max() <= 1e-12 * np.abs(self.sets[False]).max():
             raise ValueError("solid_buckling: the scaled load acts only on faces that are held, so it loads nothing")
-        K = linear_elasticity(self.lam, self.mu).assemble(self.basis).tocsr()
-        lin = _SPDSolver(K, free, X, solver)
+        K, lin = self._stiffness(free, solver)
         u, sig, equil = {}, {}, 0.0
         for c in (False, True):
             u[c] = np.zeros(N)
@@ -773,106 +713,11 @@ class BucklingModel(SF.Model):
         w = self.mode_w[mode] if mode else None
         return max(level(self.w, STRESS_QUANTILE), level(w, MODE_QUANTILE) if w is not None else 0.0)
 
-    def _corner_edges(self):
-        """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a
-        value that must be counted however few elements there are around it.
-
-        CAD: facets of two different CAD faces whose surface normals, taken at the shared edge from the true points of the CAD faces and not from the flat
-        facets, turn by more than CORNER_CAD; a fillet is tangent there, a fillet facet of the same face never counts. Two flat CAD faces (a part redrawn from
-        facets) and any other mesh turn by more than CORNER_FLAT, and an STL must itself have such an edge at that place. Anything else is counted in full.
-        Returns (those pairs, vertices on hollow surfaces: fillets, holes, and inside edges too blunt to be a corner)."""
-        m, fac = self.mesh, self.bfacets
-        nv, P, T = m.nvertices, m.p.T, m.facets[:, fac].T  # (facets, 3)
-        sides = ((0, 1, 2), (1, 2, 0), (2, 0, 1))  # edge a b, far corner c
-        off = np.zeros((len(fac), 3, 3))  # how far the CAD puts each mid-edge node off its chord, also where curve_mesh had to hold it back
-        if self._mid:
-            q = np.array(list(self._mid), dtype=np.int64)
-            key = q[:, 0] * nv + q[:, 1]
-            o = np.argsort(key)
-            key, val = key[o], (np.array(list(self._mid.values())) - 0.5 * (P[q[:, 0]] + P[q[:, 1]]))[o]
-            for k, (a, b, _) in enumerate(sides):
-                want = np.minimum(T[:, a], T[:, b]).astype(np.int64) * nv + np.maximum(T[:, a], T[:, b])
-                i = np.minimum(np.searchsorted(key, want), len(key) - 1)
-                off[:, k] = np.where((key[i] == want)[:, None], val[i], 0.0)
-        out = P[T].mean(axis=1) - P[m.t[:, m.f2t[0, fac]].T].mean(axis=1)
-        bent = np.linalg.norm(off, axis=2).max(axis=1) > 1e-9 * self.scale
-        ed, own, nn, tt = [], [], [], []
-        for k, (a, b, c) in enumerate(sides):
-            along = P[T[:, b]] - P[T[:, a]]
-            into = P[T[:, c]] - 0.5 * (P[T[:, a]] + P[T[:, b]]) - 2 * off[:, k] + 2 * off[:, (k + 1) % 3] + 2 * off[:, (k + 2) % 3]  # of the quadratic facet
-            n = np.cross(along, into)
-            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
-            n[np.einsum("ij,ij->i", n, out) < 0] *= -1
-            ed.append(np.sort(T[:, [a, b]], axis=1))
-            own.append(np.arange(len(fac)))
-            nn.append(n)
-            tt.append(into / np.maximum(np.linalg.norm(into, axis=1), 1e-300)[:, None])
-        ed, own, nn, tt = (np.concatenate(q) for q in (ed, own, nn, tt))
-        o = np.lexsort(ed.T)
-        ed, own, nn, tt = ed[o], own[o], nn[o], tt[o]
-        k = np.nonzero((ed[1:] == ed[:-1]).all(axis=1))[0]
-        turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", nn[k], nn[k + 1]), -1, 1)))
-        inside = (np.einsum("ij,ij->i", nn[k], tt[k + 1]) > 0) & (np.einsum("ij,ij->i", nn[k + 1], tt[k]) > 0)  # both: a flat facet beside a small hole can fold in its own plane
-        f, g = own[k], own[k + 1]
-        if self.from_cad:
-            sharp = (self._face_of[f] != self._face_of[g]) & (turn > np.where(bent[f] | bent[g], CORNER_CAD, CORNER_FLAT))
-        elif self.stl_corners is None:
-            sharp = np.zeros(len(k), dtype=bool) if not self.exact_facets else turn > CORNER_FLAT
-        else:
-            a, b = P[ed[k, 0]], P[ed[k, 1]]
-            sharp = turn > CORNER_FLAT - 15  # the facets beside it may cut the corner a little; the file decides
-            sharp[sharp] = _on_segments(np.stack([a, 0.5 * (a + b), b])[:, sharp], self.stl_corners, 1e-3 * self.scale)
-        hollow = np.zeros(nv, dtype=bool)
-        flat = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-        flat *= (np.sign(np.einsum("ij,ij->i", flat, out)) / np.maximum(np.linalg.norm(flat, axis=1), 1e-300))[:, None]
-        hollow[T[(np.einsum("fki,fi->fk", off, flat) < -1e-6 * self.scale).any(axis=1)]] = True  # the CAD face lies inside the chord: a hollow
-        hollow[ed[k[inside & ~sharp & (turn > 2)]]] = True
-        return ed[k[sharp & inside]], hollow
-
     def peak_stress(self, c, s):
-        """largest von Mises stress for c x constant + s x scaled loads: the larger of the values at the quadrature points and of the values at the 10 nodes of
-        every element, averaged between the elements that meet there (one element alone overshoots by up to half on a coarse fillet). Elastic stress is infinite at
-        the rim of a held face, at point supports and at sharp inside corners: nodes there are left out, and elements touching one count with their
-        volume-mean stress, so a small member made only of them shows its load / area; but their nodes on a fillet or hole count where nothing else reaches them.
-        See _corner_edges for what a sharp corner is, and STRESS_BAND for how low this can come out."""
+        """largest von Mises stress for c x constant + s x scaled loads (see solid_common.CurvedModel.stress_points)"""
         if getattr(self, "_peak", None) is None:
-            from skfem import Basis
-            m, fac = self.mesh, self.bfacets
-            X = SC._NODES10
-            b = Basis(m, self.elem, quadrature=(X, np.full(10, 1.0 / 60)))
-            at = {k: self._stress_q(self.u_sets[k], b) for k in (False, True)}
-            T = m.facets[:, fac]
-            sharp = np.zeros(m.nvertices, dtype=bool)
-            held = np.zeros(self.basis.N, dtype=bool)
-            held[self.D] = True
-            hv = held[:3 * m.nvertices].reshape(-1, 3)
-            for a in range(3):  # rim: a held vertex on a boundary facet that is not held itself, unless that only ends a symmetry plane
-                part = ~hv[T, a].all(axis=0)
-                rim = np.zeros(m.nvertices, dtype=bool)
-                rim[T[:, part]] = True
-                sharp |= rim & hv[:, a] & (hv.sum(axis=1) > 1)
-                inner = np.zeros(m.nvertices, dtype=bool)
-                inner[T[:, ~part]] = True
-                sharp |= hv[:, a] & ~inner  # points and lines
-            corners, hollow = self._corner_edges()
-            sharp[corners] = True
-            ends = np.array([[0, 1, 2, 3, 0, 1, 0, 0, 1, 2], [0, 1, 2, 3, 1, 2, 2, 3, 3, 3]])  # of the 10 nodes: corners, then edges in the order of t2e
-            node = np.concatenate([m.t.T, m.nvertices + m.t2e.T], axis=1)
-            skip = sharp[m.t[ends[0]].T] & sharp[m.t[ends[1]].T]
-            touch = sharp[m.t].any(axis=0)
-            clear = np.zeros(m.nvertices + m.edges.shape[1], dtype=bool)
-            clear[node[~touch]] = True  # has an element without a sharp node: only those are averaged there
-            vol = self.w.sum(axis=1)
-            fillet = (hollow[m.t[ends[0]].T] & hollow[m.t[ends[1]].T]) & ~skip & ~clear[node]  # no element there is free of sharp nodes, but a fillet is never left out
-            e, q = np.nonzero(~touch[:, None] | fillet)
-            w = np.bincount(node[e, q], vol[e], len(clear))
-
-            def parts(k):
-                """quadrature points, averaged nodes, element means: (3, 3, n) each"""
-                avg = np.stack([np.bincount(node[e, q], at[k][i, j, e, q] * vol[e], len(clear))[w > 0] / w[w > 0] for i in range(3) for j in range(3)]).reshape(3, 3, -1)
-                return self.sig[k][:, :, ~touch].reshape(3, 3, -1), avg, np.einsum("ijeq,eq->ije", self.sig[k][:, :, touch], self.w[touch]) / vol[touch]
-            self._peak = {k: parts(k) for k in (False, True)}
-        return max(float(self.von_mises(c * p + s * q).max(initial=0.0)) for p, q in zip(self._peak[True], self._peak[False]))
+            self._peak = {k: self.stress_points(self.u_sets[k], self.sig[k])[0] for k in (False, True)}
+        return float(self.von_mises(c * self._peak[True] + s * self._peak[False]).max(initial=0.0))
 
     def mode_home(self, sign=1):
         """where the lowest mode (sign 1, or -1 for the reversed load) lives: {"elements": how many of them hold half its strain energy, "volume": their share of
@@ -914,15 +759,6 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
     return M, M.buckle(float(E), float(nu), modes=modes, solver=solver, bound=bound, prove_reverse=prove_reverse, sy=sy, symmetry=symmetry, reverse=reverse)
 
 
-def _no_area(mesh):
-    """tets of a mesh that are flat to round-off, or have a face that is; they come from facets without area in an STL"""
-    V = np.asarray(mesh["points"])[np.asarray(mesh["tets"])]
-    size = np.linalg.norm(V[:, [0, 0, 0, 1, 1, 2]] - V[:, [1, 2, 3, 2, 3, 3]], axis=2).max(axis=1)
-    vol = np.abs(np.linalg.det(V[:, 1:] - V[:, :1]))
-    face = np.stack([np.linalg.norm(np.cross(V[:, b] - V[:, a], V[:, c] - V[:, a]), axis=1) for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))]).min(axis=0)
-    return int(((vol < 1e-12 * size ** 3) | (face < 1e-9 * size ** 2)).sum())
-
-
 # ---------------------------------------------------------------- the check
 def _row(text, plain, ok, value, limit, op, unit, assumes):
     return {"text": text, "plain": plain, "pass": bool(ok), "value": None if value is None else float(value), "limit": float(limit), "op": op, "unit": unit,
@@ -947,45 +783,7 @@ _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yi
          "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "stress_error_band", "reversible", "symmetry", "bonded", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
-_FIX_KEYS, _LOAD_KEYS = {"select", "dofs", "on"}, {"select", "force", "pressure", "gravity", "constant", "follower"}
-
-
-def _read_lists(spec):
-    """strict reading of fixes and loads: a misspelt or mistyped entry is refused, never dropped or guessed"""
-    from phlasma.core.jobs import BadJob
-
-    def numbers(v, n, what):
-        v = [v] if n == 1 else v
-        if not (isinstance(v, (list, tuple)) and len(v) == n and all(isinstance(q, (int, float)) and not isinstance(q, bool) and math.isfinite(q) for q in v)):
-            raise BadJob(f"solid_buckling: {what} must be {'a finite number' if n == 1 else f'{n} finite numbers'}, got {v!r}")
-
-    def selector(sel, where):
-        SC.check_select(sel, where)
-        if isinstance(sel, dict) and isinstance(sel.get("plane"), dict):
-            SC.known_keys(sel["plane"], {"point", "normal"}, where + " select plane")
-    for key in ("fixes", "buckling_fixes", "loads"):
-        if not isinstance(spec.get(key) or [], (list, tuple)):
-            raise BadJob(f"solid_buckling: {key} must be a list")
-    for key in ("fixes", "buckling_fixes"):
-        for k, fx in enumerate(spec.get(key) or ()):
-            where = f"solid_buckling: {key}[{k}]"
-            SC.known_keys(fx, _FIX_KEYS, where)
-            selector(fx.get("select"), where)
-            d = fx.get("dofs", "xyz")
-            if not (isinstance(d, str) and d and set(d) <= set("xyz")):
-                raise BadJob(f"{where}: dofs must be made of x, y and z, got {d!r}")
-            if fx.get("on", "faces") not in ("faces", "points"):
-                raise BadJob(f"{where}: on must be faces or points, got {fx['on']!r}")
-    for k, ld in enumerate(spec["loads"]):
-        where = f"solid_buckling: loads[{k}]"
-        SC.known_keys(ld, _LOAD_KEYS, where)
-        for key, n in (("force", 3), ("pressure", 1), ("gravity", 3)):
-            if ld.get(key) is not None:
-                numbers(ld[key], n, f"loads[{k}] {key}")
-        if ld.get("gravity") is None:
-            selector(ld.get("select"), where)
-        SC.flag(ld, "constant", False, where)
-        SC.flag(ld, "follower", True, where)
+_LOAD_KEYS = {"select", "force", "pressure", "gravity", "constant", "follower"}
 
 
 def buckling_check(spec, base):
@@ -1008,7 +806,7 @@ def _check(spec, base, need_yield=True):
     for k in ("geometry", "fixes", "loads"):
         if not spec.get(k):
             raise BadJob(f"solid_buckling: spec needs {k!r}")
-    _read_lists(spec)
+    SC.read_lists(spec, "solid_buckling", ("fixes", "buckling_fixes"), _LOAD_KEYS)
     reversible, bonded = SC.flag(spec, "reversible", where="solid_buckling"), SC.flag(spec, "bonded", where="solid_buckling")
     symmetry = SC.flag(spec, "symmetry", where="solid_buckling")
     geo = spec["geometry"]

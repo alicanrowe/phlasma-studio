@@ -21,6 +21,7 @@ pytest.importorskip("netgen")
 pytest.importorskip("skfem")
 
 from phlasma.cad import solid_fea as SF  # noqa: E402
+from phlasma.core.jobs import BadJob  # noqa: E402
 
 # cantilever, MY CHOICE of size: 200 x 10 x 10 mm steel-like bar, 100 N tip shear
 L, B, H, E, NU, P = 200.0, 10.0, 10.0, 200e3, 0.3, 100.0
@@ -321,3 +322,117 @@ def test_a_chance_crash_of_the_mesher_is_tried_once_more(monkeypatch):
         with pytest.raises(ValueError, match="memory"):
             SF.mesh_geometry(box, 5)
         assert len(starts) == 1
+
+
+# ---------------------------------------------------------------- the check (static_check and the verb), 1 Jan 2027
+LOW = (bd.Align.MIN,) * 3
+STEEL = {"E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250}
+
+
+def at(axis, v):
+    return {"plane": axis, "at": v}
+
+
+def judge(tmp_path, shape, name="p.step", **kw):
+    path = str(tmp_path / name)
+    (bd.export_stl if name.endswith("stl") else bd.export_step)(shape, path)
+    r = SF.static_check({"geometry": path, "maxh_mm": 6, **STEEL, "fixes": [{"select": at("x", 0)}], **kw}, "")
+    return r, dict(zip(r["result"]["row_names"], r["rows"]))
+
+
+def bar(L=60, b=10, h=10):
+    return bd.Box(L, b, h, align=LOW)
+
+
+def test_check_band_default_and_rows(tmp_path):
+    """60 x 10 x 10 cantilever, 100 N: 6 P L / h^3 = 36 MPa. The judged factor lies under the true 6.94 by no more than the 40 % band and 5 %"""
+    load = [{"select": at("x", 60), "force": [0, 0, -100]}]
+    r, rows = judge(tmp_path, bar(), loads=load)
+    f = rows["factor_of_safety"]
+    assert r["pass"] and 250 / 36 / 1.4 / 1.05 < f["value"] < 250 / 36 and f["limit"] == 1.5 and "this tool's default" in f["text"]
+    r, rows = judge(tmp_path, bar(), loads=load, min_factor_of_safety=6)  # true margin 1.16: inside the band
+    assert not r["pass"] and "INSIDE the known error" in rows["factor_of_safety"]["text"]
+    for bad in ({"stress_error_band": 0.1}, {"min_factor_of_safety": 0.5}, {"max_mesh_change": 0.5}, {"material_kind": "glass"}, {"refine": 6}, {"fixes": [{"select": at("x", 0), "dof": "x"}]}):
+        with pytest.raises(BadJob):
+            judge(tmp_path, bar(), **{"loads": load, **bad})
+
+
+def test_check_short_root_is_not_smeared(tmp_path):
+    """elements as big as the part read the root of a 12 mm lug 52 % low: the first mesh is made finer until the support's rim is a small part of it"""
+    r, rows = judge(tmp_path, bar(12), loads=[{"select": at("x", 12), "force": [0, 0, -1000]}], maxh_mm=60, material_kind="ductile")
+    assert 250 / 72 / 1.4 / 1.25 < rows["factor_of_safety"]["value"] < 250 / 72
+
+
+def test_check_hole_reads_enough(tmp_path):
+    """plate with a hole of VM-WB-MECH-086 in MPa: 3018 per 1000 applied. With yield at 0.96 of the true peak a factor of 1 must not pass, at the size where the old
+    reading was 14 % low"""
+    q = (bd.Box(18, 6, 1, align=LOW) - bd.Cylinder(0.5, 1, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))).scale(10)
+    r, rows = judge(tmp_path, q, maxh_mm=8, yield_mpa=290, min_factor_of_safety=1, fixes=[{"select": at(a, 0), "dofs": a} for a in "xyz"], symmetry=True, loads=[{"select": at("x", 180), "pressure": -100}])
+    assert not rows["factor_of_safety"]["pass"] and r["result"]["runs"][-1]["judged_stress_mpa"] > 0.94 * 301.8 and len(r["result"]["runs"]) == 1  # no finer mesh could turn that into a pass
+
+
+def test_check_pressure_on_part_of_a_face(tmp_path):
+    """1.8 MPa on the last 30 mm of a 10 mm wide top is 540 N, whatever triangles straddle x = 70"""
+    for h in (20, 7):
+        r, _ = judge(tmp_path, bar(100), maxh_mm=h, loads=[{"select": {"box": [[70, 0, 10], [100, 10, 10]]}, "pressure": 1.8}])
+        assert [x["applied_force_n"][2] for x in r["result"]["runs"]] == pytest.approx([-540] * len(r["result"]["runs"]), rel=0.02)
+
+
+def test_check_brittle_and_triaxial(tmp_path):
+    """a pull on every side: von Mises says nothing, the largest tension does; compression of the same size is no danger to a ductile part"""
+    cube, fixes = bar(20, 20, 20), [{"select": at(a, 0), "dofs": a} for a in "xyz"]
+    for p, kind, want in ((-200, None, 250 / 200), (-200, "ductile", 2 * 250 / 200)):
+        r, rows = judge(tmp_path, cube, fixes=fixes, symmetry=True, loads=[{"select": at(a, 20), "pressure": p} for a in "xyz"], **({"material_kind": kind} if kind else {}))
+        assert rows["factor_of_safety"]["value"] == pytest.approx(want / 1.4, rel=1e-4)
+    r, rows = judge(tmp_path, bar(), material_kind="brittle", loads=[{"select": at("x", 60), "force": [5000, 0, 0]}])
+    assert r["pass"]
+
+
+def test_check_sharp_corner_needs_a_radius_or_low_stress(tmp_path):
+    """square shoulder 20 -> 10 mm wide. Gently pulled it passes, at 100 MPa nominal it does not, and the same bar with its fillet drawn is judged by its real peak"""
+    s = bar(30, 20, 5) + bd.Pos(30, 5, 0) * bar(30, 10, 5)
+    pull = lambda f: [{"select": at("x", 60), "force": [f, 0, 0]}]  # noqa: E731
+    r, rows = judge(tmp_path, s, loads=pull(400))
+    assert r["pass"] and "assumed" in rows["sharp_corners"]["text"]
+    r, rows = judge(tmp_path, s, loads=pull(5000))
+    assert not rows["sharp_corners"]["pass"] and not r["pass"]
+    f = bd.fillet([e for e in s.edges().filter_by(bd.Axis.Z) if abs(e.center().X - 30) < 0.1 and 1 < e.center().Y < 19], 4)
+    r, rows = judge(tmp_path, f, loads=pull(3000))
+    assert r["pass"] and "sharp_corners" not in rows
+
+
+def test_check_supports_that_hide_the_part(tmp_path):
+    load = [{"select": at("x", 100), "force": [0, 0, -100]}]
+    fix = {"select": {"box": [[0, 0, 0], [60, 10, 10]]}}
+    r, rows = judge(tmp_path, bar(100), fixes=[fix], loads=load)
+    assert not r["pass"] and not rows["support_reach"]["pass"]
+    r, rows = judge(tmp_path, bar(100), fixes=[{**fix, "on": "points"}], loads=load, deep_support=True)
+    assert r["pass"] and "deep_support: true" in rows["factor_of_safety"]["text"]
+    r, rows = judge(tmp_path, bar(20, 20, 10), fixes=[{"select": at("z", 0)}], loads=[{"select": at("z", 10), "pressure": 20}])  # standing on its whole foot is no such case
+    assert r["pass"]
+
+
+def test_check_buckling_of_a_half_model(tmp_path):
+    """half of a 200 x 10 x 5 strut cut along its length at y = 0, free end, 1/2 x 400 N: full strut E I pi^2 / 4 L^2 = 1285 N about the thin axis and 5140 N about the other, the one the cut
+    hides. Sound at a factor of 1.5 either way; at 1/2 x 5000 N it is not"""
+    for f, ok in ((200, True), (2500, False)):
+        r, rows = judge(tmp_path, bar(200, 5, 5), fixes=[{"select": at("x", 0)}, {"select": at("y", 0), "dofs": "y"}], loads=[{"select": at("x", 200), "force": [-f, 0, 0]}])
+        assert rows["buckling"]["pass"] == ok
+
+
+def test_check_stl_and_several_solids(tmp_path):
+    load = [{"select": {**at("x", 60), "tol": 1e-3}, "force": [0, 0, -100]}]
+    r, _ = judge(tmp_path, bar(), "p.stl", loads=load)
+    assert r["pass"] and r["result"]["judged"]["stress_error_band"] == 0.5
+    two = bd.Compound([bar(30), bd.Pos(30, 0, 0) * bar(30)])
+    r, rows = judge(tmp_path, two, loads=load)
+    assert r["pass"] and "2 solids of the file are taken as one piece" in rows["factor_of_safety"]["text"]
+    with pytest.raises(BadJob, match="bonded"):
+        judge(tmp_path, two, loads=load, bonded=False)
+
+
+def test_curved_points_on_the_surface():
+    """stress and displacement can be asked for right on a curved face"""
+    M, _ = SF.run(bd.Cylinder(10, 20), 8, fixes=[{"select": at("z", -10)}], loads=[{"select": at("z", 10), "pressure": -50}], E=2e5, nu=0.3, curved=True)
+    p = [[10 * math.cos(a), 10 * math.sin(a), 5] for a in np.linspace(0, 6, 9)]
+    assert np.allclose(M.stress_at(p)[:, 2, 2], 50, atol=1.5) and np.allclose(M.displacement_at(p)[:, 2], 50 / 2e5 * 15, rtol=0.05)
