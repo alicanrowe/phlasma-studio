@@ -12,7 +12,9 @@ TEXT = "A round steel plate 80 mm across and 5 mm thick with four M6 clearance h
 def run(tmp_path, monkeypatch, fn, **opts):
     import phlasma.cad
     from phlasma.request.run import make
+    import phlasma.cad.howto as real
     mod = types.ModuleType("phlasma.cad.howto")
+    mod.__dict__.update({k: v for k, v in vars(real).items() if not k.startswith("__")})          # the way a part is made is chosen with its limits (request/ways.py); only the asking is stood in for
     mod.for_make = fn
     monkeypatch.setitem(sys.modules, "phlasma.cad.howto", mod)
     monkeypatch.setattr(phlasma.cad, "howto", mod, raising=False)
