@@ -104,6 +104,7 @@ def test_a_small_part_is_milled_and_the_program_is_there(tmp_path):
     d = ask(tmp_path, b.part, "6061_T6", process="cnc", crib=FEW)
     assert d["result"] == "cnc3" and d["machine"]["source"] == "assumed" and {t["source"] for t in d["tools"]} == {"given"}
     assert [f for f in d["files"] if f["group"] == "cut"] and any("Nothing holds the part" in a for a in d["assumes"])
+    assert d["block"]["size_mm"][0] >= 24 and d["block"]["size_mm"][2] >= 6 and d["block"]["text"] == d["assumes"][0] and "chips" not in d["assumes"][0]
 
 
 def test_a_refusal_names_the_spot_in_the_coordinates_of_the_step(tmp_path):

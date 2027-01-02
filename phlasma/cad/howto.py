@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -409,6 +410,17 @@ def _count(S):
     return w[0] if len(w) == 1 else ", ".join(w[:-1]) + " and " + w[-1]
 
 
+def block(run, volume):
+    """what has to lie on the table before program 1, from cam3d's report of the run: {"size_mm", "waste", "text"} or None"""
+    first = (run.get("setups") or [run])[0]
+    size = [float(x) for x in re.findall(r"[\d.]+", str(first.get("stock", "")).split("mm")[0])]
+    if len(size) != 3 or min(size) <= 0:
+        return None
+    waste = 1 - volume / (size[0] * size[1] * size[2])
+    text = f"Start from a block of {' x '.join(_mm(x) for x in size)} mm. Zero in each program is the middle of the part in x and y, and its finished top in z."
+    return {"size_mm": size, "waste": round(waste, 3), "text": text + (f" {100 * waste:.0f} % of the block becomes chips." if waste > 0.8 else "")}
+
+
 def by_mill(p, out, solid, controller, crib, minutes, log):
     got = crib_for(p["material"])
     if got is None:
@@ -443,9 +455,11 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
         used = {str(k["tool"]) for s in plan["setups"] for k in s["ops"]}
         names = [n for i, n in rep["tools"].items() if str(i) in used] or list(rep["tools"].values())
         n = len(plan["setups"])
+        with open(o["report"]) as f:
+            blank = block(json.load(f), solid.volume)
         return {"ok": True, "result": "cnc3", "headline": f"Mill it on a 3-axis machine, in {n} setup{'s' * (n > 1)}.", "why": [f"The simulated cut leaves at most {plan['sim']['leftover_limit_mm']:g} mm extra and cuts at most {plan['sim']['gouge_tol_mm']:g} mm too deep."],
                 "machine": {"name": f"3-axis {'router' if wood else 'mill'}, {posts.CONTROLLERS[controller]['name']} code, spindle to {18000 if wood else 24000:,} rpm", "source": "assumed"}, "tools": [{"name": n_ if crib else tool_name(n_), "source": "given" if crib else "assumed"} for n_ in names], "by_hand": after(p, "cnc3") + grain(p), "setups": [{"up": s["up"]} for s in plan["setups"]], "warnings": [],
-                "assumes": ["The cutters are your own list." if crib else "The cutters, their lengths and the holder are assumed.", *([] if crib else [f"Speeds are for {group}, from a published chart. Start slower."]),
+                "block": blank, "assumes": [*([blank["text"]] if blank else []), "The cutters are your own list." if crib else "The cutters, their lengths and the holder are assumed.", *([] if crib else [f"Speeds are for {group}, from a published chart. Start slower."]),
                             "Nothing holds the part in the simulation. Clamps, cutter bending and setting it up again between sides were not checked.", *(["Each pass takes half the depth used for aluminium, our own choice."] if share < 1 else [])],
                 "sources": [] if crib else [f"speeds for {group}: {src}"],
                 "files": [*(_file(v, out, "cut", "G-code toolpath" + (f", program {i}" if len(nc) > 1 else ""), f"For a 3-axis mill that reads {posts.CONTROLLERS[controller]['name']} code. Run it in your machine's own simulator first.") for i, v in enumerate(nc, 1)),
