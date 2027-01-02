@@ -545,6 +545,46 @@ class Measured:
                     out.append({"r": h["d"] / 2, "depth": h["length"], "at": p.tolist(), "dir": h["axis"]})
         return out
 
+    def pocket_corners(self):
+        """places where three inside edges square to each other meet, such as the root of a bracket between two gussets: [{"r", "depth", "at", "dir"}], the best way in for each. Any one of the three edges can be cut
+        with the end of a cutter, but never all three: whichever way the cutter stands, the edge along it stays upright and is as round as the cutter. So the corner is judged from each side a cutter can come
+        from, as the radius of the upright edge against how deep the cutter has to reach there, and the kindest side counts. A corner no cutter can look into is not listed here (see inside_corners)."""
+        E = []
+        for c in self.concave_edges():
+            if c["straight"]:
+                E.append({"r": 0.0, "dir": c["dir"], "ends": (c["p"][0], c["p"][-1]), "off": 0.05 * (c["n1"] + c["n2"])})
+        for h in self.cyls:
+            if h["kind"] == "hole" and 20 < h["arc_deg"] < 175:
+                foot = h["at"] + h["mid"] * h["d"] / 2
+                E.append({"r": h["d"] / 2, "dir": h["axis"], "ends": (foot + h["axis"] * h["lo"], foot + h["axis"] * h["hi"]), "off": -h["mid"] * h["d"] / 2})
+        ends = [(i, k) for i in range(len(E)) for k in (0, 1)]
+        big = max([e["r"] for e in E] + [0.0])
+        far = lambda x, y: float(np.linalg.norm(E[x[0]]["ends"][x[1]] - E[y[0]]["ends"][y[1]]))
+        square = lambda x, y: x[0] != y[0] and abs(E[x[0]]["dir"] @ E[y[0]]["dir"]) < 0.02
+        threes = []
+        for n, x in enumerate(ends):
+            near = [y for y in ends[n + 1:] if square(x, y) and far(x, y) < 2 * big + 0.1]
+            for m, y in enumerate(near):
+                for z in near[m + 1:]:
+                    apart = max(far(x, y), far(y, z), far(x, z)) if square(y, z) else np.inf
+                    if apart < 2 * max(E[e[0]]["r"] for e in (x, y, z)) + 0.1:          # round edges stop short of the corner by about their radius
+                        threes.append((apart, x, y, z))
+        out, used = [], set()
+        for _, *three in sorted(threes, key=lambda c: c[0]):          # the closest three belong together
+            if used & set(three):
+                continue
+            used |= set(three)
+            ways = []
+            for i, k in three:
+                e, p0, p1 = E[i], E[i]["ends"][k], E[i]["ends"][1 - k]
+                L = float(np.linalg.norm(p1 - p0))
+                u = (p1 - p0) / L
+                if not np.isfinite(self.rays([p0 + min(0.05, L / 4) * u + e["off"]], [u])[0][0]):
+                    ways.append({"r": e["r"], "depth": L + max(E[j]["r"] for j, _ in three), "at": p0.tolist(), "dir": e["dir"]})
+            if ways:
+                out.append(max(ways, key=lambda w: (w["r"] / max(w["depth"] / 12.0, 0.5), -w["depth"])))
+        return out
+
     def tooth_roots(self, corners):
         """which of `corners` are the tooth roots of an outside gear: (set of indices, number of teeth). Two curved flanks (neither flat nor round) to every tooth, all alike, evenly round one
         axis, and a corner at the foot of the flanks that repeats round the gear. A star-shaped pocket, or a ring of pockets with flat or round walls, is none."""

@@ -20,6 +20,7 @@ MATERIAL = {  # what each material looks like (real metals, linear base colour) 
     "C45": ("C45 steel", [0.53, 0.54, 0.55], 1.0, 0.31), "galvanised_CS": ("galvanised sheet steel", [0.60, 0.61, 0.62], 1.0, 0.44), "brass_C360": ("C360 brass", [0.74, 0.55, 0.24], 1.0, 0.26), "bronze_C932": ("C932 bronze", [0.62, 0.40, 0.20], 1.0, 0.32), "Ti_6Al_4V": ("Ti-6Al-4V titanium", [0.50, 0.48, 0.46], 1.0, 0.36),
     "cfrp_plate": ("carbon fibre plate", [0.022, 0.022, 0.024], 0.1, 0.36), "delrin": ("acetal plastic", [0.60, 0.60, 0.58], 0.0, 0.42), "acrylic_cast": ("cast acrylic", [0.66, 0.68, 0.68], 0.0, 0.10), "PLA": ("PLA", [0.36, 0.36, 0.36], 0.0, 0.58), "PETG": ("PETG", [0.10, 0.10, 0.105], 0.0, 0.38),
     "ABS": ("ABS", [0.18, 0.18, 0.18], 0.0, 0.55), "nylon_PA6": ("PA6 nylon", [0.55, 0.54, 0.51], 0.0, 0.62), "birch_ply": ("birch plywood", [0.60, 0.44, 0.27], 0.0, 0.62), "white_oak": ("white oak", [0.46, 0.31, 0.17], 0.0, 0.58),
+    "red_oak": ("red oak", [0.47, 0.29, 0.18], 0.0, 0.58), "ash": ("ash", [0.58, 0.44, 0.28], 0.0, 0.58), "walnut": ("walnut", [0.145, 0.075, 0.042], 0.0, 0.58), "hard_maple": ("hard maple", [0.62, 0.48, 0.32], 0.0, 0.58), "cherry": ("cherry", [0.38, 0.19, 0.09], 0.0, 0.58), "beech": ("beech", [0.53, 0.36, 0.22], 0.0, 0.58), "yellow_pine": ("southern yellow pine", [0.6, 0.4, 0.19], 0.0, 0.58), "white_pine": ("white pine", [0.64, 0.49, 0.3], 0.0, 0.58),
     "bronze": ("bronze", [0.62, 0.40, 0.20], 1.0, 0.30), "motor": ("stepper motor", [0.03, 0.03, 0.03], 0.6, 0.45)}
 
 def _nice(s):
@@ -190,7 +191,7 @@ SAID = {  # the checks added since working.py was written, as a maker would say 
     r"^Survives repeated squeezing": "The stress in the wire swings each time it is squeezed. That swing is compared with what this wire is published to take.",
     r"^Shaft doesn't sag": "The bend of the shaft is added up along its length, which gives how far it drops under the load.",
     r"^Shaft step survives": "The stress at the step is raised by its sharp corner. The swing of it, once a turn, is compared with what the metal can take for ever.",
-    r"shaft is strong enough$": "The shaft is worked out as a round bar, twisted by the torque. The figure is the stress the margin allows, over the stress at its surface.",
+    r"(?:[Pp]inion|[Gg]ear) shaft (?:holds the twist|is strong enough)$": "The shaft is worked out as a round bar, twisted by the torque and not bent. The figure is the stress the margin allows, over the stress at its surface.",
     r"key holds$": "The torque tries to slice the key and to crush its sides. The figure is for whichever comes first, with the margin taken off.",
     r"metal under its teeth$": "The metal between the key's groove and the bottom of the teeth, over the height of a tooth. With too little, the rim bends along with the teeth.",
     r"^End caps hold": "The cap is worked out as a flat disc held only at its circle of bolts, with the pressure pushing on everything inside the seal. The bolt holes aren't counted. The figure is the stress the margin allows, over the stress at the middle.",
@@ -232,6 +233,8 @@ def plainly(v, root):
             c["method"] = ""          # a bare formula: it is set below the sentence, so it isn't said twice
         if c["name"] == "Full opening with the pad on" and c.get("value") is not None and c["kind"] != "match":
             c.update(kind="match", actual_text=c["value_text"], asked_text="asked " + c["limit_text"].removeprefix("at least "), short=c["value_text"], tight=False)
+            if c.get("was"):
+                c["was"].update(kind="match", actual_text=c["was"]["value_text"], short=c["was"]["value_text"])
             moved = True
         if c.get("id") == "stretch" and c["status"] == "fail" and (words.room(c) or 0) > 1:
             _torn(v, c, root)

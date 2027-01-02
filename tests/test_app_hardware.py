@@ -178,3 +178,38 @@ def test_what_is_only_drawn_says_so(tmp_path):
     assert sum(os.path.getsize(tmp_path / p["glb"]) for p in P.values()) < 3e6
     assert P["screw"]["thread"]["pitch"] == 1.25 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 16 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
     json.dumps(P)
+
+
+def test_a_gears_key_runs_its_width_and_keeps_the_margin_asked_for():
+    """an 8 mm key sat in a 19 mm gear and was held to twice the load where the sentence said three times"""
+    from phlasma.cad import spur_gear as SG
+    w = SG.wheel("gear", 1.5, 84, 19.0, 15.0, 276.0, 3.0)
+    k = w["key"]
+    assert w["kind"] == "bore" and k["factor"] == 3.0 and k["L"] == 18 and k["crush"] == pytest.approx(4000 * 15 / (w["shaft_mm"] * k["h"] * 18)) and k["crush"] <= k["allow"]
+
+
+def test_a_turned_bar_is_bigger_than_the_finished_wheel():
+    from build123d import Cylinder
+    from phlasma.cad import deliver as DL
+    asked, turned = (DL.stock(Cylinder(22.5, 19), "1018_cold_drawn", turned=t)["say"] for t in (False, True))
+    assert asked.startswith("45 mm across") and turned.startswith("50 mm across")
+
+
+@pytest.mark.parametrize("m, a, b, F, T", [(1.5, 28, 84, 19, 5), (2, 20, 60, 20, 20)])
+def test_the_large_gear_is_drawn_and_weighed_as_it_is_cut(m, a, b, F, T):
+    """the web, the hub and the broken tooth tips are in the STEP file, so the picture and the weight have them too"""
+    from phlasma.cad import gear_profile as GP, spur_gear as SG
+    w = SG.wheels({}, m, a, b, F, T)["gear"]
+    web = w["web"]
+    assert web and web["shear"] <= web["allow"] and web["thick"] + 2 * web["depth"] == pytest.approx(F) and web["r_out"] < m * (b - 2.5) / 2
+    mesh, said = assembly.toothed(GP.cut_outline(m, b), F, w)
+    s = SG.wheel_solid(w, m, F)
+    assert s.is_valid and len(s.solids()) == 1
+    assert solid(mesh).is_watertight and H.volume(mesh) == pytest.approx(said, rel=0.005) and said == pytest.approx(s.volume, rel=0.005)
+    old = {k: v for k, v in w.items() if k not in ("web", "tip")}          # a run saved before gears had a web still opens, solid
+    assert assembly.toothed(GP.cut_outline(m, b), F, old)[1] > said
+
+
+def test_a_small_gear_keeps_its_full_thickness():
+    from phlasma.cad import spur_gear as SG
+    assert all(w["web"] is None for w in SG.wheels({}, 1.0, 18, 20, 10, 0.5).values())

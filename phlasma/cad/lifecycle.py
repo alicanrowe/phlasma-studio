@@ -414,6 +414,20 @@ def bearing_life(spec):
             "what": "ISO 281 basic rating life; the a_ISO modification (lubricant film, contamination) is not applied"}
 
 
+def bolted_words(row, r, spec):
+    """one row of bolted_joint with its numbers, for the working of a check"""
+    lo, hi, fa = r["F_V_min_n"], r["F_V_max_n"], float(spec.get("axial_n", 0.0))
+    return {"proof": f"tightening leaves up to {hi:.0f} N in the bolt and the load adds {r['F_S_n'] - hi:.0f} N, against {r['proof_load_n']:.0f} N it springs back from",
+            "separation": f"at least {lo:.0f} N of clamping when new, and the load takes {(1 - r['phi']) * fa:.0f} N of it away",
+            "slip": f"{max(r['F_K_n'], 0.0):.0f} N of clamping left, friction {float(spec.get('mu_slip', 0.15)):g}, against {abs(float(spec.get('shear_n', 0.0))):.0f} N sideways"}[row]
+
+
+def fatigue_words(r):
+    """the worst load of fatigue_check with its numbers, for the working of a check"""
+    w = min(r["rows"], key=lambda q: q["safety_factor"])
+    return f"; the stress swings {w['sigma_a']:.1f} MPa either way about a mean of {w['sigma_m']:.1f} MPa, against an endurance limit of {r['Se_mpa']:.1f} MPa" + (f"; counted for {w['cycles']:.3g} turns or pulls" if w["cycles"] else "")
+
+
 def bolted_joint(spec):
     """simplified VDI 2230 / Shigley ch. 8 joint check for one bolt. spec: {name, d_mm, pitch_mm, grade_sp_mpa (proof), grade_sy_mpa, E_bolt_gpa, E_plate_gpa, grip_mm (clamped length), washer_d_mm (bearing diameter, default 1.5 d),
     torque_nm, K (nut factor, default 0.2), tightening_scatter (alpha_A, default 1.6 for a torque wrench), axial_n (working load per bolt), shear_n (transverse), mu_slip (default 0.15), interfaces,

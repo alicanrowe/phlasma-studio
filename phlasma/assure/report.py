@@ -162,9 +162,11 @@ def _given(r):
 
 # a requested part's checks, by the words of their method in the record: (the formula it is worked out with, where it comes from). The sources are those of the rules in request/judge.py
 SHEAR = "a metal yields in shear at 0.577 of its yield strength: distortion energy, Shigley ch. 5"
-BASIS = [(r"highest von Mises", "n = S_y / sigma", "finite elements on the finished model, linear elastic; \u03c3 is the highest von Mises stress, distortion energy, Shigley ch. 5"),
+BASIS = [(r"Tsai-Hill", "n = Y_t / sigma", "finite elements on the finished model, linear elastic and stiffer along the grain than across it; \u03c3 is the pull across the grain that uses up as much of the wood by the Tsai-Hill criterion, strengths from the Wood Handbook, FPL-GTR-282"),
+         (r"highest von Mises", "n = S_y / sigma", "finite elements on the finished model, linear elastic; \u03c3 is the highest von Mises stress, distortion energy, Shigley ch. 5"),
          (r"^N/A \+ M c/I", "sigma = sqrt((N / A + M * c / I) ** 2 + 3 * (1.5 * V / A) ** 2)", "beam formulas, and von Mises stress, Shigley ch. 5"),
          (r"bearing on the members", "sigma = F / (t * d)", "Shigley ch. 8, bearing on the members"),
+         (r"^two shear planes.*wood", "tau = F / (2 * L * t)", "two shear planes in the wood, with L from the hole's edge; strengths from the Wood Handbook, FPL-GTR-282"),
          (r"^two shear planes", "tau = F / (2 * L * t)", f"two shear planes, with L from the hole's edge as AISC measures it; {SHEAR}"),
          (r"mm ring x", "tau = F / (pi * D * t)", f"shear round the washer's edge; {SHEAR}"),
          (r" N pull and .* N shear on ", "sigma = sqrt((F / A) ** 2 + 3 * (V / A) ** 2)", "ISO 898-1, class 8.8 and the thread's stress area; von Mises stress, Shigley ch. 5"),
@@ -220,7 +222,7 @@ def _shot(path):
         return None
 
 
-def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, about=None, shot=None, lines=None, uncovered=None):
+def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, about=None, shot=None, lines=None, uncovered=None, unchecked=None):
     """the page. run: the folder of the finished run the record came from, for the window's own names and the numbers in the formulas.
     From the app: rows (the window's own checks), about (title, what was asked), shot (path of the window's picture of the part), lines (the same part as an SVG line
     drawing, which is what gets printed) and uncovered (what the checks don't cover)"""
@@ -234,6 +236,8 @@ def to_html(rec, findings=None, image=None, callouts=None, run=None, rows=None, 
     done, open_ = [c for c in rows if c["status"] != "open"], [c for c in rows if c["status"] == "open"]
     bad = [c for c in done if c["status"] == "fail"]
     verdict = ("No check has been run." if not done else f"All {len(done)} checks pass." if not bad and len(done) > 1 else "The check passes." if not bad else f"{_s(len(bad), 'check')} of {len(done)} {'fails' if len(bad) == 1 else 'fail'}: {'; '.join(c['name'] for c in bad)}.")
+    if unchecked and done and not bad:          # a part nobody gave a load: said in the verdict itself, as the window does
+        verdict = f"{verdict.rstrip('.')}, {unchecked} not checked."
     names = T.run_names(run) if run else {"": {}}
     picture = _shot(shot)
     marks, items, work = [], [], []
