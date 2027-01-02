@@ -923,7 +923,7 @@ def feature_tree(job, out, log, **opts):
         outputs["table"] = tp
         bad = [i for i, r in enumerate(rows) if not r["ok"]]
         checks["table"] = {"pass": not bad, "bad_rows": bad, "rows": len(rows)}
-    return {"outputs": outputs, "checks": checks, "metrics": metrics}
+    return {"outputs": outputs, "checks": checks, "metrics": metrics, "not_checked": res.get("not_checked", [])}
 
 
 def sketch_table(job, out, log, **opts):

@@ -1,6 +1,6 @@
 # False-pass score: known-wrong parts PHLASMA used to accept (1 Jan 2027)
 
-Simulation only, nothing built. `tests/breakit/` holds 1019 cases (716 wrong parts, 303 right ones; the table counts the wrong ones) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
+Simulation only, nothing built. `tests/breakit/` holds 1108 cases (761 wrong parts, 347 right ones; the table counts the wrong ones) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
 checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is what still passes today, each with its reason in `tests/breakit/open.json`. Reproduce: `PYTHONPATH=. python -m tests.breakit.harness`.
 
 | Area | dev: bad cases | false passes before | crashes before | open now | held out: bad cases | false passes before | crashes before | open now |
@@ -19,7 +19,9 @@ checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is wh
 | Drawing reading | 7 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
 | **Blind round 3**: a new author who had not seen the checks | 0 | 0 | 0 | 0 | 116 | 9 | 1 | 0 |
 | Siblings of blind round 3's faults | 42 | 31 | 9 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | **272** | **199** | **24** | **14** | **444** | **172** | **21** | **11** |
+| Drawing overlay and stated dimensions | 10 | 0 | 0 | 0 | 11 | 0 | 0 | 0 |
+| Rounds, sketches, pressed sheet features | 12 | 1 | 0 | 0 | 12 | 2 | 0 | 0 |
+| **Total** | **294** | **200** | **24** | **14** | **467** | **174** | **21** | **11** |
 
 How to read it
 - **The blind round is the fairest number here.** Its author had read only the manual, the examples and the error messages: 17 of 94 wrong parts passed and 4 of 32 right ones were refused (2 of those 4 came from malformed cases, later corrected). "Open now" in that row is after fixes. See `breakit_blind2.md`.

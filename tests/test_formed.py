@@ -94,3 +94,16 @@ def test_fold_in_a_history_takes_parameters_and_goes_on():
     v = [h["volume_mm3"] for h in r["history"] if h["id"] == "r"][0]
     assert v == pytest.approx(folded() + pressed(3, 1, 2.5, L=35) + gusset_v(8, 9) - 2 * math.pi * 6.25 * 1.5, rel=1e-5)
     assert F.build(job, {"leg": 140})["solid"].volume - r["solid"].volume == pytest.approx(20 * 60 * 1.5, rel=1e-3)
+
+
+def test_a_hole_in_a_bend_is_caught_in_feature_tree_too(tmp_path):
+    from phlasma.cad.verbs import feature_tree
+    job = lambda x, **k: {"params": {}, "features": [{"id": "s", "type": "fold", "t": 2, "k": .4, "fixed": [5, 5], "outline": [[0, 0], [100, 0], [100, 40], [0, 40]], "holes": [{"d": 6, "at": [x, 20]}],
+                                                      "bends": [{"line": [[50, 0], [50, 40]], "angle": 90, "r": 2, "dir": "up"}], **k}]}
+    run = lambda *a, **k: feature_tree(job(*a, **k), str(tmp_path), lambda *a, **k: None)
+    r = run(50)
+    assert not r["checks"]["history"]["pass"] and "allow_near_bend" in r["checks"]["history"]["error"]
+    r = run(50, allow_near_bend=["hole 1"])
+    assert r["checks"]["history"]["pass"] and "allowed by the job" in str(r["not_checked"])
+    r = run(20)
+    assert r["checks"]["history"]["pass"] and not r["not_checked"]

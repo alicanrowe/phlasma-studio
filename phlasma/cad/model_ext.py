@@ -6,7 +6,7 @@ from .features_ext import ExtError, chain
 
 KEYS = {"shell": {"t", "open", "walls"}, "draft": {"faces", "deg", "neutral", "pull"}, "sweep": {"sketch", "outer", "circle", "path", "corner", "mode"},
         "fillet_rest": {"r", "kind", "only", "except", "allow_left"}, "pattern_group": {"of", "count", "step", "axis", "at", "angle_deg", "uneven"}, "mirror": {"of", "plane", "at"},
-        "fold": {"t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed"}, "loft": {"sections", "mode", "smooth", "tangent", "pull"}}
+        "fold": {"t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed", "allow_near_bend"}, "loft": {"sections", "mode", "smooth", "tangent", "pull"}}
 TYPES = set(KEYS) - {"loft"}
 
 
@@ -95,9 +95,9 @@ def run(f, a, solid, sk, made, names, snaps):
         return ("tool", *sweep_ext.swept(_outline(s, f, "sweep"), pl, way, f.get("corner")))
     if t == "fold":
         from . import fold
-        words = {"id", "type", "dir", "bend", "line_at", "hem", "note"}
+        words = {"id", "type", "dir", "bend", "line_at", "hem", "note", "allow_near_bend"}
         val = lambda k, v: v if k in words or isinstance(v, bool) else {q: val(q, w) for q, w in v.items()} if isinstance(v, dict) else [val(k, w) for w in v] if isinstance(v, (list, tuple)) else a._row([v], f"fold {k}", 1)[0]
-        return ("tool", *fold.body({k: val(k, f[k]) for k in KEYS["fold"] if k in f}))
+        return ("tool", *fold.body({k: val(k, f[k]) for k in KEYS["fold"] if k in f}, names.setdefault(f["id"], {}).setdefault("not_checked", [])))
     if solid is None:
         a.fail(f"no body to {t}")
     num = lambda v: a._row([v], t, 1)[0]

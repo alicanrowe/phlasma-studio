@@ -484,9 +484,15 @@ def _checked(job):
     return {**job, "bends": bends, **({"formed": checked(job["formed"], bends, fail)} if job.get("formed") else {})}
 
 
-def body(job):
-    """(solid, volume by hand) for feature_tree, every check of `fold` that needs no file already made"""
-    r = fold(_checked(job))
+def body(job, notes=None):
+    """(solid, volume by hand) for feature_tree, every check of `fold` that needs no file already made. What was not worked out is added to the list `notes`"""
+    j = _checked(job)
+    r = fold(j)
+    near, seen = near_bends(j, r["plan"])
+    if near:
+        raise FoldError("; ".join(near[:5]) + '. If that is meant, say so: "allow_near_bend": [its name]')
+    if notes is not None:
+        notes += seen
     s = r["solid"]
     if r["collisions"]:
         raise FoldError("; ".join(r["collisions"][:5]))

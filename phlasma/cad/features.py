@@ -1197,7 +1197,8 @@ def build(job, params=None, fast=False):
     if ok and uneven:
         ok, err = False, f"FeatureError: {uneven[0]}"
     return {"solid": solid, "history": hist, "params": P, "threads": [{"id": k, **v, "count": len(v["at"])} for k, v in threads.items()], "ok": ok, "error": err,
-            "states": [(i, new) for i, _, new in snaps]}
+            "states": [(i, new) for i, _, new in snaps],
+            "not_checked": [{"check": k, "why": w} for k, v in names.items() for w in v.get("not_checked", [])]}
 
 
 def rebuild(job, table):
