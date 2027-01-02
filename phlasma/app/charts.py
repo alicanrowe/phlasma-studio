@@ -20,6 +20,7 @@ def _r(v):
 
 PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
+DRAWN = 2             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
 
@@ -105,7 +106,7 @@ def spare(point, limit, load=1):
 def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1):
     if point:
         point = (*point[:2], point[2] + spare(point, limit, load))
-    return lay({"id": id_, "kind": "chart", "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
+    return lay({"id": id_, "kind": "chart", "drawn": DRAWN, "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
             "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note})
 
 
@@ -158,11 +159,17 @@ def clamp(job, out, s):
     F, need = (float(s["screw"]["f_hand_n"]), 1.0) if hard else (F, need)
     _same(n(a), rows["inside corners hold a hard twist" if hard else "inside corners hold the load"])
     xs = _xs(min(1.5 * d, 0.8 * a), max(30.0, 1.25 * a))
-    return [chart("spine", f"How strong the inside corners are{', over-tightened' if hard else ''}, {t:g} mm plate", ("Frame width", "mm", xs), [("Times the load it could take", [n(w) for w in xs])], ("Times the load it could take", "x"), ("Needed", need, "above"), (a, n(a), f"This frame: {a:g} mm, {n(a):.2f}×")),
+    return [chart("spine", f"How strong the inside corners are{', over-tightened' if hard else ''}, {t:g} mm plate", ("Frame width", "mm", xs), [("Times what's needed", [n(w) / need for w in xs])], ("Times what's needed", "x"), ("What's needed", 1.0, "above"), (a, n(a) / need, f"This frame: {a:g} mm")),
             _hand_force(job, s["screw"])]
 
 
 # ---------------------------------------------------------------- motors
+def _motor(id_, title, name, xs, have, need, here, label, what, margin, amps):
+    """a motor's torque over its speed, as times what's needed (`need` has the margin in it), so that one line at 1 says what it has to clear. The torques themselves are in the note"""
+    return chart(id_, title, ("Motor speed", "rpm", xs), [(f"{name} motor", [h / need for h in have])], ("Times what's needed", "x"), ("What's needed", 1.0, "above"), (here[0], here[1] / need, label),
+                 f"At that speed it gives {here[1]:.3g} N m. {what[:1].upper() + what[1:]} takes {need / margin:.2g} N m, or {need:.2g} N m with the {margin:g}× margin. From the maker's chart, at {amps:.3g} A.")
+
+
 def stage(job, out, s):
     from ..cad import vendor as V
     res = []
@@ -172,10 +179,8 @@ def stage(job, out, s):
         if top not in xs and top < xs[-1]:
             xs = sorted([*xs, top])
         have = [V.pullout_nm(r["motor"], q, r["run_current_a"]) for q in xs]
-        ax = r["name"][:1].upper()
-        res.append(chart(f"motor-{ax.lower()}", f"{ax} motor: what it has and what the move needs", ("Motor speed", "rpm", xs), [(f"{r['motor']} can give", have), ("Most the move needs", [need if q <= top else None for q in xs])], ("Torque", "N m"),
-                         (f"Needed with the {r['required_margin']:g}× margin", r["required_margin"] * need, "above"), (top, V.pullout_nm(r["motor"], top, r["run_current_a"]), f"Top speed: {r['margin']:.3g}× what it needs"),
-                         f"From the maker's own chart, scaled to the {r['run_current_a']:g} A it runs at."))
+        ax, drive = r["name"][:1].upper(), r["required_margin"] * need
+        res.append(_motor(f"motor-{ax.lower()}", f"{ax} motor: how much more it has than the move needs", r["motor"], xs, have, drive, (top, V.pullout_nm(r["motor"], top, r["run_current_a"])), f"At top speed, {top:.0f} rpm", "the move", r["required_margin"], r["run_current_a"]))
     return res
 
 
@@ -221,8 +226,8 @@ def _jack_refused(job):
         return []
     m, marg = V.PULLOUT[b["motor"]], float(job.get("margin", 1.5))
     xs = sorted({p[0] for p in m["points_rpm_ncm"]} | {round(b["rpm"], 3)})
-    return [chart("motor", "The strongest motor here, and what lifting needs", ("Motor speed", "rpm", xs), [(f"{b['motor']} can give", [V.pullout_nm(b["motor"], q, 0.7 * m["rated_a"]) for q in xs]), ("Lifting needs", [b["need"]] * len(xs))], ("Torque", "N m"),
-                  (f"Needed with the {marg:g}× margin", marg * b["need"], "above"), (b["rpm"], b["have"], f"At {b['rpm']:.0f} rpm: {b['ratio']:.2g}× what it needs"), f"From the maker's own chart, scaled to the {0.7 * m['rated_a']:.2f} A it runs at.")]
+    have = [V.pullout_nm(b["motor"], q, 0.7 * m["rated_a"]) for q in xs]
+    return [_motor("motor", "The strongest motor here, against what lifting needs", b["motor"], xs, have, marg * b["need"], (b["rpm"], b["have"]), f"At {b['rpm']:.0f} rpm", "lifting", marg, 0.7 * m["rated_a"])]
 
 
 def screw_jack(job, out, s):
@@ -240,8 +245,8 @@ def screw_jack(job, out, s):
         return math.pi ** 2 * EI / (K * x) ** 2
     _same(pcr(L), s["buckling_load_n"])
     ls = _xs(0.6 * L, max(1.3 * L, 1.15 * L * math.sqrt(pcr(L) / (F * nf))))
-    return [chart("motor", "Motor: what it has and what lifting needs", ("Motor speed", "rpm", xs), [(f"{s['motor']} can give", [V.pullout_nm(s["motor"], q, cur) for q in xs]), ("Lifting needs", [need] * len(xs))], ("Torque", "N m"),
-                  (f"Needed with the {marg:g}× margin", marg * need, "above"), (rpm, s["motor_torque_nm"], f"At {rpm:.0f} rpm: {s['motor_torque_nm'] / need:.1f}× what it needs"), f"From the maker's own chart, scaled to the {cur:.2f} A it runs at."),
+    have = [V.pullout_nm(s["motor"], q, cur) for q in xs]
+    return [_motor("motor", "Motor: how much more it has than lifting needs", s["motor"], xs, have, marg * need, (rpm, s["motor_torque_nm"]), f"At {rpm:.0f} rpm", "lifting", marg, cur),
             chart("buckling", f"Load that would buckle the {s['screw']} screw", ("Stroke", "mm", ls), [("Buckling load", [pcr(x) for x in ls])], ("Load", "N"), (f"Your load with the {nf:g}× margin", F * nf, "above"), (L, pcr(L), f"This stroke: {pcr(L):.0f} N"))]
 
 
@@ -306,7 +311,7 @@ def spur_gear(job, out, s):
     faces = []
     if sc and sf and s.get("contact_load_factor"):          # Hertz stress goes with the square root of the load
         xs, most = [x * x / (1.6 * T) for x in _xs(0, 1.6 * T)], sc / math.sqrt(s["contact_load_factor"])
-        faces = [chart("faces", "How hard the tooth faces press on each other", ("Pinion torque", "N m", xs), [("Tooth faces", [sf * math.sqrt(x / T) for x in xs])], ("Stress", "MPa"), ("Most before they wear into pits, with its margin", most, "below"), (T, sf, f"At {T:g} N m: {sf:.0f} MPa"))]
+        faces = [chart("faces", "How hard the tooth faces press on each other", ("Pinion torque", "N m", xs), [("Tooth faces", [sf * math.sqrt(x / T) for x in xs])], ("Stress", "MPa"), ("Most before they wear into pits, with its margin", most, "below"), (T, sf, f"At {T:g} N m: {sf:.0f} MPa"), load=2)]
     return faces + [_through_zero("teeth", "Bending stress in the teeth", "Pinion torque", "N m", T, list(zip((f"Pinion, {s['pinion_teeth']} teeth", f"Gear, {s['gear_teeth']} teeth"), s["bending_stress_mpa"])), s["allowable_mpa"], f"Most allowed, with the {float(job.get('design_factor', 3.0)):g}× margin")]
 
 
@@ -319,7 +324,7 @@ def shaft_key(job, out, s):
     lens = [x for x in K.LENGTHS if x <= max(float(job["hub_length_mm"]), s["key_length_mm"])]
     use = [(0.577 * mk / K.stresses(T, d, b, h, x)[0], weak / K.stresses(T, d, b, h, x)[1]) for x in lens]
     i = lens.index(s["key_length_mm"])
-    return [chart("key-length", f"Strength against key length, {b} x {h} mm key", ("Key length", "mm", lens), [("Against shearing", [u[0] for u in use]), ("Against crushing", [u[1] for u in use])], ("Times the load it could take", "x"), ("Needed", n, "above"), (lens[i], min(use[i]), f"This key: {lens[i]} mm, {min(use[i]):.2f}×"))]
+    return [chart("key-length", f"Strength against key length, {b} x {h} mm key", ("Key length", "mm", lens), [("Against shearing", [u[0] / n for u in use]), ("Against crushing", [u[1] / n for u in use])], ("Times what's needed", "x"), ("What's needed", 1.0, "above"), (lens[i], min(use[i]) / n, f"This key: {lens[i]} mm"))]
 
 
 def pressure_vessel(job, out, s):

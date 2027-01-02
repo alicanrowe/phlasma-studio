@@ -222,7 +222,7 @@ def _check(c, job, unit, verb=None, asked=None):
         c.update(actual_text=said["actual"], asked_text=said["asked"], short=said["actual"])
     r = room(c)
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
-        c["scale_text"] = f"{c['value_text'].removesuffix(chr(0xd7))} of the {num(c['limit'])} asked for, which is {times(r)} what's needed"
+        c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
         c["short"] = "met exactly" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
@@ -658,6 +658,9 @@ def dress(v, root):
             r.update(limits=v["uncovered"], skipped=[])
     if v["status"] not in ("failed", "refused", "error"):
         v["todo"], v["shopping"] = to_do(root)
+    if any(s.get("kind") == "chart" and s.get("drawn") != charts.DRAWN for s in v.get("sims") or []):          # saved before charts were drawn against what's needed
+        new = {c["id"]: c for c in charts.build(verb, job, os.path.join(root, "nearest" if v.get("nearest") else "out"))}
+        v["sims"] = [new.get(s["id"], s) if s.get("kind") == "chart" else s for s in v["sims"]]
     for s in v.get("sims") or []:
         if s.get("kind") == "chart":
             charts.lay(units.chart(s, unit))

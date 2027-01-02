@@ -292,6 +292,12 @@ def test_nothing_in_a_change_is_dropped_in_silence(text, put, unread):
     assert r["set"] == put and r["unread"] == unread and bool(r["unread_say"]) == bool(unread)
 
 
+def test_stronger_alone_asks_how_much_and_never_guesses():
+    r = parse.edit("make it stronger", "clamp", CLAMP)
+    assert r["set"] == {} and [o["set"] for o in r["offers"]] == [{"n_frame": 2.5}, {"n_frame": 3}, {"n_frame": 4}] and r["refused"].startswith("How much stronger?")
+    assert parse.edit("20 mm deeper and stronger", "clamp", CLAMP)["set"] == {"throat_mm": 80, "n_frame": 3}          # with another change it is staged beside it, and said to be a guess
+
+
 @pytest.mark.parametrize("key, text, want", [("opening_mm", "4 in", 101.6), ("opening_mm", "80+15", 95), ("opening_mm", "3 1/2 in", 88.9), ("opening_mm", "(80+15)/2", 47.5), ("force_n", "2 kN", 2000), ("opening_mm", "9000", None), ("opening_mm", "2 kN", None), ("opening_mm", "80 +", None), ("opening_mm", "__import__", None), ("opening_mm", "(" * 5000, None)])
 def test_a_value_may_be_a_sum_with_units(key, text, want):
     r = parse.value("clamp", key, text)

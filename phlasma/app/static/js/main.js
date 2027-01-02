@@ -1,11 +1,11 @@
 // The page: routes, and the one loop of ask, solve, look, change.
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
-import { fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
+import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
 import { before, clockWords, exact, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { partName, stageWords, uncovered } from './plain.js';
-import { Proof, figure, summary, tightest } from './proof.js';
+import { Proof, figure, leading, summary, tightest } from './proof.js';
 import { Sentence, judge } from './sentence.js';
 import { Stage } from './stage.js';
 import { createStore } from './store.js';
@@ -14,7 +14,7 @@ import { choiceLabel, means, plainSentence } from './templates.js';
 const LIVE = ['queued', 'running'];
 /** view: the finished version on screen. live: a run in progress. prev: the version the one on screen is compared with.
  *  pins: held sizes the person has changed but not solved yet ({key: value, or null to let go}). cmp: two versions side by side. guess: {key: why}, values a change in words left open */
-const store = createStore({ catalog: [], runs: [], view: null, prev: null, live: null, sel: null, held: [], job: {}, pins: {}, cmp: null, fixes: null, note: '', guess: {} });
+const store = createStore({ catalog: [], runs: [], view: null, prev: null, live: null, sel: null, held: [], job: {}, pins: {}, cmp: null, fixes: null, note: '', guess: {}, from: null });
 const get = store.get, set = store.set;
 
 // ---- the pieces
@@ -36,6 +36,9 @@ const nav = h('header', { class: 'top' }, h('a', { class: 'skip', href: '#main',
 const page = h('div', { class: 'page' });
 document.getElementById('app').append(nav, page);
 new ResizeObserver(() => { edges(); leader(); }).observe(roll);
+roll.addEventListener('toggle', () => { edges(); leader(); }, true);
+/** what is opened at the foot of the list comes into view: at the top of the column when it is long, or just far enough */
+about.addEventListener('click', (e) => { const d = e.target.closest?.('summary')?.parentElement; if (d) requestAnimationFrame(() => { if (!d.open) return; const r = d.getBoundingClientRect(), R = roll.getBoundingClientRect(), by = Math.min(r.top - R.top - 14, r.bottom - R.bottom + 30); if (by > 0) (getComputedStyle(roll).overflowY === 'auto' ? roll : window).scrollBy({ top: by, behavior: calm.matches ? 'auto' : 'smooth' }); }); });
 
 function link(e) { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(e.currentTarget.getAttribute('href')); }
 function go(path, replace) { if (location.pathname !== path || location.hash) history[replace ? 'replaceState' : 'pushState'](null, '', path); route(); }
@@ -90,8 +93,8 @@ async function land(v, prev) {
   sentence.settle(); sentence.el.hidden = side.hidden = false; clearTimeout(pt); ++ps;
   const worst = (v.checks || []).some((c) => c.status === 'fail') ? tightest(v)?.c.id : null;
   const held = v.held || []; stage.inputs = v.inputs; stage.hold(new Set(held.map((x) => x.key)), {}); tellSay.replaceChildren();
-  if (get().view && get().view.root !== v.root) fold(); const newest = familyOf(get().runs, v.id).at(-1); if (newest && newest.id !== v.id && newest.created > v.created) prev = null; // an older version is shown as it was, with nothing struck out
-  set({ view: v, prev, live: null, sel: worst || null, fixes: null, job: {}, held, pins: {}, cmp: null, note: known?.id === v.id ? known.say : '', guess: {} }); known = null; roll.scrollTop = 0;
+  const from = prev; if (get().view && get().view.root !== v.root) fold(); const newest = familyOf(get().runs, v.id).at(-1); if (newest && newest.id !== v.id && newest.created > v.created) prev = null; // an older version is shown as it was, with nothing struck out
+  set({ view: v, prev, live: null, sel: worst || null, fixes: null, job: {}, held, pins: {}, cmp: null, note: known?.id === v.id ? known.say : '', guess: {}, from }); known = null; roll.scrollTop = 0;
   document.title = `${v.title}: ${v.headline || ''} | Phlasma`;
   api.job(v.id).then((job) => { if (get().view === v) set({ job }); }).catch(() => {});
   refresh();
@@ -346,16 +349,17 @@ let queued = false;
 function paint() { if (!queued) { queued = true; queueMicrotask(() => { queued = false; draw(); }); } }
 
 function draw() {
-  const s = get(), { view, prev, live, cmp } = s, now = live || view;
+  const s = get(), { view, prev, live, cmp } = s, now = live || cmp?.b || view;
   if (!now || document.body.dataset.page !== 'work') return;
-  const inputs = now.inputs || [], n = staged(), against = live || n || stuck() ? view : prev; // one thing to compare with everywhere: the version on screen
+  const inputs = now.inputs || [], n = staged(), against = cmp ? cmp.a : live || n || stuck() ? view : prev; // one thing to compare with everywhere: the version on screen
  
   const was = against && against.verb === now.verb ? Object.fromEntries(against.inputs.map((i) => [i.key, i.value])) : {};
   const check = !live && !cmp && view?.checks?.find((c) => c.id === s.sel), refused = !live && view?.status === 'refused', bad = check?.status === 'fail';
-  const held = live ? [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit }; }));
+  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit }; }));
   const cause = view?.failure?.cause?.key, mine = bad ? held.filter((x) => x.key === cause && (check.inputs || []).includes(x.key)) : []; // a held size behind the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
-  sentence.render({ verb: now.verb, title: now.title, inputs, held, was: cmp ? {} : was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
+  sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
+  sentence.el.inert = !!cmp; // two versions are looked at, not edited
   stage.light(new Set(check?.inputs || [])); stage.follow(check || null); stage.el.classList.toggle('busy', !!live && !!view); stage.editing(!!live || n > 0 || stuck());
   work.classList.toggle('staged', (n > 0 || stuck()) && !live); stale.hidden = !((n || stuck()) && !live && !cmp && view?.checks?.length);
   if (live) running(live, view, n); else { clearInterval(tick); tick = 0; if (cmp) compared(cmp); else if (n || stuck()) notYet(view, n); else finished(s); } hint(view, n); ready(); tell.hidden = !!live || !!cmp || !view?.inputs?.length;
@@ -368,7 +372,7 @@ function edges() { const more = roll.scrollHeight - roll.clientHeight - roll.scr
 
 /** a line from the open check to the place on the part it is about: along the gutter between them, then straight across, round anything written. Gone while something is being changed */
 function leader() {
-  const s = get(), editing = box || sentence.peekAt || stuck() || document.activeElement === tellIn, c = !s.live && !s.cmp && !staged() && !editing && s.view?.checks?.find((x) => x.id === s.sel), at = c?.place?.at && stage.spot(c.place.at), row = at && roll.querySelector(`[data-check="${CSS.escape(c.id)}"] .check-name`);
+  const s = get(), editing = box || sentence.peekAt || stuck() || document.activeElement === tellIn, c = !s.live && !s.cmp && !staged() && !editing && s.view?.checks?.find((x) => x.id === s.sel), at = c?.place?.at && stage.spot(c.place.at), named = at && roll.querySelector(`[data-check="${CSS.escape(c.id)}"] .check-name`), row = named?.closest('details:not([open])') ? roll.querySelector('.cause .check-name') : named; // a check folded under its cause is pointed at from the cause
   const r = row?.getBoundingClientRect(), R = roll.getBoundingClientRect(), on = !!r && r.top > R.top && r.bottom < R.bottom && innerWidth > 900; line.style.display = on ? '' : 'none'; if (!on) return;
   const o = work.getBoundingClientRect(), y = Math.round(r.top + r.height / 2 - o.top) + 0.5, x1 = R.left - o.left - 6, gx = Math.round(x1 - 16) + 0.5, px = at[0] - o.left, py = at[1] - o.top, S = stage.main.getBoundingClientRect(), top = S.top - o.top + 6, low = S.bottom - o.top - 10;
   const words = [...stage.el.querySelectorAll('.dim,.caption>*,.stage-top>*')].filter((q) => q.style.visibility !== 'hidden' && q.offsetWidth).map((q) => q.getBoundingClientRect()).map((q) => [q.left - o.left - 7, q.top - o.top - 5, q.right - o.left + 7, q.bottom - o.top + 5]);
@@ -409,10 +413,11 @@ function along(l, now) {
 /** the ends of an axis of sizes, in the unit the opening was typed in */
 const span = (name, lo, hi) => { const q = { unit: 'mm', show_unit: (get().live || get().view)?.inputs?.find((i) => i.key === 'opening_mm')?.show_unit }; return `${name}, ${num(shown(q, lo))} to ${withUnit(shown(q, hi), shownUnit(q) || 'mm')}`; };
 function plot(tries) {
-  const W = 420, H = 190, L = 44, B = 34, lo = (k) => Math.min(...tries.map((x) => x[k])), hi = (k) => Math.max(...tries.map((x) => x[k])), pad = (a, b) => [a - (b - a || 2) * 0.08, b + (b - a || 2) * 0.08], [a0, a1] = pad(lo('a'), hi('a')), [t0, t1] = pad(lo('t'), hi('t'));
-  const X = (a) => L + ((a - a0) / (a1 - a0)) * (W - L - 10), Y = (t) => H - B - ((t - t0) / (t1 - t0)) * (H - B - 10), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), best = tries.filter((x) => x.ok && x.g).sort((a, b) => a.g - b.g)[0];
-  return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} sizes tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), ...tries.map((q) => svg('circle', { cx: X(q.a), cy: Y(q.t), r: 3.2, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.a), cy: Y(best.t), r: 7.5, class: 'best' }) : null,
-    T(L, H - 8, span('Frame width', lo('a'), hi('a'))), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, span('Plate', lo('t'), hi('t')))),
+  const ends = (k) => [Math.min(...tries.map((x) => x[k])), Math.max(...tries.map((x) => x[k]))], [a0, a1] = ends('a'), [t0, t1] = ends('t'), wideA = a1 - a0 > 1e-6, wideT = t1 - t0 > 1e-6; // a size that is fixed has no axis of its own
+  const both = wideA && wideT, W = 420, H = both ? 190 : 84, L = both ? 44 : 10, B = 34, T = (x, y, text) => svg('text', { x, y }, text), best = tries.filter((x) => x.ok && x.g).sort((a, b) => a.g - b.g)[0];
+  const on = (v, lo, hi, p0, p1) => p0 + ((v - lo) / (hi - lo || 1)) * (p1 - p0), X = (q) => (wideA ? on(q.a, a0, a1, L + 14, W - 24) : wideT ? on(q.t, t0, t1, L + 14, W - 24) : W / 2), Y = (q) => (both ? on(q.t, t0, t1, H - B - 12, 22) : (H - B) / 2);
+  return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} sizes tried` }, svg('path', { class: 'ax', d: both ? `M${L} 4V${H - B}H${W - 4}` : `M${L} ${H - B}H${W - 4}` }), ...tries.map((q) => svg('circle', { cx: X(q), cy: Y(q), r: 3.2, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best), cy: Y(best), r: 7.5, class: 'best' }) : null,
+    wideA || wideT ? T(L, H - 8, wideA ? span('Frame width', a0, a1) : span('Plate', t0, t1)) : null, both ? svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, span('Plate', t0, t1)) : null),
   h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${withUnit(best.g, 'g')} as a plain outline; the finished frame is rounded and drilled, so it weighs a little less.` : '.'}` }));
 }
 
@@ -429,7 +434,7 @@ function notYet(v, n) {
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();
 }
-const pair = (label, a, b) => h('li', { class: `${a || ''}${b}`.length + label.length > 40 ? 'long' : null }, h('span', { text: label }), h('span', { class: 'chg' }, a ? h('s', { text: a }) : null, h('b', { text: b })));
+const pair = (label, a, b) => h('li', { class: `${a || ''}${b}`.length > 24 ? 'long' : null }, h('span', { text: label }), h('s', { text: a || '' }), h('b', { text: b }));
 
 /** a way to give the tightest check more room, staged for the person to look at before it's solved */
 function roomier(v, c) {
@@ -443,31 +448,35 @@ function finished(s) {
   const kids = [h('h2', { class: `verdict ${v.status}` }, broken ? mark('fail') : v.status === 'verified' ? mark('pass') : null, headline(v))], top = tightest(v);
   const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
-  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
+  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
+  const kg = v.status === 'verified' && weighs(v); if (kg) kids.push(h('p', { class: 'weighs' }, 'Weighs ', h('b', { text: kg }), '.'));
   for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
   if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
-  if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Get the report' }));
+  if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Report' }));
   else if (v.files?.length) acts.push(h('button', { type: 'button', class: broken ? 'line' : 'solid', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: v.files_say || 'Get the files' }));
   const fam = familyOf(s.runs, v.id), at = Math.max(fam.findIndex((r) => r.id === v.id), 0) || Math.max(0, fam.findIndex((r) => r.version === v.version));
+  if (report) acts.push(h('button', { type: 'button', class: 'line', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: 'Files' }));
   if (fam.length > 1) acts.push(h('button', { type: 'button', class: 'line vers-open', 'aria-haspopup': 'dialog', onclick: (e) => versions.open(e.currentTarget, fam, fam[at].id) }, `Version ${at + 1} of ${fam.length}`));
-  if (fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), text: `Show version ${fam.length}` }));
-  if (report) acts.push(h('button', { type: 'button', class: 'link', onclick: () => files.open(v, get().runs.find((r) => r.id === v.id)?.thumb), text: 'Files' }));
+  if (!report && fam.length > 1 && at < fam.length - 1) acts.push(h('button', { type: 'button', class: 'link', onclick: () => go(`/run/${fam.at(-1).id}`), 'aria-label': `Show version ${fam.length}, the newest`, text: 'Newest' }));
   const row = acts.length ? h('div', { class: 'acts' }, acts) : null; if (row && !broken) kids.push(row);
   panel.replaceChildren(...kids);
-  const ch = changes(prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
+  const ch = changes(s.from || prev, v), fix = ['failed', 'refused'].includes(v.status) ? fixList(v, fixes) : null; if (row && broken) row.classList.add('after'); first.replaceChildren(...[fix, broken ? row : null, fix ? null : ch].filter(Boolean)); last.replaceChildren(...[fix ? ch : null].filter(Boolean));
 
   const mats = new Map(); for (const p of v.parts || []) if (!p.context && p.shown !== 'context' && p.material?.label && p.material.id !== 'motor' && !/\bmotor\b/i.test(p.name)) mats.set(p.material.label, [...(mats.get(p.material.label) || []), low(partName(p.name))]);
   const busy = mats.size > 1 && [...mats.values()].some((n) => n.length > 2 || n.some((x) => /,/.test(x))), made = busy ? `Materials: ${[...mats.keys()].join(', ')}` : [...mats].map(([m, names]) => (mats.size === 1 ? `Made of ${m}` : `${names.slice(0, 3).join(' and ')} in ${m}`)).join(', ');
   const w = when(v.created), norm = (x) => String(x || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim(), own = v.request && !v.parent && norm(v.request) !== norm(plainSentence(v.verb, v.title, v.inputs)) ? v.request : null;
   const said = (t, l, key = regroup) => (l?.length ? [h('h3', { text: t }), h('ul', { class: 'notes' }, l.map((x) => h('li', { text: key(x) })))] : []), loud = (v.notes || []).filter((q) => q.id === 'unmeasured'), soft = (v.notes || []).filter((q) => q.id !== 'unmeasured');
   // one link for everything that is good to know and isn't a verdict
-  about.replaceChildren(...loud.map((q) => h('details', { class: 'working', open: '' }, h('summary', { text: q.title }), h('ul', { class: 'notes' }, q.items.map((x) => h('li', { text: regroup(x) }))))), h('details', { class: 'working' }, h('summary', { text: v.checks?.length ? 'About this part, and what isn’t checked' : 'About this part' }), ...[
+  about.replaceChildren(...loud.map((q) => h('details', { class: 'working', open: '' }, h('summary', { text: q.title }), h('ul', { class: 'notes' }, q.items.map((x) => h('li', { text: regroup(x) }))))), h('details', { class: 'working about-more' }, h('summary', { text: v.checks?.length ? 'About this part, and what isn’t checked' : 'About this part' }), ...[
     v.context_note ? h('p', { text: regroup(v.context_note) }) : null, own ? h('p', {}, 'Your words: ', h('q', { text: regroup(own) })) : null, v.reader ? h('p', { text: v.reader }) : null, made ? h('p', { text: `${made.charAt(0).toUpperCase()}${made.slice(1)}.${!v.context_note && v.parts.some((p) => p.context) && v.module !== 'garment' ? ' The see-through parts only show where it fits.' : ''}` }) : null,
     ...soft.flatMap((q) => said(q.title, q.items)), ...said('What these checks don’t cover', v.uncovered || v.record?.limits, uncovered),
     h('p', { text: `${v.origin === 'agent' ? 'Started by an AI agent' : 'Designed'} ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}${v.seconds >= 1 ? `, in ${seconds(v.seconds)}` : ''}.` })].filter(Boolean)), h('p', { class: 'made', text: regroup(v.note || '') }));
 }
+
+/** what the finished part weighs, in the words the generator gave it */
+const weighs = (v) => { const r = (v.results || []).find((q) => ['Frame weight', 'Weight'].includes(q.label) && typeof q.value === 'number'); return r ? withUnit(r.value, r.unit) : ''; };
 
 /** only what differs, older on the left */
 function compared(c) {

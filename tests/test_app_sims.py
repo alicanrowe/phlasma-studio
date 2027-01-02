@@ -123,6 +123,8 @@ def test_charts_pass_through_the_recorded_point(make, verb, job):
         assert c["limit"]["good"] in ("above", "below", "near") and c["point"]["label"]
         assert all(len(s["values"]) == len(c["x"]["values"]) for s in c["series"])
         assert c["x"]["values"][0] <= c["point"]["x"] <= c["x"]["values"][-1]
+        r = c["point"]["y"] / c["limit"]["value"]
+        assert c["limit"]["good"] == "near" or ("what's needed" in c["point"]["label"] and c["limit"]["met"] is (r >= 0.9999 if c["limit"]["good"] == "above" else r <= 1.0001))      # one scale, here as in the checks
     if verb != "clamp":
         assert all(c["point"]["y"] <= c["limit"]["value"] * (1 + 1e-9) for c in got if c["limit"]["good"] == "below")
     else:
