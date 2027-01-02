@@ -80,6 +80,50 @@ def files(v):
     return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("All parts", "Proof", "To buy"), order[f["part"]], rank(f)))
 
 
+def zip_name(v, info):
+    """what the folder with everything is called on someone's disk: the part, its sizes as they were asked for, and the version after the first"""
+    said = [x.strip() for x in (info.get("summary") or "").split(", ") if re.search(r"\d", x)]
+    sizes = [m for m in (re.fullmatch(r"(?:length|width|depth|height|thickness) ([\d.]+) (mm|cm|in)", x) for x in said) if m]
+    if len(sizes) > 1 and len({m[2] for m in sizes}) == 1 and v.get("module") != "garment":
+        what = " x ".join(sorted((m[1] for m in sizes), key=float, reverse=True)) + f" {sizes[0][2]}"
+    else:
+        what = ", ".join(said[:2])
+    n = info.get("version") or 1
+    return re.sub(r"[/\\:*?\"<>|]", "-", ", ".join(x for x in (v.get("title") or _nice(str(v.get("verb"))), what, f"version {n}" if n > 1 else "") if x)) + ".zip"
+
+
+def seen(path):
+    """a DXF as an SVG on white paper, each layer's lines as they are, for the window; None when it is not one that can be drawn"""
+    if not path.endswith(".dxf"):
+        return None
+    try:
+        import ezdxf
+        from ezdxf import path as EP
+        doc = ezdxf.readfile(path)
+        runs_ = []
+        for e in doc.modelspace().query("LINE ARC CIRCLE LWPOLYLINE POLYLINE SPLINE ELLIPSE"):
+            p = [(q.x, q.y) for q in EP.make_path(e).flattening(0.02)]
+            if len(p) > 1:
+                runs_.append((e.dxf.layer, p))
+        if not runs_:
+            return None
+        xs, ys = [q[0] for _, p in runs_ for q in p], [q[1] for _, p in runs_ for q in p]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        big = max(x1 - x0, y1 - y0, 1e-6)
+        m, by = 0.06 * big, {}
+        for layer, p in runs_:
+            thin = layer.upper().startswith(("CENTRE", "GUIDE", "SCORE"))
+            by.setdefault(thin, []).append("M" + " ".join(f"{x - x0 + m:.3f} {y1 - y + m:.3f}" for x, y in p))
+        t = 0.0022 * big
+        dash = f' stroke-dasharray="{6 * t:.2f} {3 * t:.2f}"'
+        body = "".join(f'<path d="{" ".join(d)}" stroke-width="{t * (0.5 if thin else 1):.3f}"{dash if thin else ""}/>' for thin, d in by.items())
+        w, h = x1 - x0 + 2 * m, y1 - y0 + 2 * m
+        k = 1600 / max(w, h)
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w * k:.0f}" height="{h * k:.0f}" viewBox="0 0 {w:.3f} {h:.3f}"><rect width="100%" height="100%" fill="#fff"/><g fill="none" stroke="#111" stroke-linejoin="round" stroke-linecap="round">{body}</g></svg>'
+    except Exception:  # noqa: BLE001 - a file that can't be drawn can still be saved
+        return None
+
+
 def to_buy(out):
     """the rows of buy.json. A generator marks a figure of its own with "(ours)", which is for whoever reads the source, not for whoever goes shopping"""
     rows = [r for r in _read(os.path.join(out, "buy.json"), []) or [] if isinstance(r, dict) and r.get("name")]
@@ -137,10 +181,37 @@ def _text(path):
         return None
 
 
-def deliver(root, specs, title, out):
+def eye(verb, size, low=False):
+    """(towards the eye, up) for the line picture: the same side the window shows a part from (viewFor in static/js/view3d/viewer.js)"""
+    import math
+    flat = size[2] < 0.4 * max(size[:2])
+    az, el = {"clamp": (-math.pi / 2 - 0.5, 0.2), "stage": (-2.15, 0.48), "make": (-0.98, -0.34 if low else 0.72 if flat else 0.36)}.get(verb, (-2.0, 0.75 if flat else 0.32))
+    a, b, c = math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)
+    return ((a, c, -b), (0, 1, 0)) if verb == "clamp" else ((a, b, c), (0, 0, 1))
+
+
+def lines(specs, verb, low=False):
+    """everything the window shows solid, bought parts and fittings too, where it stands, as one line drawing"""
+    import numpy as np
+    from ..cad import sheet as S
+    M = []
+    for p in specs:
+        if p.get("context"):
+            continue
+        if isinstance(p["solid"], tuple):
+            v, f = np.asarray(p["solid"][0], float), np.asarray(p["solid"][1])
+        else:
+            v, f = p["solid"].tessellate(0.05, 0.12)
+            v, f = np.array([[q.X, q.Y, q.Z] for q in v]), np.array(f)
+        T = np.array(p["pose"], float).reshape(4, 4)
+        M.append((v @ T[:3, :3].T + T[:3, 3], f, bool(p.get("thread")) or "thread" in p["id"]))
+    P = np.vstack([v for v, _, _ in M])
+    return S.picture(M, *eye(verb, P.max(0) - P.min(0), low))
+
+
+def deliver(root, specs, title, out, verb="make", low=False):
     """after a view's parts are placed: out/assembly.step, and view/lines.svg for the printed report"""
-    from ..cad import deliver as DL, sheet as S
-    from build123d import Location
+    from ..cad import deliver as DL
     made = []
     for p in specs:
         if p.get("step") and not p.get("shown"):
@@ -148,13 +219,7 @@ def deliver(root, specs, title, out):
             made.append((NAMES.get(os.path.splitext(p["step"])[0], p["name"].split(",")[0]), solid, p["pose"]))
     if not made:
         return
-    from OCP.gp import gp_Trsf
-    placed = []
-    for _, s, pose in made:
-        t = gp_Trsf()
-        t.SetValues(*[float(x) for x in pose[:12]])
-        placed.append(s.moved(Location(t)))
     if len(made) > 1:
         DL.assembly(os.path.join(out, "assembly.step"), title, made)
     with open(os.path.join(root, "view", "lines.svg"), "w", encoding="utf-8") as f:
-        f.write(S.picture(placed))
+        f.write(lines(specs, verb, low))

@@ -153,6 +153,8 @@ def write_all(spec, cand, params, fin, out, log):
     files["step"] = p(".step")
 
     m = mesh_files(solid, p(".stl"), p(".glb"), spec.get("material"))
+    if not m.is_watertight and len(back.solids()) == 1:           # OpenCascade leaves some fused solids open at every setting, and closes the same solid once it has been through the STEP file checked above
+        m = mesh_files(back.solids()[0], p(".stl"), p(".glb"), spec.get("material"))
     import numpy as np
     from ..cad._occ import STL_STEPS
     loose = 0 if m.is_watertight else max(1, int((np.unique(m.edges_sorted, axis=0, return_counts=True)[1] != 2).sum()))
@@ -179,8 +181,10 @@ def write_all(spec, cand, params, fin, out, log):
         for t in th:          # a thread the holes themselves can't tell is said in words
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
-        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "note": say + f" Weighs {fin['mass_g']:.3g} g."}
-        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None)
+        for t in spec.get("outside_threads") or []:
+            say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
+        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {fin['mass_g']:.3g} g."}
+        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = SC.check(solid, p(".drawing.svg")), []
         shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")

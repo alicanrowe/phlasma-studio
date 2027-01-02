@@ -7,13 +7,17 @@ Drawn as a maker would: both legs one thickness unless the request says otherwis
 or a pair at the edges, never one to the side."""
 import math
 
+from ..matdb import MATERIALS
 from ._build import AX, arm_end, bend, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
 
 LEG_MIN = 3.0          # mm, the thinnest leg or rib of a milled bracket. MY CHOICE: two to four times what shops quote as the least they can cut in aluminium (0.8 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining), so it is clamped and milled without care
+WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about the thinnest board a joiner would screw through. MY CHOICE
 RIB_TALL = 10.0        # a milled rib stands at most this many times its thickness. xometry.com/resources/machining/cnc-machining-thin-walls (search extract, 2 Jan 2027: no larger than 10:1 to keep the cost down); rapiddirect.com/blog/cnc-thin-wall-machining-guide (read) gives 15:1 as the limit for any wall
 SLIM = 6.0             # a bracket is at least its reach over this wide, and WIDE mm, so that it does not twist on its screws or look like a strip. MY CHOICE
 WIDE = 20.0
-DROP = 1 / 3           # the leg on the wall is at least about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
+DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
 
 
@@ -80,14 +84,19 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         for c in (w,):
             if f.coord(c) is None:
                 f.set(c, first.coord(w) if f is not first and first.coord(w) is not None else 0.0, "position along the bracket's width not stated; centred on the fixed face")
+    if any(d["what"] in LIP for d in spec.get("stated_dims") or []):          # what hangs there lies against the lip: a strip 8 mm wide, clear of the bend. MY CHOICE
+        for f in B:
+            if f.kind == "pad" and f.role == "load" and not f.i.get("w_mm") and not f.i.get("h_mm"):
+                f.patch(a, 4.0)
     arm = arm_end(p, B, a, pa)
     reach = max([abs(f.coord(a) - pa) + max(map(abs, f.span(a))) for f in B if f.coord(a) is not None] + [30.0])
     width = max(f.span(w)[1] - f.span(w)[0] for f in A + B)
     milled, size = spec.get("process") in ("cnc", None), spec.get("size_mm") or {}
-    p.effort = EFFORT[ribs] if milled else 1.0
     hi = thick(spec, reach, width, p.tmin)
     idA, idB = [f.id for f in A], [f.id for f in B]
-    least = max(p.tmin, LEG_MIN) if milled else p.tmin
+    wood = (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood"
+    p.effort = EFFORT[ribs] if milled and not wood else 1.0          # a wooden gusset is sawn and glued in, not cut out of a block
+    least = max(p.tmin, WOOD_MIN if wood else LEG_MIN) if milled else p.tmin
     lowA, lowB = (max([least] + [f.tneed for f in L]) for L in (A, B))
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
@@ -153,7 +162,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     stands = abs(now(_far(A, b, qa, 0.0)) - now(pb))
     eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", 0.0, max(6.0, 0.6 * reach))
     ew = 0.0 if "eq" in size.get(AX[w], {}) else p.var("e_width", 0.0, max(20.0, width, 2 * hi))
-    p.lean = {"e_fixed": max(0.0, math.ceil(DROP * reach - stands)), "e_width": 0.0}
+    p.lean = {"e_fixed": max(0.0, math.ceil((DROP_LIGHT if (spec.get("limits") or {}).get("max_mass_g") else DROP) * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
     tg = None
     if ribs:
         if not inside:
@@ -212,6 +221,25 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     ha[w] = hb[w] = whi
     p.box("leg_fixed", la, ha)
     p.box("leg_load", lb, hb)
+    lip = p.dim(LIP, idB)
+    if lip:          # stands on the loaded face's side, as thick as the leg, its outside at the leg's end; `lip` is its height above that face
+        if qb != -sa or lip[1] != "eq":
+            raise No("a lip stands only at the free end of the leg, with one stated height")
+        edge = S(pa, K(-sa, float(size[AX[a]]["eq"]))) if "eq" in size.get(AX[a], {}) else far_b
+        need = S(tB, r, CLR) if sheet else tB
+        lin = S(edge, K(-qb, tB))
+        p.never("the lip at the end of the leg: what sits on the leg needs the room", p._spill(a, 1 if qb > 0 else 0, lin, MAX(*[S(f.coord(a), f.span(a)[1]) for f in B]) if qb > 0 else MIN(*[S(f.coord(a), f.span(a)[0]) for f in B])))
+        p.never(f"a lip {lip[0]:g} mm high: a bend takes up that much" if sheet else f"a lip {lip[0]:g} mm high", S(need, N(lip[0]), -1e-3) if sheet else 1.0 - lip[0])
+        l0, l1 = [0] * 3, [0] * 3
+        l0[a], l1[a] = (lin, edge) if qb > 0 else (edge, lin)
+        top = S(pb, K(sb, lip[0]))
+        l0[b], l1[b] = (backB, top) if sb > 0 else (top, backB)
+        l0[w], l1[w] = wlo, whi
+        p.box("lip", l0, l1)
+        if sheet:
+            c0, c1 = list(l0), list(l1)
+            c0[b], c1[b] = lb[b], hb[b]
+            bend(p, "leg_load", "lip", c0, c1, w, tB, r)
     p.corner_of += [("leg_fixed", a, idA), ("leg_load", b, idB)]
     p.stretch = {w: ("both", ("leg_fixed", "leg_load")), b: ("lo" if qa < 0 else "hi", ("leg_fixed",)), a: ("lo" if qb < 0 else "hi", ("leg_load",))}
     # inside fillet, never under a screw head
@@ -238,7 +266,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         tipA, tipB = S(pb, K(qa, la_)), S(pa, K(qb, lb_))
         pts = [[midA, midB], [midA, tipA], [inA_, tipA], [tipB, inB_], [tipB, midB]]
         tri = pts if a < b else [[y, x] for x, y in pts]
-        if milled and own:          # the height of the triangle over its long side
+        if wood and own:          # sawn from the same board as the legs
+            p.let(tg, MAX(tA, tB))
+        elif milled and own:          # the height of the triangle over its long side
             x, y = S(lb_, N(tA)), S(la_, N(tB))
             p.let(tg, MAX(least, UP(f"({x} * {y} / sqrt({x} * {x} + {y} * {y}) / {RIB_TALL})")))
         if ribs == 2:
@@ -249,7 +279,10 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     for f in A:
         f.make(tA, others=A + B)
     for f in B:
-        f.make(tB, others=A + B)
+        f.make(tB, others=A + B, **({"mate": False} if lip and f.kind == "pad" else {}))
+    for f in [f for f in B if lip and f.kind == "pad"]:          # as on a hook: what hangs there is no wider than the lip lets it be
+        q = [f.span(x) for x in f.uv]
+        p.keep_clear("what sits behind the lip", {"kind": "box", "ax": b, "pts": [[S(f.c[0], q[0][0]), S(f.c[1], q[1][0])], [S(f.c[0], q[0][1]), S(f.c[1], q[1][1])]], "w": f.out(0, lip[0])})
     return None
 
 

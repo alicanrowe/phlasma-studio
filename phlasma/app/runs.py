@@ -257,6 +257,12 @@ def version(rid):
     return got
 
 
+def drawing(rid):
+    """what goes in the title block of a run's sheets: the number all its versions share, and which version this is"""
+    a = _asked(root_of(rid) or "") if root_of(rid) else {}
+    return f"PH-{_family(rid, a)['root'][-6:].upper()} {version(rid) or 1}" if a else ""
+
+
 def about(verb):
     """how long a part like this takes, from the last ones: "about 19 s", or "" before the first"""
     from . import words

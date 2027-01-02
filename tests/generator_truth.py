@@ -81,6 +81,7 @@ def screw_jack(s):
     av = float(np.interp(rpm, pts[:, 0], pts[:, 1])) * 0.7 / 100 if rpm <= pts[-1, 0] else 0.0
     col = column_mpa(m["sy"], m["E"] * 1e3, K * L / (g["d3"] / 4))
     return {"yield": (m["sy"] / math.hypot(s1, math.sqrt(3) * t1), nf), "column": (col / s1, nf), "motor": (av / T, float(q.get("margin", 1.5))),
+            "bearing": (s["thrust"]["C0a_n"] / F, 2.0),          # NSK table 5.8: at least 2 in ordinary use
             "lock": (math.atan(min(mu) / math.cos(math.radians(15))) / math.atan(g["P"] / (math.pi * g["d2"])), 1.0)}
 
 
@@ -148,7 +149,7 @@ def pressure_vessel(s):
     Fb = p * math.pi * ri ** 2 / nb
     As = math.pi / 4 * (d - 0.9382 * P) ** 2
     nom = float(q.get("bolt_torque_nm", 6)) * 1e3 / (0.2 * d)
-    grip = tc + 8
+    grip = tc + s["flange_thickness_mm"]
     kb, km = 207e3 * As / grip, frustum_k(m["E"] * 1e3, d, 1.5 * d, grip / 2) / 2                       # two cones meeting at mid-grip
     C = kb / (kb + km)
     nu = float(q.get("poisson", 0.29 if m["steel"] else 0.33))
