@@ -424,3 +424,78 @@ def test_planned_vent_must_be_a_hole_in_the_mold():
     assert PF.vent_open([7.5, 10.5, 6.5], cast, solid, g)
     assert not PF.vent_open([12.5, 10.5, 10.5], cast, solid, g)                # on the far wall: solid
     assert not PF.vent_open([99, 0, 0], cast, solid, g)
+
+
+# ---------------------------------------------------------------- load path of the preload, and posts on air
+def _mold_on_bench(plug=False, leg=True):
+    """a cap on a core on three 18 mm posts; the posts stand on a 6.35 mm plate that touches the board only on a 20 mm rim, unless plugged"""
+    base = box(-100, 100, -100, 100, 9.5, 15.85)
+    for x0, x1, y0, y1 in ((-100, 100, -100, -80), (-100, 100, 80, 100), (-100, -80, -80, 80), (80, 100, -80, 80)):
+        base = base.union(box(x0, x1, y0, y1, 0, 9.6))
+    for x, y in ((-40, 20), (40, 20), (0, -40)):
+        base = base.union(box(x - 9, x + 9, y - 9, y + 9, 15.8, 35))
+        if plug:
+            base = base.union(box(x - 15, x + 15, y - 15, y + 15, 0, 9.6))
+    return {"CAP_cap": box(-50, 50, -50, 50, 95, 110), "K1_core": box(-60, 60, -60, 60, 35, 95), "BASE_base": base, "HD4_board": box(-150, 150, -150, 150, -19, 0),
+            "HD7_back": box(-150, 150, -19, 19, -160, -19)}
+
+
+def _lp(names, **k):
+    return {"load_path": {"source": "^CAP", "sink": "^HD7", "report": {"bodies": {n: {"sha": "x"} for n in names}, "failing": []}, **k}}
+
+
+def test_load_path_is_found_from_the_touching_faces():
+    P = _mold_on_bench()
+    P["A1_shell"] = box(-100, -80, -100, 100, 15.85, 90)                     # stands on the base, carries nothing of the core
+    assert MG.load_path(MG.contacts(P), "^CAP", "^HD7") == {"CAP_cap", "K1_core", "BASE_base", "HD4_board", "HD7_back"}
+
+
+@pytest.mark.parametrize("fault, names, extra, kind", [
+    ("sound", ["CAP", "K1", "BASE", "HD4", "HD7"], {}, None),
+    ("the base is left out, as in rev e of 1 Jan", ["CAP", "K1", "HD4", "HD7"], {}, "fea_missing_part"),
+    ("only the core was solved", ["K1"], {}, "fea_missing_part"),
+    ("the stack fails its FEA", ["CAP", "K1", "BASE", "HD4", "HD7"], {"report": {"bodies": {n: {} for n in ["CAP", "K1", "BASE", "HD4", "HD7"]}, "failing": ["BASE tight: 51 of 10 MPa"]}}, "fea_stack"),
+    ("no report", [], {"report": "nowhere.json"}, "fea_missing_part")])
+def test_a_piece_in_the_load_path_must_be_in_the_fea(fault, names, extra, kind):
+    P, f = _mold_on_bench(plug=True), Flags()
+    MG.load_path_gate(_lp(names, **extra), P, MG.contacts(P), ["ROD"], f)
+    assert f.kinds() == ({kind} if kind else set()), f
+    if fault.startswith("the base"):
+        assert [x[1] for x in f] == ["BASE"]
+
+
+def test_fea_of_an_older_stl_does_not_count_and_rods_need_a_load_path():
+    P, f = _mold_on_bench(plug=True), Flags()
+    MG.load_path_gate(_lp(["CAP", "K1", "BASE", "HD4", "HD7"]), P, MG.contacts(P), ["ROD"], f, {"CAP": "x", "K1": "x", "BASE": "changed", "HD4": "x", "HD7": "x"})
+    assert [(x[0], x[1]) for x in f] == [("fea_missing_part", "BASE")]
+    f = Flags()
+    MG.load_path_gate({}, P, MG.contacts(P), ["ROD"], f)
+    assert f.kinds() == {"fea_missing_part"}
+
+
+def test_posts_on_air_fail_and_the_same_posts_on_blocks_pass():
+    all_in = ["CAP", "K1", "BASE", "HD4", "HD7"]
+    f = Flags()
+    rows = MG.air_gaps(_lp(all_in), *(lambda P: (P, MG.contacts(P)))(_mold_on_bench()), f, in_fea=all_in)
+    assert [x[:2] for x in f] == [("air_gap", "BASE")] * 3, f               # three posts, three flags
+    assert all(abs(r["air_mm"] - 9.5) < 0.3 for r in rows if r["on"] == "BASE")
+    f = Flags()
+    MG.air_gaps(_lp(all_in), *(lambda P: (P, MG.contacts(P)))(_mold_on_bench(plug=True)), f, in_fea=all_in)
+    assert not f, f
+
+
+def test_a_declared_span_counts_only_with_its_fea():
+    P, say = _mold_on_bench(), {"spans": [{"part": "^BASE", "why": "a plate on a rim, on purpose"}]}
+    for fea, bad in ((["CAP", "K1", "HD4", "HD7"], True), (["CAP", "K1", "BASE", "HD4", "HD7"], False)):
+        f = Flags()
+        rows = MG.air_gaps(_lp([], **say), P, MG.contacts(P), f, in_fea=fea)
+        assert (f.kinds() == {"air_gap"}) == bad and len(rows) == 3
+
+
+def test_a_bolt_over_a_hollow_fails():
+    flange = lambda hollow: {"A1": box(0, 60, 0, 60, 0, 8, [(30, 30)]), "B1": (box(0, 60, 0, 60, 8, 16, [(30, 30)]).difference(box(15, 45, 15, 45, 7, 10)) if hollow else box(0, 60, 0, 60, 8, 16, [(30, 30)]))}
+    for hollow in (False, True):
+        P, f = flange(hollow), Flags()
+        cons = MG.contacts(P)
+        MG.air_gaps({}, P, cons, f, [{"pair": "A1/B1", "a": "A1", "b": "B1", "at": np.array([30.0, 30.0, 8.0]), "axis": np.array([0, 0, 1.0])}])
+        assert f.kinds() == ({"air_gap"} if hollow else set())

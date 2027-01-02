@@ -11,7 +11,8 @@ Supports a piece with bolt holes is held only at the washers (touching flanges b
 Solver   conjugate gradients with smoothed-aggregation multigrid (pyamg, MIT) and the six rigid-body modes.
 Reported deflection of the wet face (max), and von Mises stress at brick centres, as the 99.5th percentile away from the
          supports (within support_clear_mm of a held node the staircase makes a false peak). Limits are mold.py's: allow_MPa and max_deflection_mm.
-job: the mold job, plus "fea": {"parts": regex, "res": 2.5, "gap_mm": [8, 35], "support_clear_mm": 6, "workers": 3}"""
+job: the mold job, plus "fea": {"parts": regex, "res": 2.5, "gap_mm": [8, 35], "support_clear_mm": 6, "workers": 3}
+With "load_path" in the job the clamped stack (cap, core, base, bench) is also solved as one contact problem under the rod preload: mold_fea_stack.py."""
 import json
 import math
 import os
@@ -249,5 +250,15 @@ def mold_fea(job, out, log, **opts):
     with open(path, "w") as f:
         json.dump({"density": j.get("density"), "fill_level": j["fill_level"], "failing": bad, "parts": {k: rows[k] for k in sorted(rows)}, "note": "Simulation only, nothing poured."}, f, indent=1, default=float)
     good = [r for r in rows.values() if "error" not in r]
-    return {"outputs": {"report": path}, "checks": {"pieces_hold": {"pass": not bad, "failing": bad}},
+    more = {}
+    if j.get("load_path"):
+        from . import mold_fea_stack as FS
+        st = FS.run(j, out, log)
+        missing = []
+        from . import mold_gates as MG
+        from .mold import load_parts
+        parts = {k: m for k, m in load_parts(j).items() if not re.search(j.get("physics", {}).get("rods", {}).get("parts", r"(?i)_rod"), k)}
+        MG.load_path_gate({**j, "load_path": {**j["load_path"], "report": st}}, parts, MG.contacts(parts), ["rods"], lambda kind, where, msg, **k: missing.append(f"{where}: {msg}") if kind == "fea_missing_part" else None)
+        more = {"stack_holds": {"pass": not st["failing"], "failing": st["failing"]}, "load_path_covered": {"pass": not missing, "failing": missing}}
+    return {"outputs": {"report": path}, "checks": {"pieces_hold": {"pass": not bad, "failing": bad}, **more},
             "metrics": {"worst_stress_MPa": max((r["stress_MPa"] for r in good), default=None), "worst_defl_mm": max((r["defl_mm"] for r in good), default=None)}}

@@ -10,6 +10,9 @@ Simulation only, nothing built.
   joint_balance    the assembly is cut at every horizontal joint: net fluid force and tipping moment of everything above, carried by bolts that only
                    pull and flanges that only push (rigid flanges on springs, active set). Weight of the print is left out (safe side).
   holddown         rod yield, washer, bench member, cap bearing, preload, rod length measured between the outer plates, rod holes.
+  load_path_gate   every piece that carries the rod preload from the cap down to the bench member must be in the FEA of the stack (mold_fea_stack.py), on the STL that is there now.
+  air_gaps         a post, washer, rod plate or bolted flange that bears on a plate with air right under it: the plate is a beam, not a seat. Fails unless the span is declared
+                   and the plate is in that FEA.
   release_gate     per piece: shrink grip + friction of the closing ring on its side faces, against a rated pull feature and the named puller.
 
 job keys read here (all optional; leaving one out makes the matching gate fail when it applies):
@@ -19,6 +22,8 @@ job keys read here (all optional; leaving one out makes the matching gate fail w
   "clearance": {"side_mm": 0.1}
   "pull_features": {regex: {"count": n, "rated_n": N each, "basis": where the rating comes from, "through_holes"?: n}}
   "puller": {"capacity_n": N, "basis": text}          "demold_order": [part codes, first out first]
+  "load_path": {"source": regex, "sink": regex, "report": mold_fea_stack.json, ...}     see load_path_gate and mold_fea_stack.py
+               "spans": [{"part": regex, "why": text}]                                   plates that bridge air on purpose
   "no_core": text                                     a mold with no core says so, otherwise a missing core group fails
   "physics": {"rods": {"parts": regex, "length_mm", "preload_n"}, "bench": {...}, "cap": {...}}   see holddown()."""
 import itertools
@@ -558,6 +563,142 @@ def holddown(up, P, parts, flag):
         if r["no_hole_in"]:
             flag("holddown_rod_hole", code(n), f"no hole for the rod in {', '.join(r['no_hole_in'])}")
     return out, top
+
+
+# ------------------------------------------------------------------ load path of the preload
+SEAT_REACH = 10.0              # MY CHOICE, mm: a seat counts as supported when something holds the underside of the plate within this distance
+PLATE_MAX = 40.0               # MY CHOICE, mm from the seat down to the underside: thicker than this is a block, and its bending is for the FEA alone
+AIR_MAX = 40.0                 # MY CHOICE, mm: air up to this deep under a plate is a hidden gap; deeper is an open structure (flanges of a hollow shell, a bench), which only the FEA can judge
+SEAT_MIN = 50.0                # mm2: smaller contacts carry no post
+
+
+def file_hash(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:16]
+
+
+def _downward(cons):
+    """{(upper, lower): (horizontal bearing area mm2, contact)}: faces closed to 0.25 mm that look at each other up and down, also leaning ones"""
+    out = {}
+    for c in cons:
+        k = (c["gap"] < 0.25) & (np.abs(c["N"][:, 2]) > 0.3)
+        net = float(-c["N"][k][:, 2].sum() * c["dA"])                       # > 0: a stands on b
+        if abs(net) > SEAT_MIN:
+            out[(c["a"], c["b"]) if net > 0 else (c["b"], c["a"])] = (abs(net), c)
+    return out
+
+
+def load_path(cons, source, sink):
+    """names of every piece the push on `source` can run through on its way down to `sink`"""
+    E = _downward(cons)
+    names = {n for c in cons for n in (c["a"], c["b"])}
+
+    def reach(start, step):
+        seen, todo = set(), list(start)
+        while todo:
+            n = todo.pop()
+            if n not in seen:
+                seen.add(n)
+                todo += step(n)
+        return seen
+    down = reach([n for n in names if re.search(source, n)], lambda n: [l for u, l in E if u == n])
+    up = reach([n for n in names if re.search(sink, n)], lambda n: [u for u, l in E if l == n])
+    return down & up
+
+
+def load_path_gate(job, parts, cons, rods, flag, hashes=None):
+    """rods: names of the rods in the model. report: what mold_fea wrote for job "load_path"."""
+    import json
+    import os
+    lp = job.get("load_path")
+    if not rods:
+        return None
+    if not lp:
+        flag("fea_missing_part", "rods", "the rods clamp a stack of pieces and no FEA of that stack is named (job load_path): cap, core, base and bench are unproven under the preload")
+        return None
+    path = load_path(cons, lp["source"], lp["sink"])
+    out = {"pieces": sorted(code(n) for n in path)}
+    if not path:
+        flag("fea_missing_part", "load path", f"no chain of touching pieces runs from {lp['source']!r} down to {lp['sink']!r}: the preload has nothing to go through")
+        return out
+    rep = lp.get("report")
+    if isinstance(rep, str):
+        rep = os.path.join(job.get("_dir", "."), rep)
+        if not os.path.isfile(rep):
+            flag("fea_missing_part", "load path", f"no FEA report at {lp['report']}: run cad mold_fea")
+            return out
+        with open(rep) as f:
+            rep = json.load(f)
+    rep = rep or {}
+    have = {code(n): v for n, v in rep.get("bodies", {}).items()}
+    for n in sorted(path):
+        v = have.get(code(n))
+        if v is None:
+            flag("fea_missing_part", code(n), "carries the rod preload and is not in the FEA of the stack")
+        elif hashes and v.get("sha") != hashes.get(code(n)):
+            flag("fea_missing_part", code(n), "the FEA of the stack was run on another version of this STL")
+    for b in rep.get("failing", []):
+        flag("fea_stack", "load path", b)
+    out["in_fea"] = sorted(have)
+    return out
+
+
+def air_gaps(job, parts, cons, flag, bolts=(), in_fea=()):
+    """for every flat seat that carries something: straight down through the plate, is the underside held within SEAT_REACH, or is there up to AIR_MAX of air? Leaning walls and the lowest
+    pieces are left out."""
+    from scipy.spatial import cKDTree
+    say = (job.get("load_path") or {}).get("spans", [])
+    E = _downward(cons)
+    below = {}
+    for (u, l), (_, c) in E.items():
+        k = (c["gap"] < 0.25) & (np.abs(c["N"][:, 2]) > 0.3)
+        below.setdefault(u, []).append(c["P"][k])
+    rows = []
+    for (u, l), (_, c) in sorted(E.items()):
+        k = (c["gap"] < 0.25) & (np.abs(c["N"][:, 2]) > 0.95)
+        if k.sum() * c["dA"] < SEAT_MIN or l not in below:                   # nothing under it at all: it stands on the ground or hangs, other gates look at that
+            continue
+        P, L = c["P"][k], parts[l]
+        loc, ri, tri = L.ray.intersects_location(P - [0, 0, 0.3], np.tile([0, 0, -1.0], (len(P), 1)), multiple_hits=False)
+        flat = (np.abs(L.face_normals[tri][:, 2]) > 0.95) & (P[ri][:, 2] - loc[:, 2] < PLATE_MAX)
+        loc, top = loc[flat], P[ri[flat]]
+        if len(loc) * c["dA"] < SEAT_MIN:
+            continue
+        S = np.vstack(below[l])
+        d, _ = cKDTree(S).query(loc)
+        gap = np.full(len(loc), np.inf)
+        for n, m in parts.items():
+            if n != l:
+                q, qi, _ = m.ray.intersects_location(loc - [0, 0, 0.01], np.tile([0, 0, -1.0], (len(loc), 1)), multiple_hits=False)
+                np.minimum.at(gap, qi, loc[qi][:, 2] - q[:, 2])
+        from scipy import ndimage                                            # seat by seat: one post on air is enough to fail
+        ij = np.floor((top[:, :2] - top[:, :2].min(0)) / 6.0).astype(int)
+        im = np.zeros(ij.max(0) + 1, bool)
+        im[tuple(ij.T)] = True
+        lab = ndimage.label(im, np.ones((3, 3)))[0][tuple(ij.T)]
+        for q in np.unique(lab):
+            j = lab == q
+            air = (d[j] > SEAT_REACH) & (gap[j] > 0.25) & (gap[j] < AIR_MAX)
+            if j.sum() * c["dA"] < SEAT_MIN or air.mean() <= 0.5:
+                continue
+            row = {"on": code(l), "from": code(u), "at_mm": top[j].mean(0).round(1).tolist(), "seat_mm2": round(float(j.sum() * c["dA"])), "air_mm": round(float(np.median(gap[j][air])), 1)}
+            why = next((s for s in say if re.search(s["part"], l) and str(s.get("why", "")).strip()), None)
+            if why and code(l) in in_fea:
+                row["span"] = why["why"]
+            else:
+                flag("air_gap", code(l), f"{code(u)} stands on it at {row['at_mm']} ({row['seat_mm2']} mm2) and {row['air_mm']} mm of air is under the plate, with no support within {SEAT_REACH:.0f} mm"
+                     + (": a declared span must also be in the FEA of the stack" if why else ""), at_mm=row["at_mm"])
+            rows.append(row)
+    for b in bolts:                                                          # a bolt over a hollow: the flanges do not touch around it, tightening bends them together
+        c = next(c for c in cons if {c["a"], c["b"]} == {b["a"], b["b"]})
+        d = c["P"] - b["at"]
+        t = d @ b["axis"]
+        a = float(((np.linalg.norm(d - np.outer(t, b["axis"]), axis=1) < 10) & (np.abs(t) < 3)).sum() * c["dA"])
+        if a < 50:
+            flag("air_gap", b["pair"], f"bolt at {np.round(b['at'], 1).tolist()}: the flanges touch over {a:.0f} mm2 within 10 mm of it, the rest is air", at_mm=np.round(b["at"], 1).tolist())
+            rows.append({"bolt": b["pair"], "touch_mm2": round(a)})
+    return rows
 
 
 # ------------------------------------------------------------------ release

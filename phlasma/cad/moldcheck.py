@@ -20,6 +20,7 @@ Physics (closed form, each cited):
   holddown          2x bridge bending (simple beam, centre load), rod tension on the tensile stress area (ASME B1.1), washer bearing
                     perpendicular to grain (NDS 2018 table 4A, SPF No.2 Fc_perp = 425 psi), end distance of the rod hole (NDS 12.5.1);
                     then the rest of the loop in mold_gates.py: rod yield, preload, bench member, cap, rod length and holes from the model.
+  load path         every piece that carries the rod preload is in the FEA of the stack (job "load_path", cad mold_fea), and no post, plate or bolt stands on air.
   joints, bolts, clearance, pull features: mold_gates.py (its docstring lists the job keys).
   shrink_grip       drying/autogenous shrinkage restrained by the core: hoop stress sigma = phi E_eff eps (PCI MNL-128 GFRC
                     shrinkage 0.05 to 0.10 %, ACI 209R creep reduction), thin ring interface pressure p = sigma t / r, demold force
@@ -61,6 +62,12 @@ DEFAULTS = {
     "bridge": {"b_mm": 38.0, "h_mm": 140.0, "length_mm": 820.0, "span_mm": 760.0, "E_mpa": 9000.0, "fb_mpa": 9.0},
     "washer": {"od_mm": 25.4, "id_mm": 9.9, "fc_perp_mpa": 2.93},
 }
+
+
+# a flag of one of these kinds fails the mold; the rest are warnings
+BLOCKING = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout", "bolts_missing",
+            "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack", "holddown_no_core", "holddown_rod", "holddown_rod_length", "holddown_rod_hole",
+            "holddown_preload", "holddown_unchecked", "holddown_bench", "holddown_cap", "bolt_room", "unfastened_pair", "no_clearance", "joint_lift", "pull_feature", "puller", "demold_order", "fea_missing_part", "fea_stack", "air_gap"}
 
 
 def _deep(d, u):
@@ -418,6 +425,13 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
             flag("holddown_end_distance", "bridge", f"rod hole is {end:.0f} mm from the bridge end; {7 * R['d_mm']:.0f} mm needed (7 d, NDS) before it splits")
         if bm["stress_mpa"] > Bm["fb_mpa"]:
             flag("holddown_bridge", "bridge", f"bridge bending {bm['stress_mpa']:.1f} MPa over {Bm['fb_mpa']} MPa")
+    # 2b. the preload: who carries it, is each of them in the FEA of the stack, and does any of them stand on air
+    rods_in = [n for n in solid_parts if re.search(R["parts"], n)]
+    if rods_in and up is not None and up > 0:
+        stack = {n: m for n, m in solid_parts.items() if n not in rods_in}
+        sc = MG.contacts(stack)
+        rep["load_path"] = MG.load_path_gate(job, stack, sc, rods_in, flag, job.get("_hashes"))
+        rep["air_gaps"] = MG.air_gaps(job, stack, sc, flag, bolts, (rep["load_path"] or {}).get("in_fea", ()))
     # 3. shrink grip on the core, per piece (demold force along the pull)
     grip = {}
     if core:
@@ -453,15 +467,14 @@ def run(job, out, log, **opts):
     j = dict(job)
     if not os.path.isabs(j["mold"]):
         j["mold"] = os.path.join(base, j["mold"])
+    import glob
+    j["_hashes"] = {MG.code(os.path.splitext(os.path.basename(p))[0]): MG.file_hash(p) for p in glob.glob(os.path.join(j["mold"], "*.stl"))}
     rep = analyse(j, log)
     path = os.path.join(out, "mold_report.json")
     with open(path, "w") as f:
         json.dump(rep, f, indent=1, default=float)
-    blocking = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout", "bolts_missing",
-                "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack", "holddown_no_core", "holddown_rod", "holddown_rod_length", "holddown_rod_hole",
-                "holddown_preload", "holddown_unchecked", "holddown_bench", "holddown_cap", "bolt_room", "unfastened_pair", "no_clearance", "joint_lift", "pull_feature", "puller", "demold_order"}
-    bad = [f for f in rep["flags"] if f["kind"] in blocking]
+    bad = [f for f in rep["flags"] if f["kind"] in BLOCKING]
     return {"outputs": {"report": path},
             "checks": {"mold_ok": {"pass": not bad, "blocking": [f"{f['kind']}:{f['where']}" for f in bad][:40],
-                                   "warnings": sorted({f['kind'] for f in rep['flags']} - blocking)}},
+                                   "warnings": sorted({f['kind'] for f in rep['flags']} - BLOCKING)}},
             "metrics": {"cast_l": rep["cast_l_below_rim"], "cast_kg": rep["cast_kg"], "wall_floor_mm": rep["wall_floor_mm"], "flags": len(rep["flags"])}}

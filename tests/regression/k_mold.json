@@ -1,0 +1,39 @@
+{
+ "_note": "K mold rev e (private repository, PHLASMA_KMOLD), 2 Jan 2027, simulation only. open_gates: what the design does not pass. The test reports them as an expected failure, never as passed; any other failing gate, a closed gate still listed here, or a moved number is an ordinary failure.",
+ "open_gates": {
+  "shrink_crack": "restrained shrinkage 1.50 MPa against 1.38 MPa early tensile strength, margin 0.92 of 1.25: a trial ring decides",
+  "fea_stack": "ten shell and core pieces read 10.2 to 13.0 MPa of 10 at bolts and window corners while the rods are tight"
+ },
+ "numbers": {
+  "cast_l_below_rim": 18.25,
+  "seal_bodies": 199,
+  "core_uplift_n": 2395.7,
+  "shrink_margin": 0.92,
+  "load_path": [
+   "BASE",
+   "CAP",
+   "HD4",
+   "HD7",
+   "KA3",
+   "KA5",
+   "KA6",
+   "KB2",
+   "KB3",
+   "KB4",
+   "KC3",
+   "KC4",
+   "KC6",
+   "KD3",
+   "KD4",
+   "KD6"
+  ],
+  "air_gaps": 0,
+  "stack_MPa": {
+   "BASE": 9.93,
+   "KA3": 7.69,
+   "KA5": 6.43,
+   "HD4": 3.99,
+   "HD7": 3.11
+  }
+ }
+}
