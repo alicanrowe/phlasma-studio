@@ -16,6 +16,7 @@ WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about 
 RIB_TALL = 10.0        # a milled rib stands at most this many times its thickness. xometry.com/resources/machining/cnc-machining-thin-walls (search extract, 2 Jan 2027: no larger than 10:1 to keep the cost down); rapiddirect.com/blog/cnc-thin-wall-machining-guide (read) gives 15:1 as the limit for any wall
 SLIM = 6.0             # a bracket is at least its reach over this wide, and WIDE mm, so that it does not twist on its screws or look like a strip. MY CHOICE
 WIDE = 20.0
+WOOD_R = 20.0          # the largest curve sawn into the corner of a wooden bracket unasked: the corner is pressed together, so a larger one only lifts the arm off its screws. MY CHOICE
 STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
@@ -139,7 +140,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         p.params[r] = pinned[0][1]["value_mm"]
     soft = not sheet and not pinned and not asked
     if soft:
-        p.let(r, MAX(3.0, UP(K(0.5, MAX(tA, tB)))))
+        p.let(r, MAX(3.0, MIN(WOOD_R if wood else FAR, UP(K(0.5, MAX(tA, tB))))))
     inA = [f for f in A if f.coord(b) is not None]          # faces of leg A with a known height
     gap = S(K(2, r), K(2.5, tA), CLR) if sheet else S(r, CLR)          # a bend needs its holes further off
     if pb is None:          # the corner goes just past leg A's screws, on the side that leaves the inside of the L free

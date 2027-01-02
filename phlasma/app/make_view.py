@@ -13,6 +13,7 @@ import threading
 from ..cad import fits
 from . import anchors, make_spec, taken
 from .make_spec import material
+from ..request import timber
 from ..request.units import G0
 from .runs import _obj, _read, _write
 
@@ -217,7 +218,7 @@ def _face(r, N, iid, rest, yes):
     if rest == "thread length":
         return {"name": "Enough thread for the screws", "question": "Is there enough thread to hold?", "inputs": N.mine(iid, "screw", "hole") + N.holds, "say": "How deep the thread is, in screw diameters, against a rule of thumb for this material."}
     if rest == "edge distance":
-        return {"name": f"{Hs} are far enough from the edge", "question": "Is there enough metal between each hole and the nearest edge?" if N.spec.get("process") != "fdm" else "Is there enough material between each hole and the nearest edge?", "inputs": N.mine(iid, "screw", "dx", "dy") + [k for k in N.keys if k.startswith("size_")], "say": "From the middle of the hole to the nearest edge, in hole diameters. The steel building code asks for 1.2.", "rule": True}
+        return {"name": f"{Hs} are far enough from the edge", "question": "Is there enough metal between each hole and the nearest edge?" if N.spec.get("process") != "fdm" else "Is there enough material between each hole and the nearest edge?", "inputs": N.mine(iid, "screw", "dx", "dy") + [k for k in N.keys if k.startswith("size_")], "say": "From the middle of the hole to the nearest edge, in hole diameters. The steel building code asks for 1.2." if not timber.solid(N.spec) else "From the middle of the hole to the nearest edge, in hole diameters. The Wood Handbook asks for 1.5.", "rule": True}
     if rest == "strength at the fixed face":
         return {"name": "Strong enough where it is held", "question": "Does the section at the mounting hold?", "inputs": N.strong(), "say": "Worked out by hand for the section where the part is held, as a beam that is pulled and bent."}
     hand = {"bolt bearing": ("Screws don\u2019t crush the holes", "Is there enough material behind each screw?", "The side push on each screw, over the area it presses on."), "bolt tear-out": ("Screws don\u2019t tear out to the edge", "Is there enough material between each screw and the edge?", "The side push on each screw, over the two strips it would have to tear out."),
