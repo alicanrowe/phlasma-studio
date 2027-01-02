@@ -403,7 +403,7 @@ function running(l, base, n) {
     runBox = { head: h('h2', {}), steps: h('ol', { class: 'steps' }), usual: h('p', { class: 'dim-text' }), plot: h('div', { class: 'plot' }), again: h('button', { type: 'button', class: 'solid', hidden: true, onclick: () => solve(), text: 'Solve with your change instead' }) };
     panel.replaceChildren(h('div', { class: 'run' }, h('div', { class: 'run-head' }, runBox.head, clock), bar, runBox.usual, runBox.plot, runBox.steps, h('div', { class: 'acts' }, runBox.again, h('button', { type: 'button', class: 'line', onclick: halt, text: base ? 'Stop and keep the last version' : 'Stop' }))));
     about.replaceChildren(); first.replaceChildren(); last.replaceChildren();
-    clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = clockWords(t); const late_ = t > Math.max(60, (c?.usual || 45) * 1.4); if (late_ !== runBox.late) { runBox.late = late_; paint(); } const u = l.usual || 30, byTime = t < u ? (0.86 * t) / u : 0.86 + 0.12 * (1 - Math.exp((u - t) / u)), q = runBox.q = Math.max(runBox.q || 0, c?.plan ? along(c, performance.now()) : byTime); bar.firstChild.style.transform = `scaleX(${q})`; }; // time against how long these take, so it only ever goes forward, also after a reload
+    clearInterval(tick); const beat = () => { const t = (performance.now() - l.t0) / 1000, c = get().live; clock.textContent = clockWords(t); const late_ = t > Math.max(60, (c?.usual || runBox.kind || 45) * 1.4); if (late_ !== runBox.late) { runBox.late = late_; paint(); } const u = l.usual || 30, byTime = t < u ? (0.86 * t) / u : 0.86 + 0.12 * (1 - Math.exp((u - t) / u)), q = runBox.q = Math.max(runBox.q || 0, c?.plan ? along(c, performance.now()) : byTime); bar.firstChild.style.transform = `scaleX(${q})`; if (c?.id === l.id) { c.left = togo(c, t); spell(c); } }; // time against how long these take, so it only ever goes forward, also after a reload
     beat(); tick = setInterval(beat, 250);
   }
   side.classList.toggle('gone', !!l.gone); runBox.again.hidden = !n;
@@ -411,7 +411,23 @@ function running(l, base, n) {
   runBox.head.textContent = l.gone ? 'Phlasma isn’t answering' : wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Working out the sizes';
   const done = l.steps.slice(0, -1).slice(-5), seen = new Set(l.steps.map((x) => x.name)), next = (l.plan || []).filter((x) => !seen.has(x.name) && x.share > 0.02 && !wait), rows = [...done.map((x) => ['pass', x.name]), ...(cur && !wait ? [['now', cur.name]] : []), ...next.map((x) => ['next', x.name])], sig = rows.map((x) => x.join()).join(';'); if (runBox.sig !== `${key}${sig}`) { runBox.sig = `${key}${sig}`; runBox.steps.replaceChildren(...rows.map(([k, x]) => h('li', { class: k }, k === 'pass' ? mark('pass') : h('i', { 'aria-hidden': 'true' }), x))); }
   if (l.tries.length > 1 && runBox.n !== l.tries) { runBox.n = l.tries; runBox.plot.replaceChildren(l.tries[0].g && l.tries[0].r != null ? weights(l.tries) : plot(l.tries)); }
-  runBox.usual.textContent = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${l.detail && !l.tries.length ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : ''}${runBox.late ? (l.tries.length > 1 && l.tries[0].r != null && !l.tries.some((x) => x.ok) ? `None of the ${l.tries.length} designs tried so far holds the load. It keeps looking, and if none does it says what would help.` : 'This one is taking longer than most, but it’s still going.') : l.usual ? `About ${seconds(l.usual)}.` : info_(l)}`;
+  spell(l);
+}
+
+/** the line under the bar: what it is on, and how long is left */
+function spell(l) {
+  const text = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${l.detail && !l.tries.length ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : ''}${runBox.late && l.tries.length > 1 && l.tries[0].r != null && !l.tries.some((x) => x.ok) ? `None of the ${l.tries.length} designs tried so far holds the load. It keeps looking, and if none does it says what would help.` : runBox.late ? `This one is taking longer than most, but it’s still going.${l.left ? ` ${l.left}` : ''}` : l.left || l.usual ? l.left || `About ${seconds(l.usual)}.` : info_(l)}`;
+  if (runBox.usual.textContent !== text) runBox.usual.textContent = text;
+}
+
+/** how long is left, in words, worked out again as it runs: from how long this kind takes, and more and more from how far this one has got. Nothing until there is something to go by */
+function togo(l, t) {
+  if (l.gone || l.status === 'queued' || t < 3) return '';
+  const kin = l.usual ? null : get().runs.filter((r) => r.id !== l.id && r.verb === l.verb && r.title === l.title && r.status === 'verified' && r.seconds).slice(0, 3).map((r) => r.seconds).sort((a, b) => a - b), kind = l.usual || kin?.[kin.length >> 1] || null; runBox.kind = kind; // a made part goes by the last ones of its kind made here
+  if (l.verb === 'make' && l.pct >= 62 && !l.half) l.half = t; // the search is over and the finer check starts: on parts timed here that is about half-way
+  const f = l.plan ? along(l, performance.now()) : 0, byKind = kind ? kind - t : null, byRun = l.verb === 'make' ? (l.pct >= 90 ? 0.08 * t : l.half ? Math.max(2 * l.half - t, 0.15 * t) : null) : f > 0.08 ? (t * (1 - f)) / f : null, w = l.verb === 'make' ? 0.7 : f, best = byKind > 0 && byRun != null && !(l.pct >= 90) ? byKind * (1 - w) + byRun * w : byRun ?? (byKind > 0 ? byKind : null); if (best == null) return '';
+  const end = runBox.end = runBox.end == null || l.pct >= 90 ? t + best : runBox.end + (t + best - runBox.end) * 0.04, s = end - t; // eased, so one slow step doesn't make it jump
+  return s < 6 ? 'A few seconds to go.' : s < 57 ? `About ${Math.ceil(s / 5) * 5} seconds to go.` : s < 90 ? 'About a minute to go.' : `About ${Math.round(s / 60)} minutes to go.`;
 }
 
 /** how far along a run is, by where its steps usually fall in time: the last one of this kind says how long each took */

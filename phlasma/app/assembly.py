@@ -249,6 +249,13 @@ def behind(solid):
     return solid & Pos((b.min.X + b.max.X) / 2, 0, (b.min.Z + b.max.Z) / 2) * Box(b.size.X + 2, b.max.Y + 1, b.size.Z + 2, align=(Align.CENTER, Align.MIN, Align.CENTER))
 
 
+def but_front(solid):
+    """a solid with its upper front quarter taken out (y under 0, z over 0): a hub opened this way is still seen to go round its shaft"""
+    from build123d import Align, Box
+    b = solid.bounding_box()
+    return solid - Box(2 * b.size.X + 2, b.size.Y + 1, b.size.Z + 1, align=(Align.CENTER, Align.MAX, Align.MIN))
+
+
 def screw_jack(job, s, man, get):
     from ..cad import screw_jack as SJ
     from ..cad.materials import MOTORS
@@ -341,36 +348,88 @@ def spur_gear(job, s, man, get):
         # the key fills its seats, and the shaft's own seat is closed just past it (DIN 6885-1 form A has a closed seat), so nothing is left standing open
         r, k, over = w["shaft_mm"] / 2, w["key"], 1.2 * w["shaft_mm"]
         up = F + w["hub_l"]
-        lo = up - k["L"]
-        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + PROUD * r, over + lo - 0.1, over + up + 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="polished", grain=[0, 0, 1]))
-        sunk = min(0.12 * k["L"], 0.45 * k["b"])          # pushed in past the face, as it is left when it is driven home, so its seat shows round it
+        lo, proud = up - k["L"], 0.12 * k["b"]
+        parts.append(hardware(f"{name}_shaft", f"{name.capitalize()} shaft", H.move(keyed_bar(r, k, over + up + PROUD * r, over + lo - 0.1, over + up + proud + 0.1), 0, 0, -over), "1018_cold_drawn", parts[p]["pose"], finish="polished", grain=[0, 0, 1]))
+        # the key stands a little out of the gear's face, so it is seen as a key in its seat
         y = r + k["t2"] - 0.1 - k["h"]                                                            # the key stands 0.1 mm clear of the top of its seat
-        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo, up - sunk, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
+        parts.append(hardware(f"{name}_key", f"{name.capitalize()} key, {k['b']:g} by {k['h']:g} by {k['L']:g}", H.box(-k["b"] / 2, k["b"] / 2, y, y + k["h"], lo + proud, up + proud, min(0.06 * r, 0.2)), "1018_cold_drawn", parts[p]["pose"], finish="ground", grain=[0, 0, 1]))
         turn += [rides(f"{name}_{q}_turn", f"{name}_{q}", turn[p]) for q in ("shaft", "key")]
     return parts, turn
 
 
 def toothed(outline, F, w):
-    """(mesh, volume) of a gear on z = 0 to F with its bore, key seat and boss, or in one piece with its shaft: the same solid the generator writes"""
+    """(mesh, volume) of a gear on z = 0 to F with its bore, key seat, recessed faces and boss, or in one piece with its shaft: the same solid the generator writes"""
     import numpy as np
     from ..cad.spur_gear import bore_outline
-    (V, T, N), vol = prism(outline, F)
-    sides = (T < 2 * (len(outline) + 1)).all(1)                                                # the two fanned faces go: they get a hole
-    teeth = V, T[~sides], N
-    ring = lambda r, n=72: r * np.c_[np.cos(np.arange(n) * 2 * np.pi / n), np.sin(np.arange(n) * 2 * np.pi / n)]
+    teeth, rim, ends = tooth_ring(outline, F, w.get("tip") or 0.0)
+    ring = lambda r, n=96: r * np.c_[np.cos(np.arange(n) * 2 * np.pi / n), np.sin(np.arange(n) * 2 * np.pi / n)]
     face = lambda loops, z, nz: H.flat(loops, (0, 0, nz), lambda q: np.c_[q, np.full(len(q), z)])
-    r = w["shaft_mm"] / 2
+    area = lambda P: 0.5 * float((P[:, 0] * np.roll(P, -1, 0)[:, 1] - np.roll(P, -1, 0)[:, 0] * P[:, 1]).sum())
+    r, vol = w["shaft_mm"] / 2, area(np.asarray(outline, float)) * F - ends
     if w["kind"] == "shaft":
         b, c = w["stub"], 0.06 * r
-        ends = [H.lathe([(r, F), (r, F + b - c), (r - c, F + b), (0, F + b)], 72), H.lathe([(0, -b), (r - c, -b), (r, -b + c), (r, 0)], 72)]
-        return H.join(teeth, face([outline, ring(r)], 0, -1), face([outline, ring(r)], F, 1), *ends), vol + 2 * b * math.pi * r * r
-    hole, hub, R = np.array(bore_outline(w)), w["hub_l"], w["hub_d"] / 2
-    out = [teeth, face([outline, hole], 0, -1), well(hole, 0, F + hub), face([outline, ring(R)] if hub else [outline, hole], F, 1)]
+        stubs = [H.lathe([(r, F), (r, F + b - c), (r - c, F + b), (0, F + b)], 72), H.lathe([(0, -b), (r - c, -b), (r, -b + c), (r, 0)], 72)]
+        return H.join(*teeth, face([rim, ring(r)], 0, -1), face([rim, ring(r)], F, 1), *stubs), vol + 2 * b * math.pi * r * r
+    hole, hub, R, q = np.array(bore_outline(w)), w["hub_l"], w["hub_d"] / 2, w.get("web")
+    out = [*teeth, well(hole, 0, F + hub)]
+    if q:
+        a, b, h, c = q["r_in"], q["r_out"], q["depth"], q["corner"]
+        t = np.linspace(0, math.pi / 2, 7)
+        floor = [(b, 0.0), *[(b - c + c * math.cos(x), h - c + c * math.sin(x)) for x in t], *[(a + c - c * math.sin(x), h - c + c * math.cos(x)) for x in t], (a, 0.0)]
+        out += [H.lathe([(x, F - y) for x, y in floor], 96), H.lathe([(x, y) for x, y in floor[::-1]], 96), face([rim, ring(b)], 0, -1), face([rim, ring(b)], F, 1), face([ring(a), hole], 0, -1)]
+        out += [face([ring(a), ring(R)], F, 1)] if hub and a > R + 1e-6 else [] if hub else [face([ring(a), hole], F, 1)]
+        corner = c * c * (1 - math.pi / 4) * 2 * math.pi                                       # what one rounded corner leaves standing, by Pappus
+        vol -= 2 * (math.pi * (b * b - a * a) * h - corner * (a + b))
+    else:
+        out += [face([rim, hole], 0, -1), face([rim, ring(R)] if hub else [rim, hole], F, 1)]
     if hub:
-        out += [H.lathe([(R, F), (R, F + hub)], 72), face([ring(R), hole], F + hub, 1)]
-    P, Q = hole, np.roll(hole, -1, 0)
-    area = 0.5 * float((P[:, 0] * Q[:, 1] - Q[:, 0] * P[:, 1]).sum())
-    return H.join(*out), vol - area * (F + hub) + hub * math.pi * R * R
+        out += [H.lathe([(R, F), (R, F + hub)], 96), face([ring(R), hole], F + hub, 1)]
+    return H.join(*out), vol - area(hole) * (F + hub) + hub * math.pi * R * R
+
+
+def tooth_ring(outline, F, c):
+    """([meshes], rim, volume): the flanks of a gear's teeth with the tips broken by c at 45 degrees at both faces, the outline of the flat face that is left, and what the breaks took off"""
+    import numpy as np
+    P = np.asarray(outline, float)
+    R = np.linalg.norm(P, axis=1)
+    lim = R.max() - c
+    if c:                                                                                      # a point where each flank crosses the circle the break starts on
+        Q = []
+        for p, q, a, b in zip(P, np.roll(P, -1, 0), R, np.roll(R, -1)):
+            Q.append(p)
+            if (a - lim) * (b - lim) < 0 and min(abs(a - lim), abs(b - lim)) > 1e-6:
+                u, e = p, q - p
+                k2, k1, k0 = e @ e, u @ e, u @ u - lim * lim
+                t = [(-k1 + s * math.sqrt(k1 * k1 - k2 * k0)) / k2 for s in (1, -1)]
+                Q.append(p + e * next(x for x in t if 0 <= x <= 1))
+        P = np.array(Q)
+        R = np.linalg.norm(P, axis=1)
+    (V, T, N), _ = prism(P, F)
+    n = len(P)
+    T = T[~(T < 2 * (n + 1)).all(1)]
+    low = np.maximum(0.0, R - lim)                                                             # how far the break has come down at each point
+    k = 2 * (n + 1)
+    nxt = np.roll(np.arange(n), -1)
+    V = V.copy()
+    for j, (drop, z) in enumerate(((low, 0), (low, F), (low[nxt], 0), (low[nxt], F))):
+        V[k + j * n:k + (j + 1) * n, 2] = z + drop if z == 0 else z - drop
+    rim = P * np.minimum(1.0, lim / R)[:, None]
+    out = [(V[k:], T - k, N[k:])]
+    if not c:
+        return out, rim, 0.0
+    up = low > 1e-9
+    i = np.flatnonzero(up | up[nxt])
+    j, slope, took = nxt[i], np.c_[P / R[:, None], np.ones(n)] / math.sqrt(2), 0.0
+    for z, sgn in ((0.0, -1.0), (F, 1.0)):
+        v = np.concatenate([np.c_[rim, np.full(n, z)], np.c_[P, z - sgn * low]])
+        nn = np.tile(slope * (1, 1, sgn), (2, 1))
+        out.append(H._face(v, np.concatenate([np.c_[i, i + n, j + n], np.c_[i, j + n, j]]), nn))
+    for q in i:                                                                                # the wedge over each strip, its depth growing with the distance past the circle
+        for tri in ((q, q + n, nxt[q] + n), (q, nxt[q] + n, nxt[q])):
+            at = [(rim[x], 0.0) if x < n else (P[x - n], low[x - n]) for x in tri]
+            (x0, d0), (x1, d1), (x2, d2) = at
+            took += abs((x1[0] - x0[0]) * (x2[1] - x0[1]) - (x2[0] - x0[0]) * (x1[1] - x0[1])) / 2 * (d0 + d1 + d2) / 3
+    return out, rim, 2 * took
 
 
 def well(loop, z0, z1):
@@ -459,15 +518,18 @@ def key_room(job, s):
 
 
 def shaft_key(job, s, man, get):
-    from build123d import Box, Cylinder, Pos, Axis
+    from build123d import Axis, Box, Cylinder, Pos, chamfer
     b, h, L, hub = float(s["key_width_mm"]), float(s["key_height_mm"]), float(s["key_length_mm"]), float(job["hub_length_mm"])
     d, ro, stub = key_room(job, s)
     key, f = get("key", lambda: Box(L, b, h))
     seat = Pos(0, 0, d / 2)                                    # half the key in the shaft and half in the hub, as the crushing check takes it
     shaft = Cylinder(d / 2, stub).rotate(Axis.Y, 90) - seat * Box(L, b, h)
-    ring = (Cylinder(ro, hub) - Cylinder(d / 2, hub + 2)).rotate(Axis.Y, 90) - seat * Box(hub + 2, b, h)
+    # the hub of a wheel, drawn in proportion: a boss with its edges broken, and the root of the wheel's disc round its middle
+    c, disc = 0.06 * ro, min(0.3 * hub, 0.5 * ro)
+    boss = chamfer(Cylinder(ro, hub).edges(), c) + chamfer(Cylinder(1.3 * ro, disc).edges(), c / 2)
+    ring = (boss - Cylinder(d / 2, hub + 2)).rotate(Axis.Y, 90) - seat * Box(hub + 2, b, h)
     parts = [part("key", "Key", key, job.get("key_material", "1018_cold_drawn"), at(z=d / 2), f, finish="ground", grain=[1, 0, 0]), hardware("shaft", "Shaft", shaft, job.get("shaft_material", "1018_cold_drawn"), finish="polished", grain=[1, 0, 0]),
-             hardware("hub", "Hub, outside size not set", ring, job.get("hub_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0], cut=lambda: behind(ring))]
+             hardware("hub", "Hub, outside size not set", ring, job.get("hub_material", "1018_cold_drawn"), finish="turned", grain=[1, 0, 0], cut=lambda: but_front(ring))]
     return parts, []
 
 

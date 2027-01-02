@@ -1,10 +1,10 @@
 // The proof: every measured check as a bar against one line, what's needed, so a failure is a bar that stops short.
-// Close ones are shown; what has plenty to spare is folded away with the yes-or-no checks.
+// The three closest to their limit are shown, and everything that fails. The rest is folded away, what was asked for and the yes-or-no checks with it.
 import { calm, h, mark, maths } from './dom.js';
 import { count, low, regroup, times } from './format.js';
 import { answer, checkWords, ratio, working } from './plain.js';
 
-const MOST = 4, LINE = 0.4; // where the limit sits across the bars
+const MOST = 3, LINE = 0.4; // where the limit sits across the bars
 /** an even scale from nothing: a bar twice as long is twice as strong. What goes past the edge is drawn broken, and its figure says how far it goes */
 const at = (r) => (r == null ? 0 : Math.min(1, Math.max(0, r) * LINE)), broken = (r) => r * LINE > 1;
 const scale = () => h('div', { class: 'scale', 'aria-hidden': 'true' }, h('span', { class: 'zero', text: '0' }), h('span', { class: 'need', style: { '--x': `${LINE * 100}%` }, text: 'what’s needed' }), h('span', { style: { '--x': `${LINE * 200}%` }, text: 'twice that' }));
@@ -34,7 +34,7 @@ export class Proof {
     const rows = ranked(view), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !(x.c.back && pass(x)) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
     // the few closest to their limit are shown, and everything that fails. A rule of thumb that is only just met stays in sight under its own name
     const near = rows.filter(barred), cloth = view.module === 'garment', scaled = near.some((x) => !pass(x) || !broken(x.r)) ? near : [], // a scale that every bar runs off says nothing
-      shown = cloth ? scaled.filter((x) => !pass(x) || !broken(x.r)) : scaled, bars = shown.length > MOST + 1 ? shown.filter((x, n) => n < MOST || !pass(x)) : shown, far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
+      shown = cloth ? scaled.filter((x) => !pass(x) || !broken(x.r)) : scaled, bars = shown.filter((x, n) => n < MOST || !pass(x)), far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
     const thumb = rest.filter((x) => rule(x) && x.r < 1.1), bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c) && !x.c.back), ok = rest.filter((x) => pass(x) && (!match(x.c) || x.c.back) && !thumb.includes(x)), own = rule;
     const cause = view.failure?.cause, mine = cause ? rows.filter((x) => x.c.status === 'fail' && (cause.keys || [cause.key]).some((k) => (x.c.inputs || []).includes(k))) : [], one = mine.length > 2 ? new Set(mine) : new Set();
     if (one.size) { // one cause is one line, with everything it breaks inside
@@ -42,17 +42,16 @@ export class Proof {
         h('span', { class: 'track', 'aria-hidden': 'true' }, h('span', { class: 'bar', style: { '--to': at(top.r), '--from': at(top.r) } }), h('span', { class: 'gap', style: { left: `${at(top.r) * 100}%`, width: `${Math.max(0, LINE - at(top.r)) * 100}%` } }))), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, mine.map((x) => this.row(x, before.get(x.c.name)))));
       kids.push(scale(), h('div', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, d));
     }
-    const loose = (l) => l.filter((x) => !one.has(x)), askedRows = () => { if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name))))); };
-    if (cloth) { const first = fitOf(view); asked.sort((a, b) => first.includes(b.c) - first.includes(a.c)); askedRows(); }
+    let beyond = []; const loose = (l) => l.filter((x) => !one.has(x)), askedRows = () => { if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name))))); };
+    if (cloth) { const first = fitOf(view); asked.sort((a, b) => first.includes(b.c) - first.includes(a.c)); beyond = asked.splice(MOST); askedRows(); }
     if (loose(bad).length) kids.push(h('ol', { class: 'plainrows' }, loose(bad).map((x) => this.row(x, before.get(x.c.name)))));
     if (loose(bars).length) kids.push(...(one.size ? [] : [scale()]), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, loose(bars).map((x) => this.row(x, before.get(x.c.name)))));
     if (thumb.length) kids.push(h('h3', { class: 'group', text: thumb.length === 1 ? 'Rule of thumb' : 'Rules of thumb' }), h('ol', { class: 'plainrows' }, thumb.map((x) => this.row(x, null, true))));
-    if (!cloth) askedRows();
-    const kept = far.length + ok.length;
+    const folded = cloth ? beyond : asked, kept = far.length + folded.length + ok.length;
     if (kept) {
-      const some = bars.length + asked.length + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
-      const d = h('details', { class: 'more', open: this.more || [...far, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
-        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${far.length && ok.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
+      const some = bars.length + (cloth ? asked.length : 0) + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
+      const d = h('details', { class: 'more', open: this.more || [...far, ...folded, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
+        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${(far.length && ok.length) || folded.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, folded.length ? h('ol', { class: 'plainrows asked' }, folded.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);

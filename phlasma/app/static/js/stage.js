@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
 import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, sized, withUnit } from './format.js';
+import { outline } from './outline.js';
 import { partName, ratio } from './plain.js';
 import { Dims, crosses, cuts } from './view3d/dims.js';
 import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
@@ -43,7 +44,7 @@ export class Stage {
     this.back = h('button', { type: 'button', class: 'quiet', hidden: true, onclick: () => this.v.home(), text: 'Reset the view' });
     this.cut = h('button', { type: 'button', class: 'switch', hidden: true, role: 'switch', 'aria-checked': 'false', onclick: () => this.slice() });
     this.old = h('button', { type: 'button', class: 'quiet', hidden: true, 'aria-pressed': 'false', onclick: () => this.toggleOld() });
-    this.msg = h('div', { class: 'stage-msg', hidden: true }); this.first = h('img', { class: 'first', alt: '', hidden: true }); this.first.onerror = () => { this.first.hidden = true; };
+    this.msg = h('div', { class: 'stage-msg', hidden: true }); this.first = h('div', { class: 'first', hidden: true });
     this.el = h('section', { class: 'stage', 'aria-label': 'The part' }, h('div', { class: 'stage-main' }, h('div', { class: 'canvas-box' }, this.canvas, this.first, this.shade, this.over, this.tags), this.figure, this.say, this.msg, h('div', { class: 'stage-top' }, this.back, this.old, this.cut)), h('div', { class: 'stage-foot' }, this.ctl, this.tabs));
     this.main = this.el.firstChild; this.gl = webglWorks(); this.pins = {}; this.held = new Set();
     if (this.gl) {
@@ -443,8 +444,12 @@ export class Stage {
   async wait(verb, inputs, near, still) {
     if (!this.gl) return; const val = (k) => inputs.find((i) => i.key === k)?.value, O = val('opening_mm'), T = val('throat_mm'), say = (own) => this.caption('', own ? 'A rough shape for now. Its own sizes are still being worked out.' : 'A part of this kind, not yet yours.'), put = () => { this.canvas.style.visibility = ''; this.mode = 'trial'; this.kind = verb; this.misty = true; this.dims.hide(true); this.v.mist(); this.v.pad = { l: 80, r: 80, t: 40, b: 40 }; this.v.resize(); this.v.fit([], viewFor(verb, this.v.ext), false); };
     if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
-    if (verb === 'make') { this.first.hidden = true; this.caption('', 'Your part is drawn here as soon as there is a first design to show.'); return; } // it can be any kind of part, and a picture of another kind is worse than none
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (!still() || this.mode === 'part') return; this.v.resize(); const A = this.v.area, k = Math.min(1, (A.x1 - A.x0) / 760, (A.y1 - A.y0) / 560); this.first.src = `/img/${verb}.webp`; Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${640 * k}px` }); this.first.hidden = false; this.caption('', 'A part of this kind, not yet yours. Its sizes are being worked out.'); // its home picture, faint, until there is a shape
+    if (verb === 'make') { // it can be any kind of part, and a picture of another kind is worse than none: what was asked for is drawn in lines
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (!still() || this.mode === 'part') return; this.v.resize(); const A = this.v.area, o = outline(inputs, A.x1 - A.x0, A.y1 - A.y0);
+      if (o) { this.first.replaceChildren(o.el); Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${A.x1 - A.x0}px` }); } this.first.classList.add('lines'); this.first.hidden = !o;
+      this.caption('', !o ? 'Your part is drawn here as soon as there is a first design to show.' : o.dashed ? 'An outline of what you asked for. The dashed lines are still being worked out.' : 'An outline of what you asked for. The part is being drawn.'); return;
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (!still() || this.mode === 'part') return; this.v.resize(); const A = this.v.area, k = Math.min(1, (A.x1 - A.x0) / 760, (A.y1 - A.y0) / 560); this.first.classList.remove('lines'); this.first.replaceChildren(h('img', { src: `/img/${verb}.webp`, alt: '', onerror: () => { this.first.hidden = true; } })); Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${640 * k}px` }); this.first.hidden = false; this.caption('', 'A part of this kind, not yet yours. Its sizes are being worked out.'); // its home picture, faint, until there is a shape
     if (!near) return;
     const w = await api.view(near.id).catch(() => null); if (!w?.parts?.length || !still()) return;
     const ok = await this.v.showParts(w.parts, w.joints, (p) => api.file(w.id, p)); if (!ok) return; if (!still() || this.mode === 'part') return; this.first.hidden = true; put(); say(false);

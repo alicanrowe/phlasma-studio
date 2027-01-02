@@ -90,7 +90,8 @@ export const NEAR = { uMidW: { value: new Vector3() }, uInv: { value: 0 } };
 export const NEAR_ENV = ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );', (x) => `${x} reflectVec = normalize( reflectVec + ( vPhW - uMidW ) * uInv + vPhO );`);
 /** how each way of making a face looks. flat / side: roughness on the wide faces and on the edges; lay: how directional the marks are; mark: how deep */
 const FINISH = {
-  plate: { mode: 1, flat: 0.29, side: 0.42, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet
+  plate: { mode: 1, flat: 0.29, side: 0.50, lay: 0.36, mark: 0.075 },     // brushed along the sheet, its edge cut by a waterjet: duller, scored through the thickness
+  milled: { mode: 1, flat: 0.31, side: 0.33, lay: 0.10, mark: 0.085, mill: 1 }, // cut from a block: the cutter leaves overlapping arcs on every flat face
   turned: { mode: 2, flat: 0.27, side: 0.25, lay: 0.60, mark: 0.08 },    // rings round the axis
   ground: { mode: 2, flat: 0.29, side: 0.29, lay: 0.34, mark: 0.045 },  // a grinding wheel: even, fine, no single line stands out
   polished: { mode: 2, flat: 0.13, side: 0.11, lay: 0.15, mark: 0.02 },
@@ -114,9 +115,11 @@ export function finishOf(part, box, geos = []) {
   const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
-  return { id, ...f, round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null };
+  return { id, ...f, round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null, quarter: !!part?.quarter };
 }
 
+/** sheet stock, whose cut edge is plainly another surface than its face */
+const thin = (e) => { const [a, b] = [...e].sort((x, y) => x - y); return a < 0.4 * b; };
 /** a real surface: the run's own colour, metalness and roughness, and the marks the tool left in it */
 export function surface(m, cloth = false, fin = null) {
   const mat = new MeshPhysicalMaterial({ color: new Color(...(m?.color || [0.7, 0.7, 0.71])), metalness: m?.metalness ?? 0.9, roughness: m?.roughness ?? 0.4, side: cloth ? DoubleSide : FrontSide });
@@ -124,26 +127,28 @@ export function surface(m, cloth = false, fin = null) {
   if (!fin) return mat; if (isWood(m?.id)) return wood(m.id, fin);
   const steel = !fin.color && mat.metalness > 0.8 && /steel|^1018|^304|^316|^4140|^A36|^A1008|^S235|^S355|^C45|galvanised/i.test(m?.id || ''); // side by side, steel is the darker, cooler-looking of the two and takes a finer grain
   if (steel && fin.id !== 'polished') mat.color.multiplyScalar(0.62);
-  if (fin.color) mat.color.setRGB(...fin.color);
+  if (fin.color) mat.color.setRGB(...fin.color); if (fin.id !== 'bronze') { const c = mat.color, lo = Math.min(c.r, c.g, c.b), hi = Math.max(c.r, c.g, c.b); if (hi - lo < 0.05 * hi) c.setRGB(...Array(3).fill((c.r + c.g + c.b) / 3)); } // grey metal is grey: no tint
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
   mat.roughness = fin.flat;
   const lay = fin.lay > 0, dark = Math.max(mat.color.r, mat.color.g, mat.color.b) < 0.09;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uMill: { value: fin.mill ? Math.min(0.55 * [...fin.ext].sort((a, b) => a - b)[1], 32) : 0 }, uEdge: { value: fin.mill ? 0.85 : fin.id === 'plate' && thin(fin.ext) ? 0.46 : 0.84 }, uCut: { value: fin.cut ?? 0 }, uQuarter: { value: fin.quarter ? 1 : 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
   mat.userData.seat = (key) => { u.uSeatA.value.set(...key.bbox[0]).addScalar(-0.5); u.uSeatB.value.set(...key.bbox[1]).addScalar(0.5); };
   mat.userData.grain = u.uGrain; mat.userData.fine = steel ? 1.9 : 1.25;
   mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${dark}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough, uSeatA, uSeatB; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv, uMill, uEdge; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough, uSeatA, uSeatB; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
       .replace('#include <shadowmap_pars_fragment>', `${SOFT}\n#include <shadowmask_pars_fragment>`)
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
         #if PH_MODE == 1
           // wide faces: brushed along the sheet. edges: fine lines through the thickness, as a jet of water leaves them
           vec3 run = normalize(cross(uAxis, oN) + 1e-5); vec3 acr = normalize(cross(uAxis, uLay)); sp = end > 0.5 ? vec2(dot(q, uLay), dot(q, acr)) : vec2(ax, dot(q, run)); phDir = end > 0.5 ? uLay : uAxis; fine = end > 0.5 ? 1.0 : 0.8;
+          if (uMill > 0.0 && max(abs(oN.x), max(abs(oN.y), abs(oN.z))) > 0.999) { // a face mill: each pass leaves arcs of its own radius, and the next pass laps over it
+            vec3 mu = uLay - oN * dot(uLay, oN); mu = dot(mu, mu) < 0.2 ? acr - oN * dot(acr, oN) : mu; mu = normalize(mu); vec3 mv = cross(oN, mu); float my = dot(q, mv), mw = uMill * 1.5, mp = (fract(my / mw + 0.5) - 0.5) * mw, mx = sqrt(max(uMill * uMill - mp * mp, 0.0)); sp = vec2(atan(mp, mx) * uMill, dot(q, mu) - mx + 7.0 * floor(my / mw + 0.5)); phDir = normalize(mv * mx - mu * mp); fine = 0.7; }
         #elif PH_MODE == 2
           // rings round the axis, except on flanks that don't face outward (gear teeth, keyways): those are cut along it
           vec3 turnN = fwidth(vObjN); bool flank = end < 0.5 && (abs(dot(oN, rad)) < 0.90 || dot(turnN, turnN) < 1e-9); vec3 hoop = normalize(cross(uAxis, rad) + 1e-5); float turnA = atan(dot(q, uAxis.zxy), dot(q, uAxis.yzx));
@@ -154,7 +159,7 @@ export function surface(m, cloth = false, fin = null) {
           phDir = vec3(1.0, 0.0, 0.0); sp = abs(oN.z) > 0.6 ? q.xy : abs(oN.x) > 0.6 ? q.yz : q.xz; fine = 0.0;
         #endif
         #if PH_MODE == 1
-          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 ? 0.22 : 0.7), sp.y), fine) * (end > 0.5 ? 1.0 : 0.45);
+          sp *= uGrain; float mark = ph_streak(vec2(sp.x * (end > 0.5 || uMill > 0.0 ? 0.22 : 0.5), sp.y), fine);
         #elif PH_MODE == 4
           sp *= uGrain; float mark = (ph_n(sp * 9.0) + ph_n(sp * 19.0) - 1.0) * (1.0 - smoothstep(0.02, 0.09, length(fwidth(sp))));
         #else
@@ -171,7 +176,7 @@ export function surface(m, cloth = false, fin = null) {
       .replace('#include <lights_fragment_begin>', ONCE)
       // light from overhead is blocked where parts sit on one another, and so is what the metal reflects
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
- float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02);
+ float cutF = max(step(0.995, -oN.y) * step(abs(vObj.y - uCut), 0.02), uQuarter * step(0.995, oN.z) * step(abs(vObj.z), 0.02));
 #endif
 float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.66 + 0.34 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut * max(0.0, 1.0 + mark * uRough.z * PH_LINES); { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
  { vec3 inA = step(uSeatA, vObj) * step(vObj, uSeatB); float walls = inA.x * inA.y * step(uSeatA.z, vObj.z) * (1.0 - end); reflectedLight.indirectSpecular *= 1.0 - 0.9 * walls; }
@@ -179,12 +184,15 @@ float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() 
  { float turned = 1.0 - saturate(dot(normal, geometryViewDir)); reflectedLight.indirectSpecular += vec3(0.012 + 0.16 * turned * turned * turned) * (0.45 + 0.55 * smoothstep(-0.5, 0.6, vUp)); } // black things on black: a little light round their outline, or they are lost
  #endif
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
+ #if PH_MODE == 1
+ { vec3 po = (viewMatrix * vec4(vPhO / 0.32, 0.0)).xyz; reflectedLight.indirectSpecular *= clamp(1.04 + 1.15 * po.y - 0.90 * po.x, 0.30, 1.6) * mix(uEdge, 1.0, end); } // one key light, high on the left: every flat piece is light at that corner and falls off away from it, and its cut edge is the darker surface
+ #endif
 #ifdef PH_CUT
  if (cutF > 0.5) { // where the saw went: milled flat, fine lines at 45 degrees, the light falling off across it and the shade of what stands in front of it. Duller and more even than any face that is really there
    vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.60 - 0.42 * to.x + 0.34 * to.z, 0.16, 1.15), shade = mix(0.42, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
    reflectedLight.indirectSpecular = diffuseColor.rgb * 0.36 * fall * shade * (1.0 + 0.30 * lines); reflectedLight.directSpecular = vec3(0.0); }
 #endif`);
-    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_DARK ${dark ? 1 : 0}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
+    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_DARK ${dark ? 1 : 0}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut, uQuarter;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
 }
@@ -194,7 +202,7 @@ vec3 ph_tilt(vec3 p, vec3 n, vec2 dh, float face){ vec3 sx = dFdx(p), sy = dFdy(
 /** leather, worked out at every pixel from its place on the hide in mm: an even, fine grain and one clean sheen. The folds do the rest.
  *  Nothing repeats, and each scale fades out before it is finer than the picture can carry. */
 function hide(mat, wear = 1) {
-  mat.defines.USE_UV = ''; mat.roughness = 0.40; mat.sheen = 0; mat.specularIntensity = 0.6; mat.clearcoat = 0.22; mat.clearcoatRoughness = 0.24; // a waxed face over a soft one
+  mat.defines.USE_UV = ''; mat.roughness = 0.45; mat.sheen = 0; mat.specularIntensity = 0.6; mat.clearcoat = 0.18; mat.clearcoatRoughness = 0.34; // a waxed face over a soft one
   const u = { uWear: { value: wear } };
   mat.userData.hide = true; mat.customProgramCacheKey = () => 'phlasma-hide';
   mat.onBeforeCompile = (sh) => {
@@ -211,13 +219,16 @@ function hide(mat, wear = 1) {
       // what sewing and wear do to it, in mm of height: d is how far this place is from the edge of its piece
       float hd_worn(vec2 p, float d){
         float roll = -0.9 * exp(-d * d / 5.0), groove = -0.35 * exp(-pow((d - 5.5) / 2.2, 2.0));                                       // the edge turned under, and the row of stitches pulled down into it
-        float pull = exp(-d / 13.0) * smoothstep(0.5, 5.0, d) * (ph_n(p * 0.16 + 3.0) + 0.6 * ph_n(p * 0.33 + 11.0) - 0.8) * 1.5;      // the seam draws up
+        float pull = exp(-d / 16.0) * smoothstep(1.0, 9.0, d) * (ph_n(p * 0.06 + 3.0) + 0.3 * ph_n(p * 0.13 + 11.0) - 0.65) * 1.3;      // the seam draws up
         float slack = exp(-d / 42.0) * (ph_n(p * vec2(0.022, 0.075) + 4.0) + 0.5 * ph_n(p * vec2(0.05, 0.14) + 8.0) - 0.75) * 2.6;       // creases that run in from armholes, waist and side seams
-        float body = (ph_n(p * 0.026 + 21.0) - 0.5) * 2.4 + (ph_n(p * vec2(0.05, 0.065) + 31.0) - 0.5) * 0.9;                            // a skin is never flat
+        float body = (ph_n(p * vec2(0.0125, 0.0055) + 47.0) - 0.5) * 11.0 + (ph_n(p * vec2(0.021, 0.0095) + 13.0) - 0.5) * 4.0 + (ph_n(p * 0.026 + 21.0) - 0.5) * 2.4 + (ph_n(p * vec2(0.05, 0.065) + 31.0) - 0.5) * 0.9;                            // a skin is never flat
         return (roll + groove + pull + slack + body) * uWear; }`)
       .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(0.7, 2.0, hw), 1.0);
         float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y) + 0.16 * (ph_n(hp * 0.045 + 2.0) - 0.5) + 0.10 * (ph_n(hp * 0.4) - 0.5) * hon.y, 0.2, 1.0);`)
-      .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; float hb = hd_worn(hp, (1.0 - vRim) * 80.0), turn = smoothstep(0.12, 0.55, abs(dot(normalize(vViewPosition), normal))); vec2 wb = vec2(dFdx(hb), dFdy(hb)) * turn; wb /= 1.0 + length(wb) / (0.55 * hw); hg *= 0.4 + 0.6 * turn; /* seen edge on, a relief finer than the picture would only glitter */ normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))) + wb, faceDirection); }`);
+      .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; float hb = hd_worn(hp, (1.0 - vRim) * 80.0), turn = smoothstep(0.12, 0.55, abs(dot(normalize(vViewPosition), normal))); vec2 wb = vec2(dFdx(hb), dFdy(hb)) * turn; wb /= 1.0 + length(wb) / (0.55 * hw); hg *= 0.4 + 0.6 * turn; /* seen edge on, a relief finer than the picture would only glitter */ normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))) + wb, faceDirection); }`)
+      // where the relief is as fine as the picture, its highlights spread into a sheen instead of glittering
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+ { vec3 nx = dFdx(normal), ny = dFdy(normal); float rough = min(0.30, 0.55 * (dot(nx, nx) + dot(ny, ny))); material.roughness = min(1.0, sqrt(material.roughness * material.roughness + rough)); material.clearcoatRoughness = min(1.0, sqrt(material.clearcoatRoughness * material.clearcoatRoughness + rough)); }`);
   };
   return mat;
 }
