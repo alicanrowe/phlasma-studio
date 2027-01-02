@@ -314,7 +314,7 @@ def dips(c):
 
 
 def pen(ink, q, n):
-    """px: how wide the line along q is drawn, at half its height"""
+    """px: how wide the line along q is drawn, at half its height, and the ink across it"""
     from scipy.ndimage import map_coordinates
     w = np.arange(-5, 5.01, 0.25)
     v = map_coordinates(ink, [q[:, 1:2] + w * n[:, 1:2], q[:, 0:1] + w * n[:, 0:1]], order=1, mode="constant")
@@ -325,7 +325,7 @@ def pen(ink, q, n):
         a -= 1
     while b < len(w) - 1 and on[b + 1]:
         b += 1
-    return 0.25 * (b - a + 1)
+    return 0.25 * (b - a + 1), 0.25 * float(m[a:b + 1].sum())
 
 
 def meets(ink, p, back):
@@ -711,7 +711,8 @@ def compare(ink, shape, v, name, sheet=None, crease=None):
     sure, either = told_by_arrows(S, arrows(sheet, (x0, y0)), explained, why, joined)
     why.update(sure)
     wide = [pen(a, q[2:-2], normals(q)[2:-2]) for c, q in edges if c == "sharp" and len(q) > 24 and np.hypot(*(q[-1] - q[0])) > 12]
-    wide = max(1.5, float(np.median(wide))) if wide else 2.0
+    wide, full = (max(1.5, float(np.median([w[0] for w in wide]))), float(np.median([w[1] for w in wide]))) if wide else (2.0, 0.0)
+    reach = 3.0 + (wide - 1.5) / 2                            # the tracer ends a stroke where the line across it begins
     # is the part drawn darker or lighter than its dimensions? If clearly so, that tells them apart
     ep = [s["weight"] for s in S if explained[s["key"]] > 0.8 and s["L"] > 15]
     an = [s["weight"] for s in S if why.get(s["key"], "")[:4] in ("dime", "exte") and s["L"] > 15]
@@ -772,8 +773,8 @@ def compare(ink, shape, v, name, sheet=None, crease=None):
         if not w:
             closed = s["kind"] == "arc" and s["sweep"] > 300 and s["r"] > 5 and (s["c"] + move > lo - 4).all() and (s["c"] + move < hi + 4).all()
             if not closed:
-                skip = [o for o in why]
-                e = [joined(p, kx, skip) or g and not any(np.hypot(*(o["q"] - p).T).min() < 9 for o in S if o["key"] in why) or not inside(p[None], 5.0)[0] for p, g in zip((s["q"][0], s["q"][-1]), s["go_on"])]
+                skip = [o for o in why]                       # an edge of the part is one also where a dimension's line goes on from it in the same stroke
+                e = [joined(p, kx, skip) or tree.query(p)[0] < reach or g and not any(np.hypot(*(o["q"] - p).T).min() < 9 for o in S if o["key"] in why) or not inside(p[None], 5.0)[0] for p, g in zip((s["q"][0], s["q"][-1]), s["go_on"])]
                 touch = tree.query(s["q"])[0].min() < 3.5
                 if L < 14 and not touch:
                     w = "text or a mark"
@@ -784,9 +785,11 @@ def compare(ink, shape, v, name, sheet=None, crease=None):
         if w:
             dropped[w] = dropped.get(w, 0) + int(L)
             continue
+        # drawing standards make thin lines half as wide as outlines (ISO 128): on the thin side of the middle between them it is a smooth edge, an axis or a note, and never the outline
+        thin = pen(a, s["q"][bad], normals(s["q"])[bad])[1] < full / math.sqrt(2)
         for p, q in runs(bad & inside(s["q"], 0.0), 2):
             if q - p >= RUN:
-                finds.append({"what": "no_edge", "q": s["q"][p:q + 1], "px": float(q - p), "stroke": s["kind"], "maybe": either.get(kx), **({"r": s["r"]} if s["kind"] == "arc" else {})})
+                finds.append({"what": "no_edge", "q": s["q"][p:q + 1], "px": float(q - p), "stroke": s["kind"], "maybe": either.get(kx) or ("drawn thinner than the outlines: a smooth edge, an axis or a dimension" if thin else None), **({"r": s["r"]} if s["kind"] == "arc" else {})})
     # text that slipped through: a find that touches nothing of the part and is small in both directions
     out, groups_ = [], []
     ax = [None if abs(d[i]) > 0.999 else i for i in range(3)]
