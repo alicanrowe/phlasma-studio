@@ -615,7 +615,7 @@ def read_use(M, us, cycles, counts, law, k, D, supported, sut, low, band, grid):
     i, q = worst if worst else (int(v.argmax()), np.zeros(len(cycles)))
     if v.max() > v[i] * (1 + 1e-9):  # a place left out keeps its ceiling, which is below the best: it never leads
         raise RuntimeError("solid_fatigue: the worst place was not examined")
-    now = {"v": v, "x": J["x"], "ok": J["ok"], "blind": J["blind"], "e": J["e"], "S": J["S"], "peak": float(v[i]), "at": J["x"][:, i].tolist()}
+    now = {"v": v, "x": J["x"], "ok": J["ok"], "blind": J["blind"], "free": J["free"], "e": J["e"], "S": J["S"], "peak": float(v[i]), "at": J["x"][:, i].tolist()}
     return now, S, {"q": q, "support": float(n_s[i]), "radius": float(R[i])}
 
 
