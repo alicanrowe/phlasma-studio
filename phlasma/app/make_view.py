@@ -1102,7 +1102,9 @@ def cures(root, job, unit=None):
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
-        to = math.floor(i["value"] * f / i["step"]) * i["step"]
+        from . import units as U
+        own = U.pick(unit, i["unit"], i["key"]) if unit is not None else None
+        to = U.round_to(i["value"] * f, i, own, down=True)          # "35 lb", not 39.68
         if 0.5 <= f < 1 and to >= i["min"]:
             out.append({"text": say(i, i["value"], to), "set": {i["key"]: round(to, 6)}, "change": round(1 - f, 4), "says": "Worked out from the closest design, which carries this much."})
     tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}

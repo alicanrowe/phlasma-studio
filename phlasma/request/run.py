@@ -1528,7 +1528,7 @@ def _moved(spec, top, move, stages, judge, log, reach=None):
     name, was, tos, change, *also = move
     _, t, r = top
     for to in tos:
-        if judge.late():
+        if judge.late() and name != "material":                   # plywood in the place of a board is the cure a joiner reaches for: one design, tried even when the clock has run out
             return None
         s2 = copy.deepcopy(spec)
         change(s2, to)

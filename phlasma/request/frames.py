@@ -1004,11 +1004,11 @@ def bracket(fr):
             cp["n"] = cp.n or (1 if cp.one else 2)
             if cp["n"] > 1 and R and not cp.get("pat"):
                 step = 12.7 if p.default != 1.0 else 5.0
-                d = round(max(1, round(0.3 * R / (cp["n"] - 1) / step)) * step, 3)
+                d = round(max(1, round(0.25 * R / (cp["n"] - 1) / step)) * step, 3)
                 cp["pat"] = type(p.head)("pat", k="pair", d=d, o=None)
-                p.assume("interfaces.leg.dx", d, "spacing of the screws into the shelf not stated: spread over a third of the bracket's depth, MY CHOICE")
+                p.assume("interfaces.leg.dx", d, "spacing of the screws into the shelf not stated: spread over a quarter of the bracket's depth, MY CHOICE")
             if R and side == "wall" and not rs:          # toward the front, clear of the corner, which is thick where the arm is heavily loaded
-                at[AX[horiz[0]]] = round(0.7 * R, 3)
+                at[AX[horiz[0]]] = round(0.75 * R, 3)
                 p.assume("interfaces.leg.at", at[AX[horiz[0]]], "where the screws go up into the shelf not stated: toward the front, MY CHOICE")
         fr.bolts(cp, "leg", "load" if ld and not on_top else "mate", up, at, direction="dx" if on_top else "dy", default="M5" if on_top else dflt)
         src.used = True
