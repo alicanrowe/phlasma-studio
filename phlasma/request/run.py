@@ -358,7 +358,7 @@ class Judge:
                 self.cache[key] = r
                 if self.show and level == "coarse" and "error" not in r:
                     new = (any(not w["ok"] for w in r["rows"]), r["mass_g"])          # what passes before what does not, then the lighter
-                    if self.top is None or not new[0] and new < self.top:
+                    if self.top is None or self.top[0] and new[0] or not new[0] and new < self.top:
                         self.top = new
                         self.show(self.log, spec, cand, params, r["mass_g"], not new[0])
         return self.cache[key]
@@ -1143,12 +1143,13 @@ QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of 
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
 
+LOADED = re.compile(r"strength \(|deflection|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
 ROOM = 1.25              # how many times over the limit "more room" means: a quarter more than the least that will do, which is also where the app stops calling a check close. MY CHOICE
 
 
 def _loaded(rows):
     """{name: how many times over its limit} of what the load does to a part"""
-    return {r["name"]: r["margin"] / (r.get("required") or 1.0) for r in rows if r["name"].startswith(("strength", "deflection")) and r.get("margin") and math.isfinite(r["margin"])}
+    return {r["name"]: r["margin"] / (r.get("required") or 1.0) for r in rows if LOADED.match(r["name"]) and r.get("margin") and math.isfinite(r["margin"])}
 
 
 def roomier(t, rec, fin, judge, most=3):

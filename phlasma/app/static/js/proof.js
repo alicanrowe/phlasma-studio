@@ -24,7 +24,7 @@ export class Proof {
   render(view, prev, sel, { tell, held = [], sizes = [] } = {}) {
     const fresh = this.id !== view.id; this.id = view.id; this.sel = sel; this.view = view; this.tell = tell; this.held = held; this.sizes = sizes;
     const before = new Map((prev?.verb === view.verb ? prev.checks || [] : []).map((c) => [c.name, c])), kids = [];
-    const rows = ranked(view), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
+    const rows = ranked(view), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !(x.c.back && pass(x)) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
     // the few closest to their limit are shown, and everything that fails. A rule of thumb that is only just met stays in sight under its own name
     const near = rows.filter(barred), bars = near.length > MOST + 1 ? near.filter((x, n) => n < MOST || !pass(x)) : near, far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
     const thumb = rest.filter((x) => rule(x) && x.r < 1.1), bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c)), ok = rest.filter((x) => pass(x) && !match(x.c) && !thumb.includes(x)), own = rule;

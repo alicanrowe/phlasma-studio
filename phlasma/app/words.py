@@ -298,7 +298,7 @@ def _whole(v):
 
 def closest(checks, verb=None, job=None):
     """the passing check with the least room, as a sentence: {id, text, tight, more}; None when nothing measured is near anything"""
-    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and room(c) not in (None, math.inf)]
+    near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and not c.get("back") and room(c) not in (None, math.inf)]
     if not near:
         return None
     r, c = min(near, key=lambda q: q[0])
@@ -310,7 +310,7 @@ def closest(checks, verb=None, job=None):
 
 def group(c):
     """where a check stands in every list: "limit" (strength and function, which is what "closest to its limit" is about), "rule" (a rule of thumb about shape), "asked" (being as asked), "yes" (yes or no)"""
-    return "yes" if c.get("yes_no") or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
+    return "yes" if c.get("yes_no") or c.get("back") and c["status"] == "pass" or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
 
 
 def rank(checks):
@@ -648,6 +648,8 @@ def dress(v, root):
         if "place" not in c and here:
             c["place"] = here
     v["closest"] = closest(v.get("checks") or [], verb, job)
+    if v.get("roomier") and v["closest"] and v["closest"]["more"]:          # a made part's run has already looked for the design with room to spare
+        v["closest"]["more"] = v["roomier"]
     v["caveat"] = caveat(v)
     thread_sizes(v)
     if v.get("checks"):

@@ -187,7 +187,7 @@ function sizeBox(d, el) {
 // ---- a change said in words: it's staged like any other, so the shape shows it before anything runs
 function hint(v, n) {
   if (n) { tellIn.placeholder = 'Say another change, or press Enter to solve'; return; }
-  const i = v?.inputs?.find((x) => x.type !== 'choice' && x.source === 'stated' && x.value > 0) || v?.inputs?.find((x) => x.type !== 'choice' && x.value > 0); if (!i) return;
+  const may = (v?.inputs || []).filter((x) => x.type !== 'choice' && x.value > 0 && x.unit), i = may.find((x) => x.source === 'stated') || may[0]; if (!i) return; // a count has no unit, and "number of holes 3" is nobody's sentence
   const k = scaleOf(i), now = i.value / k, p = 10 ** Math.floor(Math.log10(now)), r = [p * 0.5, p, p * 0.1, p * 0.05].find((q) => q <= now * 0.3 && q * k >= (i.step || 0) * 0.999) || stepOf(i) / k, x = Math.min((i.max ?? Infinity) / k, Number(((Math.floor(now / r + 1e-6) + 1) * r).toPrecision(6))); // the next round number up: 80 mm gives 85, 2,000 N gives 2,500
   tellIn.placeholder = `Say a change, like “${i.label.split(',')[0].toLowerCase()} ${withUnit(x, shownUnit(i))}”`;
 }
@@ -258,7 +258,7 @@ function follow(info, inputs, body) {
   if (!get().view) { stage.wait(info.verb, inputs, get().runs.find((r) => r.verb === info.verb && r.id !== info.id && r.status === 'verified' && (info.verb !== 'make' || r.title === info.title)), () => get().live?.id === info.id && !get().view && !get().live.early && !get().live.watch); shapeFirst(info, body); }
   stop = api.events(info.id, {
     state: mine((d) => patch({ status: d.status })),
-    progress: mine((d) => { if (d.current || d.best) trial(d, inputs); const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const at_ = l.steps.at(-1), now = performance.now(); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: at_?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
+    progress: mine((d) => { if (d.current || d.best) trial(d, inputs); if (d.trial) weighed(d.trial); const l = get().live, name = stageWords(d.stage); if (name === 'Working') return; const at_ = l.steps.at(-1), now = performance.now(); patch({ pct: d.pct ?? null, detail: d.detail || '', steps: at_?.name === name ? l.steps : [...l.steps.map((x) => (x.end ? x : { ...x, end: now })), { name, at: now }] }); }),
     shape: mine((d) => soFar(d, info, inputs)),
     drape_start: mine((d) => { if (!get().live.watch) patch({ watch: true }); stage.liveStart(d, (p) => api.file(info.id, p)); }), frame: mine((d) => stage.liveFrame(d, (p) => api.file(info.id, p))),
     done: finish, sim: late(info.id), lost: () => setTimeout(finish, 800), gone: mine(() => patch({ gone: true })), back: mine(() => get().live.gone && patch({ gone: false })),
@@ -279,7 +279,7 @@ async function soFar(d, info, inputs) {
   const still = () => get().live?.id === info.id && !get().view; if (!d.parts?.length || !still()) return;
   const g = d.mass_g, w = g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g >= 10 ? Math.round(g) : g.toFixed(1)} g`;
   set({ live: { ...get().live, watch: true, early: true } });
-  await stage.early(d, { id: info.id, verb: info.verb, module: info.module, inputs, parts: d.parts }, still, d.passes ? `The best so far, ${w}. It passes the quick check, and a lighter one may still turn up.` : 'The first shape tried. It doesn’t hold yet.');
+  await stage.early(d, { id: info.id, verb: info.verb, module: info.module, inputs, parts: d.parts }, still, d.passes ? `The best so far, ${w}. It passes the quick check, and a lighter one may still turn up.` : `One of the shapes tried, ${w}. It doesn’t hold yet.`);
 }
 
 /** with an earlier part of the same kind to build from, the new shape can be seen long before it is checked */
@@ -310,6 +310,13 @@ async function halt() {
   const base = get().view;
   if (base) { sentence.settle(); stage.inputs = base.inputs; set({ live: null, pins: {}, note: STOPPED }); go(`/run/${base.id}`, true); await stage.show(base, get().prev); } else { const v = await api.view(l.id).catch(() => null); if (v) land({ ...v, status: 'cancelled', checks: [], parts: [], dims: [], headline: 'Stopped' }, null); }
   refresh();
+}
+
+/** a made part's search: each design tried, by what it weighs and how much of the load it holds. The finer check of a design takes the place of the quick one */
+function weighed(q) {
+  const l = get().live; if (!l) return; const same = (x) => x.s === q.shape && Math.abs(x.g - q.mass_g) < 0.005;
+  if (!q.final && l.tries.some((x) => same(x) && x.fine)) return;
+  set({ live: { ...l, tries: [...l.tries.filter((x) => !same(x)), { s: q.shape, g: q.mass_g, r: q.room, ok: q.passes, fine: q.final }] } });
 }
 
 /** the clamp's size search, watched: each frame it tries is drawn from the sizes it reports, and marked on a small plot */
@@ -379,7 +386,7 @@ function leader() {
   line.classList.toggle('fail', c.status === 'fail'); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
 }
 
-const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes about a minute, or a few on a busy computer, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
+const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? 'A part that carries a load takes about half a minute, or a few on a busy computer, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
 let tick = 0, clock, bar, runBox;
 function running(l, base, n) {
   const key = l.id;
@@ -395,7 +402,7 @@ function running(l, base, n) {
   const wait = l.status === 'queued', cur = l.steps.at(-1);
   runBox.head.textContent = l.gone ? 'Phlasma isn’t answering' : wait ? 'Waiting for the one before it' : cur ? cur.name : base ? 'Working it out again' : 'Working out the sizes';
   const done = l.steps.slice(0, -1).slice(-5), seen = new Set(l.steps.map((x) => x.name)), next = (l.plan || []).filter((x) => !seen.has(x.name) && x.share > 0.02 && !wait), rows = [...done.map((x) => ['pass', x.name]), ...(cur && !wait ? [['now', cur.name]] : []), ...next.map((x) => ['next', x.name])], sig = rows.map((x) => x.join()).join(';'); if (runBox.sig !== `${key}${sig}`) { runBox.sig = `${key}${sig}`; runBox.steps.replaceChildren(...rows.map(([k, x]) => h('li', { class: k }, k === 'pass' ? mark('pass') : h('i', { 'aria-hidden': 'true' }), x))); }
-  if (l.tries.length > 1 && runBox.n !== l.tries.length) { runBox.n = l.tries.length; runBox.plot.replaceChildren(plot(l.tries)); }
+  if (l.tries.length > 1 && runBox.n !== l.tries) { runBox.n = l.tries; runBox.plot.replaceChildren(l.tries[0].g && l.tries[0].r != null ? weights(l.tries) : plot(l.tries)); }
   runBox.usual.textContent = l.gone ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : `${l.detail && !l.tries.length ? `${l.detail.charAt(0).toUpperCase()}${l.detail.slice(1)}${/[.!?]$/.test(l.detail) ? '' : '.'} ` : ''}${runBox.late ? 'This one is taking longer than most, but it’s still going.' : l.usual ? `About ${seconds(l.usual)}.` : info_(l)}`;
 }
 
@@ -403,6 +410,16 @@ function running(l, base, n) {
 function along(l, now) {
   const cur = l.steps.at(-1), k = cur ? l.plan.findIndex((x) => x.name === cur.name) : 0, was = l.plan.slice(0, Math.max(0, k)).reduce((a, x) => a + x.share, 0), me = l.plan[Math.max(0, k)], dt = cur ? (now - cur.at) / 1000 : 0, u = Math.max(0.5, me.share * (l.usual || 30)), part = l.pct != null ? l.pct / 100 : 1 - Math.exp(-1.6 * dt / u);
   return k < 0 && cur ? 0 : Math.min(0.97, was + me.share * Math.min(0.95, part));
+}
+
+/** every design of a made part tried so far, against the line it has to reach */
+function weights(tries) {
+  const W = 420, H = 190, L = 44, B = 34, g = tries.map((x) => x.g), lo = Math.min(...g), hi = Math.max(...g), pad = (hi - lo || hi * 0.2) * 0.1, g0 = lo - pad, g1 = hi + pad, top = Math.max(1.5, Math.min(3, Math.max(...tries.map((x) => x.r)) * 1.1));
+  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), best = tries.filter((x) => x.ok).sort((a, b) => a.g - b.g)[0], n = new Set(tries.map((x) => x.s)).size, w = (v) => withUnit(v >= 10 ? Math.round(v) : Number(v.toFixed(1)), 'g');
+  return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} designs tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), svg('path', { class: 'ax need', d: `M${L} ${Y(1)}H${W - 4}` }), T(W - 6, Y(1) - 6, 'what’s needed', 'end'),
+    ...tries.map((q) => svg('circle', { cx: X(q.g), cy: Y(q.r), r: 3.6, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.g), cy: Y(best.r), r: 7.5, class: 'best' }) : null,
+    T(L, H - 8, `Weight, ${w(lo)} to ${w(hi)}`), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, 'Strength')),
+  h('figcaption', { text: `${tries.length} designs tried in ${n} shape${n === 1 ? '' : 's'}. Full dots hold the load${best ? `; the lightest so far is ${w(best.g)}.` : '.'}` }));
 }
 
 /** every size tried so far: a full dot is strong enough, an empty one isn't, the ring is the lightest that is */
@@ -418,7 +435,7 @@ function plot(tries) {
 
 const headline = (v) => {
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, open = (v.checks || []).filter((c) => c.status === 'open').length;
-  return { verified: open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`, failed: bad ? `${bad} of ${n} checks ${bad === 1 ? 'fails' : 'fail'}` : 'A check failed', refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
+  return { verified: (open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`) + (v.unchecked ? `, ${v.unchecked} not checked` : ''), failed: bad ? `${bad} of ${n} checks ${bad === 1 ? 'fails' : 'fail'}` : 'A check failed', refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
 };
 
 /** changes are waiting: what they are, and the one button that runs them */
@@ -441,9 +458,9 @@ function roomier(v, c) {
 function finished(s) {
   const { view: v, prev, fixes, note } = s; delete panel.dataset.run; const broken = ['failed', 'refused', 'error'].includes(v.status);
   const kids = [h('h2', { class: `verdict ${v.status}` }, broken ? mark('fail') : v.status === 'verified' ? mark('pass') : null, headline(v))], top = tightest(v);
-  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
+  const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
-  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
+  if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { set({ sel: top.c.id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(top.c.id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
   for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
   if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));

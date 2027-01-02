@@ -63,6 +63,11 @@ class Names:
         n = sum(f["kind"] == "bolt_pattern" for _, f in self.fs.values())
         return "Holes" if n < 2 else f"{make_spec._nice(iid)} holes"
 
+    def inside(self, f, side):
+        """the room in a box, by the name its outside has the same way: the frame's `width` runs along x, which may be the box's length"""
+        ax = {"width": "x", "length": "y"}.get(side) if str(f.get("normal"))[1:] == "z" else None
+        return self.axes[ax].split(",")[0].lower() if ax and self.axes.get(ax) else side
+
     def bore(self, iid):
         n, f = self.fs[iid]
         lab = next((i["label"] for i in self.ins if i["key"] == f"i{n}_d"), "Bore")
@@ -107,15 +112,15 @@ def told(r, N):
     if name == "mass":
         return {"name": "Light enough", "question": "Does it weigh no more than you allow?", "inputs": ["limit_max_mass_g", *N.holds], "say": "The volume of the finished model times the density of the material."}
     if name == "minimum wall":
-        return {"name": "No wall too thin", "question": "Is every wall thick enough to make?", "inputs": [*N.holds, "process", "limit_min_wall_mm"], "say": "The thinnest place on the finished model, measured between its faces. Thinner than this is hard to make."}
+        return {"rule": (N.spec.get("limits") or {}).get("min_wall_mm") is None, "name": "No wall too thin", "question": "Is every wall thick enough to make?", "inputs": [*N.holds, "process", "limit_min_wall_mm"], "say": "The thinnest place on the finished model, measured between its faces. Thinner than this is hard to make."}
     m = re.match(r"size (\w) (error|max|min)$", name)
     if m:
         lab, key = N.axes[m[1]].split(",")[0], [k for k in N.keys if k.startswith(f"size_{m[1]}")] or [k for k in N.keys if k == "outside_d"]
         if m[2] == "error":
             want = (N.spec["size_mm"].get(m[1]) or {}).get("eq")
             if key == ["outside_d"]:          # a round part is as wide as it is deep: one line for its diameter
-                return {"name": "Outside diameter is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model.", "one": True}
-            return {"name": f"{lab} is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model."}
+                return {"name": "Outside diameter is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model.", "one": True, "size": ("Outside diameter", want)}
+            return {"name": f"{lab} is as asked", "question": f"Is it {_mm(want)}?", "inputs": key, "said": _size(r, want), "say": "Measured on the finished model.", "size": (lab, want)}
         return {"name": f"{lab} stays {'under' if m[2] == 'max' else 'over'} the limit", "question": q.replace(f" in {m[1]}", f" in {lab.lower()}"), "inputs": key, "say": "Measured on the finished model."}
     m = re.match(r"make \((.*)\)$", name)
     if m and m[1] in CUT:
@@ -135,7 +140,7 @@ def told(r, N):
     if m:
         what = "stress" if m[1] == "stress" else "bending"
         v, lim = 100 * float(r["value"]), 100 * float(r["limit"])
-        return {"name": f"The {what} figure can be trusted", "question": "Does the answer stay the same when it is worked out more finely?", "inputs": [], "said": {"actual": f"{v:.2g}% change", "asked": f"at most {lim:g}%"}, "value": v, "limit": lim, "unit": "%", "say": "The calculation is done twice, the second time with smaller blocks. This is how far the two answers are apart."}
+        return {"back": True, "name": f"The {what} figure can be trusted", "question": "Does the answer stay the same when it is worked out more finely?", "inputs": [], "said": {"actual": f"{v:.2g}% change", "asked": f"at most {lim:g}%"}, "value": v, "limit": lim, "unit": "%", "say": "The calculation is done twice, the second time with smaller blocks. This is how far the two answers are apart."}
     m = re.match(r"keep-out (\d+): intrusion$", name)
     if m:
         return yes("Stays out of the space you keep free", "Is the space you keep free still free?", say="The part and that space are laid over each other on the computer.")
@@ -161,7 +166,7 @@ def told(r, N):
             lab = make_spec.WHAT.get(d["what"]) or make_spec._nice(d["what"])
             key = ["outside_d"] if d["what"] == "outer_diameter" and "outside_d" in N.keys else [f"dim_{n}"]
             if d.get("op", "eq") == "eq":
-                return {"name": f"{lab} is as asked", "question": f"Is it {_mm(d['value'])}?", "inputs": key, "said": _size(r, d["value"]), "say": "Measured on the finished model.", "one": key == ["outside_d"]}
+                return {"name": f"{lab} is as asked", "question": f"Is it {_mm(d['value'])}?", "inputs": key, "said": _size(r, d["value"]), "say": "Measured on the finished model.", "one": key == ["outside_d"], "size": (lab, d["value"])}
             return {"name": f"{lab} stays {'under' if d['op'] == 'max' else 'over'} the limit", "question": q, "inputs": key, "say": "Measured on the finished model."}
     return {"name": make_spec._nice(name), "question": q, "inputs": [], "say": ""}
 
@@ -212,7 +217,8 @@ def _face(r, N, iid, rest, yes):
     if m:
         key = {"width": "w_mm", "length": "l_mm", "depth": "depth_mm", "diameter": "d_mm", "height": "h_mm"}[m[1]]
         want = f.get(key)
-        return {"name": f"{w.capitalize()} {m[1]} is as asked" if w != "inside" else f"Inside {m[1]} is right", "question": f"Is the {w} the right {m[1]}?" if w != "inside" else f"Is there {_mm(want)} of room inside?" if want else "", "inputs": N.mine(iid, key[:-3]) or [k for k in N.keys if k.startswith(("size_", "dim_"))], "said": _size(r, want) if want else None, "say": say}
+        side = N.inside(f, m[1]) if w == "inside" else m[1]
+        return {"size": (f"{w.capitalize()} {side}", want) if isinstance(want, (int, float)) else None, "name": f"{w.capitalize()} {m[1]} is as asked" if w != "inside" else f"Inside {side} is right", "question": f"Is the {w} the right {m[1]}?" if w != "inside" else f"Is there {_mm(want)} of room inside?" if want else "", "inputs": N.mine(iid, key[:-3]) or [k for k in N.keys if k.startswith(("size_", "dim_"))], "said": _size(r, want) if want else None, "say": say}
     if rest.endswith("goes through"):
         return yes(f"The {w} goes right through", r.get("plain") or "", (), say)
     if rest in ("flat face there", "surface in the region"):
@@ -222,7 +228,7 @@ def _face(r, N, iid, rest, yes):
 
 def checks(m, N, spots):
     """every row, in order, as the window's checks. `id` is the record's own number for it"""
-    out, used = [], {}
+    out, used, sizes = [], {}, []
     for n, r in enumerate(m.get("rows") or [], 1):
         t = told(r, N)
         ok = r.get("ok")
@@ -241,8 +247,11 @@ def checks(m, N, spots):
         c["told"] = {"method": t.get("say") or "", "sources": _sources(r), "assumes": given[:1].upper() + given[1:] + ("" if not given or given.endswith(".") else ".")}
         if t.get("said"):
             c["said"] = t["said"]
-        if t.get("rule"):
-            c["rule"] = True
+        for k in ("rule", "back"):          # back: about the calculation, not the part, so it stands behind the rest while it passes
+            if t.get(k):
+                c[k] = True
+        if t.get("size"):
+            sizes.append((c, t["size"]))
         if r.get("warning"):
             w = make_spec.plain(r["warning"])
             c["reason"] = w[:1].upper() + w[1:]
@@ -250,6 +259,15 @@ def checks(m, N, spots):
         if at is not None:
             c["place"] = {"part": "part", "at": [round(float(x), 3) for x in at]}
         out.append(c)
+    good = [(c, s) for c, s in sizes if c["status"] == "pass"]
+    if len(good) > 1:          # one line for every size that came out right; one that did not keeps its own
+        c, what = good[0][0], [f"{w} {_mm(v)}" for _, (w, v) in good]
+        c.update(name="All sizes as asked", question="Did every size come out as you asked?", inputs=list(dict.fromkeys(k for q, _ in good for k in q["inputs"])),
+                 said={"actual": "all right", "asked": ", ".join([what[0], *(w[:1].lower() + w[1:] for w in what[1:])])})
+        c["value"], c["limit"], c["margin"] = max(((q["value"], q["limit"], q["margin"]) for q, _ in good), key=lambda v: v[0] / v[1] if v[1] else 0)
+        c["told"]["method"] = f"Each is measured on the finished model. The furthest off is {_mm(max(c['value'], 0.01)) if c['value'] >= 0.005 else 'less than 0.01 mm'}, where {_mm(c['limit'])} is allowed."
+        gone = {id(q) for q, _ in good[1:]}
+        out = [q for q in out if id(q) not in gone]
     return out
 
 
@@ -502,6 +520,12 @@ def dims(spec, design, params, box, N, holds):
                 c = a.copy()
                 c[k] += b["size"][k]
                 out.append(D(i["key"], i["label"].split(",")[0], b["size"][k], a, c, (0, 0, 0.6 * g) if k != 2 else (-0.6 * g, 0, 0), i["key"]))
+    room, wall = next((f for f in spec.get("interfaces") or [] if f.get("kind") == "cavity" and str(f.get("normal")) == "+z"), None), next((i for i in N.ins if re.match(r"dim_\d+$", i["key"]) and i["label"].startswith("Wall thickness")), None)
+    if room and isinstance(room.get("l_mm"), (int, float)) and "wall" not in {d["id"] for d in out} and not any(wall and d["input"] == wall["key"] for d in out):          # a box's wall, where its rim shows it
+        y = float((room.get("at") or [0, 0, 0])[1] or 0.0) - room["l_mm"] / 2
+        if 0.05 < y - lo[1] < size[1] / 2 and (not wall or abs(float(wall["value"]) - (y - lo[1])) < 0.05):
+            a = np.array([(lo[0] + hi[0]) / 2, lo[1], hi[2]])
+            out.append(D("wall", "Wall", y - lo[1], a, np.array([a[0], y, hi[2]]), (0, 0, 0.6 * g), wall and wall["key"]))
     return out
 
 
@@ -621,10 +645,21 @@ def build(root, a, run):
          "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
          "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
          "headline": {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
+    if status == "verified" and not spec.get("loads"):
+        v["unchecked"] = "strength"
+        v["headline"] += ", strength not checked"
+    more = m.get("roomier") or {}
+    if status == "verified" and more.get("set") and all(k in make_spec.PARAM and isinstance(x, (int, float)) for k, x in more["set"].items()):
+        size = _list([f"{make_spec.PARAM[k].lower()} {_mm(x)}" for k, x in more["set"].items()])
+        v["roomier"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in more["set"].items()}, "text": f"Give it more room: {size}, about {_weight(more['mass_g'])}", "run": True}
     if status == "failed" and parts:
         v["nearest"] = "This is the closest design that was tried. It doesn\u2019t do what you asked, so there are no files to make it from."
         v["context_note"] = v["nearest"]
     return v
+
+
+def _weight(g):
+    return f"{g / 1000:.2f} kg" if g >= 1000 else f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"
 
 
 def _plain(P):
@@ -703,6 +738,8 @@ def _plainly(s):
 
 def caveat(m, spec):
     """the one thing to know before it is used"""
+    held = [f for f in spec.get("interfaces") or [] if f.get("role") == "fixed" and f.get("kind") == "bolt_pattern"]
+    to = "" if not held else "The wall and its plugs are not checked." if any(str(f.get("normal"))[1:] == "x" for f in held) else "What it is screwed to is not checked."
     if m.get("unmeasured"):
         u = m["unmeasured"][0]
         q = u.get("quote") or u.get("plain") or u.get("name") if isinstance(u, dict) else str(u)
@@ -711,8 +748,8 @@ def caveat(m, spec):
     if not spec.get("loads"):
         return "Your request gives no load, so its strength isn\u2019t checked. Say what it holds, like \u201cholds 200 N\u201d, to have that worked out."
     if spec.get("process") == "fdm":
-        return "A print is weakest between its layers, and that is what the strength here counts on. Your printer and its settings can still give less."
-    return ""
+        return "A print is weakest between its layers, and that is what the strength here counts on. Your printer and its settings can still give less." + (" " + to if to else "")
+    return to
 
 
 def notes(m, job):
@@ -729,6 +766,9 @@ def notes(m, job):
     if took:
         out.append({"id": "assumed", "title": "What was assumed", "items": took})
     un = [(f"\u201c{u['quote']}\u201d: " if u.get("quote") else "") + _plainly(u.get("why") or u.get("plain") or u.get("name") or "") if isinstance(u, dict) else _plainly(str(u)) for u in m.get("unmeasured") or []]
+    cut = m.get("stock") if m.get("status") == "verified" else None
+    if cut:
+        out.append({"id": "stock", "title": "What it is cut from", "items": [cut["text"][:1].upper() + cut["text"][1:] + "."]})
     if un:
         out.append({"id": "unmeasured", "title": "What couldn\u2019t be checked", "items": un})
     warn = [_plainly(re.sub(r"^(?:main|[\w.-]+): ", "", str(w))) for w in m.get("warnings") or []]
