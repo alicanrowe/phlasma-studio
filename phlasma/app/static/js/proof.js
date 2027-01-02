@@ -63,10 +63,11 @@ export class Proof {
     const then = old && figure({ ...old, ...(c.was || {}) }), was = old && then !== fig ? then : ''; // said in the units this version is said in
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
       h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(fail && c.wrong ? c.wrong : w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
-      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, c.reason ? h('span', { class: `check-ask${bar ? ' flush' : ''}`, text: regroup(c.reason) }) : null,
+      h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, bar || !c.reason ? null : h('span', { class: 'check-ask', text: regroup(c.reason) }),
       bar ? h('span', { class: 'track', 'aria-hidden': 'true' },
         h('span', { class: `bar${broken(x0) ? ' broken' : ''}`, style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
-        fail ? h('span', { class: 'gap', style: { left: `${x * 100}%`, width: `${Math.max(0, LINE - x) * 100}%` } }) : null) : null);
+        fail ? h('span', { class: 'gap', style: { left: `${x * 100}%`, width: `${Math.max(0, LINE - x) * 100}%` } }) : null) : null,
+      bar && c.reason ? h('span', { class: 'check-ask flush beneath', text: regroup(c.reason) }) : null);
     const li = h('li', { class: `check ${c.status}${open ? ' open' : ''}${bar ? ' has-bar' : ''}`, data: { check: c.id } }, btn);
     if (open) li.append(this.detail(c, w, id));
     return li;
