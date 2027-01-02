@@ -9,8 +9,6 @@ A wish is never silent: run.py puts the whole account into make.json as `asked`,
 cheaper mistake."""
 import re
 
-from . import matdb
-
 _COAT = (r"(?:hard |clear |black |red |blue |natural |type (?:ii|iii|2|3) )*anodi[sz]\w*|alodin\w*|chromat\w*|passivat\w*|powder[- ]?coat\w*|e-?coat\w*|cerakote\w*|(?:spray[- ]?)?paint(?:ed|ing|(?= it| them|\b(?= ?(?:black|white|red|finish))))|"
          r"(?:nickel|zinc|chrome|gold|silver|tin|copper|cadmium|electroless)[- ](?:plat\w*|nickel plat\w*|coat\w*)|(?<!hook )(?<!\w)plated|(?:yellow|clear|black|blue) zinc|zinc (?:on it|please)|plating|hot[- ]?dip\w*|galvani[sz]\w*|(?:electro-?)?polish\w*|mirror finish|brushed(?: finish)?|(?:bead|sand|shot|grit|media)[- ]?blast\w*|satin|matte?(?= )|"
          r"gloss\w*|black(?:ened| oxide\w*)|oil(?:ed)? finish|varnish\w*|lacquer\w*|stain(?=ed\b)\w*|wax(?=ed\b)\w*|tumbled|burnish\w*|lapped|honed|surface finish|ra ?\d+(?:\.\d+)?(?: ?(?:um|\u00b5m|\u03bcm|micron\w*))?|rz ?\d+(?:\.\d+)?|primer|primed|rubberi[sz]ed|vapou?r[- ]smooth\w*|dyed")
@@ -114,6 +112,7 @@ def stands(text, key):
 
 def material(text, key):
     """one sentence for each way in which the record `key` is not what the words name; [] when it is, or when they name nothing"""
+    from . import matdb          # here, not at the top: matdb brings in the cad verbs, and those bring in run.py, which needs this file
     if not text or key not in matdb.MATERIALS:
         return []
     out, fam = [], matdb.MATERIALS[key]["family"]

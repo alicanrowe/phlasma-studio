@@ -169,3 +169,9 @@ def test_two_numbers_behind_the_holes_can_be_read_two_ways():
     assert "taken as the size of the part" in W.two_ways(t, size)
     assert "taken as the spacing" in W.two_ways(t, {"facts": [{"fact": "spacing", "quote": "90 high x 60 wide"}]})
     assert W.two_ways("Plate 90 x 60 with four M8 holes on 70 x 40", size) is None
+
+
+def test_run_can_be_the_first_thing_imported():
+    import subprocess
+    import sys
+    subprocess.run([sys.executable, "-c", "import phlasma.request.run"], check=True)
