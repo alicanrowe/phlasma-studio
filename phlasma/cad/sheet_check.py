@@ -34,6 +34,7 @@ def gather(notes):
     "rings": [centre], "free": is there a note that sends to the STEP file, "wrong": [texts whose number isn't the distance they stand on]}"""
     out = {"sizes": [], "holes": [], "arcs": [], "bevels": [], "rings": [], "free": False, "wrong": []}
     for t, n in notes:
+        t = metric(t)
         if "size" in n:
             ax, *c = n["size"].split()
             c = [float(x) for x in c]
@@ -67,6 +68,15 @@ def gather(notes):
                 out["rings"].append(c[:3])
         out["free"] |= "free" in n and "STEP" in t
     return out
+
+
+def metric(text):
+    """a note of a sheet in inches, "4\u00d7 \u00d80.375 [9.53] through", as the millimetres in its brackets say it. An inch figure that is not its millimetres over 25.4 stays as it
+    is printed, so that it counts as wrong"""
+    def one(m):
+        a, b = float(m[1]), float(m[2])
+        return m[2] if abs(a * 25.4 - b) < 0.0125 + 0.006 else m[0]          # half of the last place of either
+    return re.sub(rf"({NUM})\s\[({NUM})\]", one, text)
 
 
 def tag(axis, points):

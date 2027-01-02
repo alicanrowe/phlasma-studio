@@ -163,3 +163,11 @@ def test_an_outside_thread_is_said_and_not_modelled(tmp_path):
 def test_an_outside_thread_has_to_fit_its_round(on, thread):
     with pytest.raises(S.BadJob):
         S.validate({**STUD, "text": "x", "outside_threads": [{"on": on, "thread": thread, "quote": "stud"}]})
+
+
+@pytest.mark.parametrize("words", ["An oak shelf bracket 8 inches deep that holds 40 kg, three screws", "An L bracket in 6061 that holds 200 N at the end, 3.7 inches deep, two M6 bolts",
+                                   "A steel bracket 101.6 mm deep that holds 20 kg at the tip, two M6 screws"])
+def test_a_depth_that_is_no_whole_millimetre_holds_a_load_at_its_very_end(words):
+    """the arm was rounded up to a whole millimetre first, and then did not fit in the depth asked for"""
+    from phlasma.request import parse, synth
+    assert synth.candidates(parse.parse(words)["job"]["spec"])

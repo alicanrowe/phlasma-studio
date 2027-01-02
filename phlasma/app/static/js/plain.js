@@ -24,6 +24,7 @@ const WHY = [
   [/^survives repeated squeezing/i, 'Squeezed and let go again and again, the wire must not crack.'],
   [/^shaft doesn.t sag/i, 'A shaft that sags runs out of line with what it turns.'],
   [/^shaft step/i, 'The corner where the shaft gets thinner is where it would crack first.'],
+  [/gear shaft holds the twist/i, 'The torque twists the shaft. It must spring back. Bending isn’t counted.'],
   [/shaft is strong enough/i, 'The shaft is bent and twisted at once. It must spring back.'],
   [/key holds$/i, 'The key passes all of the turning force between the gear and its shaft.'],
   [/metal under (?:its|the) teeth/i, 'The groove for the key cuts into the gear from inside. What’s left under the teeth must carry them.'],

@@ -1,0 +1,84 @@
+// How to make a finished part: one line under the files, and the window it opens. The server works it out when it's asked for (app/howto.py), and keeps the answer with the run.
+import { api } from './api.js';
+import { Pane, shelf } from './dialogs.js';
+import { h, mark } from './dom.js';
+import { clockWords, plural, regroup } from './format.js';
+
+const LIVE = ['waiting', 'working'], on = (a) => LIVE.includes(a?.state);
+
+export class Howto extends Pane {
+  /** onMark(on): a place on the part was marked, or let go */
+  constructor({ onMark }) {
+    super('howto', 'How to make it'); this.onMark = onMark; this.spot = null; this.a = null;
+    this.ask = h('button', { type: 'button', class: 'link', 'aria-haspopup': 'dialog', onclick: () => this.open() }); this.gist = h('span', { class: 'howto-gist' }); this.says = h('span', {});
+    this.next = h('button', { type: 'button', class: 'link', text: 'Next place', onclick: () => this.point((this.spot.n + 1) % this.a.spots.length) });
+    this.at = h('div', { class: 'howto-at', hidden: true }, h('p', { role: 'status' }, this.says), h('p', { class: 'dim-text', text: 'The mark shows through the part. Turn the part to see where it sits.' }), h('p', { class: 'howto-ways' }, this.next, h('button', { type: 'button', class: 'link', text: 'Take the mark away', onclick: () => { this.unmark(); this.ask.focus(); } })));
+    this.el = h('div', { class: 'howto' }, h('p', {}, this.ask, this.gist), this.at);
+    this.told = h('p', { class: 'sr', role: 'status' }); this.d.append(this.told); // the page's own voice is silent behind an open window
+    this.d.addEventListener('close', () => { clearInterval(this.tick); this.tick = 0; });
+  }
+
+  of(v) { return !!v && v.id === this.id && !!this.a; }
+  /** a finished version comes on screen, with what is known of how to make it */
+  take(v) {
+    if (this.id === v.id && this.d.open) return; this.unmark(); if (this.d.open) this.d.close();
+    this.id = v.id; this.set(v.howto || null);
+  }
+  set(a) {
+    const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
+    this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
+    this.gist.textContent = a.state === 'done' ? regroup(a.headline) : a.state === 'error' ? 'It couldn’t be worked out.' : '';
+    if (this.d.open) { this.draw(); if (done) this.told.textContent = a.state === 'done' ? regroup(a.headline) : a.why || ''; if (document.activeElement === document.body) this.d.querySelector('.dlg-head button').focus(); }
+  }
+  async look() {
+    const id = this.id; let a; try { a = await api.howto(id); } catch (e) { if (this.id !== id) return; if (e.code) return this.set({ state: 'error', why: e.message }); this.lost = true; if (this.d.open) this.draw(); this.t = setTimeout(() => this.look(), 3000); return; } // the program was closed: what it was doing is known once it answers again
+    if (this.id === id) { this.lost = false; this.set(a); }
+  }
+  async begin(again) {
+    const id = this.id; this.told.textContent = ''; this.set({ state: 'waiting', started: Date.now() / 1000, steps: [] });
+    try { const a = await api.askHowto(id, again); if (this.id === id) this.set(a); } catch (e) { if (this.id === id) this.set({ state: 'error', why: e.message }); }
+  }
+  async halt() { const id = this.id; try { await api.stopHowto(id); } catch { /* the next look says how it stands */ } if (this.id === id) { await this.look(); this.body.querySelector('button')?.focus(); } }
+  open() { this.unmark(); this.sig = ''; if (this.a.state === 'none') this.begin(); this.d.showModal(); this.draw(); this.body.scrollTop = 0; this.edge(); }
+
+  // ---- a place no cutter gets to, marked on the part the way a failed check is
+  point(n) { const s = this.a.spots[n]; this.spot = { n, at: s.at }; this.says.textContent = regroup(s.text); this.next.hidden = this.a.spots.length < 2; this.at.hidden = false; if (this.d.open) this.d.close(); this.next.hidden ? this.at.querySelector('.howto-ways button:last-child').focus() : this.next.focus(); this.onMark(true); }
+  unmark() { if (!this.spot) return; this.spot = null; this.at.hidden = true; this.onMark(false); }
+
+  // ---- the window
+  draw() {
+    const a = this.a; if (on(a)) return this.working(a); clearInterval(this.tick); this.tick = 0; const sig = JSON.stringify(a); if (sig === this.sig) return; this.sig = sig;
+    if (a.state === 'done') this.answer(a);
+    else this.body.replaceChildren(h('p', { class: 'howto-head', text: a.state === 'stopped' ? 'Stopped' : 'It couldn’t be worked out' }), h('p', { class: 'f-say', text: regroup(a.why || '') }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true), text: a.state === 'stopped' ? 'Start again' : 'Try again' })));
+    this.edge();
+  }
+  working(a) {
+    if (!this.tick) {
+      this.sig = ''; this.head = h('h2', {}); this.clock = h('span', { class: 'clock', 'aria-hidden': 'true' }); this.steps = h('ol', { class: 'steps' });
+      this.body.replaceChildren(h('div', { class: 'run' }, h('div', { class: 'run-head' }, this.head, this.clock), h('div', { class: 'run-bar', 'aria-hidden': 'true' }), this.steps, this.note = h('p', { class: 'dim-text' }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.halt(), text: 'Stop' }))));
+      const beat = () => { this.clock.textContent = clockWords(Math.max(0, Date.now() / 1000 - (this.a.started || Date.now() / 1000))); }; this.tick = setInterval(beat, 250); beat();
+    }
+    const l = a.steps || [], head = this.lost ? 'Phlasma isn’t answering' : a.state === 'waiting' ? 'Waiting for another part' : 'Working it out', sig = `${head}${l.join()}`; if (sig === this.stepSig && this.steps.childNodes.length) return; this.stepSig = sig; this.head.textContent = head;
+    this.steps.replaceChildren(...(l.length ? l : [a.state === 'waiting' ? 'It starts by itself when there is room.' : 'Opening the part.']).slice(-6).map((x, n, q) => h('li', { class: n === q.length - 1 ? 'now' : 'pass' }, n === q.length - 1 ? h('i', { 'aria-hidden': 'true' }) : mark('pass'), h('span', { text: regroup(x) }))));
+    this.told.textContent = l.at(-1) || ''; this.note.textContent = this.lost ? 'The program on this computer may have been closed. Start it again and this page picks up where it was.' : 'A flat, bent or printed part takes seconds. A milled one takes minutes, up to 15 for a big metal part. You can close this window and the work goes on.'; this.edge();
+  }
+  answer(a) {
+    const sec = (t, ...kids) => h('section', {}, h('h2', { text: t }), ...kids), list = (l, tag = 'ul') => h(tag, { class: 'todo' }, l.map((x) => h('li', { text: regroup(x) }))), files = a.files.map((f) => ({ ...f, about: regroup(f.about), says: a.label })), { row } = shelf(this.id, files, true), rows = (l) => h('ul', { class: 'files' }, l.map(row));
+    const main = files.filter((f) => f.group !== 'more'), more = files.filter((f) => f.group === 'more');
+    const same = new Map(); for (const t of a.tools) same.set(t.source, [...(same.get(t.source) || []), t.name]);
+    this.body.replaceChildren(...[
+      h('p', { class: 'howto-head', text: regroup(a.headline) }), ...(a.result === 'refused' ? [...a.why, ...a.instead] : [...a.instead, ...a.why]).map((x) => h('p', { class: 'f-say', text: regroup(x) })),
+      a.again ? h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true), text: 'Try again' })) : null,
+      a.spots.length ? sec(a.spots.length === 1 ? 'The place' : 'The places', h('ol', { class: 'f-rows howto-spots' }, a.spots.map((s, n) => h('li', {}, h('span', { text: regroup(s.text) }), h('button', { type: 'button', class: 'f-kind', onclick: () => this.point(n), 'aria-label': `Show on the part: ${s.text}`, text: 'Show on the part' })))), a.more_spots ? h('p', { class: 'f-say', text: `${plural(a.more_spots, 'more place')} like these ${a.more_spots === 1 ? 'isn’t' : 'aren’t'} listed.` }) : null) : null,
+      a.suggest.length ? sec('What you can do', list(a.suggest)) : null,
+      a.machine ? sec('Machine', h('p', { text: regroup(a.machine.name) }), h('p', { class: 'f-say', text: regroup(a.machine.source) })) : null,
+      main.length ? sec('Files to save', h('p', { class: 'f-say', text: a.label }), rows(main)) : null,
+      a.by_hand.length ? sec('Do by hand', list(a.by_hand, 'ol')) : null,
+      a.tools.length ? sec('Cutters', ...[...same].map(([source, names]) => h('div', {}, h('p', { class: 'f-say', text: source === 'Yours' ? 'These are from your own list.' : 'The program was made for these. They are assumed, so check that you have them.' }), h('ul', { class: 'todo' }, names.map((n) => h('li', { text: n })))))) : null,
+      a.assumes.length ? sec('What this takes for granted', list(a.assumes)) : null,
+      more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More files' }), h('p', { class: 'f-say', text: a.label }), rows(more)) : null,
+      a.sources.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'Where the speeds come from' }), ...a.sources.map((x) => h('p', { text: regroup(x) }))) : null,
+      !a.files.length ? h('p', { class: 'f-say howto-label', text: a.label }) : null].filter(Boolean));
+    for (const d of this.body.querySelectorAll('details')) d.addEventListener('toggle', () => this.edge());
+  }
+}

@@ -113,6 +113,36 @@ def _eng(x, y, ch, sh, S0, Ds, Ns, rr, rho, g):
 
 
 @nb.njit(cache=True)
+def _cuts(x, y, ch, sh, S0, Ds, Ns, rr, rho, g):
+    """_eng(...) > 1 degree, answered as soon as it is known: the sum over a ring only grows"""
+    lim = (NA - 1) / 180.0
+    for m in range(rho.shape[0]):
+        tot, prev = 0.0, 0.0
+        for k in range(NA):
+            px, py = x + rho[m] * (ch * _CA[k] - sh * _SA[k]), y + rho[m] * (sh * _CA[k] + ch * _SA[k])
+            s = _bil(S0[m], px, py, g)
+            for q in range(Ds.shape[0]):
+                if s <= EPS:
+                    break
+                if rr[q, m] > 0:
+                    s = min(s, _dist(Ds[q], Ns[q], px, py, g, rr[q, m]) - rr[q, m])
+            s -= EPS
+            if k:
+                if prev > 0 and s > 0:
+                    tot += 1.0
+                elif prev > 0:
+                    tot += prev / (prev - s)
+                elif s > 0:
+                    tot += s / (s - prev)
+                if tot > 1.0001 * lim:
+                    return True
+            prev = s
+        if tot * 180.0 / (NA - 1) > 1.0:
+            return True
+    return False
+
+
+@nb.njit(cache=True)
 def _eng2(x, y, c, s, step, S0, Ds, Ns, rr, rho, g):
     """largest engagement over a step from (x, y): a thin web can peak anywhere between the ends"""
     e = 0.0
@@ -242,7 +272,7 @@ def _back(x, y, hd, S0, Ds, Ns, rr, G, rho, g, step, nmax):
             qx, qy = x + step * c, y + step * s
             if not _feasible(x, y, qx, qy, G, g):
                 continue                                            # a wall on the left ends a front too, but the edge may go on beside it
-            if _eng(qx, qy, c, s, S0, Ds, Ns, rr, rho, g) > 1.0:
+            if _cuts(qx, qy, c, s, S0, Ds, Ns, rr, rho, g):
                 hit = True
                 continue
             found = True
@@ -365,24 +395,52 @@ def tip_region(F, x0, y0, px, guard, smooth=0.0):
     return [p for p in getattr(g if isinstance(g, MultiPolygon) else MultiPolygon([g] if not g.is_empty else []), "geoms") if p.area > 0]
 
 
+@nb.njit(cache=True)
+def _edges_on_grid(E, x0, y0, px, D, inside, reach):
+    """E: edges [n, 4]. D: distance to the nearest one for pixels within `reach`, left alone farther off; inside: even-odd rule at the pixel centres"""
+    ny, nx = D.shape
+    for k in range(E.shape[0]):
+        ax, ay, bx, by = E[k, 0] - x0, E[k, 1] - y0, E[k, 2] - x0, E[k, 3] - y0
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        i0, i1 = max(0, int((min(ax, bx) - reach) / px - 0.5)), min(nx, int((max(ax, bx) + reach) / px + 1.5))
+        j0, j1 = max(0, int((min(ay, by) - reach) / px - 0.5)), min(ny, int((max(ay, by) + reach) / px + 1.5))
+        for j in range(j0, j1):
+            y = (j + 0.5) * px - ay
+            for i in range(i0, i1):
+                x = (i + 0.5) * px - ax
+                t = 0.0 if L2 == 0 else min(1.0, max(0.0, (x * dx + y * dy) / L2))
+                d = math.hypot(x - t * dx, y - t * dy)
+                if d < D[j, i]:
+                    D[j, i] = d
+        if dy != 0:                                                 # every pixel to the right of the edge changes sides
+            lo, hi = min(ay, by), max(ay, by)
+            for j in range(max(0, int(lo / px - 0.5)), min(ny, int(hi / px + 1.5))):
+                y = (j + 0.5) * px
+                if lo <= y < hi:
+                    x = ax + (y - ay) * dx / dy
+                    i = max(0, int(math.ceil(x / px - 0.5)))
+                    if i < nx:
+                        inside[j, i] ^= 1
+    for j in range(ny):
+        for i in range(1, nx):
+            inside[j, i] ^= inside[j, i - 1]
+
+
 def _region_field(poly, X, Y, px):
     """signed distance to the polygon's edge (> 0 inside): exact within 3 pixels of it, pixel accurate beyond"""
     import shapely
-    inside = shapely.contains_xy(poly, X, Y)
-    G = _sdf(inside, px)
-    if not inside.any():
-        G = np.full(X.shape, -BIG)
-        near = shapely.contains_xy(poly.buffer(3 * px), X, Y)
-    else:
+    c = [shapely.get_coordinates(q) for q in shapely.get_parts(shapely.boundary(poly))]
+    E = np.ascontiguousarray(np.concatenate([np.hstack([q[:-1], q[1:]]) for q in c])) if c else np.zeros((0, 4))
+    D, ins = np.full(X.shape, BIG), np.zeros(X.shape, np.uint8)
+    _edges_on_grid(E, X[0, 0] - 0.5 * px, Y[0, 0] - 0.5 * px, px, D, ins, 4.5 * px)
+    inside = ins.astype(bool)
+    if inside.any():
+        G = _sdf(inside, px)
         near = np.abs(G) < 3 * px
-    if near.any():
-        c = [shapely.get_coordinates(q) for q in shapely.get_parts(poly.boundary)]       # edge by edge in a tree: the same distance, without trying every edge for every point
-        tree = shapely.STRtree(shapely.linestrings(np.concatenate([np.stack([q[:-1], q[1:]], 1) for q in c])))
-        q = shapely.points(X[near], Y[near])
-        k = tree.query_nearest(q, all_matches=False)
-        d = np.empty(len(q))
-        d[k[0]] = shapely.distance(q[k[0]], tree.geometries[k[1]])
-        G[near] = np.where(inside[near], d, -d)
+    else:
+        G, near = np.full(X.shape, -BIG), D < 3 * px
+    G[near] = np.where(inside[near], D[near], -D[near])
     return np.ascontiguousarray(G)
 
 
@@ -471,6 +529,7 @@ class _Rough:
         di, dj = np.meshgrid(k, k)
         rho = np.hypot(di, dj) * px
         m = rho <= max(t, 0.0) + 1e-9
+        self._fields = {}
         self.kern = di[m].astype(np.int64), dj[m].astype(np.int64), tool.profile(rho[m])
         self.p = None
 
@@ -608,6 +667,9 @@ class _Rough:
         dz = min(L * math.tan(math.radians(self.o["ramp_deg"])), self.o["slot_ap"] * (1.0 if closed else 0.5))
         self.go(tuple(P[0]), z, z_to=zs)
         pr.line(P[0][0], P[0][1], zs, self.plunge, tag)
+        d = np.diff(P, axis=0) / np.maximum(np.diff(s), 1e-12)[:, None]
+        keep = np.r_[True, np.abs(d[1:, 0] * d[:-1, 1] - d[1:, 1] * d[:-1, 0]) + np.maximum(0.0, -(d[1:] * d[:-1]).sum(1)) > 1e-7, True]     # points along a straight are not needed: a 60 mm slot took a million moves
+        whole, P, s = P, P[keep], s[keep]
         n, Q = math.ceil((zs - z) / dz - 1e-9), P
         for k in range(n + 1):
             za, zb = zs - (zs - z) * min(k, n) / n, zs - (zs - z) * min(k + 1, n) / n
@@ -615,7 +677,7 @@ class _Rough:
                 pr.line(q[0], q[1], za + (zb - za) * t, self.feed, tag)
             if not closed and k < n:
                 Q = P[::-1] if Q is P else P
-        self.cut(P, z)
+        self.cut(whole, z)
         self.p = tuple(Q[-1])
         self.note(tag, e.max())
         self.n["ramps"] += 1
@@ -832,7 +894,7 @@ class _Rough:
                 self.unreached.append({"z": round(z, 4), "reason": why, "stock_area_mm2": round(a, 2)})
         todo, self.short = [], []
         for p in regs:
-            G = _region_field(p, self.X, self.Y, px)
+            G = self._field(p)
             goal = (G > 0.75 * px - self.rho[0]) & self._above(z)
             if goal.sum() * px * px >= self.o["min_patch"]:
                 todo.append((p, G, goal))
@@ -856,14 +918,13 @@ class _Rough:
 
     def _cut_back(self, tip, bad):
         """tip polygons without the positions where bad > 0 (judged at samples inside them: just outside, uncut wall is expected)"""
-        import shapely
         from scipy.ndimage import maximum_filter
         from shapely.ops import unary_union
         self._inside = np.zeros(self.H.shape, bool)
         if not tip:
             return tip
-        u = unary_union(tip)
-        self._inside = shapely.contains_xy(u, self.X, self.Y)
+        u = tip[0] if len(tip) == 1 else unary_union(tip)
+        self._inside = self._field(u) > 0
         F = np.where(self._inside, bad, -BIG)
         F = np.where(self._inside, F, maximum_filter(F, 3))         # the strip between the last sample and the edge goes with its neighbour
         if F.max() <= 0:
@@ -877,7 +938,16 @@ class _Rough:
         from shapely.ops import unary_union
         if not polys:
             return np.zeros(self.H.shape, bool)
-        return _region_field(unary_union(polys), self.X, self.Y, self.px) > 0.75 * self.px - self.rho[0]
+        return self._field(polys[0] if len(polys) == 1 else unary_union(polys)) > 0.75 * self.px - self.rho[0]
+
+    def _field(self, poly):
+        """_region_field on this grid. A level asks for the same outline up to three times; the last few are kept"""
+        k = poly.wkb
+        if k not in self._fields:
+            while len(self._fields) > 2:
+                self._fields.pop(next(iter(self._fields)))
+            self._fields[k] = _region_field(poly, self.X, self.Y, self.px)
+        return self._fields[k]
 
 
 def _polys(g):
@@ -927,6 +997,8 @@ def rough(prog, target, stock_top, tool, *, stock=None, stepdown, max_engagement
              guard=guard, feed=feed, fit_tol=fit_tol, min_patch=min_patch, min_helix=min_helix, max_starts=max_starts)
     R = _Rough(prog, target, H0, stock_top, tool, limit, engagement_margin_deg, leave, tag, o)
     n = R.pad
+    if getattr(stock, "standing", None) is not None:                # slivers thinner than a pixel that the cutter before left: nothing to clear, but in the way of a rapid
+        R.Hc = np.pad(np.maximum(H0, stock.standing), n, constant_values=AIR)
     core = (slice(n, -n), slice(n, -n))
     z_min = float(R.cl[core].min()) if z_floor is None else max(z_floor, float(R.cl[core].min()))
     prog.use(tool)
@@ -939,6 +1011,7 @@ def rough(prog, target, stock_top, tool, *, stock=None, stepdown, max_engagement
             levels.append(R.level(z, ap, kind, group))
     prog.rapid(z=prog.safe_z)
     after = target.like(R.H[core])
+    after.standing = R.Hc[core].copy()
     low = machinable(R.hf.like(np.maximum(R.cl, z_min)), tool)
     from scipy.ndimage import maximum_filter
     near = maximum_filter(low.z, 2 * (math.ceil(guard) + 2) + 1)[core]                      # guard + 2 pixels sideways: the wall's own uncertainty

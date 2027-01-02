@@ -7,6 +7,7 @@ Steps:
   2. for each axis, every (motor, lead screw) candidate is run through drives.check_drive on the built mechanism (inertia from the CAD masses plus the payload, the process force,
      rolling friction, power-screw torque for both nut friction values, and the motor's pull-out torque at the speed the move needs, from vendor.py's chart, scaled to the run current).
      Motors are tried smallest first; among the screws that pass, the one with the best margin is chosen. A candidate past the end of the chart fails;
+     The chosen motor's current is then turned down to what the move needs with its margin (`trim_current`), because its heat goes with the current squared. A `run_current_fraction` in the job is kept as given;
   3. verify on the chosen design: clash over both travels, the chosen drives, motor winding heat, and the step resolution;
   4. named brackets, screw supports, collars, couplings and every screw (stage_parts.py, each hole pattern from its maker's drawing), all of it checked for touching anything through both
      travels and every screw for a hole to go in;
@@ -22,6 +23,7 @@ import os
 from ..core.jobs import BadJob
 from . import deliver as DL, generator_contract as GC, stage_parts as SP
 
+SPARE_TORQUE, LEAST_CURRENT = 1.1, 0.3      # once the motor is chosen its current is turned down to 1.1 times what the margin needs, and never under 0.3 of its rating, where a stepper starts to feel soft (both are our choice)
 LEADS = [(2.0, 2.0), (4.0, 2.0), (8.0, 2.0)]      # (lead mm, thread pitch mm): T8x2, T8x4 (P2), T8x8 (P2); pitch diameter from vendor.trapezoidal_pitch_diameter_mm
 
 
@@ -42,7 +44,7 @@ def build_design(req, rails=None, motors=None):
     bt = float(req.get("_base_thickness_mm", 15.0))
     lay = layout(req, rails, motors, bt) if rails else None
     xw = xd = SP.XW
-    P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": SP.XT, "yw": "tx + xw + 20", "yd": lay["plates"]["yd"] if lay else 140.0, "yt": SP.YT, "bw": "yw + 40", "bd": "ty + yd + 20", "bt": bt,
+    P = {"tx": tx, "ty": ty, "xw": xw, "xd": xd, "xt": float(req.get("_xt_mm", SP.XT)), "yw": "tx + xw + 20", "yd": lay["plates"]["yd"] if lay else 140.0, "yt": float(req.get("_yt_mm", SP.YT)), "bw": "yw + 40", "bd": "ty + yd + 20", "bt": bt,
          "gy": lay["y"]["gap"] if lay else 0.0, "gx": lay["x"]["gap"] if lay else 0.0, "zy": "bt + gy", "zx": "yt + gx"}
     for p, (w, d) in (("x", ("xw", "xd")), ("y", ("yw", "yd")), ("b", ("bw", "bd"))):
         P[p + "hw"], P[p + "hd"] = f"{w} / 2", f"{d} / 2"
@@ -58,7 +60,7 @@ def build_design(req, rails=None, motors=None):
 
 def layout(req, rails, motors, bt):
     tx, ty = float(req["x_travel_mm"]), float(req["y_travel_mm"])
-    return {**SP.layout(tx, ty, motors, rails, float(bt)), "tx": tx, "ty": ty}
+    return {**SP.layout(tx, ty, motors, rails, float(bt), float(req.get("_yt_mm", SP.YT)), float(req.get("_xt_mm", SP.XT))), "tx": tx, "ty": ty}
 
 
 def undrilled(req, rails, motors):
@@ -83,6 +85,21 @@ def _spec(req, axis, motor, lead, pitch, moving_parts, loads, mass_moving, cur):
             "loads": [{"part": "xcar", "world_point": [0, 0, 0], "force": ax}] if f else [], "motor": {"name": motor, "current_a": cur}, "transmission": tr}
 
 
+def trim_current(amps, rated, margin, need):
+    """the run current, A, once the motor is known: torque goes with current (the same scaling vendor.pullout_nm uses), so this much of it still has the margin. In steps of 0.05 A, rounded up"""
+    return min(amps, max(math.ceil(20 * amps * need * SPARE_TORQUE / margin - 1e-9) / 20, math.ceil(20 * LEAST_CURRENT * rated - 1e-9) / 20))
+
+
+def _beam(width, seat, t):
+    """the width of a plate that counts as a beam, when a strip `seat` wide is milled down to SP.SEAT: that strip counts only as the thinner plate does"""
+    return width - seat * (1 - (SP.SEAT / t) ** 3) if t > SP.SEAT else width
+
+
+def sag_mm(load_n, span, width, thick, e_mpa):
+    """a plate held at two edges with its whole load in the middle: F L^3 / (48 E I)"""
+    return load_n * span ** 3 / (48 * e_mpa * (width * thick ** 3 / 12))
+
+
 def stage(job, out, log, **opts):
     from . import design as DS, drives as DR, mates as MT, verify as VF, verbs as VB, vendor as V
     req = {k: v for k, v in job.items() if not k.startswith("_")}
@@ -104,6 +121,23 @@ def stage(job, out, log, **opts):
     mech, built = DS.build_design(design)
     payload = float(req["payload_kg"])
     m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
+    # the two carriages: the thinnest of the listed plates that stays flat under what it carries. The guides, motor and screw that ride along aren't chosen yet, so they are allowed for (our guess, on
+    # the heavy side: 1 kg on the top plate, 3 kg and 3 kg more for each metre of travel on the middle one); the record's rows below use their real weight
+    from . import materials as MAT1
+    E1, Fp1, res1 = MAT1.MATERIALS["6061_T6"]["E"] * 1000.0, float(req.get("process_force_n", 0.0)), float(req.get("resolution_mm", 0.0))
+    dmax1, tx1 = float(req.get("max_plate_deflection_mm", res1 if res1 else 0.01)), float(req["x_travel_mm"])
+    ride = 4.0 + 3.0 * tx1 / 1000.0
+    load_x = lambda t: (m_x * t / SP.XT + 1.0 + payload) * 9.81 + Fp1
+    xt = next((t for t in (SP.XT, 12.0, 15.0, 20.0, 25.0) if sag_mm(load_x(t), SP.XW, SP.XW, t, E1) <= 0.9 * dmax1), None)
+    load_y = lambda t: load_x(xt) + (m_y * t / SP.YT + ride) * 9.81
+    yt = xt and next((t for t in (SP.YT, 15.0, 20.0, 25.0) if sag_mm(load_y(t), 160.0, _beam(tx1 + SP.XW + 20.0, 67.0, t), t, E1) <= 0.9 * dmax1), None)
+    if yt is None:
+        raise BadJob(f"stage: even 25 mm carriage plates sag more than {dmax1:g} mm under {payload:g} kg and {Fp1:.0f} N; lower the payload or the process force, or allow more with max_plate_deflection_mm")
+    if (xt, yt) != (SP.XT, SP.YT):
+        req = {**req, "_xt_mm": xt, "_yt_mm": yt}
+        design = build_design(req)
+        mech, built = DS.build_design(design)
+        m_x, m_y = MT.part_mass_kg(mech, "xcar"), MT.part_mass_kg(mech, "ycar")
     # base plate thickness: smallest of 15, 20, 25, 30 mm whose sag (simply supported on its long edges, see below) is within the limit; the load does not include the base's own weight, so the choice does not depend on it
     from . import materials as MAT0
     E0 = MAT0.MATERIALS["6061_T6"]["E"] * 1000.0
@@ -180,6 +214,14 @@ def stage(job, out, log, **opts):
                 need[a], short = need[a] * 1.02 * c["margin_exact"] / max(r["margin_exact"], 1e-3), True
         if not short and (names, rails) == was:
             break
+    if "run_current_fraction" not in req:
+        for a in "xy":
+            r, c = DR.check_drive(mech, full[a]), chosen[a]
+            amps = trim_current(c["run_current_a"], V.PULLOUT[c["motor"]]["rated_a"], r["margin_exact"], float(req.get("required_margin", 1.5)))
+            if amps < c["run_current_a"]:
+                k = amps / c["run_current_a"]
+                chosen[a] = {**c, "run_current_a": amps, "margin_exact": c["margin_exact"] * k, "margin": round(c["margin_exact"] * k, 2)}
+                full[a]["motor"] = {**full[a]["motor"], "current_a": amps}
     for axis, best in chosen.items():
         log("axis", axis=axis, motor=best["motor"], lead=best["lead_mm"], margin=round(best["margin"], 2))
     res = float(req.get("resolution_mm", 0.0))
@@ -194,10 +236,12 @@ def stage(job, out, log, **opts):
     Fp = float(req.get("process_force_n", 0.0))
     dmax = float(req.get("max_plate_deflection_mm", res if res else 0.01))
     P = design["params"]
-    plates = (("x", float(P["xd"]), float(P["xw"]), float(P["xt"])), ("y", float(P["yd"]), 120.0 + float(req["x_travel_mm"]) + 20.0, float(P["yt"])))
-    for nm, span, width, thick in plates:
-        formulas.append({"name": f"{nm} carriage plate sag under the process force", "expr": f"{Fp} * {span} ** 3 / (48 * {E_mpa} * ({width} * {thick} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
-                         "source": f"simply supported beam, centre load, 6061-T6 E {E_mpa / 1000:g} GPa, span {span:g} mm, width {width:g} mm, thickness {thick:g} mm; plate only, guides and blocks not modelled"})
+    xb = SP.BRACKET[lay["x"]["frame"]]
+    plates = (("x", float(P["xd"]), float(P["xw"]), float(P["xt"]), (m_x + hx + payload) * 9.81 + Fp, "the top plate, the payload and the process force"),
+              ("y", float(lay["plates"]["yd"]), round(_beam(120.0 + float(req["x_travel_mm"]) + 20.0, xb["foot"] - xb["gap"] + 1, float(P["yt"])), 2), float(P["yt"]), (m_x + m_y + hx + hy + payload) * 9.81 + Fp, "both carriages with what is fixed to them, the payload and the process force"))
+    for nm, span, width, thick, W_, what_ in plates:
+        formulas.append({"name": f"{nm} carriage plate sag under what it carries", "expr": f"{W_} * {span} ** 3 / (48 * {E_mpa} * ({width} * {thick} ** 3 / 12))", "limit": dmax, "op": "<=", "unit": "mm",
+                         "source": f"simply supported beam, centre load {W_:.1f} N ({what_}), 6061-T6 E {E_mpa / 1000:g} GPa, span {span:g} mm, width {width:g} mm, thickness {thick:g} mm; plate only, guides and blocks not modelled"})
     # base plate: carries everything that moves, the payload and the process force, simply supported along its two far edges (span = the longer side, the conservative choice). The seat milled
     # for the motor bracket in a plate over 15 mm thins it there: that much of its width counts only as the thinner plate does
     bw, bd = lay["plates"]["bw"], lay["plates"]["bd"]
@@ -205,7 +249,7 @@ def stage(job, out, log, **opts):
     Wb = (m_x + m_y + hx + hy + payload) * 9.81 + Fp
     b_ = SP.BRACKET[lay["y"]["frame"]]
     seat = b_["foot"] - b_["gap"] + 1 if bw >= bd else b_["wide"] + 2
-    width_at = lambda t: wide - seat * (1 - (SP.SEAT / t) ** 3)
+    width_at = lambda t: _beam(wide, seat, t)
     sag_at = lambda t: Wb * span ** 3 / (48 * E_mpa * (width_at(t) * t ** 3 / 12))
     sizes = [t for t in (15.0, 20.0, 25.0, 30.0) if t >= bt0 and sag_at(t) <= dmax]
     bt = next((t for t in sizes if sag_at(t) <= 0.9 * dmax), sizes[-1] if sizes else None)          # a plate's loose corners dip a little further than a beam's middle: keep a tenth in hand where the list allows
@@ -221,7 +265,7 @@ def stage(job, out, log, **opts):
     for ax, carried in (("x", (m_x + hx + payload) * 9.81 + Fp), ("y", (m_x + m_y + hx + hy + payload) * 9.81 + Fp)):
         P_blk, pick = carried / 4.0, rails[ax]
         h_mm = req.get("process_force_height_mm")
-        if h_mm:
+        if h_mm and Fp:          # with no force there is no moment, and nothing was checked
             # process force acting horizontally at h above the rail tops, along the axis (pitch moment on the blocks) or across it (roll): the pair of blocks on one rail shares the moment as a
             # couple over the block spacing, which is unknown here, so the whole moment is compared with the four blocks' summed static pitch/roll ratings (a loose bound, stated)
             for mk, mname in (("MP_nm", "pitch"), ("MR_nm", "roll")):
@@ -306,9 +350,12 @@ def _outline(pn, lay):
 def _say(lay):
     """what to do to each plate, for its drawing"""
     x, y, p = lay["x"], lay["y"], lay["plates"]
-    b = SP.BRACKET[y["frame"]]
+
+    def seat(g, t):
+        b = SP.BRACKET[g["frame"]]
+        return f" Mill the motor bracket's seat in the underside: {b['wide'] + 2:g} wide on the centre line, {b['foot'] - b['gap'] + 1:g} mm in from the motor's edge, {t - SP.SEAT:g} deep." if t > SP.SEAT else ""
     how = lambda d, plate: (lambda t: f"{t[0]:g} mm of full thread in holes drilled {t[1]:g} deep" if t else "through")(SP.threaded(d, plate))
     low = lambda a, g: f"Tap M3, {how(3, g['t_low'])}: {len(g['rail'])} for the {a} rails. Tap M4, {how(4, g['t_low'])}: 4 for the screw supports. Tap M4, through: 4 for the motor bracket."
     up = lambda a, g: f"For the {a} blocks: 16 holes {SP.CLEAR[3]:g}, counterbored {SP.BORE[3]:g} by {g['sink']:g} deep. For the nut bracket: 2 holes {SP.CLEAR[4]:g}, counterbored {SP.BORE[4]:g} by 4.4 deep."
-    base = low("Y", y) + f" For the bars: 6 holes {SP.CLEAR[5]:g}, counterbored {SP.BORE[5]:g} by 5.7 deep." + (f" Mill the motor bracket's seat in the underside: {b['wide'] + 2:g} wide on the centre line, {b['foot'] - b['gap'] + 1:g} in from the motor's edge, {p['bt'] - SP.SEAT:g} deep." if p["bt"] > SP.SEAT else "")
-    return {"base": base, "ycar": low("X", x) + " " + up("Y", y), "xcar": up("X", x)}
+    base = low("Y", y) + f" For the bars: 6 holes {SP.CLEAR[5]:g}, counterbored {SP.BORE[5]:g} by 5.7 deep." + seat(y, p["bt"])
+    return {"base": base, "ycar": low("X", x) + " " + up("Y", y) + seat(x, p["yt"]), "xcar": up("X", x)}
