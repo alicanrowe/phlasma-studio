@@ -10,8 +10,8 @@ Load sequence. Step 1: every bolt is tightened to its preload F, service loads o
 shortening is frozen), the service loads are applied, and the bolt force is a RESULT. Embedding f_Z shortens the locked length in the minimum case.
 Both run twice on each of two meshes: at the smallest preload (separation, slip) and at the largest (bolt stress, bearing pressure, yield).
 
-Preload: "preload_n" (nominal) or "torque_nm" (F = T / (K d), nut factor K = 0.2 by default), with "tightening_scatter" alpha_A (1.6, torque wrench): F_min = 2 F / (1 + alpha_A),
-F_max = alpha_A F, the convention of lifecycle.bolted_joint. Or "preload_range_n": [min, max].
+Preload: "preload_n" (nominal) or "torque_nm" (F = T / (K d), nut factor K = 0.2 by default), with "tightening_scatter" alpha_A = F_max / F_min (1.6, torque wrench), the nominal F in the middle: F_min = 2 F / (1 + alpha_A),
+F_max = alpha_A F_min (VDI 2230 R1, as printed in CERN-THESIS-2018-006 eq. 15; lifecycle.bolted_joint takes F_max = alpha_A F, which is more). Or "preload_range_n": [min, max].
 
 Judged. At F_min: closed share of the clamped face in the pressure cone around each bolt, clamp force left, slip, and friction demand against capacity. At F_max:
 axial stress against proof / 1.1, axial + bending + half the tightening torsion against yield, pressure under head and nut (mean plus the bending part)
@@ -33,7 +33,7 @@ Spec = a solid_contact spec ("bodies", "contacts" with "friction", loads on the 
     preload keys as above, "embedding_um" (default 3 thread + 3 per bearing face + 2 per clamped interface), "E_mpa" (205000), "model": "beam" | "solid",
     "head_friction" (solid only, 0.1)}]
  "bearing_limit_mpa": {"<body>": p_G}      default: see _bearing_limit
- "min_closed_fraction" (0.5), "min_clamp_left" (0.1 of F_min), "max_slip_mm" (0.01), "min_slip_factor" (1.3), "min_proof_factor" (1.1), "min_bolt_yield_factor" (1.0), "min_factor_of_safety" (1.0, parts),
+ "min_closed_fraction" (0.6), "min_clamp_left" (0.1 of F_min), "max_slip_mm" (0.01), "min_slip_factor" (1.3), "min_proof_factor" (1.1), "min_bolt_yield_factor" (1.0), "min_factor_of_safety" (1.0, parts),
  "min_bearing_ring" (0.95), "bolt_mesh_mm" (element size round the bolts, 0.4 d), "tightening_only": true (no service load on purpose),
  "refine_factor", "max_mesh_change", "load_steps" (service steps with friction, 4).
 Every part needs a yield strength. mm, N, MPa."""
@@ -66,13 +66,23 @@ CONE = math.tan(math.radians(30))   # pressure cone half-angle (Shigley ch. 8; l
 MIN_WALL = 0.7               # MY CHOICE: full metal round a tapped hole out to this radius, in d (a hex nut has 0.75 d at its flats)
 MIN_ENGAGE = 0.5             # MY CHOICE: engaged thread under half a diameter is refused; above that the stripping row decides
 SEARCH_TOL = 0.02            # mm: how exactly "at" must lie on the bearing face
-DEFAULTS = {"min_closed_fraction": 0.5, "min_clamp_left": 0.1, "max_slip_mm": 0.01, "min_slip_factor": 1.3, "min_proof_factor": 1.1, "min_bolt_yield_factor": 1.0,
+DEFAULTS = {"min_closed_fraction": 0.6, "min_clamp_left": 0.1, "max_slip_mm": 0.01, "min_slip_factor": 1.3, "min_proof_factor": 1.1, "min_bolt_yield_factor": 1.0,
             "min_factor_of_safety": 1.0, "min_bearing_ring": 0.95}   # MY CHOICE, all but 1.3 (the slip factor lifecycle.bolted_joint asks for)
 BOLT_KEYS = {"name", "size", "d_mm", "pitch_mm", "bearing_d_mm", "class", "proof_mpa", "yield_mpa", "head", "nut", "thread", "head_type", "washer", "shank_mm", "preload_n", "torque_nm",
              "nut_factor", "tightening_scatter", "preload_range_n", "embedding_um", "E_mpa", "model", "head_friction"}
 OWN_KEYS = set(DEFAULTS) | {"bolts", "bearing_limit_mpa", "bolt_mesh_mm", "tightening_only"}
 USUAL_FRICTION = 0.2         # MY CHOICE: a friction above this is pointed out in the row (CERN-THESIS-2018-006 appendix C-1a table 6 takes 0.2 for steel on steel)
 CURVE_RELIEF = 1.7           # MY CHOICE: Netgen's curvature rule relaxed by this, about 7 curved elements round a hole on the first mesh, 11 on the second
+EXACT_TRIES = 8              # MY CHOICE: iterations given to each try without the proximal term, and between two tries
+LITTLE_LOAD = 0.01           # MY CHOICE: a service load under this share of the smallest preload is pointed out in a row
+EDGE_DENT = 0.1              # MY CHOICE, in d: a CAD-sharp edge pressing on a clamped face has endless elastic stress; what happens closer than this to it is a local dent, not judged
+OPEN_GAP = 3e-4              # mm, MY CHOICE: faces further apart than this count as open. Small against the 2 um of roughness that one interface flattens. Nine meshes of one joint read 0.76 to 0.81;
+#                              "pressure > 1 % of the mean" read 0.73 to 0.83 there. The reading depends on this number (0.1 um: 0.59 to 0.68, 1 um: 0.94 to 0.98), so it belongs with the limit of 0.6
+EDGE_DROP = 0.45             # MY CHOICE: "edge" = near the peak the contact pressure falls by this much from one node to the next. Clamped holes 0.10 to 0.37, a part hanging over an edge 0.52 to 0.56,
+#                              the punch edges of docs/benchmarks/solid_contact.md 0.59 to 1
+EDGE_NEED = 1.1              # so its error band is this x sqrt(element size / EDGE_DENT d), at most solid_contact's x 8: in the 27 punch runs of docs/benchmarks/solid_contact.md the
+#                              true / judged peak was at most 1.04 x sqrt(facet / width of the edge zone)
+SMALL_OVERLAP = 1e-3 * EMBED_UM[2]   # mm, MY CHOICE: an overlap below what the roughness of one clamped interface flattens by anyway is allowed whatever solid_contact's default says
 MIN_THROUGH = 0.05           # MY CHOICE: less than this share of the service load passing the joint means the joint was not tested
 MAX_BOLT_SY = 1600.0         # MPa, MY CHOICE: aerospace bolts end about here; above it the number is a slip
 BOLT_E = (4e4, 2.3e5)        # MPa, magnesium to steel: outside it the unit is wrong, and a soft bolt hides its share of the load
@@ -184,7 +194,7 @@ class Bolt:
         else:
             K, al = float(d.get("nut_factor", 0.2)), float(d.get("tightening_scatter", 1.6))
             F = float(d["preload_n"]) if ways[0] == "preload_n" else float(d["torque_nm"]) * 1000 / (K * self.d)
-            self.Fmin, self.Fmax = 2 * F / (1 + al), al * F
+            self.Fmin, self.Fmax = 2 * F / (1 + al), 2 * al * F / (1 + al)   # mean F, max / min = alpha_A: CERN-THESIS-2018-006 eq. 15, VDI 2230 R1
             self.how = (f"preload {F:.4g} N" + (f" from {d['torque_nm']:g} Nm at nut factor {K:g}" if ways[0] == "torque_nm" else "")
                         + f", scatter {al:g}{'' if 'tightening_scatter' in d else ' (default, torque wrench)'}: {self.Fmin:.4g} to {self.Fmax:.4g} N")
         if al < 1.35:
@@ -269,9 +279,19 @@ def bolt_strength(b, q):
     return {"axial_mpa": float(ax), "bending_mpa": float(bend), "bending_moment_nmm": M, "torsion_mpa": float(tau), "combined_mpa": float(math.sqrt((ax + bend) ** 2 + 3 * (0.5 * tau) ** 2))}
 
 
-def strip_area(b):
-    """shear area of the tapped part's thread: pi Le d (0.5 + tan 30 (d - d2) / P), Sandia SAND2008-0371 eq. 40 with basic sizes."""
-    return math.pi * b.Le * b.d * (0.5 + math.tan(math.radians(30)) * (b.d - b.d2) / b.pitch)
+def strip_force(b, tau_part, tau_bolt, wall):
+    """(force that strips the engaged thread, shear area of the tapped part, C1, C3), VDI 2230-1 R11 as worked through in CERN-THESIS-2018-006 appendices D-2 and F:
+    A = pi d_min (Le / P) (P / 2 + (d_min - D2_max) tan 30), F = C1 C3 tau A; wall = diameter of full metal round the hole. d_min and D2_max by the ISO 965-1 tolerance formulas for 6g / 6H
+    (written from memory; they give the thesis's M8 and M6 sizes within 0.01 mm). Basic sizes would make the area 30 % too large."""
+    d, P, t30 = b.d, b.pitch, math.tan(math.radians(30))
+    dmin = d - 1e-3 * (15 + 11 * P + 180 * P ** (2 / 3) - 3.15 / math.sqrt(P))
+    D2 = b.d2 + 1e-3 * 1.32 * 90 * P ** 0.4 * d ** 0.1
+    A = math.pi * dmin * b.Le / P * (P / 2 + (dmin - D2) * t30)
+    x = min(wall / d, 1.9)
+    c1 = 1.0 if x >= 1.9 else 3.8 * x - x * x - 2.61
+    rs = (P / 2 + (d - b.d2) * t30) / (P / 2 + (b.d2 - (d - 5 * math.sqrt(3) / 8 * P)) * t30) * tau_part / tau_bolt
+    c3 = 1.0 if rs <= 0.43 else 0.897 if rs >= 1 else 0.728 + 1.769 * rs - 2.896 * rs ** 2 + 1.296 * rs ** 3
+    return c1 * c3 * tau_part * A * min(1.0, 1 / rs), A, c1, c3   # rs > 1: the bolt's own thread goes first
 
 
 def _bearing_limit(E, sy):
@@ -382,6 +402,10 @@ def probe_bolt(b, probes, ring_needed):
             raise ValueError(f"{w}: no metal to hold the thread: {100 * (1 - full[0]):.0f} % of the wall round the {end} in {b.bodies[1]!r} is missing (a hole too large, too shallow, or open at the side)")
         if full[1] < 0.97:
             raise ValueError(f"{w}: the threaded hole in {b.bodies[1]!r} breaks out: metal is missing within {MIN_WALL:g} d = {MIN_WALL * d:.3g} mm of its axis")
+        out = np.array([MIN_WALL, 0.8, 0.9, 0.95]) * d
+        pts, shape = _ring(b, b.pn, out, zt)
+        ok = np.cumprod(pr.inside(pts).reshape(shape).mean(axis=(1, 2)) >= 0.97)
+        b.wall = 2 * float(out[max(int(ok.sum()) - 1, 0)])   # diameter of full metal round the thread
 
 
 # ---------------------------------------------------------------- ties of a beam bolt
@@ -489,13 +513,12 @@ class BoltBody(SC.Body):
 
 def solid_bolt_spec(b, h, name):
     """(body spec, [contact specs]) of a solid bolt with its nut: head, plain shank d, threaded part as its root cylinder, nut."""
-    from netgen.occ import Axes, Cylinder, Pnt, Vec
-    P, ax = (lambda p: Pnt(*map(float, p))), Vec(*map(float, b.a))
-    ov = 0.3 * b.d
-    sh = Cylinder(Axes(P(b.pn - ov * b.a), ax), math.sqrt(b.A3 / math.pi), b.grip - b.shank + 2 * ov)
+    cyl = lambda z, r, h: {"cylinder": {"base": (b.pn + z * b.a).tolist(), "axis": b.a.tolist(), "radius": float(r), "height": float(h)}}  # noqa: E731
+    ov, g = 0.3 * b.d, b.grip
+    sh = [cyl(-ov, math.sqrt(b.A3 / math.pi), g - b.shank + 2 * ov)]
     if b.shank > 0:
-        sh = sh + Cylinder(Axes(P(b.ph - b.shank * b.a), ax), b.d / 2, b.shank + ov)
-    sh = sh + Cylinder(Axes(P(b.ph), ax), b.dw / 2, b.khead) + Cylinder(Axes(P(b.pn - 0.8 * b.d * b.a), ax), b.dw / 2, 0.8 * b.d)
+        sh.append(cyl(g - b.shank, b.d / 2, b.shank + ov))
+    sh = {"fuse": [*sh, cyl(g, b.dw / 2, b.khead), cyl(-0.8 * b.d, b.dw / 2, 0.8 * b.d)]}
     body = {"mesh": lambda scale: SC.mesh_body(sh, h * scale, scale=scale), "E_mpa": b.E, "nu": 0.3, "yield_mpa": b.sy}
     con = []
     for nm, p, bn in (("head", b.ph, b.bodies[0]), ("nut", b.pn, b.bodies[1])):
@@ -576,6 +599,14 @@ class BoltedModel(SC.ContactModel):
         I[qf, np.arange(len(qf))] = 1.0
         return np.hstack([H, I]), Z
 
+    def _held_y(self, nodes, drive, free):
+        """do these nodes and the bolts resist every rigid direction that `drive` pushes in, out of those that the whole contact could resist?"""
+        rows = lambda a: np.concatenate([a] + [k * self.n + a[self.mu[a] > 0] for k in range(1, len(self.blocks))])  # noqa: E731
+        Z, Za = self._modes(rows(nodes), free)[1], self._modes(rows(np.arange(self.n)), free)[1]
+        d = np.where(np.arange(len(drive)) < self.na + self.ns, drive, 0.0)
+        d = d - Za @ (Za.T @ d)
+        return float(np.abs(Z.T @ d).max(initial=0.0)) <= SC.KKT_TOL * max(np.abs(drive).max(initial=0.0), 1e-300)
+
     def check_held(self):
         """with every facing node closed and every bolt tight, can a load still push a body away?"""
         idx = np.concatenate([np.arange(self.n)] + [k * self.n + np.nonzero(self.mu > 0)[0] for k in range(1, len(self.blocks))])
@@ -598,7 +629,7 @@ class BoltedModel(SC.ContactModel):
         p, y, h_prev = np.zeros(len(self.blocks) * self.n), np.zeros(ny), np.zeros(len(self.blocks) * self.n)
         act = np.zeros(self.n, dtype=bool)
         act[self._start()] = True
-        self.iterations, self.converged = 0, True
+        self.iterations, self.converged, self.why, self.stuck, self.start_springs = 0, True, "", act, 0
         e0, out = np.zeros(self.nq), []
         for stage in (1, 2):
             free = np.ones(ny, dtype=bool)
@@ -619,14 +650,26 @@ class BoltedModel(SC.ContactModel):
                     hold[self.na: n2] = y_from[self.na: n2] - t * embed[:ns]
                     ry[n2:] = lf * self.Eu0 - e0
                     ry[self.axial] += t * embed[ns:]
-                for k in ([self.k0, 0.0] if stage == 1 and st == 1 and self.na else [0.0]):
+                def go(k, p, y, act):
                     for c in (1.0, 0.1, 0.01) if fr else (1.0,):
                         res = self._newton_y(lf, k, p, np.where(free, y, hold), act, h_prev, self.cs * c, free, ry)
                         if res[-1]:
                             break
-                    p, y, act, h, ok = res
+                    return res
+                res = (p, y, act, None, True)
+                if stage == 1 and st == 1 and self.na:   # parts that start apart have to travel first, and the start-up spring may stop them short: soften it until the closed
+                    for j in range(SC.START_SPRINGS):   # contacts hold the bolts' pull by themselves, as solid_contact does; then solve without it
+                        res = go(self.k0 * SC.START_SOFTER ** j, *res[:3])
+                        self.start_springs = j + 1
+                        if self._held_y(np.nonzero(res[2])[0], ry + self.M @ np.where(free, 0.0, hold), free) or not res[-1]:
+                            break
+                res = go(0.0, *res[:3])
+                p, y, act, h, ok = res
                 if not ok:
                     self.converged = False
+                    drive = ry + self.M @ np.where(free, 0.0, y)
+                    self.why = ("a part slides or opens without limit" if not self._held_y(np.nonzero(self.stuck)[0], drive, free)
+                                else f"the contact state was still changing after {SC.MAX_ITER} iterations; the joint may be close to sliding or opening, or a finer mesh or more load_steps may settle it")
                     break
                 h_prev = h
             if stage == 1:  # lock: the axial row holds in this state with e0
@@ -680,7 +723,7 @@ class BoltedModel(SC.ContactModel):
                     tr = tr - p.Phi @ (self.p[k * self.n + o: k * self.n + o + len(p.nodes)][:, None] * p.T[k - 1])
             t[p.name] = p.qw[:, None] * tr   # force on the slave at each point
             sn["pairs"][p.name] = {"force": t[p.name], "p": p.q_p.copy(), "slip": p.q_slip.copy(), "slide": self.slide(p), **self.pair_result(p),
-                                   "gap_change_mm": float(np.abs(p.q_gap - p.qg).max()), "overlap_limit": SC._overlap_limit(p, float(p.nodal_p.max()))}
+                                   "gap_change_mm": float(np.abs(p.q_gap - p.qg).max()), "overlap_limit": max(SC._overlap_limit(p, float(p.nodal_p.max())), SMALL_OVERLAP), "gap": p.q_gap.copy(), "nodal": p.nodal_p.copy()}
         for i, b in enumerate(self.beams):
             sn["bolts"][b.name] = self.y[self.na + self.ns + 6 * i:][:6].copy()
         for b in self.solids:
@@ -691,14 +734,14 @@ class BoltedModel(SC.ContactModel):
             vm = b.von_mises(b.nodal_stress())
             U = np.linalg.norm(b.u.reshape(-1, 3), axis=1)
             e, r = self.strain(b) if not isinstance(b, BoltBody) else (float(vm.max() / b.E), 0.0)
-            sn["bodies"][bn] = {"vm": vm, "u": b.u.copy(), "max_displacement_mm": float(U.max()), "max_strain": e, "max_rotation_rad": r}
+            sn["bodies"][bn] = {"vm": vm, "vc": b.von_mises(b._corner), "u": b.u.copy(), "max_displacement_mm": float(U.max()), "max_strain": e, "max_rotation_rad": r}
         return sn
 
     def _newton_y(self, lf, k, p, y, act, h_prev, c, free, ry):
         """solid_contact's _newton for the unknowns (p, y): held entries of y keep their value, M couples y, the rest is the same method."""
         n, na = self.n, self.na
         fr = len(self.blocks) > 1
-        seen, single = {}, False
+        seen, single, exact, kept, tried = {}, False, False, None, -99   # exact: no proximal term in this iteration; kept: the state before the first such try
         gconst = self.gq0 + lf * self.h0
         q = p.copy()
         known = np.nonzero(self.col >= 0)[0]
@@ -717,7 +760,7 @@ class BoltedModel(SC.ContactModel):
             self._columns(cols)
             m, n1, nf = len(cols), len(a), len(f)
             prox = k0 = k
-            if k == 0 and fr and na:
+            if k == 0 and fr and na and not exact:
                 prox, k0 = 1e-2 * self.k0, 0.0
             if prox > 0:
                 H = np.eye(len(y))[:, free]
@@ -760,6 +803,9 @@ class BoltedModel(SC.ContactModel):
                 sol = np.linalg.solve(S * d[:, None] * d, r * d) * d if len(r) else r
             except np.linalg.LinAlgError:
                 sol = np.linalg.lstsq(S, r, rcond=None)[0]
+            if exact and not np.all(np.isfinite(sol)):
+                exact, (q, y, h, status), tried = False, kept, it
+                continue
             if not np.all(np.isfinite(sol)):
                 return p, y, act, h, False
             qn = np.zeros_like(q)
@@ -782,8 +828,17 @@ class BoltedModel(SC.ContactModel):
                 nst[fa] = np.where(th <= self.mu[fa] * np.maximum(pn[fa], 0) * (1 + 1e-10), 1, 2)
             same = np.array_equal(nst, status)
             # 1e-8: with solid bolts the pressures jitter at 1e-9 from round-off; KKT_TOL judges the answer either way
-            if same and (not fr or not np.any(nst == 2) or dq <= 1e-8 * pref) and creep <= 1e-9 * size:
+            # a node exactly on the border of stick and slip can flip for ever without moving the answer: then the answer decides, provided that nothing opens or closes
+            edge = not same and not len(bad) and dq <= 1e-8 * pref
+            if (edge or same and (not fr or not np.any(nst == 2) or dq <= 1e-8 * pref)) and creep <= 1e-9 * size:
                 return q, y, nst > 0, h, True
+            if exact and it > tried + EXACT_TRIES:   # no luck from there: go back and let the proximal term find a later state
+                exact, (q, y, h, status), tried = False, kept, it
+                continue
+            if same and prox > k0 and it > tried + EXACT_TRIES:
+                # The state has settled and only the proximal term still creeps towards the answer (7 % per iteration for a long arm). Solve this state without it
+                kept, exact, tried = (q, y, h, status), True, it
+                continue
             if not same:
                 key = nst.tobytes()
                 seen[key] = seen.get(key, 0) + 1
@@ -795,6 +850,7 @@ class BoltedModel(SC.ContactModel):
                 nst = status.copy()
                 nst[j] = 0 if was else 1
             status = nst
+        self.stuck = status == 1
         return q, y, status > 0, h, False
 
 
@@ -820,6 +876,9 @@ def _normalise(spec):
         for k in ("max_pressure_mpa", "must_stay_closed"):
             if k in c:
                 raise ValueError(f"contact {c.get('name', i + 1)!r}: {k} is not judged here; the clamped faces are judged round each bolt (min_closed_fraction)")
+    for k in ("pressure_error_band", "max_penetration_mm"):
+        if k in con:
+            raise ValueError(f"{k} is not read by this check: the clamped faces are judged round each bolt, overlap by solid_contact's default limit")
     bl = own.get("bolts")
     if not isinstance(bl, (list, tuple)) or not bl:
         raise ValueError("spec needs bolts: [{name, size, class, head, nut or thread, preload_n or torque_nm}]")
@@ -939,7 +998,7 @@ def _crossings(b, pairs, skip, probes):
     return out
 
 
-def build(con, own, bolts, base, scale=1.0, hot=None):
+def build(con, own, bolts, base, scale=1.0, hot=None, most=math.inf):
     """mesh the parts and the solid bolts, probe the metal at every bolt, tie the beam bolts."""
     con = _local_sizes(bolts, con, own)
     con["contacts"] = list(con["contacts"])
@@ -960,7 +1019,7 @@ def build(con, own, bolts, base, scale=1.0, hot=None):
             d["mesh"], solids = _mesher(bn, d, base, hot, [c[f"select_{x}"] for c in con["contacts"] for x in "ab" if c.get(x) == bn and f"select_{x}" in c])
             if solids > 1:
                 notes.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
-    bodies, pairs, src = SC._build(con, base, scale)
+    bodies, pairs, src = SC._build(con, base, scale, most=most)
     src += notes
     own_bodies = {b.body for b in bolts if b.solid}
     probes = {bn: Probe(b) for bn, b in bodies.items() if bn not in own_bodies}
@@ -1039,10 +1098,10 @@ def measure(bm, bolts, own, owner, lo, hi, limits):
         fr, sl, tight = [], [], []
         for p, _, cone, zone in b.cross:
             A, B = lo[0]["pairs"][p.name], lo[1]["pairs"][p.name]
-            lim = 0.01 * float((p.qw * A["p"])[cone].sum()) / zone   # under 1 % of the mean tightening pressure counts as open
-            tight.append(float(p.qw[cone & (A["p"] > lim)].sum()) / zone)
+            lim = 0.01 * float((p.qw * A["p"])[cone].sum()) / zone   # slip is asked for where the pressure is at least 1 % of the mean when tightened
+            tight.append(float(p.qw[cone & (A["gap"] < OPEN_GAP)].sum()) / zone)
             on = cone & (B["p"] > lim)
-            fr.append(float(p.qw[on].sum()) / zone)
+            fr.append(float(p.qw[cone & (B["gap"] < OPEN_GAP)].sum()) / zone)
             sl.append(float(np.linalg.norm(B["slip"] - A["slip"], axis=1)[on & (p.qw > 0)].max(initial=0.0)))
         d["closed_fraction_tight"], d["closed_fraction"], d["slip_mm"] = min(tight), min(fr), max(sl)
         d["clamp_left"] = d["clamp_left_n_min"] / b.Fmin
@@ -1058,12 +1117,14 @@ def measure(bm, bolts, own, owner, lo, hi, limits):
         w = max(press, key=lambda v: v[0] / limits[v[4]])
         d.update(bearing_mpa=w[0], bearing_mean_mpa=w[1], bearing_lightest_mpa=min(v[2] for v in press), bearing_at=w[3], bearing_body=w[4], bearing_area_mm2=w[5])
         if b.tapped:
-            d["strip_mpa"] = d["bolt_force_service_n"] / strip_area(b)
+            part = bm.bodies[b.bodies[1]]
+            d["strip_n"], d["strip_area_mm2"], d["strip_c1"], d["strip_c3"] = strip_force(b, 0.577 * part.sy, 0.577 * b.sy, b.wall)
         out["bolts"][b.name] = d
     for p in bm.pairs:
         if p.name in owner:
             Q, T, N, use = _interface(p, lo[1], bolts)
             out["pairs"][p.name] = {"shear_n": Q, "twist_nmm": T, "normal_n": N, "friction_use": use, "friction": p.mu}
+    bm.seen = {}
     for bn, body in bm.bodies.items():
         X = body.mesh.p[:, : body.mesh.nvertices].T if hasattr(body.mesh, "nvertices") else body.mesh.p.T
         zone = np.zeros(len(hi[1]["bodies"][bn]["vm"]), dtype=bool)
@@ -1079,12 +1140,60 @@ def measure(bm, bolts, own, owner, lo, hi, limits):
                 else:
                     zone |= (z > -1e-6) & (z <= min(0.5 * b.dw, 0.25 * b.grip)) & (r <= 0.5 * b.dw + 0.25 * b.d)
         vm = np.maximum(hi[1]["bodies"][bn]["vm"], hi[0]["bodies"][bn]["vm"])
+        vc = np.maximum(hi[1]["bodies"][bn]["vc"], hi[0]["bodies"][bn]["vc"])
+        rough, beside, size = _rough(bm, body, zone, vm, vc, hi)
+        bm.seen[bn] = (zone, vm, vc)
         k = int(np.argmax(np.where(zone, -1, vm)))
-        out["bodies"][bn] = {"von_mises_mpa": float(vm[k]), "von_mises_at": X[k].tolist(), "von_mises_bolt_zone_mpa": float(vm[zone].max()) if zone.any() else 0.0,
+        out["bodies"][bn] = {"element_at_peak_mm": size, "stress_roughness": rough, "peak_beside_contact": beside, "von_mises_mpa": float(vm[k]), "von_mises_at": X[k].tolist(), "von_mises_bolt_zone_mpa": float(vm[zone].max()) if zone.any() else 0.0,
                              "max_von_mises_anywhere_mpa": float(vm.max()), "yield_mpa": body.sy, "dofs": int(body.basis.N),
                              "service_displacement_mm": float(np.linalg.norm((hi[1]["bodies"][bn]["u"] - hi[0]["bodies"][bn]["u"]).reshape(-1, 3), axis=1).max()),
                              **{q: max(float(s["bodies"][bn][q]) for s in (*lo, *hi)) for q in ("max_displacement_mm", "max_strain", "max_rotation_rad")}}
     return out
+
+
+def _rough(bm, b, zone, vm, vc, hi):
+    """solid_contact's `rough`, for the metal outside the bolt zones and for the larger of the two states: (how far the largest stress in a single element lies above the averaged
+    peak, is that peak beside the edge of a loaded contact, the element size there). A bolt hole that runs through both parts is beside a contact as well, but no
+    edge presses there: the pressure is smooth, and the stress in its wall was settled within 5 % on every mesh tried."""
+    t = b.mesh.t
+    vm, vc = np.where(zone, 0.0, vm), np.where(zone[t].T, 0.0, vc)
+    peak = float(vm.max())
+    if not peak > 0:
+        return 0.0, False, 0.0
+    vol, near, size = b.basis.dx.sum(axis=1), False, 0.0
+    e, c = np.unravel_index(int(vc.argmax()), vc.shape)
+    for v in (int(vm.argmax()), int(t[c, e])):
+        h = (6 * math.sqrt(2) * vol[(t == v).any(axis=0)].max()) ** (1 / 3)
+        size = max(size, h)
+        for p in bm.pairs:
+            for s in hi:
+                on = s["pairs"][p.name]["p"] > 0
+                if b in (p.S, p.M) and on.any() and np.linalg.norm(p.qx[on] - b.mesh.p[:, v], axis=1).min() <= SC.NEAR_CONTACT * h:
+                    near |= _drop(p, s["pairs"][p.name]["nodal"], b.mesh.p[:, v], SC.NEAR_CONTACT * h) > EDGE_DROP
+    return float(vc.max() / peak - 1), near, size
+
+
+def _drop(p, nodal, x, reach):
+    """how far the contact pressure falls from its largest value within `reach` of x to the nodes beside that one (solid_contact's measure of an edge, taken locally)."""
+    k = np.nonzero(np.linalg.norm(p.S.mesh.p[:, p.nodes].T - x, axis=1) <= reach)[0]
+    if not len(k) or not nodal[k].max() > 0:
+        return 0.0
+    i = k[int(np.argmax(nodal[k]))]
+    fac, field = p.S.mesh.facets[:, p.sel[p.S.name]], np.zeros(p.S.mesh.p.shape[1])
+    field[p.nodes] = nodal
+    beside = np.setdiff1d(fac[:, (fac == p.nodes[i]).any(axis=0)], [p.nodes[i]])
+    return float(1 - field[beside].mean() / nodal[i])
+
+
+def _peaks(bm, bn):
+    """(centroids, sizes) of the elements that carry the peak stress of a body outside the bolt zones, as solid_contact's `peaks`."""
+    b, (zone, vm, vc) = bm.bodies[bn], bm.seen[bn]
+    t = b.mesh.t
+    vm, vc = np.where(zone, 0.0, vm), np.where(zone[t].T, 0.0, vc)
+    pick = (vm[t].max(axis=0) >= SC.LOCAL_SHARE * vm.max()) | (vc.max(axis=1) >= SC.LOCAL_SHARE * vc.max())
+    vol = b.basis.dx.sum(axis=1)
+    k = np.nonzero(pick)[0] if 0 < vol[pick].sum() < 0.5 * vol.sum() else np.zeros(0, dtype=int)
+    return b.mesh.p[:, t[:, k]].mean(axis=1).T, (6 * math.sqrt(2) * vol[k]) ** (1 / 3)
 
 
 def _share_through(bm, st, owner):
@@ -1102,21 +1211,23 @@ def _share_through(bm, st, owner):
     return best / load if load > 0 else math.nan
 
 
-def solve(con, own, bolts, base, scale=1.0, hot=None):
+def solve(con, own, bolts, base, scale=1.0, hot=None, most=math.inf):
     """one mesh: (BoltedModel, numbers)."""
-    bodies, pairs, src, owner = build(con, own, bolts, base, scale, hot)
+    bodies, pairs, src, owner = build(con, own, bolts, base, scale, hot, most)
     bm = BoltedModel(bodies, pairs, bolts)
     bm.check_held()
+    bm.states = []
     steps = int(con.get("load_steps") or 4)
     limits = {bn: float((own.get("bearing_limit_mpa") or {}).get(bn, _bearing_limit(b.E, b.sy))) for bn, b in bodies.items()}
     lo = bm.run([b.Fmin for b in bolts], [b.fz for b in bolts], steps)
     conv = bm.converged
     hi = bm.run([b.Fmax for b in bolts], [0.0] * len(bolts), steps) if conv else lo
     conv = conv and bm.converged
+    bm.states = [*lo, *hi]
     res = measure(bm, bolts, own, owner, lo, hi, limits)
-    res.update(converged=bool(conv), kkt_max=max(s["kkt"]["max"] for s in (*lo, *hi)), size_scale=scale, bearing_limit_mpa=limits, material_source=src, through=_share_through(bm, hi[1], owner),
+    res.update(converged=bool(conv), why=bm.why, artificial_hold_rel=max(s["kkt"]["artificial_hold_rel"] for s in (*lo, *hi)), kkt_max=max(s["kkt"]["max"] for s in (*lo, *hi)), size_scale=scale, bearing_limit_mpa=limits, material_source=src, through=_share_through(bm, hi[1], owner), load_n=max((float(np.linalg.norm(f.reshape(-1, 3).sum(axis=0))) for f in bm.f0.values()), default=0.0),
                iterations=max(lo[-1]["iterations"], hi[-1]["iterations"]),
-               contacts=[{k: v for k, v in hi[1]["pairs"][p.name].items() if k not in ("force", "p", "slip")} for p in pairs],
+               contacts=[{k: v for k, v in hi[1]["pairs"][p.name].items() if k not in ("force", "p", "slip", "gap", "nodal")} for p in pairs],
                worst_overlap=max(((s["pairs"][p.name]["max_penetration_mm"] / s["pairs"][p.name]["overlap_limit"], s["pairs"][p.name]["max_penetration_mm"], s["pairs"][p.name]["overlap_limit"], p.name)
                                   for s in (*lo, *hi) for p in pairs)),
                worst_slide=max(((v[0] / v[1] if v[1] != math.inf else 0.0, v[0], v[1], p.name) for s in (*lo, *hi) for p in pairs for v in [s["pairs"][p.name]["slide"]])),
@@ -1149,7 +1260,54 @@ def _judge(spec, base):
         raise BadJob(f"solid_bolted: {e}")
     except CM.SolidError as e:
         raise BadJob(f"solid_bolted: {e}")
-    return _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only), bm
+    def overlaps(pn):   # where that pair's faces overlap most, as points to refine at
+        p = next(q for q in bm.pairs if q.name == pn)
+        g = np.min([s["pairs"][pn]["gap"] for s in bm.states], axis=0)
+        k = np.nonzero(g <= 0.5 * g.min())[0]
+        k = k[np.linspace(0, len(k) - 1, min(len(k), 100)).astype(int)]
+        return (p.S.name, p.M.name) if p.M is not None else (p.S.name,), p.qx[k], p.qh[k]
+    judge = lambda cut=None: _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut)  # noqa: E731
+    res, retry = judge()
+    first, why, meshes = r1, "", 2
+    while retry and all(r["pass"] or i in retry for i, r in enumerate(res["rows"])) and meshes < 2 + SC.LOCAL_MESHES:
+        try:   # solid_contact's step: only a part's stress inside its error band, or one that has not settled, stands in the way: finer elements at the peaks alone
+            stress, over = {v for k, v in retry.values() if k == "stress"}, {v for k, v in retry.values() if k == "overlap"}
+            at = {bn: _peaks(bm, bn) for bn in stress}
+            for pn in over:
+                names, x, h = overlaps(pn)
+                for bn in names:
+                    v = at.get(bn, (np.zeros((0, 3)), np.zeros(0)))
+                    at[bn] = (np.vstack([v[0], x]), np.concatenate([v[1], h]))
+            if not any(len(h) for _, h in at.values()):
+                raise ValueError("the stress is even, so there is no peak to refine")
+            bm3, r3 = solve(con, own, bolts, base, 1.0 / fac, {**hot, **{bn: (c, h / SC.LOCAL_CUT * fac, None) for bn, (c, h) in at.items()}}, SC.LOCAL_MAX_DOFS)
+            cut = min(SC._shrunk(bm3.bodies[bn], *at[bn]) for bn in at if len(at[bn][1]))
+            if cut < SC.LOCAL_MIN:
+                raise ValueError(f"its elements at the peaks are only {cut:.2f}x smaller")
+        except (ValueError, CM.SolidError) as e:
+            why += f" A further mesh, finer at the peaks, was tried and given up: {e}."
+            break
+        meshes += 1
+        bm, r1, r2 = bm3, r2, r3
+        hot.update({bn: (c, h / SC.LOCAL_CUT * fac, None) for bn, (c, h) in at.items()})
+        res, retry = judge(cut)
+        why = f" Judged on mesh {meshes}, made {cut:.2g}x finer at the peaks because mesh {meshes - 1} left a peak inside its error band or unsettled."
+    for r in res["rows"]:
+        if "error band" in r["text"]:
+            r["text"] += why
+    res["result"].update(coarse=first, meshes=meshes)
+    if con.get("note"):
+        res["result"]["note"] = con["note"]   # recorded, never judged
+    return res, bm
+
+
+def _edge_grows(a, d, m):
+    """a peak beside a clamped face that either mesh left unresolved: at a CAD-sharp edge the elastic stress grows as 1 / sqrt(element size), so a change of up to sqrt(the cut in size) is what a right
+    answer looks like, not a sign that it is unsettled. Excused when twice that change still clears, as for other peaks; a larger change is not."""
+    edge = all(q["peak_beside_contact"] for q in (a, d)) and max(a["stress_roughness"], d["stress_roughness"]) > SC.ROUGH_STRESS
+    f, g = a["von_mises_mpa"], d["von_mises_mpa"]
+    grow = math.sqrt(max(a["element_at_peak_mm"] / d["element_at_peak_mm"], 1.0)) if d["element_at_peak_mm"] > 0 else 1.0
+    return bool(edge and 0 < f and g / f <= 1.1 * grow and (g + SC.PEAK_MARGIN * abs(g - f)) * m <= d["yield_mpa"])
 
 
 def _hot(bm, bn):
@@ -1163,14 +1321,16 @@ def _hot(bm, bn):
     return x[keep], h[keep]
 
 
-def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
+def _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut=None):
+    """judge the mesh of r2 against the one of r1; cut = how much finer it is at the peaks, when only there. Returns (result, rows that fail only for the error band or an unsettled stress)."""
     name = con.get("name", "bolted joint")
     L = {k: float(own.get(k, v)) for k, v in DEFAULTS.items()}
     how = "P2 tets, mortar contact (solid_contact), bolts as " + ("solid bodies with a pretension cut" if all(b.solid for b in bolts) else "elastic bars tied to head and nut areas" if not any(b.solid for b in bolts)
                                                                   else "elastic bars or solid bodies") + "; tighten, lock, load"
     asm = ("linear elastic bolts and parts, small displacement and sliding, all bolts at the smallest preload together and then at the largest together, one load set; no fatigue, loosening, heat or creep; " + LABEL
            + ("; " + "; ".join(r2["material_source"]) if r2["material_source"] else ""))
-    rows, track = [], []
+    rows, track, inside = [], [], {}   # inside: {row number: ("stress", body) or ("overlap", contact)} of rows that a finer mesh at one place may clear
+    band, edge_band = (SC.STRESS_BAND, SC.EDGE_STRESS_BAND) if cut is None else (SC.STRESS_BAND_LOCAL, SC.EDGE_STRESS_BAND_LOCAL)
     solved = bool(r1["converged"] and r2["converged"])
     fin, U = SC._fin, SC._unsafe
     far = lambda a, b, clears: bool(fin(a, b) and clears(b + (SC.PEAK_MARGIN if abs(b - a) <= CM.MAX_MESH_CHANGE * abs(a) else SC.FAR_MARGIN) * abs(b - a)))  # noqa: E731
@@ -1178,7 +1338,7 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
     def row(text, plain, ok, value, limit, op, unit):
         rows.append(SC._row(text, plain, ok, value, limit, op, unit, asm, how))
     kmax = max(r1["kkt_max"], r2["kkt_max"])
-    row(f"{name}: tightening and loading must settle and balance to {SC.KKT_TOL:g} on both meshes and at both preloads (got {kmax:.1e}{'' if solved else ', NOT CONVERGED: the joint slides or opens without limit'}).",
+    row(f"{name}: tightening and loading must settle and balance to {SC.KKT_TOL:g} on both meshes and at both preloads (got {kmax:.1e}{'' if solved else ', NOT CONVERGED: ' + (r1['why'] or r2['why'])}).",
         "Do the forces balance at every stage?", solved and fin(kmax) and kmax <= SC.KKT_TOL, kmax, SC.KKT_TOL, "<=", "relative")
     sep = lambda key, default: f" The {key} limit was loosened by the spec: {L[key]:g} instead of {default:g}." if L[key] < default else ""  # noqa: E731  a "larger is stricter" limit
     for b in bolts:
@@ -1186,8 +1346,8 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
         pick = lambda k, sg: U(a[k], d[k], sg)  # noqa: E731
         phi = d["load_factor"]
         v, lim = pick("closed_fraction", -1), L["min_closed_fraction"]
-        row(f"{nm}: at the smallest preload ({b.Fmin:.4g} N, less {1000 * b.fz:g} um of embedding) {100 * v:.0f} % of the clamped face in the pressure cone round the bolt stays pressed together under load "
-            f"({100 * d['closed_fraction']:.0f} % on the finer mesh, {100 * d['closed_fraction_tight']:.0f} % after tightening); at least {100 * lim:g} % is required.{sep('min_closed_fraction', DEFAULTS['min_closed_fraction'])}"
+        row(f"{nm}: at the smallest preload ({b.Fmin:.4g} N, less {1000 * b.fz:g} um of embedding) {100 * v:.0f} % of the clamped face in the pressure cone round the bolt stays together under load (gap under {1000 * OPEN_GAP:g} um) "
+            f"({100 * d['closed_fraction']:.0f} % on the finer mesh, {100 * d['closed_fraction_tight']:.0f} % after tightening); at least {100 * lim:g} % is required. That limit is this tool's own judgement: VDI 2230's method expects NO opening in this zone, and a joint that must seal or carry changing loads needs 100 %.{sep('min_closed_fraction', DEFAULTS['min_closed_fraction'])}"
             + (f" The spec sets the embedding below the {1000 * b.fz0:g} um this tool assumes." if b.fz < b.fz0 - 1e-9 else ""),
             "Do the parts stay clamped together round this bolt when it was tightened too little?", solved and fin(v) and v >= lim, v, lim, ">=", "fraction")
         track.append((f"{b.name} closed fraction", a["closed_fraction"], d["closed_fraction"], far(a["closed_fraction"], d["closed_fraction"], lambda q: 2 * d["closed_fraction"] - q >= lim)))
@@ -1205,7 +1365,8 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
         v = sp / s if s > 0 else math.nan
         row(f"{nm}: at the largest preload ({b.how}) the bolt carries {d['bolt_force_service_n']:.4g} N under load"
             + (f" (load factor {phi:.3g}: that share of the {d['axial_load_n']:.4g} N pulling here goes into the bolt)" if phi is not None and d["axial_load_n"] > 0 else "")
-            + f", {s:.4g} MPa on its stress area; proof stress {sp:g} MPa over that is {v:.3g}, at least {lim:g} is required.{sep('min_proof_factor', DEFAULTS['min_proof_factor'])}",
+            + f", {s:.4g} MPa on its stress area; proof stress {sp:g} MPa over that is {v:.3g}, at least {lim:g} is required.{sep('min_proof_factor', DEFAULTS['min_proof_factor'])}"
+            + ("" if b.tapped else f" The NUT is not judged: use one of the bolt's class ({b.spec.get('class', 'proof stress at least that of the bolt')}) and full height."),
             "Is the bolt itself strong enough when it was tightened the most?", solved and fin(v) and v >= lim, v, lim, ">=", "")
         track.append((f"{b.name} bolt force", a["bolt_force_service_n"], d["bolt_force_service_n"], False))
         s, lim = pick("combined_mpa", 1), L["min_bolt_yield_factor"]
@@ -1222,9 +1383,9 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
         track.append((f"{b.name} bearing pressure", a["bearing_mpa"], d["bearing_mpa"], far(a["bearing_mpa"], d["bearing_mpa"], lambda q: q <= lim)))
         if b.tapped:
             sy = r2["bodies"][b.bodies[1]]["yield_mpa"]
-            v, lim = pick("strip_mpa", 1), 0.577 * sy
-            row(f"{nm}: shear in the thread of {b.bodies[1]!r} is {v:.4g} MPa over {b.Le:g} mm of engagement; its shear yield 0.577 x {sy:g} = {lim:.4g} MPa must not be passed.",
-                "Will the thread in the part hold without stripping?", solved and fin(v) and v <= lim, v, lim, "<=", "MPa")
+            v, lim = pick("bolt_force_service_n", 1), min(a["strip_n"], d["strip_n"])
+            row(f"{nm}: the thread in {b.bodies[1]!r} passes {v:.4g} N over {b.Le:g} mm of engagement; it strips at {lim:.4g} N (VDI 2230 R11: {d['strip_area_mm2']:.4g} mm2 x C1 {d['strip_c1']:.3g} x C3 {d['strip_c3']:.3g}, "
+                f"with the shear yield 0.577 x {sy:g} MPa in place of the shear strength).", "Will the thread in the part hold without stripping?", solved and fin(v) and v <= lim, v, lim, "<=", "N")
     for pn, d in r2["pairs"].items():
         a = r1["pairs"][pn]
         use = U(a["friction_use"], d["friction_use"], 1) if fin(a["friction_use"], d["friction_use"]) else math.inf
@@ -1235,6 +1396,11 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
             f"{can}, at least {lim:g} times is required." + sep("min_slip_factor", DEFAULTS["min_slip_factor"])
             + (f" Friction {d['friction']:g} is the spec's claim; {USUAL_FRICTION:g} is the most usually counted on for plain steel." if d["friction"] > USUAL_FRICTION else ""),
             "Is friction alone enough to stop the joint sliding?", solved and not math.isnan(v) and v >= lim, min(v, 1e9), lim, ">=", "")
+    if not only and not math.isnan(r2["through"]):
+        F, v = min(b.Fmin for b in bolts), r2["load_n"]
+        row(f"{name}: the largest service load on a part is {v:.4g} N, {100 * v / F:.2g} % of the smallest preload ({F:.4g} N)."
+            + (f" That is next to nothing for these bolts (under {100 * LITTLE_LOAD:g} %): forces are in N, so check that it was not typed in kN." if v < LITTLE_LOAD * F else ""),
+            "Is the working load typed in the right unit?", v > 0, v, 0.0, ">=", "N")
     if not only:
         v = r2["through"]
         what = "a part is moved by a given amount, so no share of a load can be stated" if math.isnan(v) else f"{100 * v:.3g} % of the service load passes through the clamped faces and bolts"
@@ -1242,24 +1408,37 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
             "Does the load really go through this joint?", solved and (moved or v >= MIN_THROUGH), 1.0 if math.isnan(v) else v, MIN_THROUGH, ">=", "fraction")
     # parts
     lim = L["min_factor_of_safety"]
-    fos = {}
+    fos, plain, mul, edge, dent = {}, {}, {}, {}, EDGE_DENT * min(b.d for b in bolts)
     for bn, d in r2["bodies"].items():
         a = r1["bodies"][bn]
         if bn in {b.body for b in bm.solids}:
             continue   # a solid bolt is judged by its section forces
         s = U(a["von_mises_mpa"], d["von_mises_mpa"], 1)
-        fos[bn] = d["yield_mpa"] / s if s > 0 else math.inf
-        track.append((f"{bn} max von Mises", a["von_mises_mpa"], d["von_mises_mpa"], far(a["von_mises_mpa"], d["von_mises_mpa"], lambda q, y=d["yield_mpa"]: q * lim <= y)))
+        edge[bn] = d["peak_beside_contact"] and d["stress_roughness"] > SC.ROUGH_STRESS
+        b = band if not edge[bn] else min(edge_band, max(band, EDGE_NEED * math.sqrt(d["element_at_peak_mm"] / dent) - 1))
+        mul[bn] = 1 + max(b, float(con.get("stress_error_band", 0)))
+        plain[bn] = d["yield_mpa"] / s if s > 0 else math.inf
+        fos[bn] = plain[bn] / mul[bn]
+        track.append((f"{bn} max von Mises", a["von_mises_mpa"], d["von_mises_mpa"], far(a["von_mises_mpa"], d["von_mises_mpa"], lambda q, y=d["yield_mpa"], m=mul[bn]: q * m * lim <= y)
+                      or _edge_grows(a, d, mul[bn] * lim)))
     bn = min(fos, key=fos.get)
     d = r2["bodies"][bn]
     zone = max((r2["bodies"][k]["von_mises_bolt_zone_mpa"], k) for k in fos)
-    row(f"{name}: factor of safety against yield {fos[bn]:.3g} in {bn!r} (von Mises {d['von_mises_mpa']:.4g} MPa on the finer mesh at ({', '.join(f'{v:.4g}' for v in d['von_mises_at'])}), lowered by the mesh change) must be at least {lim:g}. "
+    if solved and fos[bn] < lim <= min(plain.values()):
+        inside[len(rows)] = ("stress", bn)
+    held = len(rows) in inside
+    beside = (f", for a peak beside a clamped face that the mesh does not resolve: {d['element_at_peak_mm']:.2g} mm elements, stress wanted {dent:.2g} mm from a sharp edge; a dent smaller than that is not judged"
+              if edge[bn] else "")
+    row(f"{name}: factor of safety against yield {fos[bn]:.3g} in {bn!r} ({plain[bn]:.3g} before the known error band / {mul[bn]:.3g}{beside}; von Mises {d['von_mises_mpa']:.4g} MPa on the finer mesh at ({', '.join(f'{v:.4g}' for v in d['von_mises_at'])}), raised by the mesh change) must be at least {lim:g}. "
+        + (f"INSIDE the known error band: {plain[bn]:.3g} clears the limit, but it is not proven. What would clear it: smaller elements (refine_at) there, or a factor of at least {lim * mul[bn]:.3g} before the band. " if held else "") +
         f"Metal right under heads and nuts and round threads (up to {zone[0]:.4g} MPa in {zone[1]!r}) is left to the pressure and stripping limits.",
         "Are the clamped parts far enough from permanent denting or bending?", solved and not math.isnan(fos[bn]) and fos[bn] >= lim, fos[bn], lim, ">=", "")
     # is the method allowed to answer
     for key, word, text, plain in (("worst_overlap", "overlap", "faces overlap by {1:.2e} mm in {3}; at most {2:.2e} mm", "Do the parts stay out of each other?"),
                                    ("wide", "gap change", "a gap changes by {1:.3g} mm in {3}; the contact search reaches {2:.3g} mm", "Was the contact search wide enough?")):
         t = r2[key]
+        if solved and key == "worst_overlap" and 1 < t[0] <= 3:
+            inside[len(rows)] = ("overlap", t[3])
         row(f"{name}: {text.format(*t)}.", plain, solved and t[0] <= 1, t[1], t[2], "<=", "mm")
     t = r2["worst_slide"]
     if t[1] > 0 and t[2] != math.inf:
@@ -1279,15 +1458,24 @@ def _rows(spec, con, own, bolts, bm, r1, r2, facets1, fac, moved, only):
     w = max((t for t in change if not t[2]), key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
     lim = float(con.get("max_mesh_change", SC.MAX_MESH_CHANGE))
     spared = [f"{t} ({100 * v:.2g} %)" for t, v, x in change if x and v > lim]
-    row(f"{name}: refining the mesh {fac:g}x changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %."
+    if solved and w[1] > lim and w[0].endswith("max von Mises"):
+        inside[len(rows)] = ("stress", w[0].removesuffix(" max von Mises"))
+    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %."
         + (f" Not counted: {', '.join(spared)}: moved by {SC.PEAK_MARGIN:g}x that change ({SC.FAR_MARGIN:g}x if it is above {100 * CM.MAX_MESH_CHANGE:g} %) it still clears its limit." if spared else "")
         + ("" if only else f" Not judged: displacement under the service load of {big!r}, {r2['bodies'][big]['service_displacement_mm']:.3g} mm, changes by {100 * moves:.2g} %.")
         + CM.loosened(lim, SC.MAX_MESH_CHANGE, "mesh-change"), "Is the mesh fine enough to trust these numbers?", solved and fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
+    if cut is not None:
+        row(f"{name}: the last mesh has elements {cut:.2g}x smaller at the peaks (at least {SC.LOCAL_MIN:g}x), or comparing the two proves nothing.", "Was the last mesh really finer?", cut >= SC.LOCAL_MIN, cut, SC.LOCAL_MIN, ">=", "ratio")
+        return _result(name, rows, r1, r2, change), inside
     dof = {q: d["dofs"] / r1["bodies"][q]["dofs"] for q, d in r2["bodies"].items()}
     q = min(dof, key=dof.get)
     facet, fb = min((facets1[c["name"]][k] / h, f"{c['name']}, {k}") for c in r2["contacts"] for k, h in c["facet_mm"].items())
     row(f"{name}: the second mesh has {dof[q]:.2f}x the unknowns (least in {q!r}; at least {SC.MIN_DOF_RATIO:g}x) and contact facets {facet:.2f}x smaller (least in {fb}; at least {SC.MIN_FACET_RATIO:g}x).",
         "Was the second mesh really finer?", dof[q] >= SC.MIN_DOF_RATIO and facet >= SC.MIN_FACET_RATIO, dof[q], SC.MIN_DOF_RATIO, ">=", "ratio")
+    return _result(name, rows, r1, r2, change), inside
+
+
+def _result(name, rows, r1, r2, change):
     return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows, "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v, _ in change}}}
 
 

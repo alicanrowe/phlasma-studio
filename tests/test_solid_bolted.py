@@ -3,6 +3,8 @@ Simulation only, nothing built."""
 import json
 import math
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -114,9 +116,10 @@ def test_cern_flange(scale, moment_tol):
     assert b["bending_moment_nmm"] == pytest.approx(7500, rel=moment_tol)
 
 
-def test_member_stiffness_against_wileman():
-    """two steel plates, l/d 2: Wileman's fit k = 0.78952 E d exp(0.62914 d / l) (SAND2008-0371 eq. 19). Ours is softer: the fit has a rigid washer, we press evenly"""
-    d, L, R = 16.0, 16.0, 56.0
+@pytest.mark.parametrize("ld", [2, 4])   # 4: one node sits exactly between stick and slip and used to flip until MAX_ITER
+def test_member_stiffness_against_wileman(ld):
+    """two steel plates: Wileman's fit k = 0.78952 E d exp(0.62914 d / l) (SAND2008-0371 eq. 19). Ours is softer: the fit has a rigid washer, we press evenly"""
+    d, L, R = 16.0, 8.0 * ld, 56.0
     m = {"E_mpa": 207e3, "nu": 0.3, "yield_mpa": 400, "maxh_mm": 12}
     s = {"bodies": {"top": {"geometry": cyl(R, 0, L) - cyl(d / 2, -1, L + 1), **m},
                     "bot": {"geometry": cyl(R, -L, 0) - cyl(d / 2, -L - 1, 1), **m, "fixes": [{"select": lambda x, y, z: np.hypot(x - R, z + L) + abs(y) < 6, "on": "points"}]}},
@@ -150,7 +153,8 @@ def test_against_the_hand_formula():
     """lifecycle.bolted_joint assumes the pull acts right under the heads. There the FE load factor is two thirds of its value (longer bolt with head, nut; softer parts); near the interface it is almost nothing"""
     hand = bolted_joint({"name": "r", "d_mm": 12, "pitch_mm": 1.75, "grade_sp_mpa": 580, "grade_sy_mpa": 640, "grip_mm": 32, "washer_d_mm": 18, "torque_nm": 60, "axial_n": 8000})
     b = one(puck("head"))[2]
-    assert (b["F_min_n"], b["F_max_n"]) == pytest.approx((hand["F_V_min_n"], hand["F_V_max_n"]))
+    assert b["F_min_n"] == pytest.approx(hand["F_V_min_n"]) and b["F_max_n"] == pytest.approx(1.6 * b["F_min_n"])
+    assert hand["F_V_max_n"] == pytest.approx(1.3 * b["F_max_n"])   # the hand formula takes alpha_A x the NOMINAL preload as its maximum: max / min = 2.08, not the 1.6 of VDI 2230
     assert b["load_factor"] == pytest.approx(0.64 * hand["phi"], rel=0.05)
     assert 0.9 * hand["F_K_n"] < b["clamp_left_n_min"] < hand["F_K_n"]   # less clamp left than the hand formula: the unsafe side of the formula
     assert one(puck("low"))[2]["load_factor"] < 0.01
@@ -165,6 +169,66 @@ def test_friction_saturates_at_mu_n():
     f = np.linalg.norm(lo["pairs"]["joint"]["force"].sum(axis=0)[:2])
     assert f == pytest.approx(0.15 * np.sum(bm.pairs[0].qw * lo["pairs"]["joint"]["p"]), rel=2e-3)
     assert np.hypot(*lo["bolts"]["b"][1:3]) == pytest.approx(6000 - f, rel=1e-3)
+
+
+def test_bolt_group_against_the_elastic_method():
+    """three bolts in a row 50 mm apart, load 201 mm from the middle one: Shigley 11th ed. solution 8-76 gives the outer bolt 2.343 F, and by the same formula 0.333 F and 1.677 F for the others.
+    Without friction our worst bolt takes 7 % less, because tied bolts also resist by their own twist; with that twist added the moment balances"""
+    t, m = 20.0, {**STEEL, "maxh_mm": 16}
+    g = [box(-75, -40, 0, 201, 40, t), box(-110, -40, -t, 75, 40, 0)]
+    for x in (-50, 0, 50):
+        g = [q - cyl(5.25, -t - 1, t + 1, x) for q in g]
+    bm, r, _ = one({"bodies": {"up": {"geometry": g[0], **m, "loads": [{"select": at("x", 201), "force": [0, 1000, 0]}]}, "dn": {"geometry": g[1], **m, "fixes": [{"select": at("x", -110)}]}},
+                    "contacts": [{"name": "c", "a": "up", "select_a": at("z", 0), "b": "dn", "select_b": at("z", 0), "friction": 0.0}], "bolt_mesh_mm": 5,
+                    "bolts": [{"name": n, "size": "M10", "class": "8.8", "head": {"body": "up", "at": [x, 0, t]}, "nut": {"body": "dn", "at": [x, 0, -t]}, "preload_n": 15000} for n, x in (("A", -50), ("B", 0), ("C", 50))]})
+    f = {n: d["bolt_shear_n"] for n, d in r["bolts"].items()}
+    assert f["C"] == pytest.approx(2343, rel=0.09) and f["C"] < 2343 and f["B"] == pytest.approx(333, rel=0.02) and f["A"] == pytest.approx(1677, rel=0.12)
+    twist = sum(abs(bm.states[-1]["bolts"][n][3]) for n in "ABC")
+    assert 50 * (f["A"] + f["C"]) + twist == pytest.approx(201e3, rel=0.01)
+
+
+@pytest.mark.parametrize("d, pitch, Le, wall, tau, area, force, c1, c3", [(8, 1.25, 16, 20, (410, 504), 269.3, 100.05e3, 1.0, 0.906), (6, 1.0, 9, 10, (207, 600), 109.7, 21.48e3, 0.95, 1.0)])
+def test_thread_stripping_against_vdi_2230(d, pitch, Le, wall, tau, area, force, c1, c3):
+    """VDI 2230 R11 as worked through in CERN-THESIS-2018-006, appendices D-2 (M8 in titanium) and F (M6)"""
+    s = plates(size=f"M{d}", nut=None, thread={"body": "bot", "at": [0, 0, 0], "length_mm": Le}, preload_n=3000)
+    b = SB.Bolt(s["bolts"][0], 0, s["bodies"])
+    assert b.pitch == pitch
+    F, A, k1, k3 = SB.strip_force(b, *tau, wall)
+    assert A == pytest.approx(area, rel=0.03) and F == pytest.approx(force, rel=0.03) and (k1, k3) == pytest.approx((c1, c3), abs=0.006)
+
+
+def light(gap, preload, **kw):
+    """an M4 through two 40 x 40 x 10 plates that start `gap` apart; the upper one is held by the bolt alone"""
+    m = {**STEEL, "maxh_mm": 10}
+    return {"bodies": {"up": {"geometry": box(-20, -20, gap, 20, 20, 10 + gap) - cyl(2.25, -1, 12), **m, "loads": [{"select": at("x", 20), "force": [0, 0, 20]}]},
+                       "dn": {"geometry": box(-20, -20, -10, 20, 20, 0) - cyl(2.25, -11, 1), **m, "fixes": [{"select": at("x", v)} for v in (20, -20)]}},
+            "contacts": [{"name": "c", "a": "up", "select_a": at("z", gap), "b": "dn", "select_b": at("z", 0), "friction": 0.15, "search_mm": 1.0}],
+            "bolts": [{"name": "b", "size": "M4", "class": "8.8", "head": {"body": "up", "at": [0, 0, 10 + gap]}, "nut": {"body": "dn", "at": [0, 0, -10]}, "preload_n": preload, **kw}]}
+
+
+def test_parts_that_start_apart_are_pulled_together():
+    """the start-up spring (8200 N/mm here) would hold a 0.8 mm gap open against a 3 kN bolt; it is softened until the faces meet, and nothing of it is left in the answer"""
+    a, b = one(light(0.0, 3000)), one(light(0.8, 3000))
+    assert b[0].start_springs > 1
+    for r in (a[1], b[1]):
+        assert r["artificial_hold_rel"] < 1e-9
+    assert b[2]["bolt_force_service_n"] == pytest.approx(a[2]["bolt_force_service_n"], rel=1e-4) and b[2]["clamp_left"] == pytest.approx(a[2]["clamp_left"], rel=0.05)
+
+
+def test_only_a_real_slide_is_called_a_slide(monkeypatch):
+    """a solid bolt in a clearance hole and 6 kN sideways against 2.9 kN of friction in the joint and 1.9 kN under the head: nothing stops the plate. Cut short by MAX_ITER, a sound joint is called unsettled, not sliding"""
+    s = plates(model="solid", head_friction=0.1)
+    s["bolt_mesh_mm"] = 7
+    for b, z in (("top", 0), ("bot", -16)):
+        s["bodies"][b]["geometry"] = plate(z)
+    s["bodies"]["top"]["loads"] = [{"select": at("x", 30), "force": [6000, 0, 0]}]
+    con, own, bolts, _, _ = SB._normalise(s)
+    r = SB.solve(con, own, bolts, ".")[1]
+    assert not r["converged"] and "slides or opens without limit" in r["why"]
+    monkeypatch.setattr(SC, "MAX_ITER", 3)
+    con, own, bolts, _, _ = SB._normalise(puck("low", P=2000.0))
+    r = SB.solve(con, own, bolts, ".")[1]
+    assert not r["converged"] and "still changing" in r["why"] and "slides" not in r["why"]
 
 
 # ---------------------------------------------------------------- the check, through the CLI and the manifest
@@ -193,15 +257,15 @@ def folder(tmp_path_factory):
 def test_good_joint_passes_through_the_cli(folder):
     from phlasma.core.cli import main
     job = folder / "job.json"
-    job.write_text(json.dumps(plates()))
+    job.write_text(json.dumps({**plates(), "bolt_mesh_mm": 6}))
     assert main(["cad", "solid_bolted", str(job), "--out", str(folder / "out")]) in (0, None)
     with open(os.path.join(folder, "out", "solid_bolted.json")) as f:
         res = json.load(f)
     assert res["pass"] and all(r["pass"] for r in res["rows"])
     assert all(set(r) >= {"text", "plain", "pass", "value", "limit", "op", "unit", "method", "assumes"} for r in res["rows"])
     b = res["result"]["fine"]["bolts"]["b1"]
-    assert b["F_min_n"] == pytest.approx(2 * 25000 / 2.6) and b["F_max_n"] == pytest.approx(40000)
-    assert 0 < b["clamp_left"] < 1 and b["bolt_force_service_n"] == pytest.approx(4e4, rel=0.02)
+    assert b["F_min_n"] == pytest.approx(2 * 25000 / 2.6) and b["F_max_n"] == pytest.approx(1.6 * 50000 / 2.6)
+    assert 0 < b["clamp_left"] < 1 and b["bolt_force_service_n"] == pytest.approx(30769, rel=0.02)
     assert "simulation" in res["result"]["label"]
 
 
@@ -214,6 +278,40 @@ def test_overloaded_joint_is_rejected_in_a_manifest(folder):
     bad = [r["text"] for r in res["rows"] if not r["pass"]]
     assert not res["pass"] and any("slip " in t for t in bad) and any("friction can hold 0.4" in t for t in bad)
     assert "bolted_fe" in verify.SOLID_STAGES and "bolted" in verify.KEYS
+
+
+def test_whole_manifest(folder, tmp_path):
+    """`phlasma verify` itself, in its own solver process: one good joint and one with a hole in the wrong place cannot both be verified"""
+    from phlasma.cad.verify import verify
+    good = {**plates(), "bolt_mesh_mm": 7}
+    rec = verify({"name": "m", "revision": "A", "signer": "t", "_dir": str(folder), "stages": {"bolted_fe": [good]}}, str(tmp_path / "a"), lambda *a, **k: None)
+    assert json.dumps(rec, default=str).count("verified") and os.path.exists(os.path.join(tmp_path, "a", "work", "bolted_fe.json"))
+    with open(os.path.join(tmp_path, "a", "work", "bolted_fe.json")) as f:
+        assert json.load(f)[0]["pass"]
+    bad = plates(head={"body": "top", "at": [5, 0, 16]}, nut={"body": "bot", "at": [5, 0, -16]})
+    with pytest.raises(BadJob, match="no hole for it"):
+        verify({"name": "m", "revision": "A", "signer": "t", "_dir": str(folder), "stages": {"bolted_fe": [bad]}}, str(tmp_path / "b"), lambda *a, **k: None)
+
+
+def test_no_netgen_in_the_process_of_a_check(tmp_path):
+    """plates as JSON rings, a solid bolt: Netgen must stay in the mesher process"""
+    code = """import sys
+from phlasma.cad.solid_bolted_fe import bolted_fe_check
+ring = lambda z: {"cylinder": {"base": [0, 0, z], "radius": 21, "height": 16, "hole_radius": 6.75}}
+m = {"maxh_mm": 12, "E_mpa": 205e3, "nu": 0.3, "yield_mpa": 355}
+at = lambda z: {"plane": "z", "at": z}
+ok = []
+for model in ("solid",):
+    r = bolted_fe_check({"bolt_mesh_mm": 10, "bodies": {"top": {"geometry": ring(0), **m, "loads": [{"select": at(16), "force": [0, 0, 3000]}]}, "bot": {"geometry": ring(-16), **m, "fixes": [{"select": at(-16)}]}},
+        "contacts": [{"name": "j", "a": "top", "select_a": at(0), "b": "bot", "select_b": at(0), "friction": 0.15}],
+        "bolts": [{"name": "b", "size": "M12", "class": "8.8", "head": {"body": "top", "at": [0, 0, 16]}, "nut": {"body": "bot", "at": [0, 0, -16]}, "preload_n": 25000, "model": model}]})
+    ok.append("NOT CONVERGED" not in r["rows"][0]["text"] and r["result"]["fine"]["bolts"]["b"]["bolt_force_service_n"] > 30000)
+print(ok, [k for k in sys.modules if k.split(".")[0] in ("netgen", "pyngcore")])
+"""
+    env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.dirname(SB.__file__)))}
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == "[True] []"
 
 
 def refused(match, s=None, top=None, bot=None, folder=".", **bolt):
@@ -281,6 +379,7 @@ def change(f):
     ("max_mesh_change", lambda: change(lambda s: s.update(max_mesh_change=5))),
     ("refine_factor", lambda: change(lambda s: s.update(refine_factor=1.0))),
     ("needs a yield strength", lambda: change(lambda s: s["bodies"]["top"].pop("yield_mpa"))),
+    ("pressure_error_band is not read", lambda: change(lambda s: s.update(pressure_error_band=0.1))),
     ("not judged here", lambda: change(lambda s: s["contacts"][0].update(must_stay_closed=0.9))),
 ])
 def test_bad_input(match, s):
@@ -308,7 +407,7 @@ def test_scrap_of_contact_counts_as_open_and_claims_are_named():
     res, bad, text = judged(f)
     assert not res["pass"] and "of the clamped face" in text and "LIFT" in bad
     assert res["result"]["fine"]["bolts"]["b1"]["closed_fraction"] < 0.1
-    for t in ("loosened by the spec: 0.01 instead of 0.5", "pressure limit was loosened by the spec: 2999", "scatter of 1 is the spec's claim", "Friction 0.9 is the spec's claim", "embedding below the 11 um"):
+    for t in ("loosened by the spec: 0.01 instead of 0.6", "pressure limit was loosened by the spec: 2999", "scatter of 1 is the spec's claim", "Friction 0.9 is the spec's claim", "embedding below the 11 um"):
         assert t in text, t
 
 
