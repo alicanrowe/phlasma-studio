@@ -184,8 +184,15 @@ def _ray_hits(mesh, origins, directions):
         loc, k, _ = mesh.ray.intersects_location(origins, directions, multiple_hits=True)
         return loc, k
     from trimesh.ray.ray_triangle import ray_triangle_id
-    tri = mesh.triangles.view(np.ndarray)
-    _, k, loc = ray_triangle_id(tri, origins, directions, triangles_normal=mesh.face_normals, tree=_Boxes(tri), multiple_hits=True)
+    tri, normals = mesh.triangles.view(np.ndarray), mesh.face_normals
+    flat = np.flatnonzero((directions == 0).all(0))          # a ring of rays in one plane meets only the triangles that cross that plane
+    if len(flat):
+        o = origins[:, flat]
+        near = ((tri.min(1)[:, flat] <= o.max(0) + 1e-5) & (tri.max(1)[:, flat] >= o.min(0) - 1e-5)).all(1)
+        tri, normals = tri[near], normals[near]
+        if not len(tri):
+            return np.zeros((0, 3)), np.zeros(0, int)
+    _, k, loc = ray_triangle_id(tri, origins, directions, triangles_normal=normals, tree=_Boxes(tri), multiple_hits=True)
     return loc, k
 
 
@@ -267,7 +274,7 @@ class Mech:
         if step:
             from build123d import import_step
             shape = import_step(step)
-        if shape is not None:
+        if shape is not None and mesh is None:
             mesh = _tess(shape, tol or 0.02, ang or 0.1)
         elif stl:
             mesh = trimesh.load(stl, force="mesh")
@@ -407,7 +414,8 @@ class Mech:
         return out
 
     def _meas(self, a, b, W, search):
-        """(overlap volume mm3, smallest gap mm) of two parts at the pose W. gap is 0 when they overlap."""
+        """(overlap volume mm3, smallest gap mm) of two parts at the pose W. gap is 0 when they overlap; search None: the overlap alone, gap None (the gap takes
+        most of the time on a plate full of holes)."""
         import manifold3d as mf
         # overlap volume and gap depend only on how b sits relative to a, so a sweep that comes back to a pose it has
         # already measured (every run starts at home, mirrored legs repeat) reuses the answer: over half of all pair
@@ -419,20 +427,20 @@ class Mech:
         ma = self.parts[a].manifold().transform(W[a][:3, :4])
         mb = self.parts[b].manifold().transform(W[b][:3, :4])
         vol = float((ma ^ mb).volume())
-        gap = 0.0 if vol > 0 else float(ma.min_gap(mb, search))
+        gap = None if search is None else 0.0 if vol > 0 else float(ma.min_gap(mb, search))
         cache[key] = (vol, gap)
         return vol, gap
 
-    def interference(self, q=None, pairs=None, search=5.0, moving_only=False):
+    def interference(self, q=None, pairs=None, search=5.0, moving_only=False, gaps=True):
         """[(a, b, volume, gap)] for every pair that overlaps or comes within `search` mm at joint values q.
-        moving_only skips pairs inside one rigid group (they cannot change)."""
+        moving_only skips pairs inside one rigid group (they cannot change). gaps=False: overlaps only, gap None."""
         W = self.pose(q)
         grp = self.groups() if moving_only else None
         out = []
         for a, b in self._pairs(W, search, pairs):
             if moving_only and grp[a] == grp[b]:
                 continue
-            vol, gap = self._meas(a, b, W, search)
+            vol, gap = self._meas(a, b, W, search if gaps else None)
             out.append((a, b, vol, gap))
         return out
 
@@ -676,7 +684,7 @@ class Mech:
                 clash = False
                 W = self.pose(q)
                 grp = self.groups()
-                for a, b, vol, gap in self.interference(q, search=0.5, moving_only=True):
+                for a, b, vol, _ in self.interference(q, search=-1e-9, moving_only=True, gaps=False):          # parts that only touch (a plate lying on a plate) have no overlap to measure
                     al = self.allowed.get(frozenset((a, b)))
                     if vol > (max(al["max_mm3"], self.tol_mm3) if al else self._tol(a, b)):
                         clash = True

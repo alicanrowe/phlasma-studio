@@ -35,6 +35,7 @@ PARTS = [          # first match in this order wins; (pattern over lemmas, frame
     (r"(?:electronics |project |junction |open |open-top )*(?:enclosure|box|case|tray|housing|tub)", "enclosure"), (r"(?:end |tube |pipe |dust )*(?:cap|plug|bung)", "cap"),
     (r"(?:corner |shelf |angle |wall |ceiling |right-angle |right angle |l |l-shape |metal |support |mount |cantilever |steel |90 )*(?:bracket|brace|angle|arm|cleat)|l-bracket|angle-bracket|shelf-bracket|l-shape bracket|angle iron|mount|support|holder|cantilever", "bracket"),
     (r"stepped shaft|shaft", "shaft"), (r"(?:solid |clamp |tie |cross |mount |rack |vial |tube |test |test-tube )*(?:block|blank|bar|slab|rack)|cube", "block"),
+    (r"(?<!for a )(?<!for an )(?<!for the )(?<!for )(?:round |plain |straight )*tube(?= .*\b(?:bore|inside|id|hole)\b)", "spacer"),
 ]
 # understood, but one rigid part from the contract's interfaces cannot express it; named so the refusal is plain
 NOT_ONE_PART = re.compile(r"\b(?:hinge|assembly|gearbox|mechanism|linkage mechanism|ratchet|latch|snap|snaps|vise|scissor|folding|foldable|adjustable|telescop\w+|swivel\w*|rotating|moving|sliding|quick-release|spring-load\w*)\b")
@@ -189,7 +190,7 @@ def grammar(p):
     # ---- hole spacing
     CEN = r"(?:between (?:the )?(?:hole |bolt |screw )?center|center to center|center-to-center|on center|c-c|c/c|ctc|hole center|center distance|center(?! (?:bore|hole|@|drill)))"
     FR = r"(?! (?:from|in from|off|inside|above|below|out|x|by)(?= ))"
-    R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle)(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
+    R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle|circle(?= |$))(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
     R(rf"(?:(?:on|in|at|with|arranged|as|a|an|the) )*(?P<a>C\d+) (?:x|by) (?P<b>C\d+) (?:grid|array|matrix)(?: (?:with|at|of|on|,|a|and))* (?P<v>{LEN})(?: (?:spacing|pitch|apart|center|between center))*", lambda m: Fact("pat", k="grid", nu=int(val(m["a"])), nv=int(val(m["b"])), d=ln(m["v"])))
     R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:pattern|spacing|pitch|center|grid)(?: (?:of|is|:|at|=|are))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
@@ -254,7 +255,7 @@ def grammar(p):
 
 
 ATTR = {"thick": "thickness", "thickness": "thickness", "wide": "width", "width": "width", "long": "length", "length": "length", "tall": "height", "high": "height", "height": "height", "deep": "depth", "depth": "depth", "diameter": "diameter",
-        "od": "od", "o.d": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
+        "od": "od", "o.d": "od", "outside": "od", "outside diameter": "od", "outer diameter": "od", "radius": "radius", "center height": "center_height", "shaft height": "center_height", "reach": "reach", "projection": "reach", "overhang": "reach", "stick out": "reach", "gap": "gap", "opening": "gap",
         "wall thickness": "wall", "wall": "wall", "gauge": "thickness", "in diameter": "diameter", "across": "width", "across flat": "flats"}
 COMP = {"plate": "plate", "leg": "leg", "side": "leg", "flange": "leg", "arm": "arm", "base": "base", "back": "plate", "backplate": "plate", "ear": "ear", "cheek": "ear", "lug": "ear", "wall": "wall", "shelf": "arm", "foot": "base", "floor": "floor", "bottom": "floor", "lip": "lip", "web": "web", "barrel": "barrel", "gap": "gap",
         "opening": "gap", "slot": "gap", "head": "head", "lid": "plate", "disc": "plate", "washer": "plate", "flat": "plate", "part": None, "bracket": None, "body": None, "sheet": "plate", "material": "plate", "stock": "plate"}
@@ -791,10 +792,20 @@ def _name(p):
     return w or "part"
 
 
+_END = r"(?:at|on|in|near) (?:each|both|either) ends?(?: of (?:it|the \w+))?"
+
+
+def reword(text):
+    """the same words in an order the grammar knows: "one hole at each end for M8 screws" is one M8 hole at each end, and a flat strip with stated sizes is a plate. No number is added, left out or changed"""
+    t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
+    t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
+    return re.sub(r"\b(?:flat )?(?:strip|flat bar)(?= (?:\d|of (?:steel|alumin|brass|copper|metal)))", "plate", t, flags=re.I) if not re.search(r"\b(?:led|light|weather|rubber|power) strip", t, re.I) else t
+
+
 def parse(text):
     if not isinstance(text, str) or not text.strip():
         raise BadJob("text must be a sentence describing one part")
-    p = Parser(text)
+    p = Parser(reword(text))
     p.frame = p.head = None
     grammar(p)
     res = {"verb": "make", "module": "cad", "job": {}, "assumed": p.assumed, "missing": p.missing, "refused": None}

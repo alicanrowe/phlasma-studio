@@ -339,9 +339,10 @@ def count_solids(path):
     return _ask_mesher({"do": "count", "src": path}, path)["solids"]
 
 
-def mesh_geometry(src, maxh, grading=0.3):
-    """tet-mesh a STEP/BREP/STL path, a build123d shape, a primitive or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids). See mesh_apart."""
-    return mesh_apart(src, maxh, grading)
+def mesh_geometry(src, maxh, grading=0.3, finer=()):
+    """tet-mesh a STEP/BREP/STL path, a build123d shape, a primitive or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids). See mesh_apart.
+    `finer`: [(x, y, z, h)], points round which the mesh is no coarser than h."""
+    return mesh_apart(src, maxh, grading, local=finer)
 
 
 # ---------------------------------------------------------------- selectors

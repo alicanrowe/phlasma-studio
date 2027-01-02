@@ -1,0 +1,220 @@
+"""Every sheet the generators can ask for, read back from the SVG file itself: no text on a line, no text on text, no leader across another, every size that
+makes the part on it, black on white. The parts are built here at the sizes the generators use, so no solver runs."""
+import math
+import re
+
+import pytest
+
+pytest.importorskip("build123d")
+pytest.importorskip("ezdxf")
+from build123d import Align, Box, Cylinder, Polyline, Pos, Rot, extrude, fillet, make_face  # noqa: E402
+
+from phlasma.cad import drawing as DR  # noqa: E402
+
+FLAT = (Align.CENTER, Align.CENTER, Align.MIN)
+
+
+def clamp(r=6.0):
+    s = extrude(make_face(Polyline((0, 0), (107, 0), (107, 23.5), (23.5, 23.5), (23.5, 103.5), (107, 103.5), (107, 127), (0, 127), close=True)), 12.5)
+    if r:
+        s = fillet([e for e in s.edges().filter_by(lambda e: abs(e.length - 12.5) < 1e-6) if abs(e.center().X - 23.5) < 1e-6], r)
+    return s - Pos(83.5, 115, 6.25) * Rot(90, 0, 0) * Cylinder(4.9175 / 2, 40)
+
+
+def tube():
+    return Cylinder(32, 150) - Cylinder(30, 150)
+
+
+def cap():
+    s = Cylinder(50, 12, align=FLAT)
+    for k in range(6):
+        a = math.radians(60 * k)
+        s -= Pos(42 * math.cos(a), 42 * math.sin(a), 0) * Cylinder(3.3, 12, align=FLAT)
+    return s
+
+
+def gear(n=40, m=1.0):
+    pts = []
+    for k in range(n):
+        for f, r in ((0.0, n / 2 - 1.25), (0.2, n / 2 - 1.25), (0.3, n / 2), (0.4, n / 2 + 1), (0.6, n / 2 + 1), (0.7, n / 2), (0.8, n / 2 - 1.25)):
+            a = 2 * math.pi * (k + f) / n
+            pts.append((m * r * math.cos(a), m * r * math.sin(a)))
+    return extrude(make_face(Polyline(*pts, close=True)), 15) - Cylinder(5, 15, align=FLAT)
+
+
+def shaft():
+    return Rot(0, 90, 0) * (Cylinder(8.5, 150, align=FLAT) + Pos(0, 0, 40) * Cylinder(12, 60, align=FLAT))
+
+
+def housing():
+    s = Box(160, 51, 51) - Rot(0, 90, 0) * Cylinder(9.5, 160)
+    for x in (-60, 60):
+        s -= Pos(x, 0, 0) * Rot(0, 90, 0) * Cylinder(17.5, 10)
+    return s
+
+
+def plate():
+    s = Box(380, 310, 15)
+    for x in (-150, 150):
+        for y in (-120, 0, 120):
+            s -= Pos(x, y, 0) * Cylinder(4.5, 15)
+    return s - Pos(0, 0, 7.5 - 3) * Cylinder(20, 6)
+
+
+A, B = {"A": "-z", "B": "-x"}, {"modifier": "MMC", "position": 0.3, "datums": ["A", "B"]}
+CASES = {
+    "clamp frame": (clamp, {"gdt": {"datums": A, "holes": [{"d_min": 4.9, "d_max": 4.93, "tapped": "M6", "size_tol": [0, 0.2], **B}], "faces": [{"face": "-z", "flatness": 0.1}, {"face": "+z", "parallelism": 0.2, "datum": "A"}]},
+                            "driving": [{"label": "opening", "value": 80, "from": [107, 23.5, 12.5], "to": [107, 103.5, 12.5], "side": "right"}, {"label": "throat", "value": 60, "from": [23.5, 103.5, 12.5], "to": [83.5, 127, 12.5], "side": "top"}],
+                            "meta": {"part": "Clamp frame", "material": "6061-T6 aluminium plate", "thickness": 12.5}}, ["80", "60", "23.5", "127", "107", "12.5", "6.25", "2\u00d7 R6", "M6 \u00d7 1 tapped, through"]),
+    "tube": (tube, {}, ["\u00d864", "\u00d860", "150"]),
+    "cap": (cap, {}, ["\u00d8100", "12", "6\u00d7 \u00d86.6 through, equally spaced on \u00d884"]),
+    "gear": (gear, {"data": [("Teeth", 40), ("Module", "1 mm"), ("Pressure angle", "20\u00b0"), ("Pitch diameter", "40 mm")]}, ["\u00d842", "15", "\u00d810 through"]),
+    "shaft": (shaft, {}, ["\u00d817", "\u00d824", "150", "60", "40"]),
+    "housing": (housing, {}, ["\u00d819", "\u00d835", "160", "51", "110"]),
+    "stage plate": (plate, {}, ["380", "310", "15", "6\u00d7 \u00d89 through", "\u00d840, 6 deep", "35", "300"]),
+    "nut": (lambda: Box(25, 25, 15) - Cylinder(5, 15), {}, ["25", "15", "\u00d810 through"]),
+    "key": (lambda: Box(40, 8, 7), {}, ["40", "8", "7"]),
+}
+
+
+def read(path):
+    """texts as (string, box) and strokes as (class, points) from the file"""
+    s = open(path, encoding="utf-8").read()
+    texts, lines = [], []
+    for m in re.finditer(r'<text x="([\d.-]+)" y="([\d.-]+)" font-size="([\d.]+)"([^>]*) textLength="([\d.]+)"[^>]*>([^<]*)<', s):
+        x, y, h, w = float(m[1]), float(m[2]), float(m[3]), float(m[5])
+        a = w / 2 if 'anchor="middle"' in m[4] else w if 'anchor="end"' in m[4] else 0.0
+        texts.append((m[6], (x - 0.72 * h, y + a - w, x, y + a) if "rotate" in m[4] else (x - a, y - 0.72 * h, x - a + w, y)))
+    for m in re.finditer(r'<polyline class="(\w+)" points="([^"]+)"', s):
+        lines.append((m[1], [tuple(map(float, p.split(","))) for p in m[2].split()]))
+    for m in re.finditer(r'<circle class="(\w+)" cx="([\d.-]+)" cy="([\d.-]+)" r="([\d.]+)"', s):
+        x, y, r = map(float, m.groups()[1:])
+        lines.append((m[1], [(x + r * math.cos(k / 20 * math.pi), y + r * math.sin(k / 20 * math.pi)) for k in range(41)]))
+    return s, texts, lines
+
+
+def touches(a, b, q):
+    """does the stroke a-b enter the box q?"""
+    n = max(2, int(math.dist(a, b) / 0.1))
+    return any(q[0] < a[0] + (b[0] - a[0]) * i / n < q[2] and q[1] < a[1] + (b[1] - a[1]) * i / n < q[3] for i in range(n + 1))
+
+
+def cross(a, b, c, d):
+    s = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return s(a, b, c) * s(a, b, d) < -1e-6 and s(c, d, a) * s(c, d, b) < -1e-6
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_sheet_is_clean_and_complete(name, tmp_path):
+    make, kw, want = CASES[name]
+    r = DR.sheet(make(), name, str(tmp_path / "s.svg"), str(tmp_path / "s.dxf"), **kw)
+    svg, texts, lines = read(tmp_path / "s.svg")
+    shown = [t for t, _ in texts]
+    assert r["clear"], "something had no free place"
+    for w in want:
+        assert w in shown, (w, shown)
+    assert len(texts) == svg.count("<text "), "a text this test cannot read"
+    for i, (t, q) in enumerate(texts):
+        assert 10 <= q[0] and q[2] <= 410 and 10 <= q[1] and q[3] <= 287, ("off the sheet", t, q)
+        for u, p in texts[i + 1:]:
+            assert not (q[0] < p[2] and p[0] < q[2] and q[1] < p[3] and p[1] < q[3]), ("text on text", t, u)
+        for c, pts in lines:
+            assert not any(touches(a, b, q) for a, b in zip(pts, pts[1:])), ("line through text", t, c)
+    leaders = [p for c, p in lines if c == "d" and len(p) == 3]
+    for i, p in enumerate(leaders):
+        for o in leaders[i + 1:]:
+            assert not any(cross(a, b, c, d) for a, b in zip(p, p[1:]) for c, d in zip(o, o[1:])), "leaders cross"
+    assert 'fill="#fff"' in svg and not re.search(r"monospace|\+-\d[^<]*</text>|[a-z]_[a-z][^<]*</text>", svg)
+    import ezdxf
+    doc = ezdxf.readfile(tmp_path / "s.dxf")
+    xs = [p[0] for e in doc.modelspace().query('LWPOLYLINE[layer=="VISIBLE"]') for p in e.get_points("xy")]
+    assert xs and not doc.audit().errors
+    assert (tmp_path / "s.pdf").read_bytes().startswith(b"%PDF-1.4")
+
+
+def test_driving_sizes_are_drawn_once_and_replace_what_they_imply(tmp_path):
+    make, kw, _ = CASES["clamp frame"]
+    r = DR.sheet(make(), "c", str(tmp_path / "s.svg"), **kw)
+    assert r["driving"] == ["opening", "throat"] and r["sizes"].count("80") == 1 and "83.5" not in r["sizes"]
+
+
+def test_scale_on_the_sheet_is_the_scale_drawn(tmp_path):
+    DR.sheet(Box(100, 40, 20), "b", str(tmp_path / "s.svg"), str(tmp_path / "s.dxf"))
+    svg, texts, lines = read(tmp_path / "s.svg")
+    a, b = next(t for t, _ in texts if re.fullmatch(r"\d+:\d+", t)).split(":")
+    xs = [x for c, p in lines if c == "v" for x, _ in p]
+    first = [max(x for x, _ in p) - min(x for x, _ in p) for c, p in lines if c == "v"]
+    assert xs and any(abs(w - 100 * int(a) / int(b)) < 0.02 for w in first)
+    import ezdxf          # the DXF is full size
+    e = ezdxf.readfile(tmp_path / "s.dxf").modelspace().query('LWPOLYLINE[layer=="VISIBLE"]')
+    assert any(abs(max(p[0] for p in q.get_points("xy")) - min(p[0] for p in q.get_points("xy")) - 100) < 1e-6 for q in e)
+
+
+def rail_plate():
+    """a stage plate: two rows of tap drill holes and four counterbored ones"""
+    s = Box(380, 310, 15)
+    for x in (-152, 152):
+        for k in range(15):
+            s -= Pos(x, -140 + 20 * k, 0) * Cylinder(1.25, 15)
+    for x in (-50, 50):
+        for y in (-40, 40):
+            s -= Pos(x, y, 0) * Cylinder(1.7, 15) + Pos(x, y, 7.5 - 1.7) * Cylinder(3.25, 3.4)
+    return s
+
+
+def words(path):
+    return re.sub(r"<[^>]+>", "\n", path.read_text(encoding="utf-8"))
+
+
+def test_plate_full_of_holes_says_threads_steps_and_rows_once(tmp_path):
+    svg = tmp_path / "p.svg"
+    r = DR.sheet(rail_plate(), "Base plate", str(svg), tapped={2.5: "M3"}, meta={"material": "6061_T6", "thickness": "15"})
+    text = words(svg)
+    assert r["clear"]
+    for want in ("30\u00d7 M3 \u00d7 0.5 tapped, through", "4\u00d7 \u00d83.4 through", "counterbore \u00d86.5, 3.4 deep", "14 \u00d7 20 = 280", "6061-T6 aluminium"):
+        assert text.count(want) == 1, want
+    assert "6061_T6" not in text and "\nTop\n" in text and "\nFront\n" not in text          # a plate that lies flat is seen from above
+
+
+def test_thread_is_never_guessed_from_a_diameter(tmp_path):
+    svg = tmp_path / "p.svg"
+    DR.sheet(rail_plate(), "Base plate", str(svg))
+    assert "tapped" not in words(svg) and "30\u00d7 \u00d82.5 through" in words(svg)
+
+
+def test_thread_comes_from_the_words_of_the_part(tmp_path, monkeypatch):
+    from phlasma.cad import deliver as DL
+    assert DL.drills(3.0) == (2.5, 2.459) and DL.drills(6.0) == (5.0, 4.918)
+    seen = {}
+    monkeypatch.setattr(DR, "sheet", lambda *a, **k: seen.update(k) or {"clear": True, "scale": "1:2"})
+    DL.part(str(tmp_path), "base", Box(20, 20, 5), "Base plate", [], "16 holes 3.4 mm. Tap 30 holes M3 for the Y rails.", None, None, lambda *a, **k: None)
+    assert seen["tapped"] == {2.5: "M3", 2.459: "M3"}
+
+
+def test_a_plate_full_of_holes_has_a_letter_on_every_hole_and_a_table(tmp_path):
+    svg = tmp_path / "p.svg"
+    r = DR.sheet(rail_plate(), "Base plate", str(svg), tapped={2.5: "M3"})
+    _, texts, lines = read(svg)
+    shown = [t for t, _ in texts]
+    assert r["clear"] and sum(shown.count(c) for c in "AB") == 34 + 2          # 34 holes, and the two heads in the table
+    assert "15, then 14 \u00d7 20 = 280" in shown and "38, 342" in shown and "115, 195" in shown and "140, 240" in shown          # from the corner marked 0
+    for t, q in texts:
+        assert not any(touches(a, b, q) for _, p in lines for a, b in zip(p, p[1:])), t
+
+
+def test_paper_follows_the_part_and_the_type_is_in_the_file(tmp_path):
+    svg = tmp_path / "s.svg"
+    assert DR.sheet(Cylinder(4, 139.5), "Screw", str(svg))["paper"] == "A4" and DR.sheet(rail_plate(), "Base", str(tmp_path / "b.svg"))["paper"] == "A3"
+    pdf = (tmp_path / "s.pdf").read_bytes()
+    assert pdf.count(b"/FontFile2") == 2 and b"DMSans" in pdf and svg.read_text().count("@font-face") == 2
+
+
+def test_a_positioned_hole_has_its_exact_sizes_in_boxes(tmp_path):
+    make, kw, _ = CASES["clamp frame"]
+    exact = [{"label": "from B", "value": 83.5, "from": [0, 127, 6.25], "to": [83.5, 127, 6.25], "side": "top", "basic": True}, {"label": "from A", "value": 6.25, "from": [83.5, 127, 0], "to": [83.5, 127, 6.25], "side": "left", "basic": True}]
+    r = DR.sheet(make(), "c", str(tmp_path / "s.svg"), **{**kw, "driving": exact})
+    _, texts, lines = read(tmp_path / "s.svg")
+    assert r["clear"]
+    for want in ("83.5", "6.25"):
+        q = next(q for t, q in texts if t == want)
+        assert any(c == "f" and len(p) == 5 and min(x for x, _ in p) < q[0] and max(x for x, _ in p) > q[2] and min(y for _, y in p) < q[1] and max(y for _, y in p) > q[3] and max(x for x, _ in p) - min(x for x, _ in p) < 12 for c, p in lines), want

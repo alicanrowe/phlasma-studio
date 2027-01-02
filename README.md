@@ -6,6 +6,17 @@ Design tool for robots and platforms. A JSON job goes in, a physics-judged desig
 - **Judged, not asserted.** Each requirement ends as simulated, imported (with its source), failed, or unverified. Gaps are listed, never hidden.
 - **Status (17 Dec 2026): software runs and is tested. No design it produced has been built, printed, poured or cut.** Every record says so.
 
+## Open the app
+
+PHLASMA has a window: say what you need in plain words, turn the part around, change a dimension, see which checks pass, save the files to make it. It runs on your own machine and needs no account. On a Mac or Linux:
+
+```
+curl -fsSL https://raw.githubusercontent.com/alicanrowe/phlasma-studio/main/installer/install.sh | sh
+~/.local/bin/phlasma app
+```
+
+The first line also puts PHLASMA with your other applications, so next time you can just click it. Agents that use PHLASMA share the same runs: what they make shows up in the window. More, including Windows and reading a tower from a laptop: [docs/APP.md](docs/APP.md).
+
 Apache-2.0. Python 3.11+. One small Rust verifier. Pre-1.0 (v0.2.0).
 
 ## Architecture
@@ -26,7 +37,7 @@ flowchart LR
 | Evidence and seal | `phlasma/assure` | Evidence record, seal, verify, report, SBOM, licence policy. |
 | Verifier | `rust/phlasma-verify` | Static binary, no Python, same findings as the Python verifier (parity tested). |
 
-Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
+Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA; `vest` and `skirt` draft, drape and cut from body measurements), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **The rule.** A language model may only read the input sentence. Every judgement is a named deterministic algorithm with a reference and a validation (a textbook case or published data). Where there is no validation the table says "none yet" and the record lists the question as open. See [docs/ALGORITHMS.md](docs/ALGORITHMS.md) and [docs/handoff/JUDGING.md](docs/handoff/JUDGING.md).
 
