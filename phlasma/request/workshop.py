@@ -174,7 +174,7 @@ def _cuts(q, h):
 
 def _marked(q, h, small=True):
     """the cutting file shows this hole only as a cross, to drill after: straight through, but narrower than a laser or a waterjet may cut in a sheet this thick"""
-    return bool(q["flat"]) and h["through"] and blank.in_file(q.get("material"), q["t"], h["d"]) != small and abs(h["axis"]["xyz".index(q["flat"]["normal"])]) > 0.999
+    return bool(q["flat"]) and h["through"] and blank.in_file(q.get("material"), q.get("t") or 0.0, h["d"]) != small and abs(h["axis"]["xyz".index(q["flat"]["normal"])]) > 0.999
 
 
 def _in_file(q):

@@ -17,6 +17,7 @@ SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/
 # Riga-Ply-datasheet-EN.pdf, read 2 Jan 2027); thinner and thicker ones are on the same list, but are seldom kept by a shop. At most three sheets, MY CHOICE
 PLY = (12.0, 15.0, 18.0, 21.0, 24.0, 27.0, 30.0)
 GLUED = {**{t: (t, 1) for t in PLY}, **{n * t: (t, n) for n in (2, 3) for t in PLY if 30 < n * t <= 72 and t >= 18}}
+HOOK = 20.0         # mm, the least a small hook is wide: it is sawn from the next board or sheet on the list. MY CHOICE: more than the 16 mm a strap is given (synth/peg.py)
 SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
 STOCKY = 0.5        # and its back is at most this share of its reach thick. MY CHOICE
 SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
@@ -29,6 +30,7 @@ WHY = {"grain": "which way the grain runs is not stated: along the longest part 
        "said": "the stated thickness is the board's: the bracket is sawn from it in one piece",
        "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
        "sheet": "no thickness stated: the thinnest sheet, or two or three glued together, that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
+       "hook": "no width stated: sawn in one piece from a board or a sheet this thick, wide enough for a strap, MY CHOICE",
        "dy": "hole spacing not stated: the screws follow the height of the back, about half the bracket's depth in all, MY CHOICE",
        "room": "hole spacing not stated: as far apart as the stated height leaves room for, MY CHOICE",
        "screw": "no screw size stated: a wood screw, MY CHOICE"}
@@ -302,6 +304,12 @@ def settle(spec, text=None, word=None):
             reason = WHY["sheet" if plywood(spec) else "board"]
             assume("size_mm.y", v, reason)
             assume("context.board", v, reason)
+    hook = bracket and not wall and f["normal"][1] == "x" and f.get("kind") == "bolt_pattern" and not f.get("dx") and f.get("layout") in ("line", "single", None) and re.search("hook|peg", str(spec.get("name")))
+    if hook and "y" not in spec.setdefault("size_mm", {}) and not any(d["what"] in ("width", "arm_width", "plate_width") for d in spec.get("stated_dims") or []):
+        v = next(b for b in board_list(spec) if b >= HOOK)
+        spec["size_mm"]["y"] = {"eq": v}
+        for k in ("size_mm.y", "context.board"):
+            assume(k, v, WHY["hook"])
     for i in rows:
         key, iid = f"interfaces.{i['id']}", i["id"]
         gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))

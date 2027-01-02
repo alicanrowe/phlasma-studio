@@ -285,6 +285,20 @@ def by_saw(p, out, solid):
             "files": [_file(dst, out, "cut", "DXF pattern", "The outline at full size, in mm, to print and stick on the wood as a pattern to saw along." + (" Dashed lines show where the holes run." if any(not blank.along(h, got["axis"]) for h in got["holes"]) else ""))]}
 
 
+def by_bench(p, out, solid, failed):
+    """wood with a step or a pocket that no router program was found for: the run's own list of work, sawn first and finished by hand. Not when a cutter was proved to have no way in"""
+    if any(f.get("spots") for f in failed) or len(solid.shells()) > 1:
+        return {"ok": False, "why": ["Part of it can't be got at from outside."]}
+    q, stock, steps = workshop(p, solid)
+    todo = [str(x) for x in _shop_list(p, "todo")] or steps()
+    if not any("router and a chisel" in x for x in todo):
+        return {"ok": False, "why": ["Its list of work has no steps for the bench."]}
+    dst = os.path.join(out, "part.step")
+    shutil.copyfile(p["step"], dst)
+    return {"ok": True, "result": "saw", "headline": "Saw the outline from a board, then cut the rest with a router and a chisel.", "why": ["It has a step or a pocket, so sawing alone doesn't finish it."], "machine": None, "tools": [], "start": start(p, stock), "steps": todo, "by_hand": [],
+            "assumes": ["No program for a router table was found, so this is work by hand. It was not simulated."], "files": [_file(dst, out, "send", "STEP solid", "The part itself, in mm. Work from the drawing.")]}
+
+
 def _low(t):
     return t if t[:1].isdigit() or t[1:2].isupper() else t[:1].lower() + t[1:]
 
@@ -629,12 +643,13 @@ def howto(job, out, log, **opts):
             ways = ways[1:]
         elif GROUP.get(p["material"]) == "wood":
             ways.insert(1, ("saw", lambda: by_saw(p, out, solid)))
+            ways.append(("bench", lambda: by_bench(p, out, solid, failed)))
         elif p["process"] == "cnc" and not job.get("crib"):
             ways.insert(0, ("turn", lambda: by_lathe(p, out, solid)))
         if p["process"] == "cnc" and p["asked"] and GROUP.get(p["material"]) != "wood":          # whoever asked for machining gets machining first
             ways.sort(key=lambda w: w[0] == "laser")
     for way, go in ways:
-        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "turn": "Checking whether it can be turned from bar.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
+        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "bench": "Checking whether it can be finished by hand.", "turn": "Checking whether it can be turned from bar.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
         r = go()
         tried.append({"way": way, "ok": r["ok"], "why": r["why"]})
         if r["ok"]:

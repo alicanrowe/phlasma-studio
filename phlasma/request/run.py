@@ -28,6 +28,7 @@ from concurrent.futures import TimeoutError as Late
 from concurrent.futures.process import BrokenProcessPool
 
 from ..core.jobs import BadJob
+from . import timber
 from .units import G0
 
 LABEL = "simulation only, nothing built"
@@ -1350,7 +1351,6 @@ def _moves(spec, tops):
     square of a thickness and of a washer); every one is then judged like any other request"""
     from .synth._build import THICK
     from .synth._shared import SCREWS as tab
-    from . import timber
     near = [(min(_loaded(r["rows"]).values()), t, r) for t in tops for r in t.seen.values() if "error" not in r and _loaded(r.get("rows") or [])
             and all(LOADED.match(w["name"]) or w["name"].startswith("mesh convergence") for w in r["rows"] if not w["ok"])]
     if not near:
