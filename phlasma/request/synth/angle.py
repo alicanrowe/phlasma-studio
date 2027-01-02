@@ -19,6 +19,8 @@ WIDE = 20.0
 WOOD_R = 20.0          # the largest curve sawn into the corner of a wooden bracket unasked: the corner is pressed together, so a larger one only lifts the arm off its screws. MY CHOICE
 DRILL = 19.9          # hole diameters, the thickest back a screw hole is drilled through, half way from each side: the judge's rule for the depth of a hole
 STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
+FOOT = 19.0          # mm, the back of such a bracket below its slope, and its arm beyond it, at least: a board of an inch as it is sold, planed. MY CHOICE
+SLOPE = (0.2, 0.7)          # how far along the arm the slope in its corner may reach, as shares of the reach. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall goes on below its top screws for this share of the reach when nothing is said. It turns about its lower edge, so the pull on the screws is the load's moment over that distance: 11 mm of it under a load 100 mm out pulled each of two screws with six times the load. OUR CHOICE
 DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
@@ -70,6 +72,8 @@ def _variants(spec):
             raise No("a bent sheet bracket has no rib")
         return out
     if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood":          # sawn in one piece from the board or the sheet whose thickness this is: no gusset to glue in
+        if MATERIALS[spec["material"]].get("grain") and not any(d["what"] in LIP | THICK for d in spec.get("stated_dims") or []) and any(i.get("role") == "fixed" and i.get("wood_screw") and i.get("counterbored") for i in spec["interfaces"]):
+            return [("angle_corner", "an L with its corner filled by a slope, sawn from one board: a thin back of solid wood is weak across its grain, and the slope makes it thick where it bends", lambda p: _make(p, spec, 0, fill=True))]
         return out
     return out + [("angle_rib", "an L with one rib in the middle of its width, which carries bending at the corner with little metal", _ways(spec, 1)),
                   ("angle_gussets", "an L with a gusset along each side, the stiffest form, with the screws between them", _ways(spec, 2))]
@@ -88,7 +92,7 @@ def _stout(spec, mat, along, reach, width):
     return math.sqrt(6 * F * reach / (width * may))
 
 
-def _make(p, spec, ribs, g=(0.9, 0.9)):
+def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
     first, A, B = _legs(p, spec)
     a, b = A[0].k, B[0].k
     w = 3 - a - b
@@ -117,7 +121,11 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
         tA = tB = p.var("t", max(lowA, lowB), max(6.0, lowA, lowB), THICK, idA + idB, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
-    elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said:
+    elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said and fill:          # the slope carries the corner: the back is as thin as a board that is screwed through, the arm as what bends along its grain asks
+        t = _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width)
+        tA = p.var("t_fixed", lo := max(lowA, FOOT), 1.6 * lo, THICK, idA, wall=True)
+        tB = p.var("t_load", lo := max(lowB, FOOT, math.ceil(STOUT[0] * t)), max(1.5 * lo, STOUT[1] * t), THICK, idB, wall=True)
+    elif mat.get("grain") and not said:
         deep = min([math.floor(DRILL * f.d) for f in A if f.kind == "bolt_pattern"] + [STOUT[2]])
         tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, most / 1.5))), max(1.2 * lo, min(STOUT[1] * t, most)), THICK, ids, wall=True) for n, low, ids, t, most in
                   (("t_fixed", lowA, idA, _stout(spec, mat, b, reach, (size.get(AX[w]) or {}).get("eq") or width), deep), ("t_load", lowB, idB, _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width), STOUT[2])))
@@ -278,6 +286,15 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         rr = p.let("r_in", MAX(0, MIN(MAX(r, UP(K(0.5 / CUTTER, S(whi, N(wlo))))), *free)))
     if not sheet and not soft and free:
         p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
+    seat = None
+    if fill:
+        if not inside:
+            raise No("the slope in its corner would stand where one of the mating parts sits")
+        out_ = p.var("corner", *(v * reach for v in SLOPE))
+        x0, y0 = S(pa, K(-sa, tA)), S(pb, K(-sb, tB))
+        pts = [[S(pa, K(-sa / 2, tA)), far_a], [x0, far_a], [S(x0, K(-sa, out_)), y0], [S(x0, K(-sa, out_)), S(pb, K(-sb / 2, tB))], [S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))]]
+        p.poly("corner", w, pts if a < b else [[y, x] for x, y in pts], (wlo, whi))
+        seat = S(tA, out_)
     if sheet:
         c0, c1 = [0] * 3, [0] * 3
         c0[a], c1[a], c0[b], c1[b], c0[w], c1[w] = la[a], ha[a], lb[b], hb[b], wlo, whi
@@ -286,7 +303,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
             hole_to_bend(p, f, b, pb if inside else backB, tA, r)
         for f in B:
             hole_to_bend(p, f, a, pa if inside else backA, tA, r)
-    else:
+    elif not fill:
         p.fillet("leg_fixed", "leg_load", rr, optional=soft)
     if ribs:
         # legs measured from the outside of the corner, so what is seen of them beyond the other leg is whole too
@@ -312,7 +329,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         else:
             p.poly("rib", w, tri, (S(c, K(-0.5, tg)), S(c, K(0.5, tg))))
     for f in A:
-        f.make(tA, others=A + B)
+        f.make(seat or tA, others=A + B)
     for f in B:
         f.make(tB, others=A + B, **({"mate": False} if lip and f.kind == "pad" else {}))
     for f in [f for f in B if lip and f.kind == "pad"]:          # as on a hook: what hangs there is no wider than the lip lets it be

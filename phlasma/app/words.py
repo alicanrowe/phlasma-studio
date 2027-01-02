@@ -480,6 +480,8 @@ def changes(verb, old, new, unit=None):
     """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
+    live = [{i["key"]: i.get("value") for i in catalog.inputs(verb, j)} for j in (old, new)] if verb == "make" else [{}, {}]          # what follows from a change moves too: screws that come closer together in a shorter back
+    close = lambda a, b: a == b or all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b)) and abs(a - b) <= 1e-4 * max(abs(a), abs(b))          # 40 lb is 18.1437 kg to one and 18.143695 to the other
     first = {i["key"]: i["default"] for i in catalog.inputs(verb, old)} if verb == "make" and (old or {}).get("spec") != (new or {}).get("spec") else {}          # a made part whose request was read again, with a load it didn't have: what it had then is its own
     for k, i in spec.items():
         if first and k not in first and k not in old:
@@ -487,6 +489,10 @@ def changes(verb, old, new, unit=None):
                 out.append({"key": k, "label": i["label"], "from": "", "to": value_of(i, new.get(k, i["default"]), unit), "text": f"{i['label']} {value_of(i, new.get(k, i['default']), unit)}"})
             continue
         a, b = (v[0] if isinstance(v, (list, tuple)) and len(v) == 2 else v for v in (old.get(k, first.get(k, i["default"])), new.get(k, i["default"])))
+        if not first and k not in old and k not in new and None not in (live[0].get(k), live[1].get(k)):
+            a, b = live[0][k], live[1][k]
+        if close(a, b):
+            continue
         if a != b and i["type"] == "number" and None in (a, b):          # a size nobody had given, or one that is let go again
             x = value_of(i, b if a is None else a, unit)
             out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})

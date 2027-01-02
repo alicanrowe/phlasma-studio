@@ -243,6 +243,13 @@ def _face(r, N, iid, rest, yes):
         if pull:          # the same figure as the line above the checks and the report give, to the same two figures
             how += f" That pull is {_two(float(pull[1]))} N."
         return {"name": n, "question": ask, "inputs": N.strong() + N.mine(iid, "screw", "count"), "say": how + " Worked out by hand, with the forces from the same calculation as the strength."}
+    if rest == "screw withdrawal":
+        kind, _ = timber.behind(N.spec)
+        pull, hold = (re.search(x, r.get("method") or "") for x in (r"([\d.]+) N pull", r"wood: ([\d.]+) N"))
+        long = re.search(r"screw ([\d.]+) mm long", r.get("method") or "")
+        return {"name": f"Screws hold in the {'stud' if kind == 'stud' else 'timber behind'}", "question": f"Do the screws stay in the {'stud' if kind == 'stud' else 'timber'} when they are pulled?", "inputs": N.strong() + N.mine(iid, "screw", "count", "dy"),
+                "say": (f"The screw that works hardest is pulled with {_two(float(pull[1]))} N, and one {_mm(float(long[1]))} mm long may carry {_two(float(hold[1]))} N there. " if pull and hold and long else "")
+                + "What a softwood stud holds comes from the American timber code, which allows a fifth of what the average screw held in tests. The pull comes from the same calculation as the strength."}
     w = THING.get(f["kind"], "face")
     m = re.match(rf"{f['kind']} (\w+) error$", rest)
     if m and m[1] == "position":
@@ -846,7 +853,9 @@ def _plainly(s):
 def caveat(m, spec):
     """the one thing to know before it is used"""
     held = [f for f in spec.get("interfaces") or [] if f.get("role") == "fixed" and f.get("kind") == "bolt_pattern"]
-    to = "" if not held else "The wall and its plugs are not checked." if any(str(f.get("normal"))[1:] == "x" for f in held) else "What it is screwed to is not checked."
+    kind, said = timber.behind(spec)
+    into = kind in ("stud", "timber") and any(str(r.get("name")).endswith(": screw withdrawal") for r in m.get("rows") or [])
+    to = "" if not held else _into(m, kind) if into else "The wall and its plugs are not checked." if any(str(f.get("normal"))[1:] == "x" for f in held) else "What it is screwed to is not checked."
     if m.get("unmeasured"):
         u = m["unmeasured"][0]
         q = u.get("quote") or u.get("plain") or u.get("name") if isinstance(u, dict) else str(u)
@@ -856,7 +865,16 @@ def caveat(m, spec):
         return "Your request gives no load, so its strength isn\u2019t checked. Say what it holds, like \u201cholds 200 N\u201d, to have that worked out."
     if spec.get("process") == "fdm":
         return "A print is weakest between its layers, and that is what the strength here counts on. Your printer and its settings can still give less." + (" " + to if to else "")
-    return " ".join(x for x in (to, _pull(m)) if x)
+    return to if into else " ".join(x for x in (to, _pull(m)) if x)
+
+
+def _into(m, kind):
+    """screws into timber are checked, for a screw of one length driven into the middle of it: say so"""
+    r = next(r for r in m["rows"] if str(r.get("name")).endswith(": screw withdrawal"))
+    n = re.search(r"on a (\S+(?: mm)?) screw ([\d.]+) mm long", r.get("method") or "")
+    if not n:
+        return ""
+    return f"Use {n[1]} screws at least {_mm(float(n[2]))} mm long, and drive every one into the middle of the {'stud' if kind == 'stud' else 'timber'}." + (" That counts on plasterboard 12.7 mm thick in front of it." if kind == "stud" else "")
 
 
 def _pull(m):
@@ -1060,7 +1078,7 @@ def cures(root, job, unit=None):
     d = m.get("diagnosis") or {}
     say = lambda i, now, to: f"{i['label']} from {value_of(i, now, unit)} to {value_of(i, to, unit)}"
     for w in d.get("would_pass_with") or []:
-        k = "material" if w["change"] == "material" else f"limit_{w['change']}"
+        k = w["change"] if w["change"] in ("material", "grain") else f"limit_{w['change']}"
         if w["change"] == "min_safety_factor":
             note = "It would pass with a smaller safety margin. That hides the problem and doesn\u2019t cure it, so it isn\u2019t offered."
         elif w["change"] == "envelope":
@@ -1072,7 +1090,7 @@ def cures(root, job, unit=None):
             said = [say(by[q], by[q]["value"], v) for q, v in put.items() if not (q.endswith("_reach") and len(put) > 1)]
             out.append({"text": " and ".join([said[0], *(x[:1].lower() + x[1:] for x in said[1:])]), "set": put, "change": round(abs(w["to"] / w["from"] - 1), 4) if isinstance(w["to"], (int, float)) else 0.1 if by[first]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
         elif k in by:
-            now = m["spec"]["material"] if k == "material" else w["from"]
+            now = m["spec"][k] if k in ("material", "grain") else w["from"]
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
     loads = [k for k in by if re.match(r"load\d+$", k)]
@@ -1084,14 +1102,16 @@ def cures(root, job, unit=None):
     tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}
     wood = bool(m["spec"].get("grain"))
     if wood:          # the board and its screws, in a maker's words
-        tried = {"with wider spacing": r"interfaces\.\d+\.dy", "with one more screw": r"interfaces\.\d+\.count", "with larger screws": r"interfaces\.\d+\.(wood_)?screw", "from a thicker board": r"size_mm\.y|stated_dims", "with another reach or height": r"size_mm\.[xz]|interfaces\.\w+\.at"}
+        tried = {"with the grain up the back": r"grain", "with wider spacing": r"interfaces\.\d+\.dy", "with one more screw": r"interfaces\.\d+\.count", "with larger screws": r"interfaces\.\d+\.(wood_)?screw", "from a thicker board": r"size_mm\.y|stated_dims", "with another reach or height": r"size_mm\.[xz]|interfaces\.\w+\.at"}
     had = [w for w, k in tried.items() if any(re.match(k, str(t)) for t in d.get("tried") or [])]
     if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
         note = (note + f" Nothing {', '.join(had[:-1]) + ' or ' * (len(had) > 1) + had[-1]} that was tried in {material(m['spec']['material'])} passed every check.").strip()
     if not out and not note and bad and d.get("tried") is not None:
         note = f"Nothing that was tried makes this work in {material(m['spec']['material'])}: no single change of a size, the screws or the load, within reason, holds it."
     if wood:          # what nobody asked for gives way first, and the load last of all
-        return sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
+        if bad and out and all(r["name"].startswith(("strength", "buckling")) or ": " in r["name"] for r in bad):
+            note = (f"No shape sawn from one board of {material(m['spec']['material'])[:1].lower() + material(m['spec']['material'])[1:]} that was tried holds this as it is asked for. " + note).strip()
+        return sorted(out, key=lambda f: (not f["set"].keys() & {"material", "grain"}, bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
     return sorted(out, key=lambda f: f["change"]), note
 
 

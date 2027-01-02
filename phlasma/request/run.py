@@ -1247,7 +1247,7 @@ STOUT = (1.2, 1.5)       # how many times the strength asked for a design must h
 
 
 LOADED = re.compile(r"strength \(|deflection|buckling|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
-STRONG = re.compile(r"strength \(|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|screw strength)$")          # the ones that say something breaks or bends for good
+STRONG = re.compile(r"strength \(|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|screw strength|screw withdrawal)$")          # the ones that say something breaks or bends for good
 ROOM = 1.25              # how many times over the limit "more room" means: a quarter more than the least that will do, which is also where the app stops calling a check close. MY CHOICE
 ENOUGH = 1.1             # who has this much already is not offered more. OUR CHOICE
 AIM = 1.04 * ROOM        # what the quick mesh is asked for, because the finer check then read one such design 3 % lower (a 170 mm shelf bracket, 13 mm thick: 1.25 expected, 1.22 found, 2027-01-02). MY CHOICE
@@ -1496,7 +1496,7 @@ def _moves(spec, tops):
                 next(i for i in s["interfaces"] if i["id"] == on["id"])["at"][k] = round(math.copysign(to - tip, at), 6)
                 if have:
                     s["size_mm"]["xyz"[k]] = {q: (to if q in ("eq", "max") else v) for q, v in full.items()}
-            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, long(have or 1.0)), down(abs(at) / lack / extra + tip, long(have or 1.0))], shorter)
+            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, long(have or 1.0)), down(abs(at) / lack / extra + tip, long(have or 1.0))], shorter, *((4 / 3,) if timber.sawn(spec) and "shelf" in str(spec.get("name")) else ()))          # a shelf keeps its depth: a much shallower bracket doesn't hold it
         high = {"x": "z", "z": "x", "y": "z"}["xyz"[k]]
         tall = (spec.get("size_mm") or {}).get(high, {})
         if tall.get("eq") or tall.get("max"):
@@ -1504,7 +1504,18 @@ def _moves(spec, tops):
             put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
     if timber.sawn(spec):                                        # what was our own guess first, then what was asked for, and less load last of all
         guess = lambda name: any(k in assumed for k in (name, re.sub(r"^interfaces\.(\d+)\.(\w+)$", lambda m: f"interfaces.{spec['interfaces'][int(m[1])]['id']}.{'screw' if m[2] == 'wood_screw' else m[2]}", name)))
-        return sorted(out, key=lambda m: 2 if m[0].startswith("loads.") else 0 if guess(m[0]) else 1), (share, t, r)
+        out = sorted(out, key=lambda m: 2 if m[0].startswith("loads.") else 0 if guess(m[0]) else 1)
+        if timber.solid(spec) and timber.is_bracket(spec) and not spec.get("solid"):          # what a joiner would do first: a sheet that is as strong both ways, or the grain up the back
+            def other(key):
+                def change(s, to):
+                    s[key] = to
+                    s["assumed"] = [a for a in s.get("assumed") or [] if a.get("key") != key]
+                    timber.settle(s)
+                return change
+            back = timber.way(spec, "back")
+            return [("material", spec["material"], ["birch_ply"], other("material")), *([("grain", spec["grain"], [back], other("grain"))] if spec.get("grain") not in (None, back) else []),
+                    *out], (share, t, r)
+        return out, (share, t, r)
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
 
 
@@ -1522,12 +1533,12 @@ def _moved(spec, top, move, stages, judge, log, reach=None):
         s2 = copy.deepcopy(spec)
         change(s2, to)
         try:
-            c = None if contradictions(s2) else next((c for c in stages["candidates"](s2) if c["id"] == t.cand["id"]), None)
+            c = None if contradictions(s2) else next((c for c in stages["candidates"](s2) if c["id"] == t.cand["id"] or name in ("material", "grain")), None)
             if c is None:
                 continue
             new = Topology(c, s2, judge, log)
             new.corner, new.spares = min(new.corner, MOVE_LOW), [1.0]
-            free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" else new.point(1.0)[s["name"]] for s in new.space.specs}
+            free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" and name not in ("material", "grain") else new.point(1.0)[s["name"]] for s in new.space.specs}
             rec = new.ev(free)
             if reach is not None:                                 # how far this change alone came
                 reach[name] = max(reach.get(name, 0.0), min(_loaded(rec.get("rows") or []).values(), default=0.0))
