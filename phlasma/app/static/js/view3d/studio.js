@@ -168,10 +168,13 @@ export function surface(m, cloth = false, fin = null) {
       .replace('#include <lights_fragment_begin>', ONCE)
       // light from overhead is blocked where parts sit on one another, and so is what the metal reflects
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n#ifdef PH_CUT
- float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02); reflectedLight.indirectSpecular *= mix(1.0, 0.34, cutF); reflectedLight.directSpecular *= mix(1.0, 0.3, cutF);
+ float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02);
 #endif
 float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.66 + 0.34 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut * max(0.0, 1.0 + mark * uRough.z * PH_LINES); { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
- reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine`);
+ reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
+#ifdef PH_CUT
+ reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, diffuseColor.rgb * 0.34, cutF); reflectedLight.directSpecular *= 1.0 - cutF; // where the saw went: one flat, even tone with no shine or grain, unlike any face that is really there
+#endif`);
     sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;

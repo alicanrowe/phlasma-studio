@@ -21,7 +21,7 @@ def solid(m):
 
 
 @pytest.mark.parametrize("name, m", [("iso thread", H.thread(6, 1, 30)), ("four-start thread", H.thread(8, 2, 60, "trap", 4)), ("hex head", H.head(6)), ("nut", H.nut(6)), ("washer", H.washer(8)), ("rail", H.rail("MGN12H", 200)[0]), ("block", H.block("MGN9H")[0]),
-                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("retaining ring", H.snap_ring(35, 37, 1.5)), ("keyed shaft", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 30, 12))])
+                                     ("bearing", H.bearing(17, 35, 10)), ("half a tube", H.pipe(30, 32, -5, 5, a0=0, a1=math.pi)), ("retaining ring", H.snap_ring(35, 37, 1.5)), ("keyed shaft", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 30, 12)), ("shaft with a closed seat", assembly.keyed_bar(6, {"b": 4, "h": 4, "L": 8, "t2": 1.8}, 30, 12, 20))])
 def test_meshes_are_closed_and_face_outwards(name, m):
     V, F, N = m
     assert solid(m).is_watertight and H.volume(m) > 0 and np.isfinite(N).all()
