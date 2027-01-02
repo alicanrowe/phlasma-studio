@@ -338,14 +338,14 @@ def pen(ink, q, n):
     return 0.25 * (b - a + 1), 0.25 * float(m[a:b + 1].sum())
 
 
-def meets(ink, p, back):
-    """does ink lead away from the end p of a stroke, other than back along the stroke itself? The tracer misses short pieces, and the end of a line that runs into one is not loose"""
+def meets(ink, p, out):
+    """does ink lead sideways from the end p of a stroke that runs in the direction out, more than 40 degrees off the stroke itself both ways? The tracer misses short pieces, and the end of a line that runs into one is not loose"""
     from scipy.ndimage import map_coordinates
-    if not np.hypot(*back) > 0:
+    if not np.hypot(*out) > 0:
         return False
-    a = math.atan2(*back[::-1]) + np.radians(np.r_[np.arange(40, 161, 8), np.arange(200, 321, 8)])
+    a = math.atan2(*out[::-1]) + np.radians(np.r_[np.arange(40, 141, 8), np.arange(220, 321, 8)])
     v = [map_coordinates(ink, [p[1] + r * np.sin(a), p[0] + r * np.cos(a)], order=1, mode="constant") for r in (2.0, 3.5, 5.0, 6.5)]
-    top = float(map_coordinates(ink, [[p[1] + back[1] / 2], [p[0] + back[0] / 2]], order=1)[0])
+    top = float(map_coordinates(ink, [[p[1] - out[1] / 2], [p[0] - out[0] / 2]], order=1)[0])
     return bool((np.min([np.maximum(np.maximum(x, np.roll(x, 1)), np.roll(x, -1)) for x in v], 0)[1:-1] > 0.4 * max(top, 0.1)).any())
 
 
