@@ -188,7 +188,7 @@ def missing(shape, said, fs=None):
                     K.tie(o, [f["p"][o] - r, f["p"][o], f["p"][o] + r])
                     wide.add(id(f))
     for c in said["rings"]:
-        for h in said["holes"]:
+        for h in said["holes"] + said["arcs"]:
             if "equally spaced" in h["text"]:
                 k = _along(np.array(h["axis"][:3]))
                 if k is not None and all(K.has(j, c[j]) for j in range(3) if j != k):

@@ -581,6 +581,23 @@ def slots(fr):
     for s in p.find("slot"):
         s.used = True
         pitch = 0
+        if s.get("pat"):          # on a circle: the middle of each slot stands on it
+            D, n = s["pat"]["d"], s["n"]
+            out = s.get("way") != "round"
+            if not s.get("way"):
+                p.assume("slots.along", "radial", "which way the slots run is not stated: each points at the middle, MY CHOICE")
+            if n > 1:
+                p.assume("slots.start_angle_deg", 0.0, "the first slot stands on the x axis and the rest follow evenly")
+            for i in range(n):
+                a = 360.0 * i / n
+                fr.add(id=f"slot{i + 1}" if n > 1 else "slot", role="mate", kind="slot", normal="+z", at=[round(D / 2 * math.cos(math.radians(a)), 6) + 0.0, round(D / 2 * math.sin(math.radians(a)), 6) + 0.0, None], w_mm=s["w"], l_mm=s["l"],
+                       along=round((a if out else a + 90) % 180, 6))
+                if i:
+                    p.assume(f"interfaces.{fr.ifs[-1]['id']}.at", fr.ifs[-1]["at"][:2], f"evenly on the {g(D)} mm circle")
+                else:
+                    p.derive(f"interfaces.{fr.ifs[-1]['id']}.at.0", round(D / 2, 6), f"{g(D)}/2", "the middle of the slot stands on the stated circle")
+                p.assume(f"interfaces.{fr.ifs[-1]['id']}.along", fr.ifs[-1]["along"], "follows from the circle")
+            continue
         if s["n"] > 1:
             pitch = round(2 * s["w"], 3)
             p.assume("slots.pitch", pitch, "slot spacing not stated: twice the slot width between centres, MY CHOICE")
@@ -593,6 +610,10 @@ def slots(fr):
 
 
 def disc(fr):
+    p = fr.p
+    if not p.find("dim", a="diameter") and not p.find("dim", a="od"):          # "100 mm across" or "100 mm wide" can only be the diameter of something round
+        for f in p.find("dim", a="width")[:1]:
+            f["a"] = "diameter"
     plate(fr, round_=True)
 
 

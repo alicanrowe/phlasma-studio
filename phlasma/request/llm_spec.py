@@ -18,6 +18,7 @@ import re
 from ..core.jobs import BadJob
 from . import facts as F
 from . import schema as S
+from .guesses import guesses
 from .lexicon import BEARINGS, NEMA
 from .matdb import MATERIALS
 from .synth._shared import SCREWS
@@ -435,6 +436,8 @@ def accept(answer, text, facts=None):
                 res["doubts"] += odd + soft + F.unused(res["facts"], text)
             if spec.get("solid") and not wrong:
                 hard, soft = _built(spec)
+                if hard and guesses(spec):          # a size nobody asked for may be what is in the way, and those can move
+                    hard, soft = [], soft + hard
                 res["feedback"] += hard
                 res["doubts"] += soft
     except BadJob as e:

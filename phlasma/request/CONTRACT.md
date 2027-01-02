@@ -42,7 +42,7 @@ Put the first fixed interface at [0,0,0].
 | bore | round through hole that holds or passes a shaft, pipe, pin or bearing: `d_mm`, `fit`: "H7"\|"clearance"\|"press"\|"plain", `min_length_mm`. `normal` is the bore axis |
 | boss | male cylinder (peg, spigot): `d_mm`, `length_mm` |
 | pad | flat rectangular or round face: `w_mm`, `h_mm` or `d_mm` (null = free) |
-| slot | through slot: `w_mm` (width), `l_mm` (overall length), `along`: "u"\|"v" |
+| slot | through slot: `w_mm` (width), `l_mm` (overall length), `along`: "u"\|"v", or degrees from u towards v |
 | cavity | open-topped pocket/enclosure interior: `w_mm`, `l_mm`, `depth_mm`; `normal` is the open side |
 
 `backed`, on a fixed `bolt_pattern` or `pad`: true (the face lies flat on a wall, floor, bench or machine face), false (it stands on bolts, posts or rails, or spans a gap) or null (the request does not say, the default).

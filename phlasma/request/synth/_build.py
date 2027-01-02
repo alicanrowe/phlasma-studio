@@ -9,6 +9,7 @@ import json
 import math
 
 from . import _shared as SH
+from ..schema import turn
 from ._shared import No
 
 AX = "xyz"
@@ -528,8 +529,8 @@ class Face:
             L = self.fill.get("l_mm") or i["l_mm"]
             if int(i.get("count") or 1) > 1:
                 raise No(f"it places one slot per interface, and {self.id} has {i['count']}")
-            j = 0 if i["along"] == "u" else 1
-            self.pts = [tuple(_f(sg * (L - self.d) / 2) if a == j else 0.0 for a in (0, 1)) for sg in (-1, 1)] if L > self.d else [(0.0, 0.0)]
+            cs = turn(i["along"])
+            self.pts = [tuple(_f(sg * q * (L - self.d) / 2) if q else 0.0 for q in cs) for sg in (-1, 1)] if L > self.d else [(0.0, 0.0)]
             self.need = SH.edge_min(self.d, None, p.tmin)
             self.head = 2 * self.d if self.role != "free" else 0.0          # a washer over a slot is about twice its width. MY CHOICE
         elif k == "bore":

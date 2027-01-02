@@ -12,6 +12,7 @@ and `d_mm` on a cavity (a round blind pocket, w_mm and l_mm then null). A rectan
 import ast
 import copy
 import itertools
+import keyword
 import math
 import operator
 import re
@@ -189,7 +190,11 @@ def _interface(raw, n):
     elif kind == "bore":
         _pick(f["fit"], FITS, key + ".fit")
     elif kind == "slot":
-        _pick(f["along"], ("u", "v"), key + ".along")
+        if isinstance(f["along"], (int, float)) and not isinstance(f["along"], bool) and math.isfinite(f["along"]):          # degrees from u towards v; a square one is a word again, which every family knows
+            a = round(float(f["along"]) % 180.0, 6)
+            f["along"] = {0.0: "u", 90.0: "v", 180.0: "u"}.get(a, a)
+        else:
+            _pick(f["along"], ("u", "v"), key + ".along")
     if kind in ("bore", "boss") and f["d_mm"] is None:
         raise BadJob(f"{key}.d_mm is needed for a {kind}")
     if kind == "boss" and f["length_mm"] is None:
@@ -612,12 +617,54 @@ def doubts(spec):
     return out
 
 
+def turn(along):
+    """(cos, sin) of the way a slot runs on its face, from u towards v: "u", "v" or degrees"""
+    a = {"u": 0.0, "v": 90.0}.get(along, along)
+    return (1.0, 0.0) if a == 0 else (0.0, 1.0) if a == 90 else (math.cos(math.radians(a)), math.sin(math.radians(a)))
+
+
+def _named(spec):
+    """a dim under a name that no expression can use ("in", "min") gets one that it can: "in_". Only the name changes"""
+    dims = spec.get("dims")
+    bad = [n for n in dims if isinstance(n, str) and (keyword.iskeyword(n) or n in D._FUNCS or n == "pi")] if isinstance(dims, dict) else []
+    if not bad or any(n + "_" in dims for n in bad):
+        return spec
+    pat = re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, bad)) + r")(?![\w(])(?!\s*\()")
+
+    def walk(v, key=None):
+        if isinstance(v, str):
+            return pat.sub(r"\1_", v) if key not in _TEXT | {"type", "axis", "mode", "edges", "thread", "note", "normal", "schema", "name", "text"} else v
+        if isinstance(v, dict):
+            return {k: walk(x, k) for k, x in v.items()}
+        return [walk(x, key) for x in v] if isinstance(v, (list, tuple)) else v
+    out = {k: walk(spec[k], k) for k in ("solid", "interfaces", "size_mm", "limits", "stated_dims", "loads") if k in spec}
+    return {**spec, **out, "dims": {(n + "_" if n in bad else n): walk(d, None) for n, d in dims.items()}}
+
+
+def _spaced(spec):
+    """screws in a line, a square or a circle whose spacing the request leaves open: six screw diameters, and three between neighbours on a circle. It is listed in `assumed`. MY CHOICE"""
+    if spec.get("solid") or not isinstance(spec.get("interfaces"), list):
+        return spec
+    out, told = [], []
+    for n, f in enumerate(spec["interfaces"]):
+        m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f.get("screw") or "")) if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
+        d = float(m[1]) if m else f.get("d_mm") if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
+        lay, k = (f.get("layout"), f.get("count")) if isinstance(f, dict) else (None, None)
+        if isinstance(d, (int, float)) and d > 0 and isinstance(k, int) and k > 1 and not any(f.get(x) for x in ("dx", "dy", "bcd_mm", "points")):
+            new = {"line": {"dx": 6 * d}, "rect": {"dx": 6 * d, "dy": 6 * d} if k == 4 else {}, "circle": {"bcd_mm": max(6 * d, math.ceil(3 * d / math.sin(math.pi / k)))}}.get(lay) or {}
+            f = {**f, **new}
+            told += [{"key": f"interfaces.{f.get('id') or 'i%d' % n}.{x}", "value": v, "why": "the request does not say how far apart the screws are; MY CHOICE: six screw diameters"} for x, v in new.items()]
+        out.append(f)
+    return {**spec, "interfaces": out, "assumed": [*(spec.get("assumed") or []), *told]} if told and isinstance(spec.get("assumed") or [], list) else spec
+
+
 def validate(spec, problems=None):
     from .matdb import MATERIALS
     _keys(spec, TOP, "spec")
     if spec.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {spec['schema']!r}")
     c = _Collect()
+    spec = _spaced(_named(spec))
     s = {"schema": SCHEMA, "name": spec.get("name") or "part", "text": spec.get("text") or ""}
     with c:
         for k in ("name", "text"):
@@ -848,11 +895,13 @@ def _eval(expr):
             return _OPS[type(n.op)](ev(n.left), ev(n.right))
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
             return -ev(n.operand)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in D._FUNCS and not n.keywords:          # the parts of a slanted load: 500*cosd(30)
+            return float(D._FUNCS[n.func.id](*[ev(a) for a in n.args]))
         raise ValueError
     try:
         return ev(ast.parse(str(expr), mode="eval")), nums
-    except (ValueError, SyntaxError, ZeroDivisionError):
-        raise BadJob(f"derived: {expr!r} is not plain arithmetic on numbers") from None
+    except (ValueError, TypeError, SyntaxError, ArithmeticError):
+        raise BadJob(f"derived: {expr!r} is not plain arithmetic on numbers (+ - * / ( ) and {', '.join(D._FUNCS)}, angles in degrees)") from None
 
 
 def _from_text(q, kinds, v):
@@ -983,7 +1032,9 @@ def _literals(f):
         elif isinstance(v, str):
             if path.split(".")[0] not in ("id", "type", "axis", "normal", "mode", "of", "edges", "thread", "quote", "why", "note"):
                 try:
-                    out.extend((path, float(n.value), True) for n in ast.walk(ast.parse(v.replace("$", "").strip(), mode="eval")) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)))
+                    tree = ast.parse(v.replace("$", "").strip(), mode="eval")
+                    share = {id(n.right) for n in ast.walk(tree) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div) and isinstance(n.right, ast.Constant) and isinstance(n.right.value, int) and n.right.value <= 24}
+                    out.extend((path, float(n.value), True) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and id(n) not in share)          # hold/6 shares a length out: no length
                 except SyntaxError:
                     pass
         elif isinstance(v, dict):
