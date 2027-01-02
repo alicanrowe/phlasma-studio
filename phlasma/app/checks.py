@@ -215,7 +215,8 @@ def reasons(verb, job, s):
         return {"Frame survives repeated use": f"For {float(job.get('tighten_cycles', 20000)):,.0f} tightenings to the force you asked for, on smooth edges.", "Screw survives repeated use": "Counts the pull on the screw, not its twist.", "Screw stays straight": "With the jaws almost closed, when most of the screw stands free."}
     if verb == "screw_jack" and s.get("thrust"):
         h = s["thrust"]["L10h"]
-        return {"Thrust bearing carries the load": f"{'Over 100,000' if h > 1e5 else f'About {float(f"{h:.2g}"):,.0f}'} hours of lifting at this speed, for 9 bearings in 10."}
+        life = "Over 100,000" if h > 1e5 else f"About {float(format(h, '.2g')):,.0f}"
+        return {"Thrust bearing carries the load": f"{life} hours of lifting at this speed, for 9 bearings in 10."}
     if verb == "spur_gear" and s.get("contact_load_factor"):
         return {"Tooth faces don't pit": "For 10 million turns or more, kept oiled and clean."}
     return {}

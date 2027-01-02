@@ -324,3 +324,19 @@ def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     assert "Each screw is pulled out with about 370 N" in v["caveat"] and "54 mm taller it is about 110 N" in v["caveat"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
     assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
     assert "pulled" not in seen()["caveat"] and "taller" not in seen()
+
+
+def test_reach_is_the_depth_and_an_assumed_load_goes_with_it():
+    """an assumed load stayed 138 mm out when the bracket grew, so the longer bracket was checked for less than its tip (2 Jan 2027)"""
+    from phlasma.app import make_spec, parse
+    at = lambda j: {i["key"]: i["value"] for i in make_spec.inputs(j)}          # noqa: E731
+    job = parse.parse("A shelf bracket that sticks out 150 mm and holds 20 kg")["job"]
+    assert (at(job)["size_x"], at(job)["i1_reach"]) == (150, 138)
+    for words, x in (("reach 180 mm", 180), ("160 mm deep", 160)):
+        r = parse.edit(words, "make", job, None)
+        assert r["set"] == {"size_x": x} and at(r["job"])["i1_reach"] == x - 12
+        assert make_spec.resolve(r["job"])["spec"]["interfaces"][1]["at"][0] == x - 12          # what the judge gets, not only what is shown
+    assert parse.edit("load 100 mm from the wall", "make", job, None)["set"] == {"i1_reach": 100}
+    said = parse.parse("A shelf bracket 150 mm deep that holds 20 kg at 100 mm from the wall")["job"]
+    k = next(k for k in at(said) if k.endswith("_reach"))
+    assert at({**said, "size_x": 200})[k] == 100

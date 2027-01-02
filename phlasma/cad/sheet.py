@@ -1503,13 +1503,14 @@ def _sane(g):
         if face not in FACES:
             raise BadJob(f"gdt: {what} is on face {face!r}; the faces are {', '.join(FACES)}")
     for s in g.get("holes", []):
-        odd = sorted(k for k in s if k not in ("d_min", "d_max", "size_tol", "modifier", "position", "datums", "note", "tapped") and not k.startswith("_"))
+        odd = sorted(k for k in s if k not in ("d_min", "d_max", "size_tol", "class", "modifier", "position", "datums", "note", "tapped") and not k.startswith("_"))
         if odd:
             raise BadJob(f"gdt: a hole callout has {odd}, which nothing reads")
         mod = s.get("modifier", "RFS")
         if mod not in ("MMC", "LMC", "RFS"):
             raise BadJob(f"gdt: modifier {mod!r} is none of MMC, LMC, RFS")
-        zone(s.get("position"), "the position zone", zero_ok=mod != "RFS")
+        if s.get("position") is not None or not (s.get("class") and "size_tol" in s):          # a bore with a fit may carry its limits alone
+            zone(s.get("position"), "the position zone", zero_ok=mod != "RFS")
         st = s.get("size_tol", [0.0, 0.0])
         if not isinstance(st, (list, tuple)) or len(st) != 2 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in st) or st[0] > st[1]:
             raise BadJob(f"gdt: size_tol is [lower, upper] with the lower one first, got {st!r}")

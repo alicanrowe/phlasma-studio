@@ -666,6 +666,8 @@ def edit(text, job, units=None):
             hit = m and next((i for i in fits if re.search(lab, i["label"]) and i["key"] not in put), None)
             if hit and (got is None or len(m[0]) > best):
                 got, best = hit, len(m[0])
+        if got and got["label"].startswith("Distance from") and got["source"] == "assumed" and not re.search(r"\bfrom\b|\bload\b|\bweight\b", near):          # nobody said where the load sits, so "reach 180 mm" is how far the bracket sticks out; the load follows it
+            got = next((i for i in fits if i["label"] == "Depth" and i["key"] not in put), got)
         if got is None and q["kind"] != "bare" and re.search(r"\bholes?\s*(?:of|at|to|are|is|,|:)?\s*$", said[:q["at"]]):          # "6 holes of 11 mm"
             got = next((i for i in fits if re.search("[Hh]ole diameter", i["label"]) and i["key"] not in put), None)
         if got is None and re.search(r"\b(?:high|tall|height)\b", near) and not any(i["label"].startswith("Height") for i in ins) and sum(i["label"] in ("Length", "Width") for i in ins) == 2:          # a flat plate has no height: stood up, its shorter side is that
