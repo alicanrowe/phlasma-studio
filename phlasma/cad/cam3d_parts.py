@@ -25,10 +25,26 @@ FILM = 2e-3                                                          # mm: a col
 
 # ---------------------------------------------------------------- STEP
 
+_STEP = {}                                                          # the last few files read: a job asks for its part once per setup
+
+
 def load_step(path, tol, ang=0.1):
+    """see _load_step; the same file, unchanged, is read once"""
+    s = os.stat(path)
+    k = (os.path.abspath(path), s.st_mtime_ns, s.st_size, float(tol), float(ang))
+    if k not in _STEP:
+        m = _load_step(path, tol, ang)
+        while len(_STEP) > 3:
+            _STEP.pop(next(iter(_STEP)))
+        _STEP[k] = m
+    return _STEP[k].copy()
+
+
+def _load_step(path, tol, ang=0.1):
     """STEP solid -> trimesh within tol mm of the true surface, ang: largest turn between facets (rad). The mesher keeps its tolerance along the rims of a
     cylinder but joins them with diagonals over two steps, which lie four times as deep. So the result is measured (centre and edge middles of the 150 longest
-    facets, to the STEP surface) and meshed again finer until it holds; the number is in metadata["step_measured_mm"]."""
+    facets, to the STEP surface) and meshed again finer until it holds; the number is in metadata["step_measured_mm"]. On a wide cylinder the mesher stops at the
+    angle and takes no notice of a smaller chord tolerance: when a finer one changes nothing, the angle is halved."""
     import trimesh
     try:
         from build123d import import_step
@@ -37,7 +53,8 @@ def load_step(path, tol, ang=0.1):
     s = import_step(path)
     if not s.solids():
         raise BadJob(f"cam3d: {os.path.basename(path)} holds no solid")
-    for part in (4, 8, 16, 32):
+    was = math.inf
+    for part in (4, 8, 16, 32, 32, 32, 32):
         v, t = import_step(path).tessellate(tol / part, ang)         # a fresh shape: a mesh once made is kept by the shape
         m = trimesh.Trimesh(np.array([(p.X, p.Y, p.Z) for p in v]), np.array(t), process=True)
         m.update_faces(m.nondegenerate_faces(height=None))          # the apex of a cone comes with a facet of no area
@@ -50,6 +67,7 @@ def load_step(path, tol, ang=0.1):
         if off <= tol:
             m.metadata["step_measured_mm"] = off
             return m
+        ang, was = ang / 2 if off > 0.9 * was else ang, off
     raise BadJob(f"cam3d: the facets of {os.path.basename(path)} stay {off:.4f} mm off its surface, over step_tol_mm {tol}")
 
 
@@ -64,8 +82,9 @@ def _off_surface(pts, faces):
 
 def find_holes(mesh, tol=0.01, max_turn_deg=25.0):
     """Vertical round holes of a mesh: runs of vertical facets joined at less than max_turn_deg whose corners lie on one circle within tol, go all the way
-    round and face the axis. -> [{"x", "y", "d", "z_top", "z_bottom", "through", "open_above"}] by size, place. A counterbored hole gives one entry per
-    diameter. through: nothing of the part on the axis, seen from +Z; open_above: a cutter of this size gets in from +Z."""
+    round and face the axis. -> [{"x", "y", "d", "z_top", "z_bottom", "through", "open_above", "z_flat", "chord"}] by size, place. A counterbored hole gives one entry per
+    diameter. through: nothing of the part on the axis, seen from +Z; open_above: a cutter of this size gets in from +Z;
+    z_flat: as low as a flat cutter of 0.9 of the diameter gets (a step or a floor; under the part: nothing there); chord: largest sagitta of the facets, the circle goes through their corners."""
     import trimesh
     n, tri = mesh.face_normals, mesh.triangles
     wall = np.abs(n[:, 2]) < 2e-3
@@ -92,7 +111,8 @@ def find_holes(mesh, tol=0.01, max_turn_deg=25.0):
         clear = float(F.Surface(ix, _probe(0.9 * r), z_floor=floor).z([c])[0])
         out.append({"x": round(float(c[0]), 5), "y": round(float(c[1]), 5), "d": round(2 * r, 4), "z_top": round(float(P[:, 2].max()), 4),
                     "z_bottom": round(float(P[:, 2].min()), 4), "through": under <= floor + 1e-6, "z_axis": None if under <= floor + 1e-6 else round(under, 4),
-                    "open_above": clear < float(P[:, 2].max()) - 1e-4})
+                    "open_above": clear < float(P[:, 2].max()) - 1e-4, "z_flat": round(clear, 4),
+                    "chord": round(float(r * (1 - math.cos(0.5 * np.diff(np.r_[a, a[0] + 2 * math.pi]).max()))), 5)})
     return sorted(out, key=lambda h: (h["d"], h["x"], h["y"]))
 
 
@@ -101,45 +121,122 @@ def _probe(r):
     return Tool3(0, 2 * r, 1, "flat")
 
 
-def drill_op(prog, tool, op, point_deg, mesh, stock_top, box_bottom):
+def _pick(op, found, d, pose, need_z):
+    """holes of a drill or bore op: "auto" (every open one of diameter d), or the given places ([x, y] in the setup, [x, y, z] in the part frame with a pose)"""
+    want, m = op.get("holes", "auto"), float(op.get("match_mm", 0.05))
+    if want == "auto":
+        H = [h for h in found if h["open_above"] and abs(h["d"] - d) <= m] if d else []
+        if not H:
+            raise BadJob(f"cam3d: no open vertical hole of diameter {d} +- {m} mm; found {sorted({h['d'] for h in found if h['open_above']})}")
+        return H
+    H = []
+    for p in want:
+        if len(p) == 3 and pose is None:
+            raise BadJob("cam3d: holes are [x, y] here; [x, y, z] in the part frame needs setups given by \"up\"")
+        x, y = p if pose is None or len(p) == 2 else pose.to_setup(p)[:2].tolist()
+        near = [h for h in found if math.dist((h["x"], h["y"]), (x, y)) < 0.05 and h["open_above"]]
+        if d and len(near) > 1:                                     # a stepped hole: the step meant
+            near = sorted(near, key=lambda h: abs(h["d"] - d))
+        if not near and need_z:
+            raise BadJob(f"cam3d: no open vertical hole at {x}, {y}: give z to work there anyway")
+        H.append({**(near[0] if near else {"d": d, "through": False, "z_axis": None, "z_bottom": None, "chord": 0.0}), "x": float(x), "y": float(y)})
+    return H
+
+
+def _nearest_first(pts, at):
+    left, order = list(dict.fromkeys(pts)), []
+    while left:
+        at = min(left, key=lambda p: math.dist(p[:2], at))
+        left.remove(at)
+        order.append(at)
+        at = at[:2]
+    return order
+
+
+def drill_op(prog, tool, op, point_deg, mesh, stock_top, box_bottom, pose=None, top_at=None):
     """plan one {"op": "drill"}: holes "auto" (every hole open from above whose diameter is the drill's within match_mm) or [[x, y], ...]; z: depth of the
-    tip for all of them, default: blind holes to their bottom on the axis, through holes until the full diameter is breakthrough_mm out of the block"""
-    bad = sorted(set(op) - {"op", "tool", "holes", "z", "peck", "r_plane", "match_mm", "breakthrough_mm", "tag"})
+    tip for all of them, default: blind holes to their bottom on the axis, through holes until the full diameter is breakthrough_mm out of the block. With a pose
+    (setups at an angle) a through hole ends breakthrough_mm beyond the lowest point of its wall instead; so does, always, one that opens into a cavity. top_at(x, y, r):
+    highest stock there; default stock_top everywhere."""
+    bad = sorted(set(op) - {"op", "tool", "holes", "z", "peck", "r_plane", "match_mm", "breakthrough_mm", "tag", "region"})
     if bad:
         raise BadJob(f"cam3d: op drill does not take {bad}; it takes holes, z, peck, r_plane, match_mm, breakthrough_mm, tag")
     if tool.kind != "drill":
         raise BadJob(f"cam3d: op drill needs a tool of kind drill, tool {tool.id} is {tool.kind}")
     if not tool.feed() > 0:
         raise BadJob(f"cam3d: drill {tool.id} needs fn_mm (feed per turn) and vc_m_min or max_rpm")
-    point = 0.0 if point_deg >= 180 else tool.r / math.tan(math.radians(0.5 * point_deg))
-    found = find_holes(mesh)
-    want = op.get("holes", "auto")
-    m = float(op.get("match_mm", 0.05))
-    if want == "auto":
-        H = [h for h in found if h["open_above"] and abs(h["d"] - tool.d) <= m]
-        if not H:
-            raise BadJob(f"cam3d: no open vertical hole of diameter {tool.d} +- {m} mm; found {sorted({h['d'] for h in found if h['open_above']})}")
-    else:
-        H = []
-        for x, y in want:
-            near = [h for h in found if math.dist((h["x"], h["y"]), (x, y)) < 0.05 and h["open_above"]]
-            if not near and "z" not in op:
-                raise BadJob(f"cam3d: no open vertical hole at {x}, {y}: give z to drill there anyway")
-            H.append({"x": float(x), "y": float(y), **({k: near[0][k] for k in ("through", "z_axis")} if near else {"through": False, "z_axis": None})})
+    point, out = 0.0 if point_deg >= 180 else tool.r / math.tan(math.radians(0.5 * point_deg)), float(op.get("breakthrough_mm", 0.2))
     by = {}
-    for h in H:
-        z = float(op["z"]) if "z" in op else box_bottom - point - float(op.get("breakthrough_mm", 0.2)) if h["through"] else h["z_axis"]
-        by.setdefault(round(z, 4), []).append((h["x"], h["y"]))
-    for z, pts in sorted(by.items(), reverse=True):
-        left, at = list(dict.fromkeys(pts)), prog.pos[:2]
-        order = []
-        while left:                                                 # nearest next
-            at = min(left, key=lambda p: math.dist(p, at))
-            left.remove(at)
-            order.append(at)
-        C.drill(prog, tool, order, z, z_top=stock_top, peck=op.get("peck"), r_plane=float(op.get("r_plane", 1.0)), tag=op.get("tag", "drill"))
-    return {"holes": sum(map(len, by.values())), "tip_z": sorted(by), "point_deg": point_deg, "point_length_mm": round(point, 4),
-            "tip_below_block_mm": round(max(0.0, box_bottom - min(by)), 4)}
+    for h in _pick(op, find_holes(mesh), tool.d, pose, "z" not in op):
+        if "z" in op:
+            z = float(op["z"])
+        elif h["through"] and pose is None:
+            z = box_bottom - point - out
+        else:
+            z = max(-math.inf if h["through"] else h["z_axis"], h["z_bottom"] - point - out)
+        top = stock_top if top_at is None else top_at(h["x"], h["y"], tool.r)
+        by.setdefault((round(z, 4), round(top, 3)), []).append((h["x"], h["y"]))
+    for (z, top), pts in sorted(by.items(), reverse=True):
+        C.drill(prog, tool, _nearest_first(pts, prog.pos[:2]), z, z_top=top, peck=op.get("peck"), r_plane=float(op.get("r_plane", 1.0)), tag=op.get("tag", "drill"))
+    return {"holes": sum(map(len, by.values())), "tip_z": sorted({z for z, _ in by}), "point_deg": point_deg, "point_length_mm": round(point, 4),
+            "tip_below_block_mm": round(max(0.0, box_bottom - min(z for z, _ in by)), 4)}
+
+
+def bore_op(prog, tool, op, mesh, stock_top, box_bottom, pose=None, top_at=None):
+    """plan one {"op": "bore"}: round holes along the tool axis with a flat end mill no bigger than the hole. Helix down on the radius (hole - cutter) / 2, one flat
+    circle at the floor, wider holes in rings no more than 0.9 cutter radii apart from the middle out, so no core is left; a cutter as wide as the hole goes straight down.
+    d: hole diameter to look for ("auto") or to cut; holes and z as for drill (no point); z_top: start of the helix (default 0.3 mm over the highest stock there);
+    pitch: mm per turn, default the lesser of 0.1 cutter diameters and 5 deg (own choice); leave: stock kept on the wall. The wall is a polygon in a mesh: the cut is half its
+    sagitta inside the corners' circle, so half of it is gouged and half left."""
+    known = {"op", "tool", "holes", "d", "z", "z_top", "pitch", "leave", "match_mm", "breakthrough_mm", "feed", "tag", "region"}
+    if set(op) - known:
+        raise BadJob(f"cam3d: op bore does not take {sorted(set(op) - known)}; it takes {sorted(known - {'op', 'tool'})}")
+    if tool.kind not in ("flat", "endmill"):
+        raise BadJob(f"cam3d: op bore needs a flat end mill, tool {tool.id} is {tool.kind}")
+    feed = float(op.get("feed", tool.feed()))
+    if not feed > 0:
+        raise BadJob(f"cam3d: op bore: tool {tool.id} has no feed")
+    d, tag, out, todo = op.get("d"), op.get("tag", "bore"), float(op.get("breakthrough_mm", 0.2)), {}
+    for h in _pick(op, find_holes(mesh), d, pose, "z" not in op):
+        z = float(op["z"]) if "z" in op else max(h["z_flat"], box_bottom - out if h["through"] and pose is None else h["z_bottom"] - out)
+        todo[(h["x"], h["y"])] = (z, float(d if d and "z" in op else h["d"]) - h["chord"])
+    prog.use(tool)
+    rep = []
+    for x, y in _nearest_first(list(todo), prog.pos[:2]):
+        z, D = todo[(x, y)]
+        R = 0.5 * D - tool.r - float(op.get("leave", 0.0))
+        if R < -0.5e-2:
+            raise BadJob(f"cam3d: op bore: tool {tool.id} (d {tool.d}) is wider than the hole at {x:.3f}, {y:.3f} (d {D:.3f})")
+        top = float(op["z_top"]) if "z_top" in op else (stock_top if top_at is None else top_at(x, y, 0.5 * D)) + 0.3
+        prog.rapid(z=prog.safe_z)
+        if R < 0.01:
+            if not tool.center_cutting:
+                raise BadJob(f"cam3d: op bore: tool {tool.id} cannot plunge")
+            prog.rapid(x, y)
+            prog.rapid(z=max(top, z))
+            prog.line(x, y, z, 0.3 * feed, tag)
+        n = max(1, math.ceil(R / (0.9 * tool.r))) if R >= 0.01 else 0
+        turns = 0
+        for k in range(1, n + 1):
+            r = R * k / n
+            pitch = float(op.get("pitch", min(0.1 * tool.d, 2 * math.pi * r * math.tan(math.radians(5.0)))))
+            f = feed * max(r / (r + tool.r), 0.1)                   # the rim runs at `feed`, the centre slower
+            if k == 1:
+                prog.rapid(x + r, y)
+                prog.rapid(z=max(top, z))
+            else:                                                    # stay low: up inside the ring that is there, over, next ring
+                prog.rapid(z=max(top, z))
+                prog.line(x + r, y, max(top, z), feed, tag)
+            m = max(1, math.ceil(2 * max(top - z, 0.0) / pitch - 1e-9))
+            for i in range(1, m + 3):                                # half circles, the last two flat
+                prog.arc(x + (-r if i % 2 else r), y, round(z + max(top - z, 0.0) * max(0, m - i) / m, 5), x, y, True, f, tag)
+            s = prog.pos
+            prog.line(x + 0.5 * (s[0] - x), y, z, feed, tag)         # off the wall before going up
+            turns += m / 2
+        prog.rapid(z=prog.safe_z)
+        rep.append({"at": [round(x, 4), round(y, 4)], "d_mm": round(D, 4), "floor_z": round(z, 4), "depth_mm": round(top - z, 3), "rings": n, "turns": turns,
+                    "reach_over_d": round((top - z) / tool.d, 2)})
+    return {"holes": rep}
 
 
 def true_points(sim, moves, tools, points, stock, px, bottom):
