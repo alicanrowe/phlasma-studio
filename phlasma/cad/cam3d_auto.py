@@ -229,17 +229,21 @@ class View:
             self._s[k] = F.Surface(self.mesh, Tool3(0, 2 * r, 1, "flat" if rc == 0 else "ball" if rc >= r - 1e-9 else "bull", corner_r=rc), z_floor=self.bot - 1000)
         return self._s[k]
 
-    def tip(self, c, tool, bodies=True, gap=0.0):
-        """lowest tip height at centres c (n, 2) with cutter, shank and holder out of the part, shank and holder `gap` clear of it"""
-        z = self._surf(tool.r, tool.corner_r).z(c)
+    def tip(self, c, tool, bodies=True, gap=0.0, most=None):
+        """lowest tip height at centres c (n, 2) with cutter, shank and holder out of the part, shank and holder `gap` clear of it. most (n,): a centre that is not under
+        it with the cutter alone, or with what was asked so far, is of no use to the caller: the rest, which can only lift it, is not worked out"""
+        z = self._surf(tool.r, tool.corner_r).z(c, most)
         if bodies:
             for zl, r, _ in tool.body():
                 if zl < self.top - self.bot and r > tool.r - 5e-3:    # a shank as wide as the cutter rubs beside a wall (the judge's rule), a thinner neck does not
-                    z = np.maximum(z, self._surf(r + max(gap, 0.01 * (r < tool.r + 0.01)), 0.0).z(c) - zl)
+                    k = slice(None) if most is None else np.flatnonzero(z < most)
+                    if most is None or len(k):
+                        z[k] = np.maximum(z[k], self._surf(r + max(gap, 0.01 * (r < tool.r + 0.01)), 0.0).z(c[k], None if most is None else most[k] + zl) - zl)
         return z
 
     def over(self, q, n, tool, bodies=True, hard=True, good=1e-3, gap=0.0):
-        """height (m,) by which the lowest sweep of the tool over points q (m, 3), setup frame, stays above them: <= 0 = reached. hard: ring and pattern search"""
+        """height (m,) by which the lowest sweep of the tool over points q (m, 3), setup frame, stays above them: <= 0 = reached, over `good` = not (by how much is then only a guess).
+        hard: ring and pattern search"""
         if not len(q):
             return np.zeros(0)
         r, rc = tool.r, tool.corner_r
@@ -248,26 +252,34 @@ class View:
         lim = 1e-3
         c = q[:, :2] + d * (max(r - rc, 0) - (lim if rc < r - 1e-9 else 0)) + rc * 0.999 * n[:, :2]
 
-        def val(q, c):
-            return self.tip(c, tool, bodies, gap) + np.where((p := np.hypot(*(c - q[:, :2]).T)) <= r, tool.profile(np.minimum(p, r)), 1e6) - q[:, 2]
+        def val(q, c, now=None):
+            """now (m,): values that are to be beaten; where that fails the answer is only some number that fails too"""
+            e = np.where((p := np.hypot(*(c - q[:, :2]).T)) <= r, tool.profile(np.minimum(p, r)), 1e6) - q[:, 2]
+            return self.tip(c, tool, bodies, gap, None if now is None else now - e + 1e-9) + e
         best, at = val(q, c), c.copy()
         if not hard:
             return best
         th = np.arange(12) * math.pi / 6
         ring = np.array([[0.0, 0.0]] + [[f * r * math.cos(t), f * r * math.sin(t)] for f in (0.97, 0.5) for t in th])
         k = np.flatnonzero(best > good)
+        for zl, b, _ in tool.body() if bodies else ():               # a body that is b wide stands over everything within b - r of the point wherever the cutter is: no search for what is hopeless
+            w = b + max(gap, 0.01 * (b < r + 0.01)) - r - 1e-6
+            if len(k) and w > 1e-3 and b > r - 5e-3 and zl < self.top - self.bot:
+                k = k[self._surf(w, 0.0).z(q[k, :2]) - zl <= q[k, 2] + good + 1e-6]
+        live = np.zeros(len(q), bool)
+        live[k] = True
         if not len(k):
             return best
         cc = (q[k, None, :2] + ring[None]).reshape(-1, 2)
-        V = val(np.repeat(q[k], len(ring), 0), cc).reshape(len(k), -1)
+        V = val(np.repeat(q[k], len(ring), 0), cc, np.repeat(best[k], len(ring))).reshape(len(k), -1)
         j = V.argmin(1)
         b = V[np.arange(len(k)), j]
         m = b < best[k]
         best[k[m]], at[k[m]] = b[m], cc.reshape(len(k), -1, 2)[m, j[m]]
         s, star = 0.25 * r, np.array([[math.cos(t), math.sin(t)] for t in np.arange(8) * math.pi / 4])
-        while s > 0.002 and len(k := np.flatnonzero(best > good)):
+        while s > 0.002 and len(k := np.flatnonzero(live & (best > good))):
             cc = (at[k, None] + s * star[None]).reshape(-1, 2)
-            V = val(np.repeat(q[k], 8, 0), cc).reshape(len(k), -1)
+            V = val(np.repeat(q[k], 8, 0), cc, np.repeat(best[k], 8)).reshape(len(k), -1)
             j = V.argmin(1)
             b = V[np.arange(len(k)), j]
             m = b < best[k] - 1e-6
@@ -879,12 +891,13 @@ def run(job, out, log=None):
     return rep
 
 
-def proofs(P, share=0.05, most=8):
-    """[cause] of places that no cutter of the crib gets at from any direction, found without cutting anything; [] unless more than `share` of the part's surface is hidden.
+def proofs(P, share=0.05, mm2=50.0, most=8):
+    """[cause] of places that no cutter of the crib gets at from any direction, found without cutting anything; [] unless more than `share` of the part's surface, or more
+    than `mm2` of it, is hidden: that is no corner a smaller cutter could still come near to.
     The places stand far apart from each other, deepest inside the hidden area first; each is put to the same exact test as a leftover"""
     S, C, L = P.S, P.cover, 1.15 * P.opts["lim"]
     h = C["hidden"] & ~S["edge"]
-    if not S["w"][h].sum() > share * S["w"].sum():
+    if not S["w"][h].sum() > min(share * S["w"].sum(), mm2):
         return []
     q, n = S["q"][h] + 0.15 * P.opts["lim"] * S["n"][h], S["n"][h]
     solid = S3.Solid(P.mesh, np.concatenate(P.mesh.bounds + [[-1], [1]]))
@@ -906,7 +919,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
     """plan a part, try it, add what is missing, try again (at most `rounds` repairs). -> dict(result: "pass" | "impossible" | "fail", job, report, causes, rounds).
     "impossible": every check but leftover passes and at least one place left is one that nothing in the crib gets at from any direction tried (others that the planner
     left are in causes with possible = True). "fail": anything else, with the reason.
-    A part of which over 5 % of the surface is out of reach (a cavity, a bore too deep) is called impossible on that proof alone, with no program tried and report None;
+    A part of which over 5 % or 50 mm2 of the surface is out of reach (a cavity, a bore too deep) is called impossible on that proof alone, with no program tried and report None;
     trial=True cuts what can be cut all the same."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
@@ -1033,7 +1046,7 @@ def explain(res):
             f"{c['tool']['name']} gets there from ({', '.join(f'{v:.2f}' for v in c['up'])}), which is not among the setups")
         out.append(f"{t} [{c['cause']}; {'at least ' * (res['report'] is None)}{c['depth_mm']:.3f} mm left]")
     if res["report"] is None:
-        out.append("no program was tried: over 5 % of the surface is out of reach")
+        out.append("no program was tried: over 5 % or 50 mm2 of the surface is out of reach")
     more = 0 if res["report"] is None else res["report"]["finished_part"]["leftover"]["count"] - len(res["causes"])
     return [f"{res['result']}:"] + [f"check failed: {k}" for k in res["failed_checks"]] + out + ([f"and {more} more places"] if more > 0 else [])
 

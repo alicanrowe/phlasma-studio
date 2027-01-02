@@ -256,6 +256,19 @@ def _tip_many(P, T, ix):
 
 
 @nb.njit(cache=True)
+def _tip_under(P, T, ix, most):
+    """_tip_many() for a caller who only wants heights up to most[i]: over it, any number over it"""
+    z, o = np.empty(P.shape[0]), np.empty(7)
+    for i in range(P.shape[0]):
+        z[i] = T[3]
+        if T[3] <= most[i]:
+            z[i] = _drop1(P[i, 0], P[i, 1], T[0], T[1], ix, o, most[i] - T[2]) + T[2]
+            if not z[i] > most[i]:                                  # not over it: the height itself, please
+                z[i] = _tip(P[i, 0], P[i, 1], T, ix, o)
+    return z
+
+
+@nb.njit(cache=True)
 def _excess(x, y, z, o, T2, ix, tmp):
     """how far (mm, along the surface normal) the bigger tool T2 stays off the contact point o of the small tool: 0 = it reaches it"""
     if o[6] == 0.0:
@@ -520,7 +533,10 @@ class Surface:
         z, o = _tip_many(np.ascontiguousarray(np.atleast_2d(np.asarray(xy, float))), self.T, self.mesh.ix)
         return z, o[:, :3], o[:, 3:6], o[:, 6].astype(int)
 
-    def z(self, xy):
+    def z(self, xy, most=None):
+        """tip heights. most (n,): where the height is over it, any number over it will do"""
+        if most is not None:
+            return _tip_under(np.ascontiguousarray(np.atleast_2d(np.asarray(xy, float))), self.T, self.mesh.ix, np.ascontiguousarray(most, dtype=float))
         return self.drop(xy)[0]
 
     def clearance(self, pts, ds=None):
@@ -1378,9 +1394,43 @@ def _highest(z, x0, y0, px, P, r, out):
                     out[n] = z[j, i]
 
 
+@nb.njit(cache=True)
+def _highest_b(z, x0, y0, px, P, r, b, out):
+    """_highest() with the maximum of every b x b pixels at hand: a square inside the circle is one look, one that is no higher than what was found is none"""
+    ny, nx = z.shape
+    my, mx = (ny + b - 1) // b, (nx + b - 1) // b
+    M = np.full((my, mx), -np.inf)
+    for j in range(ny):
+        for i in range(nx):
+            M[j // b, i // b] = max(M[j // b, i // b], z[j, i])
+    for n in range(P.shape[0]):
+        h = -1e30
+        j0, j1 = max(0, int((P[n, 1] - r - y0) / px)), min(ny, int((P[n, 1] + r - y0) / px) + 1)
+        i0, i1 = max(0, int((P[n, 0] - r - x0) / px)), min(nx, int((P[n, 0] + r - x0) / px) + 1)
+        for v in range(j0 // b, (j1 + b - 1) // b if j1 > j0 else 0):
+            for u in range(i0 // b, (i1 + b - 1) // b if i1 > i0 else 0):
+                if M[v, u] <= h:
+                    continue
+                ja, jb, ia, ib = v * b, min(ny, v * b + b), u * b, min(nx, u * b + b)
+                dx = max(abs(x0 + (ia + 0.5) * px - P[n, 0]), abs(x0 + (ib - 0.5) * px - P[n, 0]))
+                dy = max(abs(y0 + (ja + 0.5) * px - P[n, 1]), abs(y0 + (jb - 0.5) * px - P[n, 1]))
+                if math.hypot(dx, dy) <= r - 1e-9:
+                    h = M[v, u]
+                    continue
+                for j in range(max(ja, j0), min(jb, j1)):
+                    for i in range(max(ia, i0), min(ib, i1)):
+                        if z[j, i] > h and math.hypot(x0 + (i + 0.5) * px - P[n, 0], y0 + (j + 0.5) * px - P[n, 1]) <= r:
+                            h = z[j, i]
+        out[n] = h
+
+
 def highest(hf, P, r):
     """highest pixel centre of a height field within r of each point"""
     out = np.empty(len(P))
+    n = r / hf.px
+    if n > 12 and len(P) * n * n > hf.z.size:
+        _highest_b(hf.z, hf.x0, hf.y0, hf.px, np.ascontiguousarray(P, dtype=float), float(r), int(n / 6), out)
+        return out
     _highest(hf.z, hf.x0, hf.y0, hf.px, np.ascontiguousarray(P), float(r), out)
     return out
 
@@ -1395,20 +1445,56 @@ def _cells(P, need, size=0.5):
 
 
 @nb.njit(cache=True)
+def _bin(P, s):
+    """points in squares of s: (x0, y0, s, nx, ny, start of each square, point numbers, ascending in a square)"""
+    x0, y0 = P[:, 0].min(), P[:, 1].min()
+    s = max(s, math.sqrt((P[:, 0].max() - x0 + s) * (P[:, 1].max() - y0 + s) / 4e6))
+    nx, ny = int((P[:, 0].max() - x0) / s) + 1, int((P[:, 1].max() - y0) / s) + 1
+    n = np.zeros(nx * ny + 1, np.int64)
+    c = np.empty(P.shape[0], np.int64)
+    for k in range(P.shape[0]):
+        c[k] = int((P[k, 1] - y0) / s) * nx + int((P[k, 0] - x0) / s)
+        n[c[k] + 1] += 1
+    n = np.cumsum(n)
+    w, ix = n.copy(), np.empty(P.shape[0], np.int64)
+    for k in range(P.shape[0]):
+        ix[w[c[k]]] = k
+        w[c[k]] += 1
+    return x0, y0, s, nx, ny, n, ix
+
+
+@nb.njit(cache=True)
+def _near_bins(b, x, y, r):
+    """the squares that a circle of r round (x, y) can touch: i0, i1, j0, j1 (the last ones excluded)"""
+    e = 1e-6
+    return max(0, int(math.floor((x - r - b[0]) / b[2] - e))), min(b[3], int(math.floor((x + r - b[0]) / b[2] + e)) + 1), \
+        max(0, int(math.floor((y - r - b[1]) / b[2] - e))), min(b[4], int(math.floor((y + r - b[1]) / b[2] + e)) + 1)
+
+
+@nb.njit(cache=True)
 def _useful(P, need, at, mid, half, top, C, zc, grow, R, rc, out):
     """which centres bring some point down to need, if they may sit anywhere within `grow`. Points as sorted by _cells"""
+    b = _bin(mid, max(half / 0.7072, 0.5 * R))
     for k in range(C.shape[0]):
         out[k] = False
-        for c in range(mid.shape[0]):
-            if zc[k] > top[c]:
+        i0, i1, j0, j1 = _near_bins(b, C[k, 0], C[k, 1], R + grow + half)
+        for w in range(j0 * b[3] + i0, j1 * b[3]):                   # square by square, row by row
+            i = w % b[3]
+            if i < i0 or i >= i1:
                 continue
-            r = max(math.hypot(mid[c, 0] - C[k, 0], mid[c, 1] - C[k, 1]) - grow - half, 0.0)
-            if r > R - RIM or zc[k] + _f(r, R, rc) > top[c]:
-                continue
-            for q in range(at[c], at[c + 1]):
-                r = max(math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1]) - grow, 0.0)
-                if r <= R - RIM and zc[k] + _f(r, R, rc) <= need[q]:
-                    out[k] = True
+            for u in range(b[5][w], b[5][w + 1]):
+                c = b[6][u]
+                if zc[k] > top[c]:
+                    continue
+                r = max(math.hypot(mid[c, 0] - C[k, 0], mid[c, 1] - C[k, 1]) - grow - half, 0.0)
+                if r > R - RIM or zc[k] + _f(r, R, rc) > top[c]:
+                    continue
+                for q in range(at[c], at[c + 1]):
+                    r = max(math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1]) - grow, 0.0)
+                    if r <= R - RIM and zc[k] + _f(r, R, rc) <= need[q]:
+                        out[k] = True
+                        break
+                if out[k]:
                     break
             if out[k]:
                 break
@@ -1418,22 +1504,32 @@ def _useful(P, need, at, mid, half, top, C, zc, grow, R, rc, out):
 def _serve(P, need, h, C, zc, R, rc):
     """every point still over need, highest first, gets the centre that brings it lowest; h follows"""
     pick = []
+    U, V = _bin(C, 0.5 * R), _bin(P, 0.5 * R)
     for q in np.argsort(-h):
         if h[q] <= need[q]:
             continue
         b, at = need[q] + 1e-9, -1
-        for k in range(C.shape[0]):
-            if zc[k] >= b:
-                continue
-            r = math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1])
-            if r <= R - RIM and zc[k] + _f(r, R, rc) < b:
-                b, at = zc[k] + _f(r, R, rc), k
+        i0, i1, j0, j1 = _near_bins(U, P[q, 0], P[q, 1], R)
+        for jj in range(j0, j1):
+            for u in range(U[5][jj * U[3] + i0], U[5][jj * U[3] + i1]) if i1 > i0 else range(0):
+                k = U[6][u]
+                if zc[k] > b:
+                    continue
+                r = math.hypot(P[q, 0] - C[k, 0], P[q, 1] - C[k, 1])
+                if r > R - RIM:
+                    continue
+                v = zc[k] + _f(r, R, rc)
+                if v < b or (v == b and k < at):                     # of equals the first in C
+                    b, at = v, k
         if at >= 0:
             pick.append(at)
-            for j in range(P.shape[0]):
-                r = math.hypot(P[j, 0] - C[at, 0], P[j, 1] - C[at, 1])
-                if r <= R - RIM:
-                    h[j] = min(h[j], zc[at] + _f(r, R, rc))
+            i0, i1, j0, j1 = _near_bins(V, C[at, 0], C[at, 1], R)
+            for jj in range(j0, j1):
+                for u in range(V[5][jj * V[3] + i0], V[5][jj * V[3] + i1]) if i1 > i0 else range(0):
+                    j = V[6][u]
+                    r = math.hypot(P[j, 0] - C[at, 0], P[j, 1] - C[at, 1])
+                    if r <= R - RIM:
+                        h[j] = min(h[j], zc[at] + _f(r, R, rc))
     return np.array(pick, np.int64)
 
 
