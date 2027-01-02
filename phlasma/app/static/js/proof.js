@@ -50,13 +50,13 @@ export class Proof {
     const folded = few ? beyond : asked, kept = far.length + folded.length + ok.length;
     if (kept) {
       const some = bars.length + (few ? asked.length : 0) + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
-      const d = h('details', { class: 'more', open: this.more || [...far, ...folded, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
+      const d = h('details', { class: 'more', open: this.more || [...far, ...folded, ...ok, ...own0].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
         h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${(far.length && ok.length) || folded.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, folded.length ? h('ol', { class: 'plainrows asked' }, folded.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
       kids.push(d);
     }
     if (own0.length) { // the program's checks of its own work: about the files and the calculation, not about the part, so apart and not counted
       const d = h('details', { class: 'more own-work', open: this.ownOpen || own0.some((x) => x.c.id === sel), ontoggle: () => { this.ownOpen = d.open; } }, h('summary', {}, h('span', { text: 'Not counted: the files and the calculation were checked too' })), h('ol', { class: 'plainrows' }, own0.map((x) => this.row(x, null, true))));
-      kids.push(d);
+      if (kept) kids.at(-1).append(d); else kids.push(d); // at the foot of the other checks, one click away
     }
     this.el.replaceChildren(...kids);
     if (fresh && !calm.matches) { this.el.classList.remove('in'); requestAnimationFrame(() => requestAnimationFrame(() => this.el.classList.add('in'))); } else this.el.classList.add('in');
