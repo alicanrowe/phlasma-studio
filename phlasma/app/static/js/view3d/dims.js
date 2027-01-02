@@ -22,7 +22,7 @@ export class Dims {
       const live = !!(d.input || d.pin), old = was.get(d.id), changed = old != null && Math.abs(old - d.value) > 1e-3, [v, u] = say(d, d.value), deg = u === 'deg' || u === '°';
       const lab = h(live ? 'button' : 'div', { class: `dim${live ? ' live' : ''}${d.held ? ' held' : ''}`, type: live ? 'button' : null, data: { dim: d.id, key: d.input || '' }, onclick: live ? () => this.onPick?.(d, lab) : null, title: live ? `Change ${d.label.toLowerCase()}` : null },
         h('span', { class: 'dim-name', text: d.label }), ' ', changed ? h('s', { text: say(d, old)[0] }) : null, h('b', { text: d.text && !changed ? d.text : `${d.kind === 'diameter' ? '⌀\u2009' : ''}${v}${deg ? '°' : `\u2009${u}`}` }), d.held ? h('em', { text: 'fixed' }) : null);
-      const g = s('g', {}, s('path', { class: 'under' }), s('path', { class: 'ext' }), s('path', { class: 'ext hid' }), s('path', { class: 'run' }), s('path', { class: 'ticks' }), s('path', { class: 'lead' }));
+      const g = s('g', {}, s('path', { class: 'under' }), s('path', { class: 'ext' }), s('path', { class: 'ext hid' }), s('path', { class: 'run' }), s('path', { class: 'ticks' }), s('path', { class: 'lead' }), s('path', { class: `tape${/\(body\)/.test(d.label) ? ' inner' : ''}` })); const show = (on) => g.classList.toggle('hot', on); lab.addEventListener('pointerenter', () => show(true)); lab.addEventListener('pointerleave', () => show(false)); lab.addEventListener('focus', () => show(true)); lab.addEventListener('blur', () => show(false));
       this.svg.append(g); this.box.append(lab); d.auto = d.kind === 'linear' && Math.hypot(...d.off) < 1e-6 && !d.path; d.air = /reach/.test(d.id); const was_ = this.stood?.get(d.id); if (was_) { d.off = was_; d.auto = true; } // air: one end is where the load acts, which may be beside the metal
       return { d, lab, g, pr: d.input ? 0 : d.pin ? 1 : 2, spot: spot.get(d.id) ?? null };
     }).sort((a, b) => a.pr - b.pr);
@@ -84,13 +84,13 @@ export class Dims {
   line(it, v, all) {
     const { d } = it, P = (p) => v.project(p), part = v.screenBox(), mid = [(part[0] + part[2]) / 2, (part[1] + part[3]) / 2];
     const pin = this.rod(d, v); if (pin) { const [A, B] = pin, dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy) || 1, s = (A[0] + B[0]) / 2 > mid[0] ? 1 : -1, e = s * dx >= 0 ? B : A, ux = ((e === B ? 1 : -1) * dx) / len, uy = ((e === B ? 1 : -1) * dy) / len; return { a: A, b: B, A, B, pin: true, cloth: null, off: false, len, m: [e[0] + ux * 16, e[1] + uy * 16], nx: ux, ny: uy, ux, uy }; }
-    let a = P(d.a), b = P(d.b), A, B, cloth = null, off = Math.hypot(...d.off) > 1e-6;
+    let a = P(d.a), b = P(d.b), A, B, cloth = null, on = null, off = Math.hypot(...d.off) > 1e-6;
     if (d.path?.length > 1) {
-      cloth = this.tape(d, v);
-      if (!cloth) { // the tape runs down the far side: measure it beside the part instead
-        const side = (a[0] + b[0]) / 2 <= mid[0] ? -1 : 1, lean = Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]);
-        if (lean) { const x = side < 0 ? part[0] - 26 : part[2] + 26; const hem = v.hem(), low = b[1] > a[1] ? b : a; if (Math.abs(hem - low[1]) < Math.abs(b[1] - a[1]) * 0.12) low[1] = hem; A = [x, a[1]]; B = [x, b[1]]; off = true; a = [side < 0 ? Math.max(part[0] + 4, x) : Math.min(part[2] - 4, x), a[1], a[2]]; b = [a[0], b[1], b[2]]; } else cloth = null;
-      } else { A = cloth[0]; B = cloth[cloth.length - 1]; }
+      cloth = d.kind === 'girth' ? this.tape(d, v) : null; const front = d.kind === 'girth' ? null : this.tape(d, v); // where it lies on the cloth, for when it is asked about
+      if (cloth) { A = cloth[0]; B = cloth[cloth.length - 1]; } else if (d.kind !== 'girth') { // a length is measured beside the garment, so nothing crosses its front
+        const wide = part[2] - part[0], x0 = (a[0] + b[0]) / 2 - mid[0], side = x0 > wide * 0.1 ? 1 : -1, x = side < 0 ? part[0] - 26 : part[2] + 26, hem = v.hem(), low = b[1] > a[1] ? b : a; if (Math.abs(hem - low[1]) < Math.abs(b[1] - a[1]) * 0.12) low[1] = hem;
+        const edge = (y) => { let e = null; for (const q of all) for (let n = 0; n < q.length; n++) { const [p, o] = [q[n], q[(n + 1) % q.length]]; if ((p[1] - y) * (o[1] - y) > 0 || p[1] === o[1]) continue; const z = p[0] + ((o[0] - p[0]) * (y - p[1])) / (o[1] - p[1]); if (e === null || side * (z - e) > 0) e = z; } return e ?? mid[0]; };
+        A = [x, a[1]]; B = [x, b[1]]; off = true; a = [edge(a[1] + 2), a[1], a[2]]; b = [edge(b[1] - 2), b[1], b[2]]; on = front; }
     }
     if (!A) { // stand the line further off while it would still run across a turned part
       const to = (k) => [d.a, d.b].map((p) => P(p.map((x, i) => x + d.off[i] * k))), polys = off ? v.rounds() : []; [A, B] = to(1);
@@ -110,7 +110,7 @@ export class Dims {
     const dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy), m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], o0 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     let out = off && !cloth ? [m[0] - o0[0], m[1] - o0[1]] : [m[0] - mid[0], m[1] - mid[1]], nx, ny;
     if (len < 5) { const l = Math.hypot(...out) || 1; nx = out[0] / l; ny = out[1] / l; } else { nx = -dy / len; ny = dx / len; if (nx * out[0] + ny * out[1] < 0) { nx = -nx; ny = -ny; } }
-    return { hole, a, b, A, B, cloth, off: off && !cloth, len, m, nx, ny, ux: len < 5 ? -ny : dx / len, uy: len < 5 ? nx : dy / len };
+    return { hole, a, b, A, B, cloth, on, off: off && !cloth, len, m, nx, ny, ux: len < 5 ? -ny : dx / len, uy: len < 5 ? nx : dy / len };
   }
   /** a thin rod: its width across the view, seen edge to edge, so the marks sit on its two sides whatever way it is turned */
   rod(d, v) {
@@ -175,20 +175,22 @@ export class Dims {
       it.lab.style.transform = `translate(${f1(best.q[0])}px,${f1(best.q[1])}px)`; drawn.push([it, this.draw(it, g, best)]);
     }
     // a line never runs through words, its own or another's: it stops short of them and goes on after
-    const gaps = taken.slice(keepOut.length); for (const [it, [ext, hid, run, ticks, lead]] of drawn) { const P = it.g.children, put = (k, L_) => P[k].setAttribute('d', L_.map((l) => L(...l)).join('')), open = (L_) => L_.flatMap((l) => without(l, gaps)); put(0, open(run)); put(1, open(ext)); put(2, open(hid)); put(3, open(run)); put(4, ticks.filter((l) => !gaps.some((q) => hit(q, [Math.min(l[0], l[2]), Math.min(l[1], l[3]), Math.max(l[0], l[2]), Math.max(l[1], l[3])], 0)))); put(5, open(lead)); }
+    const gaps = taken.slice(keepOut.length); for (const [it, [ext, hid, run, ticks, lead, tape_]] of drawn) { const P = it.g.children, put = (k, L_) => P[k].setAttribute('d', L_.map((l, i) => (i && L_[i - 1][2] === l[0] && L_[i - 1][3] === l[1] ? `L${f1(l[2])} ${f1(l[3])}` : L(...l))).join('')), open = (L_) => L_.flatMap((l) => without(l, gaps)); put(0, open(run)); put(1, open(ext)); put(2, open(hid)); put(3, open(run)); put(4, ticks.filter((l) => !gaps.some((q) => hit(q, [Math.min(l[0], l[2]), Math.min(l[1], l[3]), Math.max(l[0], l[2]), Math.max(l[1], l[3])], 0)))); put(5, open(lead)); put(6, open(tape_ || [])); }
   }
   /** the lines of one size as plain segments: from the part, the same where metal hides it, the measured line, its end marks, and the one to the words */
   draw(it, g, { p, q }) {
-    const { A, B, a, b } = g, ext = [], hid = [];
-    const from = (o0, e, dark) => { const o = leave(o0, e, dark || it.d.air ? g.all : g.round || []), l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (dark && !it.d.air && Math.hypot(o[0] - o0[0], o[1] - o0[1]) > 6) hid.push([...o0.slice(0, 2), ...o.slice(0, 2)]); if (l < 2) return; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; ext.push([o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5]); };
+    const { A, B, a, b } = g, ext = [], hid = [], asked = [], worn = this.items.some((o) => o.d.path), chain = (C) => C.slice(1).map((u, i) => [C[i][0], C[i][1], u[0], u[1]]); // asked: what would cross the front of a garment, kept until its label is pointed at
+    const from = (o0, e, dark) => { const o = leave(o0, e, dark || it.d.air || worn ? g.all : g.round || []), l = Math.hypot(e[0] - o[0], e[1] - o[1]); if (Math.hypot(o[0] - o0[0], o[1] - o0[1]) > 6 && (worn || (dark && !it.d.air))) (worn ? asked : hid).push([...o0.slice(0, 2), ...o.slice(0, 2)]); if (l < 2) return; const x = (e[0] - o[0]) / l, y = (e[1] - o[1]) / l; ext.push([o[0] + x * 3, o[1] + y * 3, e[0] + x * 5, e[1] + y * 5]); };
     if (g.off) { from(a, A, g.dark?.[0]); from(b, B, g.dark?.[1]); }
-    const run = g.hole ? [] : g.cloth ? g.cloth.slice(1).map((u, i) => [g.cloth[i][0], g.cloth[i][1], u[0], u[1]]) : g.pin ? [[A, B], [B, A]].map(([p, q]) => { const k = 16 / (g.len || 1); return [p[0], p[1], p[0] + (p[0] - q[0]) * k, p[1] + (p[1] - q[1]) * k]; }) : [[A[0], A[1], B[0], B[1]]];
+    if (g.cloth || g.on) asked.push(...chain(g.cloth || g.on));
+    const ends = (C) => { const near = (e) => chain(C).filter((l) => Math.hypot((l[0] + l[2]) / 2 - e[0], (l[1] + l[3]) / 2 - e[1]) < 16); return [...near(C[0]), ...near(C[C.length - 1])]; };
+    const run = g.hole ? [] : g.cloth ? ends(g.cloth) : g.pin ? [[A, B], [B, A]].map(([p, q]) => { const k = 16 / (g.len || 1); return [p[0], p[1], p[0] + (p[0] - q[0]) * k, p[1] + (p[1] - q[1]) * k]; }) : [[A[0], A[1], B[0], B[1]]];
     // end marks: a slash on a straight line, a short bar square to the tape on cloth
     const C = g.cloth, bar = (u, w) => { const l = Math.hypot(u[0] - w[0], u[1] - w[1]) || 1, x = (u[0] - w[0]) / l, y = (u[1] - w[1]) / l; return [u[0] - y * 6, u[1] + x * 6, u[0] + y * 6, u[1] - x * 6]; };
     const ticks = g.hole ? [] : C ? [bar(C[0], C[Math.min(2, C.length - 1)]), bar(C[C.length - 1], C[Math.max(0, C.length - 3)])] : [A, B].map((u) => [u[0] - 4, u[1] + 4, u[0] + 4, u[1] - 4]);
     // from the line to the nearest point of the label
     const x = Math.min(q[2] - 2, Math.max(q[0] + 2, p[2])), y = Math.min(q[3] - 3, Math.max(q[1] + 3, p[3])), far = Math.hypot(x - p[2], y - p[3]), to = far > (g.hole ? 8 : 20) ? [[p[2], p[3], x, y]] : []; if (g.veiled) { hid.push(...to); return [ext, hid, run, ticks, []]; }
-    return [ext, hid, run, ticks, to];
+    return [ext, hid, run, ticks, to, asked];
   }
 }
 /** what is left of a straight line outside every box */
