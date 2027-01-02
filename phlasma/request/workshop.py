@@ -187,7 +187,7 @@ def buy(spec, q, got, sc):
         if s["grip"] is None:
             continue
         if s["wood"]:
-            G, what = (f"{_mm(s['thin'])} mm to " if _mm(s["thin"]) != _mm(s["grip"]) else "") + _mm(s["grip"]), "Shelf screw" if s.get("shelf") else "Wall screw" if s["wall"] and any(x.get("shelf") for x in sc) else "Wood screw"
+            G, what = (f"{_mm(s['thin'])} mm to " if _mm(s.get("thin") or s["grip"]) != _mm(s["grip"]) else "") + _mm(s["grip"]), "Shelf screw" if s.get("shelf") else "Wall screw" if s["wall"] and any(x.get("shelf") for x in sc) else "Wood screw"
             if s.get("stud"):
                 st = s["stud"]
                 behind = s["behind"][1] or "the stud"
