@@ -690,12 +690,17 @@ class _Checker:
         for (i, (m, e, p)), (j, (n, q, r)) in itertools.combinations(enumerate(ends), 2):
             if m == n or abs(e @ q) > 0.7:
                 continue
-            for a, b in itertools.product(p, r):
-                d = np.linalg.norm(a - b)
+            for d, a, b in sorted(((float(np.linalg.norm(a - b)), a, b) for a, b in itertools.product(p, r)), key=lambda x: x[0]):
                 if d <= 3 * gs[m]["w"] and all((x > lo + 1e-3).all() and (x < hi - 1e-3).all() and not self.M.inside(x) for x in (a + t * (b - a) for t in np.linspace(0.1, 0.9, 7 if d > 0.1 else 1))):
-                    meets[i].append(j)
-                    meets[j].append(i)
+                    meets[i].append((d, j))
+                    meets[j].append((d, i))
                     break
+        for i, js in meets.items():                              # a short throat: both its ends lie near the mouth, and the nearer one is the corner
+            best = {}
+            for d, j in sorted(js):
+                best.setdefault(ends[j][0], j)
+            meets[i] = list(best.values())
+        meets = {i: [j for j in js if i in meets[j]] for i, js in meets.items()}
         group = list(range(len(gs)))
         for i, js in meets.items():
             if len(js) == 1 and len(meets[js[0]]) == 1:          # a corner is two ends that meet; where more meet, slots cross

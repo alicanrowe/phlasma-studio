@@ -85,9 +85,8 @@ def test_radial_holes_a_third_of_a_turn_apart():
     assert len(Measured(ring).holes()) == 4
     f = {"fact": "angle", "quote": "three holes 120 degrees apart"}
     assert ok(ring, {**f, "deg": 120}) and not ok(ring, {**f, "deg": 100})
-    spec["features"][3]["at"] = [8, 0, 0]          # a ring of holes off the centre: copies that run off
-    with pytest.raises(FT.FeatureError):
-        FT.build(spec)
+    spec["features"][3]["at"] = [0, 25, 0]          # a ring of holes off the centre: copies that run off
+    assert not FT.build(spec)["ok"]
 
 
 def test_holes_in_line_in_the_two_cheeks_of_a_fork():
@@ -106,3 +105,14 @@ def test_a_thin_round_rim_is_as_thick_as_it_is():
     """the facets of an 80 mm rim made 0.8 mm read 0.72"""
     pan = FT.build({"params": {}, "features": [{"id": "p", "type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[0, 0], [40, 0], [40, 6], [39.2, 6], [39.2, 0.8, 0.5], [0, 0.8]]}]})["solid"]
     assert Measured(pan).min_wall()[0] == pytest.approx(0.8, abs=2e-3)
+
+
+@pytest.mark.parametrize("rise", [20, 60])
+def test_a_throat_and_its_mouth_are_one_opening(rise):
+    """a hook whose throat is no deeper than it is wide: both ends of the throat lie near the mouth"""
+    hull = lambda i, cs, **k: {"id": i, "type": "hull_prism", "normal": "y", "circles": cs, "from": -1 if k else 0, "depth": 12 if k else 10, **k}
+    hook = FT.build({"params": {}, "features": [hull("p", [[0, 0, 40], [0, rise - 67, 85], [0, -67, 85]]), hull("t", [[0, -67, 25], [0, rise - 67, 25]], mode="cut"), hull("m", [[0, rise - 67, 25], [80, rise - 67, 25]], mode="cut")]})["solid"]
+    f = {"fact": "slot", "quote": "opening 25 mm wide", "w_mm": 25}
+    assert ok(hook, {**f, "count": 1}) and not ok(hook, {**f, "count": 3})
+    cross = Box(100, 100, 5) - Box(60, 10, 9) - Box(10, 60, 9)
+    assert not ok(cross, {**f, "w_mm": 10, "count": 1})
