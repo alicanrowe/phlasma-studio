@@ -784,7 +784,7 @@ def _body(x):
 def build(job, params=None, fast=False):
     """run the history. Returns {"solid", "history": [...], "params", "threads": [{"id", "callout", "count", "drill_mm", "major_mm", "depth_mm", "at", "dir"}], "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks.
     fast=True leaves out the per-feature bounding box and validity check (the final solid is still checked); every add/cut/volume check stays."""
-    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, fillet, chamfer, Rot, Plane
+    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, Rot, Plane
     from shapely.geometry import Polygon as SPoly
     try:
         P = resolve(job, params)
@@ -1105,14 +1105,14 @@ def build(job, params=None, fast=False):
                 if isinstance(f.get("edges"), list):          # edges named from a sketch
                     try:
                         edges = X.named_edges(solid, f["edges"], names)
-                        new = X.dress(solid, t, edges, r)
+                        new, how = M.rounds_ext.named(solid, t, edges, r)
                     except X.ExtError as e:
                         if f.get("optional"):
                             skip(f, f"optional: {e}")
                             continue
                         raise
                     was = volume
-                    row = rec(f, new, {"edges": len(edges), "edge_length_mm": _round(sum(e.length for e in edges))})
+                    row = rec(f, new, {"edges": len(edges), "edge_length_mm": _round(sum(e.length for e in edges)), **how})
                     row["check_removes_material" if volume < was else "check_adds_material"] = True
                     continue
                 spec = _edge_spec(f.get("edges", "vertical"), a.fail)
@@ -1125,11 +1125,11 @@ def build(job, params=None, fast=False):
                     if not edges:
                         a.fail(f"no edge matches {f.get('edges', 'vertical')!r}")
                     try:
-                        new = _body(fillet(edges, r) if t == "fillet" else chamfer(edges, r))
+                        new, how = M.rounds_ext.named(solid, t, edges, r)
                         vol, (signs, want) = new.volume, _blend_volume(xs, r, t)
                         good = new.is_valid and (vol - volume) * (sum(signs) or vol - volume) > 0      # outside edges only lose material, inside edges only gain
                     except Exception as e:      # OpenCascade refuses a radius larger than the geometry allows
-                        raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:80]})")
+                        raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:600]})")
                     if not good:
                         a.fail(f"{t} r={r:g} failed (the result is not a valid changed solid)")
                 except FeatureError as e:
@@ -1137,7 +1137,7 @@ def build(job, params=None, fast=False):
                         skip(f, f"optional: {e}")
                         continue
                     raise
-                row = rec(f, new, {"edges": len(edges)}, vol)
+                row = rec(f, new, {"edges": len(edges), **how}, vol)
                 if want is not None:
                     row["expected_mm3"] = _round(want)
                 row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True

@@ -4,9 +4,9 @@
   an edge to leave out is a sketch name as in `fillet` ({"of", "cap", "lines"}, {"of", "side"}, {"of", "meets"}), {"of": feature} (edges whose two faces that feature made), {"face": face} (every edge of a face, named as in skin_ext) or {"at": [x, y, z]} (edges
   through that point). Edges where the surface already runs on smoothly are no edges.
 
-All are tried at once. When the kernel refuses, the list is halved again and again until the edges that cannot take it stand alone. Those are never dropped quietly: the feature fails and lists them,
-or, with "allow_left", it is made without them and they stand in the history row under `left` with their position and length.
-The result is measured, not believed: a ball of radius r in a corner of angle q leaves the old edge r / sin(q / 2) - r outside the new surface, and an excepted edge must still lie on it."""
+All are tried at once. When the kernel refuses, the list is halved, the refused ones tried again on the body as it then is, and inside and outside edges done one after the other (Rounder). What still
+cannot be done is never dropped quietly: the feature fails and lists them, or, with "allow_left", it is made without them and they stand in the history row under `left` with their position and length.
+The result is measured, not believed (and a radius larger than a wall beside the edge curves is refused): a ball of radius r in a corner of angle q leaves the old edge r / sin(q / 2) - r outside the new surface, and an excepted edge must still lie on it."""
 import math
 
 import numpy as np
@@ -45,9 +45,156 @@ def _chains(xs):
     return list(out.values())
 
 
+# ------------------------------------------------------------------------------------------------ as many edges as possible
+TRIES = 400          # MY CHOICE: kernel calls spent on one feature before what is still refused is reported as left
+
+
+class Rounder:
+    """rounds (or chamfers) a list of edges of a solid, each given as (edge, side, side) by features._edge_sides, and says which it could not do.
+
+    Every kernel call runs in a process of its own (kernel_ext.guarded): one that dies or hangs is a refusal. A result counts only if it is a sound solid (every face meshes), the new surface lies where a
+    ball of radius r puts it, and no edge that was to stay sharp is gone. First all at once; then halves, until the chains that refuse stand alone; then those again, one by one, on the body as it is now:
+    an edge that ends where a neighbour's round begins often goes in once the neighbour is done. If some are still left, the inside edges are done before the outside ones, then the other way round,
+    and the order that leaves the least length wins."""
+
+    def __init__(self, solid, r, kind, spared=()):
+        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died = solid, r, kind, list(spared), len(solid.solids()), 0, []
+
+    def cut(self, body, xs, before=()):
+        """body with these edges (of that very body) rounded, or None; before: edges rounded earlier, which must keep their round"""
+        from build123d import chamfer, fillet
+        from . import features as F
+        from . import kernel_ext as KX
+        from .skin_ext import gap
+        if self.calls >= TRIES:
+            return None
+        self.calls += 1
+        r, kind, sign = self.r, self.kind, {t > 0 for x in xs for _, _, t in [next(F._samples(x, (.5,)))]}
+
+        def work():
+            es = [x[0] for x in xs]
+            new = F._body(fillet(es, r) if kind == "fillet" else chamfer(es, r))
+            d = new.volume - body.volume
+            if len(new.solids()) != self.n or abs(d) < 1e-12 * body.volume or len(sign) == 1 and (d > 0) != (True in sign):
+                return None, "no change, or more than one body"
+            if _missed(new, [*xs, *before], self.spared, kind, r, gap):
+                return None, "the round is not where it should be"
+            bad = KX.faults(new)
+            return (None, bad[0]) if bad else (new, "")
+        state, new, why = KX.guarded(work)
+        if state in ("died", "slow"):
+            self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]
+        return new if state == "ok" else None
+
+    def together(self, body, groups, before=()):
+        """(body, done, left): the largest set that goes in at once, by halving, and then each refused one again beside it"""
+        flat = lambda gs: [x for g in gs for x in g]
+
+        def split(gs, have, now):
+            new = self.cut(body, flat(have + gs), before)
+            if new is not None:
+                return have + gs, [], new
+            if len(gs) == 1:
+                return have, gs, now
+            h = len(gs) // 2
+            have, no1, now = split(gs[:h], have, now)
+            have, no2, now = split(gs[h:], have, now)
+            return have, no1 + no2, now
+        did, left, now = split(groups, [], None)
+        again = bool(left and did)
+        while again:
+            again = False
+            for g in list(left):
+                new = self.cut(body, flat(did + [g]), before)
+                if new is not None:
+                    did, now, again = did + [g], new, True
+                    left.remove(g)
+        return body if now is None else now, did, left
+
+    def after(self, body, done, left):
+        """what is left, chain by chain, on the body the others already changed: (body, still left)"""
+        again = True
+        while again and left:
+            again = False
+            for g in sorted(left, key=lambda g: -sum(x[0].length for x in g)):
+                xs = _still_there(body, g)
+                if not xs:          # a neighbour's round has taken all of it: judged by where the surface is, like every other
+                    continue
+                new = self.cut(body, xs, done)
+                if new is not None:
+                    body, again, done = new, True, done + g
+                    left = [q for q in left if q is not g]
+        return body, left
+
+    def run(self, xs):
+        """(body or None, [edge triples done], [edge triples left], order used)"""
+        from . import features as F
+        turn = lambda g: next(F._samples(g[0], (.5,)))[2] > 0
+        groups = [[xs[i] for i in g] for g in _chains(xs)]
+        tight = [g for g in groups if self.kind == "fillet" and any(too_tight(x, self.r) for x in g)]
+        groups = [g for g in groups if all(g is not q for q in tight)]
+        if not groups:
+            return None, [], [x for g in tight for x in g], "none"
+        best = None
+        for order in ("all at once", "inside edges first", "outside edges first"):
+            if order == "all at once":
+                body, did, left = self.together(self.solid, groups)
+                body, left = self.after(body, [x for g in did for x in g], left) if did else (body, left)
+            else:
+                first = [g for g in groups if turn(g) == (order == "inside edges first")]
+                if not first or len(first) == len(groups) or self.calls >= TRIES:
+                    continue
+                body, did, left = self.together(self.solid, first)
+                done = [x for g in did for x in g]
+                second = [(g, _still_there(body, g)) for g in groups if all(g is not q for q in first)]
+                back = {id(q[0]): g for g, q in second if q}
+                b2, did2, left2 = self.together(body, [q for _, q in second if q], done)
+                body, done = b2, done + [x for q in did2 for x in back[id(q[0])]]
+                left = left + [g for g, q in second if not q] + [back[id(q[0])] for q in left2]
+                body, left = self.after(body, done, left)
+            size = sum(x[0].length for g in left for x in g)
+            if best is None or size < best[0] - 1e-9:
+                best = (size, body, left, order)
+            if not left:
+                break
+        _, body, left, order = best
+        gone = [x for g in [*tight, *left] for x in g]
+        done = [x for x in xs if all(x is not y for y in gone)]
+        return (body if done else None), done, gone, order
+
+
+def _still_there(body, xs):
+    """the edges of body that run along these old ones (shortened at the ends by what was done beside them), where its surface still turns"""
+    from . import features as F
+    from .skin_ext import gap
+    out = []
+    for y in F._edge_sides(body):
+        P = [tuple(y[0].position_at(t)) for t in (.5, .1, .9, 0, 1)]
+        if any(all(gap(p, x[0])[0] < 1e-4 for p in P) for x in xs) and abs(next(F._samples(y, (.5,)))[2]) > 1e-3:
+            out.append(y)
+    return out
+
+
+def listed(xs):
+    return [{"at": _mid(x[0]), "length_mm": round(x[0].length, 3)} for x in xs]
+
+
+def named(solid, kind, edges, r):
+    """`fillet` and `chamfer` on edges somebody named: (body, history fields). All of them or a refusal that says which ones refuse"""
+    from . import features as F
+    xs = [x for x in F._edge_sides(solid) if any(x[0].wrapped.IsSame(e.wrapped) for e in edges)]
+    R = Rounder(solid, r, kind)
+    if len(xs) != len(edges):
+        raise ExtError(f"{kind} {r:g}: {len(edges) - len(xs)} of these edges do not lie between two faces")
+    body, done, left, order = R.run(xs)
+    if left:
+        raise ExtError(f"{kind} {r:g} failed: {len(left)} of {len(xs)} edges cannot take it, in the middle at " + ", ".join(str(q["at"]) for q in listed(left)[:12]) + (" ..." if len(left) > 12 else "")
+                       + ("; the kernel crashed on the way" if R.died else ""))
+    return body, {"order": order, **({"kernel_died": R.died[:10]} if R.died else {})}
+
+
 def fillet_rest(solid, f, r, made, names, num):
     """(body, history fields)"""
-    from build123d import chamfer, fillet
     from . import features as F
     from .features_ext import named_edges
     from .skin_ext import gap, named_faces
@@ -75,45 +222,43 @@ def fillet_rest(solid, f, r, made, names, num):
     keep = [x for x in keep if not any(x[0].wrapped.IsSame(s.wrapped) for s in spared)]
     if not keep:
         raise ExtError("fillet_rest: no edge is left to round")
-    groups, n, sign = _chains(keep), len(solid.solids()), 0
-
-    def tried(ids):
-        es = [keep[i][0] for g in ids for i in g]
-        try:
-            new = F._body(fillet(es, r) if kind == "fillet" else chamfer(es, r))
-            if not new.is_valid or len(new.solids()) != n or abs(new.volume - solid.volume) < 1e-12 * solid.volume:
-                return None
-        except Exception:          # OpenCascade refuses what has no room
-            return None
-        bad = _missed(new, [keep[i] for g in ids for i in g], spared, kind, r, gap)
-        return None if bad else new
-
-    def split(ids, have, body):
-        """the largest set that can be added to `have` by halving, and what could not"""
-        new = tried(have + ids)
-        if new is not None:
-            return have + ids, [], new
-        if len(ids) == 1:
-            return have, ids, body
-        h = len(ids) // 2
-        have, no1, body = split(ids[:h], have, body)
-        have, no2, body = split(ids[h:], have, body)
-        return have, no1 + no2, body
-    did, left, new = split(groups, [], None)
-    again = bool(left)
-    while again:          # an edge refused while its neighbours were not yet in may fit now (the third edge of a corner)
-        again = False
-        for g in list(left):
-            if (b := tried(did + [g])) is not None:
-                did, new, again = did + [g], b, True
-                left.remove(g)
-    rows = [{"at": _mid(keep[i][0]), "length_mm": round(keep[i][0].length, 3)} for g in left for i in g]
+    R = Rounder(solid, r, kind, spared)
+    new, done, left, order = R.run(keep)
+    rows, died = listed(left), ({"kernel_died": R.died[:10]} if R.died else {})
+    say = "in the middle at " + ", ".join(str(q["at"]) for q in rows[:12]) + (" ..." if len(rows) > 12 else "") + ("; the kernel crashed on the way" if died else "")
     if new is None:
-        raise ExtError(f"fillet_rest {r:g}: no edge of {len(keep)} can take it")
+        raise ExtError(f"fillet_rest {r:g}: no edge of {len(keep)} can take it, {say}")
     if rows and not f.get("allow_left"):
-        raise ExtError(f"fillet_rest {r:g}: {len(rows)} of {len(keep)} edges cannot take it, in the middle at " + ", ".join(str(q["at"]) for q in rows[:12]) +
-                       (" ..." if len(rows) > 12 else "") + " (leave them out by name, or say allow_left: true and they are listed in the history)")
-    return new, {"edges": sum(len(g) for g in did), "excepted": len(spared), **({"left": rows} if rows else {})}
+        raise ExtError(f"fillet_rest {r:g}: {len(rows)} of {len(keep)} edges cannot take it, {say} (leave them out by name, or say allow_left: true and they are listed in the history)")
+    return new, {"edges": len(done), "excepted": len(spared), "order": order, **died, **({"left": rows} if rows else {})}
+
+
+def too_tight(x, r):
+    """does a wall beside this edge curve round the ball more tightly than the ball itself? Then no ball of radius r runs along it: R5.5 in a pocket whose corners are R5 comes out of the kernel as a
+    valid solid, and no cutter makes it. The wall's curvature along the edge is how fast its normal turns towards the way of travel"""
+    from . import features as F
+    from ._occ import occ
+    c = occ("BRepAdaptor").BRepAdaptor_Curve(x[0].wrapped)
+    a, b = c.FirstParameter(), c.LastParameter()
+    inside = next(F._samples(x, (.5,)))[2] > 0
+
+    def at(t):
+        gp = occ("gp")
+        p, v = gp.gp_Pnt(), gp.gp_Vec()
+        c.D1(t, p, v)
+        return np.array([p.X(), p.Y(), p.Z()]), F._unit((v.X(), v.Y(), v.Z()))
+    for t in TS:
+        t0, t1 = (a + (b - a) * (t + k) for k in (-.01, .01))
+        (p0, v0), (p1, v1) = at(t0), at(t1)
+        d = p1 - p0
+        L = float(d @ d)
+        if L < 1e-16:
+            continue
+        for s in x[1:]:
+            k = float((np.array(s.at(t1, v1)[0]) - np.array(s.at(t0, v0)[0])) @ d) / L          # + where the wall bulges out, - where it is hollow
+            if (-k if inside else k) * r > 1.005:
+                return True
+    return False
 
 
 def _missed(new, xs, spared, kind, r, gap):
