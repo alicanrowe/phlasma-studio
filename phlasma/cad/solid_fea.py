@@ -1079,7 +1079,8 @@ def solid_fea(job, out, log, **opts):
     job: {geometry: path to .step/.stp/.brep/.stl, maxh_mm, refine?: second maxh (default maxh_mm / 1.5), material (materials.py name) or E_mpa + nu + yield_mpa,
           material_kind?: ductile (von Mises) | brittle (largest principal stress against yield_mpa = its breaking strength); not given for a hand-typed material: both,
           fixes: [{select, dofs?, on?}], loads: [{select, force: [Fx,Fy,Fz]} | {select, pressure}], min_factor_of_safety? (1.5, said in the result when it is the default),
-          stress_error_band? (0.4, STL 0.5, and 0.1, STL 0.2, where the peak has settled; given, it holds everywhere and can only be raised), max_mesh_change? (0.15, at most 0.3), corner_radius_mm? (0.2: what a sharp inside corner really has),
+          values_from?: where a typed E or yield comes from, needed when it is over 10 % above the named material, stl_flats_are_real?: true if the flats of an STL are the part and not the steps of a round,
+          stress_error_band? (0.4, and 0.1 where the peak has settled; 0.5 and 0.2 for an STL whose smooth surface is not found; given, it holds everywhere and can only be raised), max_mesh_change? (0.15, at most 0.3), corner_radius_mm? (0.2: what a sharp inside corner really has),
           symmetry?: false if a face held along its normal only is a real guide and not a symmetry cut, deep_support?: true if a clamp really encloses over 40 % of the part,
           corner_yielding?: "accept" if a small yielded spot at a sharp inside corner is acceptable (ductile metal, load that does not repeat),
           bonded: true is needed for a file with several solids that touch and really are one piece, grading?, solver?}. Unknown keys are refused. Selectors: see the module docstring."""

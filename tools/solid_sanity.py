@@ -85,6 +85,9 @@ def cases():
         ("two strips joined by a bridge with r 1 corners, drawn sharp", "static", one("link", 8, [{"select": at("x", 0)}], corner_radius_mm=1, **push("x", 100, 4000, 0, 0))),
         ("short steel column, 20 kN", "static", one("block", 8, foot, **push("z", 20, 0, 0, -20000))),
         ("leaf spring, 1 N", "static", one("leaf", 5, [{"select": at("x", 0)}], **push("x", 120, 0, 0, -1))),
+        ("filleted angle bracket from a coarse STL, 300 N on the shelf", "static", {**one("bracket_r5", 8, [{"select": at("x", 0)}], **push("x", 60, 0, 0, -300)), "geometry": "bracket_r5.stl"}),
+        ("boss with an r 4 root from a coarse STL, 400 N sideways", "static", {**one("boss", 8, foot, **push("z", 50, 400, 0, 0)), "geometry": "boss.stl"}),
+        ("plate with a hole from a coarse STL, 5 kN", "static", {**one("eyeplate", 8, [{"select": at("x", 0)}], **push("x", 100, 5000, 0, 0)), "geometry": "eyeplate.stl"}),
         ("bracket held at its bolt holes", "modal", one("bracket", 8, bores, **RHO, min_hz=300)),
         ("bracket held at its bolt holes", "buckling", one("bracket", 8, bores, **push("x", 80, -300, 0, -50))),
         ("shaft held at both ends", "modal", one("shaft", 10, foot + [{"select": at("z", 200)}], **RHO, min_hz=500)),
@@ -113,6 +116,8 @@ def main(words):
         shapes, todo = cases()
         for name, s in shapes.items():
             bd.export_step(s, os.path.join(d, name + ".step"))
+        for name in ("bracket_r5", "boss", "eyeplate"):
+            bd.export_stl(shapes[name], os.path.join(d, name + ".stl"), tolerance=0.1, angular_tolerance=0.5)
         for title, stage, spec in todo:
             if words and not any(w in title + " " + stage for w in words):
                 continue

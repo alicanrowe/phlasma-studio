@@ -857,8 +857,8 @@ def buckling_check(spec, base):
     spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material or E_mpa + nu, yield_mpa (required unless the material has
     one), fixes, loads (see the module docstring), min_load_factor (default 3, labelled as a default), knockdown (0-1, multiplies the elastic
     factor; needed for thin curved shells), max_mesh_change (default 0.05), reversible (true: the reversed load must pass as well), modes (default 3), min_peak_yield_factor (first yield at the worst point, default
-    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, STL 0.5, and 0.1, STL 0.2, where the peak has settled; given, it holds everywhere), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
-    modes are solved too; false = it really is a frictionless guide), bonded (true: several solids in the file are one welded part)."""
+    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, and 0.1 where the peak has settled, 0.5 and 0.2 for an STL whose smooth surface is not found; given, it holds everywhere), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
+    modes are solved too; false = it really is a frictionless guide), values_from and stl_flats_are_real (as in solid_fea), bonded (true: several solids in the file are one welded part)."""
     return _check(spec, base)[0]
 
 
