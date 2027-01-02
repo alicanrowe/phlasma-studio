@@ -9692,6 +9692,339 @@
   "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
   "commit": "bee9d21"
  },
+ "verdict6/arrow-foot-4": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-foot-sharp": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-no-view": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-right-other-order": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-sharp": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-swapped": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/arrow-wrong-size": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-back": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-nose": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-rib": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-right-middles": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-right-no-picture": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-right-window": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job read_sheet: unknown keys ['openings']; known: ['dimensions', 'dpi', 'edges', 'general_notes', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-skin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-skin-thru": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job read_sheet: unknown keys ['openings']; known: ['dimensions', 'dpi', 'edges', 'general_notes', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/bracket-slot-blind": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-height": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-height-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-same": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-same-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/left-out-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/old-left-out-height": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "ok ",
+  "commit": "aa9f5292"
+ },
+ "verdict6/old-left-out-thread": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "aa9f5292"
+ },
+ "verdict6/old-left-out-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "ok ",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-back-pocket": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-boss": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-floor": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-no-pocket": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-other-step": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-right-window": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job read_sheet: unknown keys ['openings']; known: ['dimensions', 'dpi', 'edges', 'general_notes', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-section-left-out": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-skin": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-skin-opening": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job read_sheet: unknown keys ['openings']; known: ['dimensions', 'dpi', 'edges', 'general_notes', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "aa9f5292"
+ },
+ "verdict6/plate-skin-picture-left-out": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
+  "commit": "aa9f5292"
+ },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
   "truth": "bad",
