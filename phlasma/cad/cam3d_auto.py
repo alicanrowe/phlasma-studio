@@ -612,7 +612,7 @@ def setup_ops(mesh, view, S, own, crib, stock, drilled, name_id, opts):
         floor = max(need - 0.5 * ch["finish"]["d"], low)
     ops = []
     for t in ch["rough"]:
-        sd = _stepdown(t)
+        sd = round(_stepdown(t) * opts.get("stepdown", 1.0), 3)
         ops.append({"op": "rough", "tool": name_id(t), "stepdown": sd, "stepup": min(1.0, sd), "leave": 0.2 if t["d"] >= 2 else 0.1,
                     **({"z_floor": round(top - t["flute_len"], 3)} if t["flute_len"] < top - floor else {})})
     new = []
@@ -1064,7 +1064,7 @@ def explain(res):
 
 # ---------------------------------------------------------------- verb
 
-KEYS = {"mesh", "controller", "stock", "crib", "sim", "step_tol_mm", "rounds", "trial"}
+KEYS = {"mesh", "controller", "stock", "crib", "sim", "step_tol_mm", "rounds", "trial", "stepdown_share"}
 
 
 def cam3d_auto(job, out, log, **opts):
@@ -1087,8 +1087,11 @@ def cam3d_auto(job, out, log, **opts):
         if not any(t["kind"] == "flat" for t in crib):
             raise BadJob("cam3d_auto: the crib needs at least one flat cutter, to rough with")
         crib = [{"flute_len": 2.5 * t["d"], "shank_d": t["d"], "holder": [], **({"point_deg": 118.0} if t["kind"] == "drill" else {}), **{k: v for k, v in t.items() if k != "id"}} for t in crib]
+    share = float(job.get("stepdown_share", 1.0))                    # of this planner's own depth per pass, for metals harder than aluminium
+    if not 0 < share <= 1:
+        raise BadJob(f"cam3d_auto: stepdown_share is over 0 and at most 1, got {share}")
     os.makedirs(out, exist_ok=True)
-    res = solve(path, out, crib, cid, job.get("stock"), job.get("sim"), rounds=int(job.get("rounds", 4)), log=log, trial=bool(job.get("trial", False)), step_tol_mm=float(job.get("step_tol_mm", 0.005)))
+    res = solve(path, out, crib, cid, job.get("stock"), job.get("sim"), rounds=int(job.get("rounds", 4)), log=log, trial=bool(job.get("trial", False)), step_tol_mm=float(job.get("step_tol_mm", 0.005)), stepdown=share)
     rep, lines = res["report"], explain(res)
     outs = dict(rep["outputs"]) if rep else {}
     plan = {**res["job"], "mesh": os.path.relpath(path, out)}        # runs from where it lies: phlasma cad cam3d cam3d_job.json
