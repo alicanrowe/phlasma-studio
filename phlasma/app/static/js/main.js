@@ -11,6 +11,7 @@ import { Sentence, judge } from './sentence.js';
 import { Stage } from './stage.js';
 import { createStore } from './store.js';
 import { choiceLabel, means, plainSentence } from './templates.js';
+import { isFor } from './view3d/dims.js';
 
 const LIVE = ['queued', 'running'];
 /** view: the finished version on screen. live: a run in progress. prev: the version the one on screen is compared with.
@@ -125,6 +126,7 @@ function blank(v) {
 // ---- changing a value: nothing runs until the person asks. The shape follows, the old verdict steps aside.
 /** every change that is waiting, as the job takes it */
 /** sizes of a bracket or hook that nobody gave, and that can be named later */
+const dimOf = (v, k) => v?.dims?.find((d) => isFor(d, k));
 const OPEN = { lip: 'Lip height', thick: 'Thickness', size_x: 'Depth', size_y: 'Width', size_z: 'Height' };
 const waiting = () => ({ ...sentence.drafts, ...Object.fromEntries(Object.entries(get().pins).map(([k, v]) => [k, v === null ? null : [v, v]])) });
 /** an entry that can't be used is waiting to be put right, and nothing is solved until it is */
@@ -143,12 +145,11 @@ function drafted() {
   if (staged() && get().note === STOPPED) set({ note: '' });
   paint(); clearTimeout(pt); const n = ++ps, { view, job, live } = get();
   if (!staged()) { stage.typed(null); stage.before(false); stage.unsketch(); return; }
-  if (view?.parts?.length && noShape.has(view.verb) && !live) stage.before(true);
+  if (view?.parts?.length && !live) { stage.typed(waiting()); if (noShape.has(view.verb)) stage.before(true); }
   if (!view?.parts?.length || noShape.has(view.verb) || live || get().cmp) return;
-  stage.typed(waiting());
   pt = setTimeout(async () => {
     const next = { ...job, ...waiting() }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
-    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) stage.before(true); return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
+    try { const p = await api.preview({ verb: view.verb, job: next, base: view.id }); if (p.unsupported) { noShape.add(view.verb); if (staged() && get().view === view && !get().live) { await stage.unsketch(); stage.typed(waiting()); stage.before(true); } return; } if (!p.superseded && p.parts && n === ps && get().view === view && !get().live && staged()) await stage.preview(p); } catch (e) { if (e.code === 404 || e.code === 405) noShape.add(view.verb); }
   }, 60);
 }
 
@@ -366,7 +367,7 @@ function draw() {
  
   const was = against && against.verb === now.verb ? Object.fromEntries(against.inputs.map((i) => [i.key, i.value])) : {};
   const check = !live && !cmp && view?.checks?.find((c) => c.id === s.sel), refused = !live && view?.status === 'refused', bad = check?.status === 'fail';
-  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit || lengthIn(view) }; }));
+  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = dimOf(view, k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit || lengthIn(view) }; }));
   const cause = view?.failure?.cause?.key, mine = bad ? held.filter((x) => x.key === cause && (check.inputs || []).includes(x.key)) : []; // a held size behind the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
   sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
@@ -388,10 +389,12 @@ function leader() {
   const o = work.getBoundingClientRect(), y = Math.round(r.top + r.height / 2 - o.top) + 0.5, x1 = R.left - o.left - 6, gx = Math.round(x1 - 16) + 0.5, px = at[0] - o.left, py = at[1] - o.top, S = stage.main.getBoundingClientRect(), top = S.top - o.top + 6, low = S.bottom - o.top - 10;
   const words = [...stage.el.querySelectorAll('.dim,.caption>*,.stage-top>*')].filter((q) => q.style.visibility !== 'hidden' && q.offsetWidth).map((q) => q.getBoundingClientRect()).map((q) => [q.left - o.left - 7, q.top - o.top - 5, q.right - o.left + 7, q.bottom - o.top + 5]);
   const hits = (p) => p.slice(1).reduce((n, b, k) => { const a = p[k]; return n + words.filter((w) => Math.max(a[0], b[0]) > w[0] && Math.min(a[0], b[0]) < w[2] && Math.max(a[1], b[1]) > w[1] && Math.min(a[1], b[1]) < w[3]).length; }, 0);
-  const way = (l) => [[x1, y], [gx, y], [gx, l], [px, l], [px, py]], cost = (p, l) => 1000 * hits(p) + Math.abs(l - py) + (l === py ? 0 : 40);
-  let best = way(py), least = cost(best, py); if (least) for (let k = 1; k * 9 < S.height; k++) for (const l of [py - k * 9, py + k * 9]) { if (l < top || l > low || k * 9 + 40 >= least) continue; const p = way(l), n = cost(p, l); if (n < least) { least = n; best = p; } }
+  const on_ = stage.metal(), over = (p) => !on_ ? 0 : p.slice(1).reduce((n, b, k) => { const a = p[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 3; t < L; t += 6) if (on_(o.left + a[0] + ((b[0] - a[0]) * t) / L, o.top + a[1] + ((b[1] - a[1]) * t) / L)) n += 6; return n; }, 0);
+  const way = (l) => [[x1, y], [gx, y], [gx, l], [px, l], [px, py]], cost = (p, l) => 1000 * hits(p) + 4 * over(p) + Math.abs(l - py) + (l === py ? 0 : 40);
+  let best = way(py + (on_ ? 0 : leader.off || 0)), least = cost(best, py); if (least && on_) for (let k = 1; k * 9 < S.height; k++) for (const l of [py - k * 9, py + k * 9]) { if (l < top || l > low || k * 9 + 40 >= least) continue; const p = way(l), n = cost(p, l); if (n < least) { least = n; best = p; } }
+  if (on_) leader.off = best[2][1] - py; // while the part turns the line keeps to the lane it had
   const pts = best.filter((p, k) => !k || Math.hypot(p[0] - best[k - 1][0], p[1] - best[k - 1][1]) > 0.5), e = pts.at(-1), b = pts.at(-2), d = Math.hypot(e[0] - b[0], e[1] - b[1]) || 1; pts[pts.length - 1] = [e[0] + ((b[0] - e[0]) / d) * 4.5, e[1] + ((b[1] - e[1]) / d) * 4.5];
-  line.classList.toggle('fail', c.status === 'fail'); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
+  line.classList.toggle('fail', c.status === 'fail'); line.classList.toggle('hid', stage.unseen(c.place.at)); line.firstChild.setAttribute('d', `M${pts.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L')}`); line.lastChild.setAttribute('cx', px); line.lastChild.setAttribute('cy', py);
 }
 
 const info_ = (l) => (l.verb === 'make' ? (l.inputs.some((i) => /^load\d/.test(i.key)) ? /oak|ash|walnut|maple|cherry|beech|pine/.test(l.inputs.find((i) => i.key === 'material')?.value || '') ? 'A wooden part that carries a load takes one to five minutes. Every size that’s tried is worked out along and across the grain.' : 'A part that carries a load takes half a minute to a few minutes, because its strength is worked out for every size that’s tried.' : 'This takes about ten seconds.') : 'Most take less than a minute.');
@@ -466,7 +469,7 @@ const headline = (v) => {
 /** changes are waiting: what they are, and the one button that runs them */
 function notYet(v, n) {
   delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}`); }),
-    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || (/_fit$/.test(k) ? 'Fit' : k); const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', typeof x === 'string' ? (v.inputs.find((q) => q.key === k)?.choices?.find((c) => c.value === x)?.label || x) : x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
+    ...Object.entries(get().pins).map(([k, x]) => { const d = dimOf(v, k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || (/_fit$/.test(k) ? 'Fit' : k); const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', typeof x === 'string' ? (v.inputs.find((q) => q.key === k)?.choices?.find((c) => c.value === x)?.label || x) : x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();

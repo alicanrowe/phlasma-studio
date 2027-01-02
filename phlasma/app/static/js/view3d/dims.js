@@ -9,6 +9,9 @@ const hit = (a, b, g = 5) => a[0] < b[2] + g && a[2] > b[0] - g && a[1] < b[3] +
 const f1 = (x) => x.toFixed(1), L = (x0, y0, x1, y1) => `M${f1(x0)} ${f1(y0)}L${f1(x1)} ${f1(y1)}`;
 const boxAt = (x, y, it) => [x - it.w / 2, y - it.hh / 2, x + it.w / 2, y + it.hh / 2];
 
+/** is this the size a change is about? A thickness asked for in words goes by its own name */
+export const isFor = (d, key) => d.input === key || d.pin === key || (key === 'thick' && d.label === 'Thickness');
+
 export class Dims {
   constructor(layer, { onPick, fmt } = {}) {
     this.svg = s('svg', { class: 'dim-lines', 'aria-hidden': 'true' });
@@ -64,7 +67,14 @@ export class Dims {
   hide(x) { this.visible = !x; this.svg.style.display = this.box.style.display = x ? 'none' : ''; }
 
   /** a size that is being typed shows on the part at once, before the new shape is drawn */
-  typed(key, value) { for (const it of this.items) if (it.d.input === key) { const q = this.fmt?.({ ...it.d, value }) || { value, unit: it.d.unit }, b = it.lab.querySelector('b'); this.stretch(it.d, value); b.textContent = `${it.d.kind === 'diameter' ? '\u2300\u2009' : ''}${num(q.value)}${q.unit === 'deg' || q.unit === '\u00b0' ? '\u00b0' : `\u2009${q.unit}`}`; this.sized = false; } }
+  typed(key, value) {
+    for (const it of this.items) if (isFor(it.d, key)) {
+      const say = (v) => this.fmt?.({ ...it.d, value: v }) || { value: v, unit: it.d.unit }, q = say(value), b = it.lab.querySelector('b'), old = num(say(it.d.value).value), now = num(q.value); it.first ||= [...it.lab.childNodes].map((x) => x.cloneNode(true));
+      this.stretch(it.d, value); it.lab.querySelector('s')?.remove(); if (old !== now) b.before(h('s', { text: old })); b.textContent = `${it.d.kind === 'diameter' ? '\u2300\u2009' : ''}${now}${q.unit === 'deg' || q.unit === '\u00b0' ? '\u00b0' : `\u2009${q.unit}`}`; this.sized = false;
+    }
+  }
+  /** back to what the labels said before anything was typed */
+  untyped() { for (const it of this.items) if (it.first) { it.lab.replaceChildren(...it.first); it.first = null; if (it.d.ends) this.stretch(it.d, it.d.ends[2]); this.sized = false; } }
   /** the line between two holes opens or closes with the number, about its own middle */
   stretch(d, v) { if (!/_d[xy]$/.test(d.id) || d.path || !(v > 0)) return; d.ends ||= [d.a, d.b, d.value]; const [a, b, was] = d.ends, k = v / was; d.a = a.map((x, i) => (x + b[i]) / 2 + ((x - b[i]) / 2) * k); d.b = b.map((x, i) => (x + a[i]) / 2 + ((x - a[i]) / 2) * k); }
   /** measured lines that run side by side keep a clear distance: the outer one steps further out */
@@ -76,10 +86,11 @@ export class Dims {
 
   /** how far labels would spill past the stage if each sat in its first place */
   spill(v) {
-    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12; this.size(); const all = v.outlines(), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])); this.tiers([...geo.values()]);
-    for (const it of this.items) { const g = geo.get(it), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
-      o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
-    return o;
+    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12, [X0, Y0, X1, Y1] = v.screenBox(), e = [X0, Y0, X1, Y1], take = (a, b, c, d) => { e[0] = Math.min(e[0], a); e[1] = Math.min(e[1], b); e[2] = Math.max(e[2], c); e[3] = Math.max(e[3], d); }; this.size(); const all = v.outlines(), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])); this.tiers([...geo.values()]);
+    for (const it of this.items) { const g = geo.get(it), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { take(u[0], u[1], u[0], u[1]); o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
+      take(...q); o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
+    const Z = v.area, low = Math.min(v.h - (this.floor || 70), Z.y1 - 8), x0 = Math.max(Z.x0 + m, v.w > 900 ? 40 : m); // off: how far what is drawn stands from the middle of its room; room: what is left over
+    return Object.assign(o, { off: [(x0 + Z.x1 - m - e[0] - e[2]) / 2, (Z.y0 + 4 + low - e[1] - e[3]) / 2], room: [Z.x1 - m - x0 - e[2] + e[0], low - Z.y0 - 4 - e[3] + e[1]] });
   }
 
   /** what is drawn for one dimension, in pixels: its measured line, where it starts from, and which way is clear of the part */
