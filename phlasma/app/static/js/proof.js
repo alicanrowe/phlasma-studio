@@ -90,6 +90,14 @@ export class Proof {
 /** a check's name where a thing is meant (words.py about_) */
 const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']t/.test(n) ? `that it ${low(n)}` : low(n));
 
+/** what a check is about, without what it does: "Inside corners hold the load" is about the inside corners */
+const thing = (n) => (/^(?:Holds|Doesn[’']t|Survives)/.test(n) ? { Holds: 'holding the load', Survives: low(n).replace(/^survives/, 'surviving') }[/^\w+/.exec(n)[0]] || `that it ${low(n)}` : low(n).replace(/ (?:holds?|survives?|stays?|lasts?|makes?|fits?|has|have|can|keeps?|hand over|don[’']t|doesn[’']t|aren[’']t|isn[’']t|are|is) .*$/, ''));
+/** the line under the verdict of a part that passes: the tightest place and its figure, in a few words. '' when only a sentence will do */
+export function nearest(view) {
+  const m = tightest(view); if (!m || fitOf(view).length || view.closest?.unsure || m.c.yes_no || match(m.c) || m.r == null || m.r > 10) return '';
+  return `Tightest: ${thing(regroup(m.c.name))}, ${figure(m.c)} what’s needed.`;
+}
+
 /** one plain line about how close it is; a size the person holds is named first when it is the cause */
 export function summary(view) {
   const m = tightest(view), c = view.failure?.cause; if (view.status === 'failed' && m?.c.status !== 'fail' && view.failure?.reason) return regroup(view.failure.reason); if (!m) return ''; // no check of its own failed: the search says why it stopped
