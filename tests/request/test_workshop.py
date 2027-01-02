@@ -96,3 +96,13 @@ def test_a_sheet_is_bought_in_the_sizes_of_its_own_units():
     assert 4.7625 in R.stock_mm("A36", True)[0] and 4.7625 in R.stock_mm("6061_T6", True)[0]          # 3/16 in, not the 0.188 a list prints
     assert R.stock_mm("5052_H32")[0] == R.stock_mm("5052_H32", True)[0]          # no metric list was found
     assert WS._sold(7.0, {"material": "A36"}) == 8.0 and WS._sold(3.175, {"material": "6061_T6", "grid": "in"}) == 3.175
+
+
+def test_screws_into_a_stud_are_bought_in_the_length_the_check_counted_on():
+    from phlasma.request import workshop as WS
+    sc = [{"screw": "#10", "wood": True, "d": 5.159, "count": 3, "tapped": False, "grip": 34.0, "head": "pocket", "on": "the wall", "wall": True, "tab": None, "shelf": False,
+           "behind": ("stud", "a stud"), "stud": {"name": "#10", "length": 88.9, "gap": 12.7, "deep": 42.2, "holds_n": 630.0}},
+          {"screw": "#8", "wood": True, "d": 4.366, "count": 2, "tapped": False, "grip": 22.0, "head": "flat", "on": "the part that goes on it", "wall": False, "tab": None, "shelf": True, "behind": ("stud", "a stud"), "stud": None}]
+    _, wall, shelf = WS.buy({"material": "white_oak", "loads": [{"on": "x"}]}, {"mass": 600.0}, {"shape": "board", "say": "a board"}, sc)
+    assert wall["name"] == "Wall screw #10" and "88.9 mm long" in wall["spec"] and "the stud" in wall["note"] and "not checked" not in wall["note"]
+    assert shelf["name"] == "Shelf screw #8" and "plug" not in str((wall, shelf))

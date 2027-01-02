@@ -248,7 +248,7 @@ def _face(r, N, iid, rest, yes):
         pull, hold = (re.search(x, r.get("method") or "") for x in (r"([\d.]+) N pull", r"wood: ([\d.]+) N"))
         long = re.search(r"screw ([\d.]+) mm long", r.get("method") or "")
         return {"name": f"Screws hold in the {'stud' if kind == 'stud' else 'timber behind'}", "question": f"Do the screws stay in the {'stud' if kind == 'stud' else 'timber'} when they are pulled?", "inputs": N.strong() + N.mine(iid, "screw", "count", "dy"),
-                "say": (f"The screw that works hardest is pulled with {_two(float(pull[1]))} N, and one {_mm(float(long[1]))} mm long may carry {_two(float(hold[1]))} N there. " if pull and hold and long else "")
+                "say": (f"The screw that works hardest is pulled with {_two(float(pull[1]))} N, and one {_mm(float(long[1]))} long may carry {_two(float(hold[1]))} N there. " if pull and hold and long else "")
                 + "What a softwood stud holds comes from the American timber code, which allows a fifth of what the average screw held in tests. The pull comes from the same calculation as the strength."}
     w = THING.get(f["kind"], "face")
     m = re.match(rf"{f['kind']} (\w+) error$", rest)
@@ -874,7 +874,7 @@ def _into(m, kind):
     n = re.search(r"on a (\S+(?: mm)?) screw ([\d.]+) mm long", r.get("method") or "")
     if not n:
         return ""
-    return f"Use {n[1]} screws at least {_mm(float(n[2]))} mm long, and drive every one into the middle of the {'stud' if kind == 'stud' else 'timber'}." + (" That counts on plasterboard 12.7 mm thick in front of it." if kind == "stud" else "")
+    return f"Use {n[1]} screws at least {_mm(float(n[2]))} long, and drive every one into the middle of the {'stud' if kind == 'stud' else 'timber'}." + (" That counts on plasterboard 12.7 mm thick in front of it." if kind == "stud" else "")
 
 
 def _pull(m):

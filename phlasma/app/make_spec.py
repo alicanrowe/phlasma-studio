@@ -597,7 +597,7 @@ def sentence(spec, ins):
             what = f"{{{p}screw}}" if p + "screw" in by else f"{{{p}d}}"
             n_ = f"{{{p}count}} " if p + "count" in by else ("one " if f["count"] == 1 else f"{f['count']} ")
             t = n_ + (f"{{{p}wscrew}} wood " + ("screw" if f["count"] == 1 else "screws") if p + "wscrew" in by else what + (" {%shole}" % p if p + "hole" in by else "") + (" hole" if f["count"] == 1 else " holes"))
-            t += {"Wall screws": " into the " + ("stud" if timber.behind(spec)[0] == "stud" else "wall"), "Shelf screws": " up into the shelf"}.get(rows_of(spec).get(f["id"]), "")
+            t += {"Wall screws": " into the " + ("stud" if timber.behind(spec)[0] == "stud" else "wall"), "Shelf screws": " up into the shelf"}.get(rows_of(spec).get(f["id"]), " into the stud" if timber.behind(spec)[0] == "stud" and f.get("role") == "fixed" else "")
             if f.get("dx") and f.get("dy") and has(p + "dx", p + "dy"):
                 a, b = ("dx", "dy") if f["dx"] >= f["dy"] else ("dy", "dx")
                 t += f", {{{p}{a}}} by {{{p}{b}}} apart"

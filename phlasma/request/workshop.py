@@ -179,13 +179,13 @@ def buy(spec, q, got, sc):
         if s["grip"] is None:
             continue
         if s["wood"]:
-            G, what = _mm(s["grip"]), "Shelf screw" if s["shelf"] else "Wall screw" if s["wall"] and any(x["shelf"] for x in sc) else "Wood screw"
-            if s["stud"]:
+            G, what = _mm(s["grip"]), "Shelf screw" if s.get("shelf") else "Wall screw" if s["wall"] and any(x.get("shelf") for x in sc) else "Wood screw"
+            if s.get("stud"):
                 st = s["stud"]
                 behind = s["behind"][1] or "the stud"
                 rows.append(DL.item(f"{what} {s['screw']}", s["count"], f"{s['screw']} wood screw, {_mm(st['length'])} mm long", f"The first {G} mm are used up by the part" + (f" and {_mm(st['gap'])} mm by the plasterboard" if st["gap"] else "") + f". The strength check counts on the rest holding in {re.sub('^an? ', 'the ', behind)}."))
                 continue
-            if s["shelf"]:
+            if s.get("shelf"):
                 rows.append(DL.item(f"{what} {s['screw']}", s["count"], f"{s['screw']} wood screw, {G} mm longer than two thirds of the shelf's thickness", f"The first {G} mm are used up by the arm. The rest must not come out of the top of the shelf."))
                 continue
             n = timber.screw_length(s["screw"], s["grip"])
@@ -204,7 +204,7 @@ def buy(spec, q, got, sc):
         kind = "countersunk head, ISO 10642" if s["head"] == "sunk" else "socket head, ISO 4762"
         rest = f"The first {_mm(grip)} mm are used up by the part" + (" and the washer" if washer else "") + "."
         into = f" If {s['on']} is steel with a tapped hole, {s['screw']} x {long} is the shortest that bites one diameter deep." if long else ""
-        other = "" if not s["wall"] or s["behind"][0] in ("stud", "timber", "post") else " A plaster, brick or wooden wall needs its own plug or wood screw of that thickness."
+        other = "" if not s["wall"] or (s.get("behind") or [None])[0] in ("stud", "timber", "post") else " A plaster, brick or wooden wall needs its own plug or wood screw of that thickness."
         rows.append(DL.item(f"Screw {s['screw']}", s["count"], f"{s['screw']}{grade}, {kind}, length depends on {s['on']}", rest + into + other))
         if washer:
             rows.append(DL.item(f"Washer {s['screw']}", s["count"], f"ISO 7089, {_mm(t['washer'])} mm across, {_mm(t['washer_t'])} mm thick", "One under each screw head." + (" The strength check counts on them." if held else "")))
@@ -292,7 +292,7 @@ def steps(spec, cand, q, got, sc):
             for dd, deep, end in g[0]["steps"][1:]:
                 if end:
                     left = next((s_["grip"] for s_ in sc if s_["d"] and abs(s_["d"] - d) < 0.06 and s_["grip"]), None) if len({round(h["steps"][-1][1], 1) for h in g}) > 1 or any(f.get("id") == "corner" for f in cand["design"]["features"]) else None
-                    L.append(f"Bore {n} {_mm(dd)} mm across for the screw heads, with a flat-bottomed bit, " + (f"from the sloping edge and square to the back. Stop where {_mm(left)} mm of wood is left." if left else f"{_mm(deep)} mm deep."))
+                    L.append(f"Bore {n} {_mm(dd)} mm across for the screw heads, with a flat-bottomed bit, " + (f"from the sloping edge, with the back flat on the table of a drill press. Stop where {_mm(left)} mm of wood is left." if left else f"{_mm(deep)} mm deep."))
                     how += f", in the middle of {'that one' if len(g) == 1 else 'those'}"
         if fit and cut:
             L.append(f"The file has the {_mm(d)} mm hole at its finished size. Have it cut a little under, then ream or bore it to the tolerance on the drawing.")
@@ -317,11 +317,11 @@ def steps(spec, cand, q, got, sc):
         L.append((f"Drill {_n(len(g), 'hole')} {_mm(d)} mm, {how}, and tap {'it' if len(g) == 1 else 'them'} {t}." if proc != "fdm" else f"Run an {t} tap through the {_n(len(g), 'hole')} marked {t}, slowly.") + ("" if through or proc == "fdm" else " The tap stops a little above the bottom of the hole."))
     L.append("Take off the supports and the brim, and clean the holes out with a drill turned by hand." if proc == "fdm" else "Round the edges lightly and sand it to 180 grit, along the grain." if got.get("shape") == "board" else "Round the edges lightly and sand it to 180 grit." if got.get("shape") == "plywood" else f"Take {EDGE:g} mm off every sharp edge with a file or a deburring tool" + (", inside the holes too." if q["stacks"] else "."))
     if sc and sc[0]["wall"] and not sc[0]["tapped"]:
-        st, (kind, behind) = sc[0]["stud"], sc[0]["behind"]
+        st, (kind, behind) = sc[0].get("stud"), sc[0].get("behind") or (None, "")
         into = re.sub("^an? ", "the ", behind or "") or "the stud"
         tail = (f" Every one has to go into the middle of {into}, so find it first." if st else "" if kind in ("stud", "timber", "post") else f" {sc[0]['on'][:1].upper() + sc[0]['on'][1:]} and its fixings are not checked.")
         L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and screw it on with every screw.{tail}")
-    if any(x["shelf"] for x in sc):
+    if any(x.get("shelf") for x in sc):
         L.append("Lay the shelf on the arm and drive the shelf screws up into it from below.")
     if got.get("shape") == "board":
         L.append(timber.season(spec, got["wide"]))
