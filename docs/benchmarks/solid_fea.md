@@ -49,7 +49,7 @@ stall smoothed aggregation (residual 1e-5 after 300 iterations on the 13 k-dof c
 Sections 1-3 are single solves with `run()` on straight-sided tets, unchanged. `static_check` and the verb `solid_fea` give the verdict, on meshes that follow the CAD surface:
 
 - **Factor of safety.** Peak of the quadrature points and node averages on the last mesh, moved up by the change since the mesh before, raised by an error band. Default limit 1.5, MY CHOICE, and the row says so. No yield given: fails as not judged.
-  Ductile (and every material taken by name): von Mises, or half the largest tension if that is more. Brittle: largest principal stress against `yield_mpa`, the strength at which it breaks. Typed by hand without `material_kind`: the larger of von Mises and largest tension.
+  Ductile (and every material taken by name): von Mises, or half the largest tension if that is more. Brittle: modified Mohr (Dowling; WPI ME 3320 lecture 10-11): the largest tension against `yield_mpa`, the strength at which it breaks when pulled, and compression against `compressive_mpa`. Not given: 3 x the tensile strength is assumed and said, the low end of "3 to 4" for gray cast iron (Cankaya Univ. MECE 307); for a soft brittle material (E under 47 GPa, plastics) compression above the tensile strength is then not judged and fails. Typed by hand without `material_kind`: the larger of von Mises and largest tension.
 - **The error band is earned.** 10 % at places where the elements are fine enough and the peak changed by at most 10 % since the mesh before; 40 % at every other place (20 % and 50 % on the flat facets and the free form of an STL, see below); 300 % where the elements beside a hole or fillet are over 4 x as long
   as the wall there is thick. Fine enough = at most 35 degrees of a hole or fillet per element, and no element that goes right through a wall and is longer than 2 x its thickness. One layer of quadratic elements carries the bending of a flat wall exactly, so two layers are not asked for.
   Where only the large band stands in the way, up to three meshes that are finer at the peak are made (up to about 40000 elements). `stress_error_band` in the job holds everywhere and can only raise the large band.
@@ -58,11 +58,14 @@ Sections 1-3 are single solves with `run()` on straight-sided tets, unchanged. `
   Free form that would move by over 0.2 % of the part size keeps its flats. Slivers under 0.02 % of the part size that belong to no such face are cleaned away. The factor-of-safety row says what was read back or cleaned and by how many mm. Where no surface is found the flat facets are
   judged as before, with the larger bands, and the row says why.
 - **Typed numbers against a named material.** E or yield more than 10 % above the named material is refused unless `values_from` says where the number comes from; `material_source` tells typed numbers from table ones.
-- **Rims of supports and sharp corners**, where elastic stress is endless: the stress of the section is read away from the edge and led back to it in a straight line. Clamps: from 1 and 2 wall thicknesses, or 2 and 4 if that gives less (a clamped tube has a
-  ripple beside the clamp). Corners and short stubs: from 0.4 and 1, the hot-spot rule for welds. Nothing closer than the first point is judged by itself, except on a hole or fillet beyond 0.4 of its radius. **A crack starter closer to a clamp than that is not seen.** Where it cannot
+- **Rims of supports and sharp corners**, where elastic stress is endless: the stress of the section is read away from the edge and led back to it in a straight line. Clamps: from 1 and 2 wall thicknesses, or 2 and 4 if that gives less and the stress is
+  level between them, within 20 % (a clamped tube has a ripple beside the clamp). Where it is not level, as in a plate or beam held at both ends, the larger of the straight line and the parabola through 1, 2 and 4 thicknesses:
+  0.97 to 1.23 of theory on 15 plates, beams and tubes (before 2 Jan 2027 a beam held at both ends read 0.53 and a clamped plate 0.74 of it, a false pass of blind case b12). Corners and short stubs: from 0.4 and 1, the hot-spot rule for welds. Nothing closer than the first point is judged by itself, except on a hole or fillet beyond 0.4 of its radius. **A crack starter closer to a clamp than that is not seen.** Where it cannot
   be read, and at point supports, elements count with their mean stress and the large band.
 - **Growth of bending.** Under compression the stress is that of the part bent further by its own axial load at `min_factor_of_safety` x the load (one linear solve with the stress stiffness). Under 2 % of the buckling load a bound is used, 1 + 1.5 P / Pcr.
-- **Sharp inside corners.** Only the stress across the corner line is raised, a pull along it opens nothing and is added as it is. The row estimates what a corner of `corner_radius_mm` (0.2 mm assumed, MY CHOICE) reaches, see below; the strength follows from the angle. Flat faces of a STEP count from 10 degrees of turn, all other faces and an STL from 25.
+- **Loads into a symmetry cut** (all solid tools but modal, which has no loads). A face held only along its normal stands for the other half of the part, which carries the mirrored load. A force along that normal on a face that runs across the cut is refused: its mirror image cancels it. Any other load
+  along it is refused when another support holds the part that way too, until the job says `symmetry`: true (a pinch from both sides) or false (a real guide takes it). Where the cut alone holds the part that way (a bar cut across its pull, a quarter tube) nothing is asked.
+- **Sharp inside corners.** What opens the corner is raised by the power below; shear along the corner line grows by its own, pi / (pi + turn) - 1 (longitudinal shear of a wedge, 1/3 at 90 degrees); a pull along the line stays as it is. The sum is judged as one state of stress. The row estimates what a corner of `corner_radius_mm` (0.2 mm assumed, MY CHOICE) reaches, see below; the strength follows from the angle. Flat faces of a STEP count from 10 degrees of turn, all other faces and an STL from 25.
   Three ways out: give the real radius, draw the fillet, or `corner_yielding`: "accept" for ductile metal under a load that does not repeat. Then the section beside the corner is judged as above, and the spot that yields at the required load may reach over at most 25 % of the wall (MY CHOICE).
 - **Buckling**, whenever anything is under compression: lowest mode on two meshes, moved by their change, x 0.9, AISC E3 column curve, NASA knock-down for thin curved walls. Meshes are added (up to 40000 elements) until it has settled to 10 %; not settled is refused.
   One mesh is enough only when the factor is 10 x away and the elements are not flat. A face held along its normal only counts as a symmetry cut unless `symmetry` is false. `solid_buckling` is the full check.
@@ -70,7 +73,10 @@ Sections 1-3 are single solves with `run()` on straight-sided tets, unchanged. `
 - **Bodies.** Pieces not joined through a face are refused. A file with several solids that touch is refused until the job says `bonded`: true. An STL cannot say how many solids it holds; only shells that share facets are noticed.
 - **Mesh change** at most 15 %, MY CHOICE, for peak stress and displacement. A peak that stays safe when moved by twice its change is not counted (the rule of `solid_contact`).
 - **Balance** is measured against the sum of the load magnitudes, so internal pressure or two opposite pulls are judged too. For very slender parts the limit is the round-off of the sum, never above 1e-4.
-- Yield / E above 0.2, a displacement above 0.1 x the part size, and E, yield or nu no material has are refused or failed.
+- **Large movement.** Above 0.1 x the part size the part is solved again, elastic, on its bent shape at `min_factor_of_safety` x the load (`solid_plastic.SecondOrder`, coarsest mesh of the check). The factor is lowered by the ratio of the peaks there; a lower peak earns no credit. Not done above yield / E = 0.05.
+  A cantilever with a tip load at P L^2 / E I = 0.3, 1 and 3 follows the elastica (Bisshopp and Drucker 1945) within 1 % in movement and 0.03 in root moment; one pressed at 0.4 of its Euler load grows by tan(kL) / kL within 4 % (tests/test_solid_large.py).
+- **An open STL** is refused before meshing, with the place and size of the hole.
+- Yield / E above 0.2, and E, yield or nu no material has are refused or failed.
 
 **Measured error of the peak**, 2 Jan 2027, outside the test file. Starting sizes 40, 15, 8, 5 and 3.5 mm. True = the same reading on a mesh refined at the peak until it stands still to 0.4 %, or 6 P L / (b h^2) at a clamp; so the STEP rows show how far a mesh is from
 convergence, not an independent truth. Yield was put at 1.95 x the true peak, limit 1.5. Negative = too low = unsafe.
@@ -113,12 +119,16 @@ These are few parts, not a proof for others.
 | 2.0 | 1.5 | 10 of 15 | 13 of 15 |
 | 0.95 | 1.0 | 0 of 15 | 0 of 15 |
 
-With the STL surface read back, part 9 passes at 2.0 as well (1.54); part 11 still moves by 10.4 % of its size. Before this round 0 of 7 passed at 2.0. The three that need the acceptance have sharp inside corners. The two that stay refused at 2.0 are STL files: one at 1.447 on the 20 % band, one because it moves by 10.4 % of its size. Worst true / judged 1.00: a part whose highest stress sits 1.2 mm from a clamped bore, factor 0.953 for a true 0.95. All
+Since then, 2 Jan 2027: part 9 passes at 2.0 as well (1.54, STL surface read back), and so does part 11 (1.83, moves by 10.4 % of its size, solved on its bent shape). Before this round 0 of 7 passed at 2.0. The three that need the acceptance have sharp inside corners. The two that stay refused at 2.0 are STL files: one at 1.447 on the 20 % band, one because it moves by 10.4 % of its size. Worst true / judged 1.00: a part whose highest stress sits 1.2 mm from a clamped bore, factor 0.953 for a true 0.95. All
 others 0.88 or less at 2.0 and 2.5.
 
 **Sharp corners.** Mean stress of the elements at the corner x (element size / radius)^p x 1.8 (2.4 where elements are over half the wall), p from Williams (1952): 0.14 at a turn of 15 degrees, 0.33 at 45, 0.42 at 74, 0.46 at 90, 0.49 at 120. Against the same bar (10 mm thick, bent) with a
 real r 0.4 or r 1 fillet, turns of 15, 30, 45, 74, 90 and 120 degrees, the estimate without the raise was 0.59 to 0.91 x the true peak with elements under half the wall and 0.42 to 0.91 with bigger ones; on the four parts measured the day before (bracket, flat bar, slot, shaft) 0.58 to 1.14.
-The raise turns that into 1.0 to 2.05. Both radii gave the same ratio within 0.04, so the law holds; r 0.2 was not measured here. The reviewer's plane-strain value for 74 degrees and r 0.2, 445 MPa, gets an estimate that fails as it should.
+The raise turns that into 1.0 to 2.05. Both radii gave the same ratio within 0.04, so the law holds; r 0.2 was not measured here. 
+
+Shear along a corner: angle bar 15 x 15 x 3 twisted, r 0.4 and r 1 drawn against the sharp estimate at three element sizes: 0.59 to 0.90 x the true peak without the raise, 1.42 to 1.95 with it. The box section 40 x 40 x 3 in bending (blind case fea_r12) went from a corner factor of 1.45 to 2.5.
+
+The reviewer's plane-strain value for 74 degrees and r 0.2, 445 MPa, gets an estimate that fails as it should.
 
 ## Known limits
 

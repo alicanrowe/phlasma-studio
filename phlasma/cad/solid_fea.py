@@ -416,7 +416,7 @@ class Model:
             self._face_of = np.array([key.get(tuple(sorted(m.facets[:, f])), 0) for f in self.bfacets])
         self.fixed = {}
         self.f = np.zeros(self.basis.N)
-        self.loads = []
+        self.loads, self.pushes = [], []  # pushes: (boundary facets, load vector, is it a pressure) of each load
 
     # boundary triangles picked by a selector
     def facets(self, sel):
@@ -479,6 +479,7 @@ class Model:
         else:
             raise ValueError("solid_fea: a load needs force or pressure")
         self.f += fv
+        self.pushes.append((fac, fv, force is None))
         self.loads.append({"faces": int(len(fac)), "area_mm2": self.area(fac), "resultant_n": [float(fv[c::3].sum()) for c in range(3)], "magnitude_n": size})
         return fv
 
@@ -634,7 +635,7 @@ def material_props(name=None, E=None, nu=None, sy=None, stated=None):
             if v is None:
                 taken += [what] if known is not None else []
             elif isinstance(v, (int, float)) and known and v > TYPED_OVER * known and not (isinstance(stated, str) and stated.strip()):
-                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: one of the two is wrong. Remove the number or name the "
+                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: that is not {name} but another metal, or the number is wrong. Remove the number or name the "
                                  "right material; if the number is right, say where it comes from in values_from, e.g. \"mill certificate 1234\"")
             else:
                 typed.append(f"{what} {v:g} MPa" if isinstance(v, (int, float)) else what)
@@ -679,6 +680,7 @@ DEFAULT_MIN_FACTOR = 1.5   # MY CHOICE, used (and labelled) when the job gives n
 DEFAULT_MESH_CHANGE = 0.15 # MY CHOICE: largest change of the peak stress between the two meshes; the judged factor is moved by the whole change anyway
 MAX_YIELD_STRAIN = 0.2     # MY CHOICE: yield / E above this is a unit slip (GPa typed as MPa); a soft polyethylene has 0.03
 MAX_MOVE = 0.1             # MY CHOICE: displacement / part size above which small-displacement theory does not hold
+LARGE_STRAIN = 0.05        # MY CHOICE: yield / E above which the solve on the deformed shape, whose strains are small, is not used
 MAX_WRAP = 0.4             # MY CHOICE: a support that encloses more of the part than this hides the part instead of holding it. A clamp open at one end measures low: 60 % of a bar reads 0.50
 MAX_LOAD_HELD = 0.5        # MY CHOICE: a load with more than this share of its force on held nodes loads the clamp, not the part
 DUCTILE_TENSION = 2.0      # MY CHOICE: von Mises is zero under equal pull on all sides, so a ductile part also keeps its largest tension under 2 x yield / factor
@@ -694,17 +696,43 @@ MAX_EARN_TETS = 40000      # MY CHOICE: no mesh above this size only to earn the
 RIM_HOT, RIM_FINER = 0.5, 0.5  # MY CHOICE: where the rim of a support carries over half of the peak stress, the next mesh has elements half as big there
 MAX_RIM_SHARE = 0.15       # MY CHOICE: of the volume of the first mesh, in elements at the rim of a support; at 0.25 to 0.8 a short stub read its root stress 27 to 52 % low
 MAX_MESHES, MAX_ADAPT_DOFS = 5, 100000  # MY CHOICE: a third mesh when the peak has not settled, unless the second is this big already; two more, finer at the peak only, to earn the smaller error band
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "material_kind", "E_mpa", "nu", "yield_mpa", "fixes", "loads", "min_factor_of_safety", "stress_error_band", "max_mesh_change",
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "material_kind", "E_mpa", "nu", "yield_mpa", "compressive_mpa", "fixes", "loads", "min_factor_of_safety", "stress_error_band", "max_mesh_change",
          "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "stl_flats_are_real", "values_from", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
-def _judged_stress(M, S, kind):
-    """(stress to hold against the strength, what it is) for stress tensors (3, 3, n)"""
+BRITTLE_RATIO = 3.0        # compressive over tensile strength of a brittle part whose job states none: the low end for gray cast iron, "3 to 4" (Cankaya Univ. MECE 307, Failure Theories II);
+#                            class 50 iron has 164 / 52.5 ksi = 3.1 (WPI ME 3320, lecture 10-11). Taken for ceramics and glass too, MY CHOICE. A brittle plastic must state it
+BRITTLE_STIFF = 47e3       # MPa: E from which that ratio is taken: glass and up (materials.E_CLASS_GPA)
+
+
+def _judged_stress(M, S, kind, weak=1 / BRITTLE_RATIO):
+    """(stress to hold against the strength, what it is) for stress tensors (3, 3, n). weak: tensile over compressive strength of a brittle material"""
     p = np.linalg.eigvalsh(np.moveaxis(S, 2, 0)) if S.shape[2] else np.zeros((0, 3))
     if kind == "brittle":
-        return np.abs(p).max(axis=1, initial=0.0), "largest principal stress (brittle)"
+        t, c = p[:, 2], p[:, 0]  # modified Mohr (Dowling): 1 / n = s1 / St while |s3| <= s1, then (Sc s1 - St (s1 + s3)) / (St Sc); pure compression comes out as |s3| / Sc
+        return np.maximum(np.maximum(t, t - weak * (t + c)), 0.0), (f"brittle, modified Mohr: largest tension against the tensile strength, compression against {1 / weak:.3g} x that")
     return np.maximum(M.von_mises(S), p[:, 2] / (DUCTILE_TENSION if kind == "ductile" else 1.0)), (
         f"von Mises stress, or largest tension / {DUCTILE_TENSION:g} if that is more" if kind == "ductile" else "larger of von Mises stress and largest tension, because the job does not say material_kind: ductile or brittle")
+
+
+def large_displacement(mesh, fixes, loads, E, nu, n, kind, weak=1 / BRITTLE_RATIO):
+    """equilibrium on the deformed shape at n x the load, elastic (solid_plastic.SecondOrder: Green-Lagrange strain, pressures turn with their face, only stable states count), against the
+    small-displacement answer on the same mesh. Returns {"raise": how much higher the largest judged stress is, "displacement_mm", "linear_mm", "reached": load factor, "why": what stopped it}"""
+    from . import solid_plastic as SP
+    M = SP.SecondOrder(mesh, SP.Material(E, nu, 1e6 * E))
+    for fx in fixes:
+        M.fix(**fx)
+    for ld in loads:
+        M.load(**ld)
+    M.start()
+    r = M.climb(n, 0.25 * n)
+    full = lambda s: np.moveaxis(s.mean(axis=1)[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(-1, 3, 3), 0, 2)  # noqa: E731 - mean of each element
+    straight = (M._strain_of(1e-3 * M.u_el) - M._strain_of(-1e-3 * M.u_el)) / 2e-3 @ M.mat.De  # the small-displacement stress: the squares cancel
+    away = ~np.isin(M.nodes, np.unique(M.D // 3)).any(axis=1)  # once with the elements at the supports, once without
+    a, b = (_judged_stress(Model, full(s), kind, weak)[0] for s in (r["last"].stress, straight))
+    up = max(float(a[k].max()) / max(r["factor"] * float(b[k].max()), 1e-300) for k in (away, slice(None)) if b[k].size)
+    far = lambda u: float(np.linalg.norm(u.reshape(-1, 3), axis=1).max())  # noqa: E731
+    return {"raise": up, "displacement_mm": far(r["last"].u), "linear_mm": r["factor"] * far(M.u_el), "reached": r["factor"], "why": r["why"], "tets": int(len(M.nodes))}
 
 
 def static_check(spec, base):
@@ -779,11 +807,15 @@ def _check(spec, base):
         raise BadJob(f"solid_fea: nu = {nu:g} is not possible for a solid: it lies between -1 and 0.5")
     if sy is not None and sy / E > MAX_YIELD_STRAIN:
         raise BadJob(f"solid_fea: yield {sy:g} MPa on E {E:g} MPa means a strain of {sy / E:.2g} at yield; both are in MPa (steel: E about 200000)")
+    crush = number("compressive_mpa", None, 1e-9) if "compressive_mpa" in spec else None
+    if crush and (kind != "brittle" or not sy or crush < sy):
+        raise BadJob("solid_fea: compressive_mpa is the crushing strength of a brittle material: it needs material_kind: \"brittle\" and is at least yield_mpa, the strength in tension")
+    weak = sy / crush if crush else 1 / BRITTLE_RATIO
     facts = SC.stl_facts(geo) if stl else None
     if facts:  # before the mesher sees it: two shells on top of each other can take all its memory
         SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fea")
 
-    said = ""  # what was changed in an STL
+    said, meshes = "", []  # what was changed in an STL
     flat = False  # True once an STL had to be meshed on its flat facets
 
     def solved(h, local=()):
@@ -791,6 +823,7 @@ def _check(spec, base):
         mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local, flags["stl_flats_are_real"])
         flat = flat or stl and "surface" not in mesh
         said = SC.stl_note(mesh)
+        meshes.append(mesh)
         if "stress_error_band" not in spec:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
             band, low = (SC.STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat else (SC.STRESS_BAND, SC.STRESS_BAND_SETTLED)
         if facts:
@@ -815,10 +848,11 @@ def _check(spec, base):
         if np.abs(np.delete(M.f, D)).sum() < 1e-6 * total:
             raise BadJob("solid_fea: the loads cancel each other node by node, so nothing is loaded")
         M._check_held(D, "fixes")
+        SC.check_mirror(M, spec.get("symmetry"), "solid_fea")
         M.D = D
         return M
     runs, models, fail, h, local, peaks, buckles = [], [], None, h1, [], [], []
-    judge = lambda S: _judged_stress(M, S, kind)[0]  # noqa: E731
+    judge = lambda S: _judged_stress(M, S, kind, weak)[0]  # noqa: E731
     solver, both, ask, earning = spec.get("solver", "auto"), None, None, False
 
     def buckling(M):
@@ -860,10 +894,9 @@ def _check(spec, base):
             vm = M.von_mises(now["S"])
             cs, cx, size, turn = M.sharp_corner_stress(M.u)
             p = SC.corner_power(turn)
-            raw, rest = (q * grow for q in M.corner_opening(cs, judge))
-            z = M.corner_read() if len(raw) else None
+            z = M.corner_read() if len(size) else None
             wall = z(cx) if z else None
-            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw + rest
+            raw, _, cv = (q * grow for q in M.corner_opening(cs, judge, size, turn, SC.corner_raise(size, wall), radius))
             if yielding and sy and len(cv):  # how far the elastic stress of the corner stays above yield at the required load
                 cz = size * (bar * raw / sy) ** (1 / p)
                 r["corner_zone"] = float((cz / wall).max()) if z else None
@@ -896,7 +929,7 @@ def _check(spec, base):
             if len(runs) >= 3 or (len(runs) > 1 and (change <= tol or r["dofs"] > MAX_ADAPT_DOFS)):
                 break
             rs, rx, size = M.rim_elements(M.u)
-            hot = np.nonzero(_judged_stress(M, rs, kind)[0] > RIM_HOT * now["peak"])[0] if M.unread_rim() else []
+            hot = np.nonzero(_judged_stress(M, rs, kind, weak)[0] > RIM_HOT * now["peak"])[0] if M.unread_rim() else []
             local = [(q, 1.2 * RIM_FINER * d) for q, d in zip(rx[:, hot].T, size[hot])]  # Netgen's elements come out at about 0.8 x the size asked for
             h = min(h2, h / 1.5)
         if buckles and not (len(runs) == 1 and hopeless):
@@ -920,13 +953,17 @@ def _check(spec, base):
     a, b = (runs * 2)[-2:]
     once = len(runs) == 1
     M = models[-1]
-    _, what = _judged_stress(M, np.zeros((3, 3, 0)), kind)
+    _, what = _judged_stress(M, np.zeros((3, 3, 0)), kind, weak)
     at = lambda x: "(" + ", ".join(f"{q:.4g}" for q in x) + ")"  # noqa: E731
     peak, moved = b["judged_stress_mpa"], b["moved"]
     alone = sy / max(moved, 1e-12 * sy) if sy else None
     fos = sy / max(b["judged"], 1e-12 * sy) if sy else None
     note = f" The {b['solids']} solids of the file are taken as one piece where they touch (bonded: true)." if b["solids"] > 1 else ""
     note += said
+    if kind == "brittle" and sy:
+        press = max(q["compression_mpa"] for q in (a, b))
+        if not crush and E >= BRITTLE_STIFF and press > sy / bar:
+            note += f" Compression reaches {press:.4g} MPa; the job states no compressive_mpa, so {BRITTLE_RATIO:g} x the tensile strength is ASSUMED, the low end for gray cast iron."
     if b["wrapped"] > 0.1:
         note += f" At least {100 * b['wrapped']:.0f} % of the part lies inside a support" + (" (the job says deep_support: true)" if flags["deep_support"] else "") + "; nothing is judged in there."
     if b["grown"] > 1.01:
@@ -942,6 +979,9 @@ def _check(spec, base):
         f"{what}, at nodes and quadrature points. At the rim of a support and a sharp inside corner, where elastic stress is endless, the stress of the section is led back to the edge from 1 and 2 wall "
         f"thicknesses away (corners and short stubs: {SC.ZONE:g} and {SC.ZONE_FAR:g}, the hot-spot rule for welds); where that cannot be read, and at point supports, elements count with their mean stress. Error band: "
         + ("set in the job" if "stress_error_band" in spec else f"{100 * low:.3g} % where the peak has settled, {100 * band:.3g} % elsewhere, measured on parts with a known answer; docs/benchmarks/solid_fea.md") + f". {asm}")
+    if kind == "brittle" and sy and not crush and E < BRITTLE_STIFF and press * (1 + b["band"]) > sy / bar:
+        row("compressive_strength", f"Compression reaches {press:.4g} MPa (+ {100 * b['band']:.3g} % error band). The job gives only the tensile strength, {sy:g} MPa, and for a brittle plastic the compressive strength does not follow "
+            "from it: NOT JUDGED. Give compressive_mpa.", "Is it crushed anywhere?", False, None, bar, ">=", "x load")
     if b["corner_stress_mpa"] is not None and sy:
         w = max((a, b), key=lambda q: q["corner_stress_mpa"])
         v = w["corner_stress_mpa"]
@@ -959,7 +999,7 @@ def _check(spec, base):
                 + (" (from the job)." if "corner_radius_mm" in spec else " (assumed: a sharp corner has no finite stress; give corner_radius_mm, or better draw the real fillet).")
                 + (' Or, if this is ductile metal under a load that does not repeat and a small yielded spot is acceptable, set corner_yielding: "accept"; the section beside the corner is then judged.' if f < bar else ""),
                 "Will it crack at an inside corner?", f >= bar, f, bar, ">=", "x load",
-                f"mean stress of the elements at the corner x {SC.CORNER_RAISE:g} ({SC.CORNER_RAISE_COARSE:g} where they are over half the wall) x (element size / radius)^{float(SC.corner_power(b['corner_turn'])):.3g}, the power from the angle of the corner (Williams 1952); {asm}")
+                f"mean stress of the elements at the corner x {SC.CORNER_RAISE:g} ({SC.CORNER_RAISE_COARSE:g} where they are over half the wall) x (element size / radius)^{float(SC.corner_power(b['corner_turn'])):.3g}, the power from the angle of the corner (Williams 1952), for what opens the corner; shear along it grows by pi / (pi + turn) - 1, a pull along it not at all; {asm}")
     if not once:
         change = abs(a["judged_stress_mpa"] / max(peak, 1e-300) - 1)
         dmove = abs(a["max_displacement_mm"] / max(b["max_displacement_mm"], 1e-300) - 1)
@@ -978,9 +1018,31 @@ def _check(spec, base):
     if buckles:
         _buckling_row(row, res, buckles, sy, kind, bar, flags["symmetry"], "symmetry" in spec)
     move = b["max_displacement_mm"] / M.scale
-    if move > MAX_MOVE:
-        row("small_displacement", f"The part may move by at most {MAX_MOVE:g} x its size: it moves {b['max_displacement_mm']:.4g} mm, {move:.2g} x, so its shape changes too much for this method.",
-            "Does it bend so far that the sums no longer hold?", False, move, MAX_MOVE, "<=", "part sizes")
+    if move > MAX_MOVE and sy:
+        far, text = None, f"The part moves by {b['max_displacement_mm']:.4g} mm, {move:.2g} x its size; above {MAX_MOVE:g} x the sums for small displacements need a check on the bent shape. "
+        if sy / E > LARGE_STRAIN:
+            text += f"NOT JUDGED: with yield / E = {sy / E:.2g} the strains are too large for that solve."
+        elif not all(r["pass"] for r in rows):
+            text += "Not done, because the part already fails."
+        else:
+            from .solid_plastic import PlasticError
+            try:
+                far = res["large_displacement"] = large_displacement(min(meshes, key=lambda q: len(q["tets"])), spec["fixes"], spec["loads"], E, nu, bar, kind, weak)
+            except (PlasticError, MemoryError) as e:
+                text += f"NOT FOUND ({e})."
+        got = None
+        if far and far["reached"] < bar:
+            got = far["reached"]
+            text += f"On the bent shape the part carries only {got:.3g} x the load ({far['why']})."
+        elif far:
+            got = fos / max(far["raise"], 1.0)
+            text += (f"Equilibrium on the bent shape at {bar:g} x the load: the largest stress is {far['raise']:.3g} x the small-displacement one, the part moves {far['displacement_mm']:.4g} instead of "
+                     f"{far['linear_mm']:.4g} mm. The factor of safety becomes {got:.3g}" + (", no credit is taken for the lower stress." if far["raise"] < 1 else "."))
+        row("large_displacement", text, "Does it still hold when it bends this far?", got is not None and got >= bar, got, bar, ">=", "x load",
+            "elastic, strains small, displacements and turns of any size (solid_plastic.SecondOrder), load raised in steps through stable states; on the coarsest mesh of this check, as a ratio; forces keep their direction, pressures turn "
+            f"with the face. {LABEL}")
+    elif move > MAX_MOVE:
+        row("large_displacement", f"The part moves by {move:.2g} x its size: NOT JUDGED without yield_mpa.", "Does it still hold when it bends this far?", False, None, bar, ">=", "x load")
     if b["wrapped"] > MAX_WRAP and not flags["deep_support"]:
         row("support_reach", f"A support may enclose at most {100 * MAX_WRAP:g} % of the part: it encloses at least {100 * b['wrapped']:.0f} %, and whatever breaks in there is not seen. Hold only the faces that are really "
             "clamped, or set deep_support: true if it really is held that deep.", "Does the clamp hide the spot that would break?", False, b["wrapped"], MAX_WRAP, "<=", "of the volume")
@@ -1077,7 +1139,7 @@ def solid_fea(job, out, log, **opts):
     """3D linear-elastic FEA of a STEP/STL part with quadratic tets on two meshes: peak stress, factor of safety, sharp corners, buckling under compression, displacement, reaction balance; simulation only.
 
     job: {geometry: path to .step/.stp/.brep/.stl, maxh_mm, refine?: second maxh (default maxh_mm / 1.5), material (materials.py name) or E_mpa + nu + yield_mpa,
-          material_kind?: ductile (von Mises) | brittle (largest principal stress against yield_mpa = its breaking strength); not given for a hand-typed material: both,
+          material_kind?: ductile (von Mises) | brittle (modified Mohr: largest tension against yield_mpa = its breaking strength in tension, compression against compressive_mpa, 3 x that when not given); not given for a hand-typed material: both,
           fixes: [{select, dofs?, on?}], loads: [{select, force: [Fx,Fy,Fz]} | {select, pressure}], min_factor_of_safety? (1.5, said in the result when it is the default),
           values_from?: where a typed E or yield comes from, needed when it is over 10 % above the named material, stl_flats_are_real?: true if the flats of an STL are the part and not the steps of a round,
           stress_error_band? (0.4, and 0.1 where the peak has settled; 0.5 and 0.2 for an STL whose smooth surface is not found; given, it holds everywhere and can only be raised), max_mesh_change? (0.15, at most 0.3), corner_radius_mm? (0.2: what a sharp inside corner really has),

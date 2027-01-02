@@ -1176,6 +1176,7 @@ def _check(spec, base, log=None):
         SC.require_bonded(mesh.get("solids", 1), bonded, W)
         while True:
             M, r = solve_mesh(mesh, mat, spec["fixes"], spec["loads"], cap, MAX_STRAIN if hard else None, log)
+            SC.check_mirror(M, spec.get("symmetry"), W)
             r.setdefault("maxh_mm", h)
             runs.append(r)
             if len(runs) > 1:

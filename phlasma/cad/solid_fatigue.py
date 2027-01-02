@@ -418,7 +418,7 @@ NEAR = 0.25                # MY CHOICE: of the radius: a place this close to one
 MAX_SUPPORTED = 400        # places that get a support factor; the others count without one
 CORNER_KEY = "corner_radius_mm"
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
-         "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "bonded", "joint", "separate_blocks", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "symmetry", "bonded", "joint", "separate_blocks", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 _CYCLE = {"max", "min", "path", "history", "rotate", "with", "case", "count", "note"}
 
 
@@ -834,7 +834,7 @@ def _check(spec, base):
     ratio = _number(spec, "torsion_ratio", TORSION, 0.5, 0.8)
     radius = _number(spec, CORNER_KEY, None, 0.01) if CORNER_KEY in spec else None
     grading = _number(spec, "grading", 0.3, 0.01, 1.0)
-    flags = {k: SC.flag(spec, k, where="solid_fatigue") for k in ("bonded", "deep_support")}
+    flags = {k: SC.flag(spec, k, where="solid_fatigue") for k in ("symmetry", "bonded", "deep_support")}
 
     def one_piece(solids):
         SC.require_bonded(solids, flags["bonded"], "solid_fatigue")
@@ -851,8 +851,8 @@ def _check(spec, base):
         E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (KeyError, TypeError) as e:
         raise _bad(f"unknown material {e}")
-    except ValueError:
-        raise _bad("give a material by name, or E_mpa, nu, yield_mpa and sut_mpa")
+    except ValueError as e:
+        raise _bad(str(e) if "typed beside" in str(e) else "give a material by name, or E_mpa, nu, yield_mpa and sut_mpa")
     SC.check_material(E, sy, "solid_fatigue")
     if sy is None:
         raise _bad("needs yield_mpa: an S-N curve says nothing about a part that yields")
@@ -911,6 +911,7 @@ def _check(spec, base):
                 raise _bad(f"load case {c!r}: its loads cancel each other node by node, so nothing is loaded")
             forces.append(M.f)
         M._check_held(M.D, "fixes")
+        SC.check_mirror(M, spec.get("symmetry"), "solid_fatigue")
         return M, forces
     runs, peaks, yields, fail, h, local, earning, M, factors, law = [], [], [], None, h1, [], False, None, {}, law0
     try:

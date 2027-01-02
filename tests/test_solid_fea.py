@@ -441,3 +441,38 @@ def test_curved_points_on_the_surface():
     M, _ = SF.run(bd.Cylinder(10, 20), 8, fixes=[{"select": at("z", -10)}], loads=[{"select": at("z", 10), "pressure": -50}], E=2e5, nu=0.3, curved=True)
     p = [[10 * math.cos(a), 10 * math.sin(a), 5] for a in np.linspace(0, 6, 9)]
     assert np.allclose(M.stress_at(p)[:, 2, 2], 50, atol=1.5) and np.allclose(M.displacement_at(p)[:, 2], 50 / 2e5 * 15, rtol=0.05)
+
+
+def test_brittle_tension_and_compression_have_their_own_strength(tmp_path):
+    """a 10 x 10 iron bar pressed to 500 MPa by 50 kN (breaks at 250 in tension), and one pulled to 200: crushing is no tension. Torsion-like states follow modified Mohr"""
+    iron = {"E_mpa": 110e3, "nu": 0.26, "yield_mpa": 250, "material_kind": "brittle"}
+    push = [{"select": at("x", 30), "force": [-50e3, 0, 0]}]
+    free = [{"select": at(a, 0), "dofs": a} for a in "xyz"]
+    short = bar(30)
+    for k, factor in (({}, 1.5), ({"compressive_mpa": 1000}, 2.0), ({"compressive_mpa": 600}, 1.2)):
+        r, rows = judge(tmp_path, short, fixes=free, loads=push, symmetry=True, min_factor_of_safety=1, **iron, **k)
+        assert r["result"]["judged"]["before_band"] == pytest.approx(factor, rel=0.02)
+        assert ("ASSUMED" in rows["factor_of_safety"]["text"]) == (not k)
+    r, rows = judge(tmp_path, short, fixes=free, loads=[{"select": at("x", 30), "force": [20e3, 0, 0]}], symmetry=True, **iron)
+    assert r["result"]["judged"]["before_band"] == pytest.approx(1.25, rel=0.02) and not r["pass"]
+    r, rows = judge(tmp_path, short, fixes=free, loads=push, symmetry=True, min_factor_of_safety=1, **{**iron, "E_mpa": 3e3, "yield_mpa": 60})  # a brittle plastic: its compressive strength must be stated
+    assert not r["pass"] and not rows["compressive_strength"]["pass"]
+    S = np.zeros((3, 3, 3))
+    S[0, 0], S[1, 1] = [100, 100, 50], [-50, -100, -250]
+    got = SF._judged_stress(None, S, "brittle", 1 / 4)[0]
+    assert got == pytest.approx([100, 100, 50 + 200 / 4])
+    with pytest.raises(BadJob, match="crushing strength"):
+        judge(tmp_path, short, fixes=free, loads=push, **{**iron, "compressive_mpa": 100})
+
+
+@pytest.mark.parametrize("x, y, t, sides, theory", [
+    (100, 100, 5, "xy", 0.308 * 400 * 0.889),  # Timoshenko, clamped square plate: 0.308 p b^2 / t^2 (Roark) at the middle of an edge, von Mises with nothing moving along the edge at nu 0.3: 0.889 of it
+    (100, 10, 10, "x", 50.0),                  # beam built in at both ends: p L^2 / 12 per width, 6 M / t^2
+    (60, 10, 10, "x", 18.0)])                  # the same, short: 2 and 4 thicknesses from one end carry the same moment
+def test_check_root_moment_of_a_part_held_at_several_edges(tmp_path, x, y, t, sides, theory):
+    """blind case b12_plate_clamped, a false pass: the moment falls steeply beside the clamp and was read 26 to 47 % low. Pressure 1 MPa"""
+    sel = [at(a, s * {"x": x, "y": y}[a] / 2) for a in sides for s in (-1, 1)]
+    f = 1.7 * theory / 250  # the load that leaves 1.7 of it: too close to 1.5 to be judged with the wide band
+    r, rows = judge(tmp_path, bd.Box(x, y, t), maxh_mm=t if x == y else t / 2, fixes=[{"select": i} for i in sel], loads=[{"select": at("z", t / 2), "pressure": 1 / f}], min_factor_of_safety=1.5)
+    got = rows["factor_of_safety"]["value"]
+    assert 1.7 / 1.1 / 1.15 < got < 1.7 / 0.97

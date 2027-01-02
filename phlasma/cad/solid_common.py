@@ -153,6 +153,43 @@ def guide_planes(mesh, basis, fixed):
     return out
 
 
+MIRROR_LOAD = 0.01         # MY CHOICE: a load with less than this share of its size along the normal of a cut counts as lying in it
+
+
+def check_mirror(M, symmetry, where):
+    """A face held only along its normal stands for the other half of the part, which then carries the mirror image of every load: what points along the normal is met by an equal push from
+    the other side, and the plane swallows it. Half a bar with a side load into its cut passed at 10 x where the bar breaks at 0.8 x (2 Jan 2027). M: a model with its fixes and loads;
+    symmetry: what the job says, None = nothing. BadJob where the loads cannot be the half of a symmetric set, or where it takes an answer to know:
+      a force (or weight) on a face that runs on across the cut would have to turn round at the cut: only a real guide can take it;
+      any load along the normal while another support holds the part that way too: a symmetric pinch, or a one-sided push that the cut hides."""
+    if symmetry is False or not M.fixed and not getattr(M, "normal_fixes", ()):
+        return
+    from phlasma.core.jobs import BadJob
+    X = M.basis.doflocs[:, ::3]
+    scale = float(np.ptp(X, axis=1).max())
+    planes = guide_planes(M.mesh, M.basis, M.fixed) if M.fixed else []
+    planes += [{"label": "with normal (" + ", ".join(f"{v:.3g}" for v in n) + ")", "normal": np.asarray(n, float), "point": X[:, k[0]]} for k, n in getattr(M, "normal_fixes", ())]
+    held = np.fromiter(M.fixed, dtype=np.int64)
+    for q in planes:
+        n = np.asarray(q["normal"], float)
+        on = np.abs(n @ X - n @ np.asarray(q["point"], float)) < 1e-5 * scale
+        if isinstance(M.fixed, dict) and any(M.fixed[int(i)] for i in held[on[held // 3] & (np.abs(n[held % 3]) > 0.5)]):
+            continue  # a face that is moved by a given distance is a ram, not a cut
+        other = bool((~on[held // 3] & (np.abs(n[held % 3]) > 0.5)).any()) or any(abs(n @ m) > 0.5 and not on[k].all() for k, m in getattr(M, "normal_fixes", ()))
+        for j, (fac, fv, pressure) in enumerate(M.pushes):
+            F = fv.reshape(-1, 3).sum(axis=0)
+            if abs(F @ n) < MIRROR_LOAD * max(float(np.linalg.norm(F)), 1e-3 * float(np.abs(fv).sum()), 1e-300):
+                continue
+            across = fac is None or bool((on[M.basis.nodal_dofs[0][M.mesh.facets[:, fac]] // 3].sum(axis=0) >= 2).any())
+            what = f"{where}: load {j + 1} has {abs(F @ n):.3g} N along the normal of the face {q['label']}, which is held only that way, as at a symmetry cut. "
+            if across and not pressure:
+                raise BadJob(what + "The load lies on both sides of that cut, and the mirrored half would be pushed the opposite way: the two halves cancel and the plane swallows the load. Model the whole part, or "
+                             "(if a real guide or roller holds that face from both sides) say \"symmetry\": false")
+            if other and not across and symmetry is None:
+                raise BadJob(what + "Another support holds the part that way too, so the job must say what the face is: \"symmetry\": true if the same load pushes the missing half the opposite way (a pinch), "
+                             "\"symmetry\": false if a real guide or roller takes it. If the load pushes one way only, model the whole part")
+
+
 count_solids = SF.count_solids
 
 
@@ -220,6 +257,7 @@ def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
 
 def _mesh_once(src, maxh, grading, curvature, local, real_flats=False):
     if isinstance(src, (str, os.PathLike)) and str(src).lower().endswith(".stl") and os.path.isfile(src):
+        require_closed(src)
         m, why = _mesh_surface(src, maxh, grading, curvature, local, real_flats)
         return m if m is not None else {**SF.mesh_apart(src, maxh, grading, local=[(*q, h) for q, h in local]), "surface_error": why}
     local = [(*q, h) for q, h in local]
@@ -361,9 +399,55 @@ def _on_segments(x, seg, tol):
     return ok
 
 
+OPEN_STL = 1e-3            # MY CHOICE: a gap in the skin of an STL that is longer than this share of the part is a hole; less than that is the rounding of the file
+_closed = {}
+
+
+def require_closed(path):
+    """an STL with a hole in its skin has no inside: the mesher looked for one for 10 minutes and then asked for bigger elements. BadJob says where the holes are and how big"""
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    if key not in _closed:
+        import trimesh
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        try:
+            T = np.asarray(trimesh.load(str(path), file_type="stl", process=False).triangles, float)
+        except Exception:  # noqa: BLE001 - not an STL at all: the mesher says so
+            return
+        if not len(T):
+            return
+        P = T.reshape(-1, 3)
+        low, size = P.min(axis=0), max(float(np.ptp(P, axis=0).max()), 1e-300)
+        V, F = np.unique(np.round((P - low) / (1e-5 * size)), axis=0, return_inverse=True)  # corners within the rounding of the file are one
+        F = F.reshape(-1, 3)
+        F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+        X = low + V * 1e-5 * size
+        E, n = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+        E = E[n % 2 == 1]
+        holes = []
+        if len(E):
+            lab = connected_components(coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(len(V), len(V))), directed=False)[1]
+            for c in np.unique(lab[E[:, 0]]):
+                e = E[lab[E[:, 0]] == c]
+                P = X[np.unique(e)]
+                if np.ptp(P, axis=0).max() > OPEN_STL * size:
+                    holes.append((float(np.ptp(P, axis=0).max()), P.min(axis=0), P.max(axis=0), len(e)))
+        while len(_closed) >= 8:
+            _closed.pop(next(iter(_closed)))
+        _closed[key] = sorted(holes, key=lambda h: -h[0])
+    holes = _closed[key]
+    if holes:
+        from phlasma.core.jobs import BadJob
+        at = lambda p: "(" + ", ".join(f"{v:.4g}" for v in np.round(p, 6) + 0.0) + ")"  # noqa: E731
+        raise BadJob(f"the STL {os.path.basename(str(path))} is not closed, so it has no inside: " + "; ".join(f"an open edge of {k} sides runs from {at(a)} to {at(b)} mm" for _, a, b, k in holes[:3])
+                     + (f"; and {len(holes) - 3} more" if len(holes) > 3 else "") + ". A face is missing or does not meet its neighbours there. Close the skin in the CAD program and export it again")
+
+
 def stl_facts(path):
     """{"corners": inside edges of the file that turn by more than CORNER_FACETS, (m, 2, 3); "slivers": facets lower than SLIVER x the part; "thinnest_mm"}"""
     import trimesh
+    require_closed(path)
     m = trimesh.load(str(path), file_type="stl", process=False)
     t = m.triangles
     high = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / np.maximum(np.linalg.norm(t - np.roll(t, 1, axis=1), axis=2).max(axis=1), 1e-300)
@@ -400,8 +484,9 @@ MAX_TURN = 35.0                # degrees of a hollow surface (hole, fillet) that
 SETTLED = 0.10
 CORNER_RAISE, CORNER_RAISE_COARSE = 1.8, 2.4  # measured 2 Jan 2027, turns of 15 to 120 degrees, r 0.4 and 1: mean stress of the corner elements x (size / radius)^corner_power was 0.59 to 1.14 of
 #                                the true peak with elements under half the wall thickness, from 0.42 with bigger ones (docs/benchmarks/solid_fea.md)
-ZONE, ZONE_FAR = 0.4, 1.0      # x wall thickness. Elastic stress is endless at the rim of a clamp and in a sharp corner. What the section there carries is read at 1 and 2 (and 2 and 4, if that gives less; corners and short stubs: 0.4 and 1) thicknesses away
+ZONE, ZONE_FAR = 0.4, 1.0      # x wall thickness. Elastic stress is endless at the rim of a clamp and in a sharp corner. What the section there carries is read at 1 and 2 (and 2 and 4, if that gives less and the stress is level there, else the parabola through 1, 2 and 4; corners and short stubs: 0.4 and 1) thicknesses away
 #                                and led back to the edge in a straight line, as the hot-spot stress of a weld toe is (IIW); nothing closer than that (on a fillet or hole: 0.4 of its radius, if less) is read by itself
+LEVEL = 0.2                    # MY CHOICE: change of the stress from 2 to 4 wall thicknesses from a clamp, above which 2 and 4 do not replace 1 and 2. Without this rule a beam held at both ends read 53 % of its root stress, a square plate 74 % (2 Jan 2027)
 SLIVER = 2e-4                  # MY CHOICE: an STL facet lower than this x the part size is called a sliver in a message
 
 
@@ -512,6 +597,7 @@ class CurvedModel(SF.Model):
             return w["on"] * sum((t[i] - p * w.n[i]) * v[i] for i in range(3))
         fv = self._traction(fac, lambda w: [t[i] - p * w.n[i] for i in range(3)]) + lf.assemble(fb, on=on)
         self.f += fv
+        self.pushes.append((fac, fv, force is None))
         self.loads.append({"faces": int(len(fac)), "area_mm2": area, "resultant_n": [float(fv[c::3].sum()) for c in range(3)],
                            "magnitude_n": abs(p) * area if force is None else float(np.linalg.norm(t)) * area})
         return fv
@@ -601,13 +687,18 @@ class CurvedModel(SF.Model):
         self._cornered = np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
         return self._cornered
 
-    def corner_opening(self, S, judge):
+    def corner_opening(self, S, judge, size=None, turn=None, raised=1.0, radius=None):
         """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
-        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised"""
+        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised.
+        With the element sizes, turns, raise (corner_raise) and the radius there really is, a third array: the whole stress estimated at that radius. What opens the corner grows by corner_power, shear
+        along the edge line by the power of the same wedge in longitudinal shear, pi / (pi + turn) - 1 = 1/3 at 90 degrees, and the pull along the edge stays; the sum is judged as one state of stress"""
         e, edges = self._at_corner(), self._sharp()[1]
-        grows, rest = np.zeros(len(e)), np.zeros(len(e))
+        grows, rest, est = np.zeros(len(e)), np.zeros(len(e)), np.zeros(len(e))
         if not len(e):
-            return grows, rest
+            return (grows, rest) if size is None else (grows, rest, est)
+        if size is not None:
+            q = np.maximum(size / radius, 1.0)
+            up, skew = raised * q ** corner_power(turn), raised * q ** (1 - 180.0 / (180.0 + turn))
         d = (self.mesh.p[:, edges[:, 1]] - self.mesh.p[:, edges[:, 0]]).T
         d /= np.linalg.norm(d, axis=1)[:, None]
         o = np.argsort(edges.T.ravel(), kind="stable")
@@ -627,7 +718,13 @@ class CurvedModel(SF.Model):
                 g = np.maximum(judge(flat), judge(flat + self.nu * trace * aa))  # free to narrow along the edge, or held by the metal beside it
                 new = g > grows[k]
                 grows[k[new]], rest[k[new]] = g[new], np.abs(along - self.nu * trace)[new]
-        return grows, rest
+                if size is not None:
+                    shear = np.einsum("ijn,nj->in", s, a) - along * a.T
+                    shear = np.einsum("in,nj->ijn", shear, a)
+                    shear = shear + np.transpose(shear, (1, 0, 2))
+                    full = along * aa + up[k] * (flat - shear) + skew[k] * shear
+                    est[k] = np.maximum(est[k], np.maximum(judge(full), judge(full + self.nu * (up[k] - 1) * trace * aa)))
+        return (grows, rest) if size is None else (grows, rest, est)
 
     def _corner_edges(self):
         """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a
@@ -968,7 +1065,10 @@ class CurvedModel(SF.Model):
             N = self._node_mean(u)
             a, b, c, d = (np.einsum("ijnk,nk->ijn", N[:, :, n10[z["cell"][q, g]]], z["W"][q, g]) for q in range(4))
             led, far = a + (a - b) * z["lead"][g], 2 * c - d
-            less = z["more"][g] & (self.von_mises(far) < self.von_mises(led))
+            level = (self.von_mises(c - d) <= LEVEL * self.von_mises(c)) & (self.von_mises(a - b) <= self.von_mises(b) / 2)  # the second: 2 and 4 thicknesses can lie on both sides of the middle of a short beam. a ripple is over at 2 thicknesses and what the section carries is level there; the moment of a plate or a beam held at both ends is not
+            bow = 8 / 3 * a - 2 * b + d / 3  # the parabola through 1, 2 and 4 thicknesses, at the edge
+            led = np.where(z["more"][g] & ~level & (self.von_mises(bow) > self.von_mises(led)), bow, led)
+            less = z["more"][g] & level & (self.von_mises(far) < self.von_mises(led))
             led = np.where(less, far, led)
             led = np.where(less & (self.von_mises(a) > self.von_mises(led)), a, led)
             S = np.concatenate([S[:, :, keep], led], axis=2)
