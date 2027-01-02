@@ -2007,7 +2007,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
     judge.watch, judge.show, judge.plan = bool(opts.get("watch")), opts.get("show"), budget
-    got, flat = None, None if open_way is None or spec.get("solid") else _bent(open_way, stages, opts)
+    got, flat = None, None if open_way is None or spec.get("solid") or not any(c.get("family") == "angle" for c in cands) else _bent(open_way, stages, opts)
     if flat is not None:                                          # one thickness all over and no process named: bent from sheet, when that holds
         got = _hunt(flat[0], flat[1], doc, stages, judge, opts, log, budget, seed, more, "sheet")
         if got[2] is None:

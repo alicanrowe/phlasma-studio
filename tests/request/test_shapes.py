@@ -181,3 +181,10 @@ def test_cures_keep_the_material_and_say_how_far():
     s2 = __import__("copy").deepcopy(spec)
     change(s2, tos[0])
     assert abs(s2["loads"][0]["force_n"][2] + tos[0]) < 1e-3 and s2["material"] == "white_oak"
+
+
+def test_a_hook_is_not_bent_into_a_bracket(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "_bent", lambda *a: pytest.fail("a hook has a turned-up end"))
+    monkeypatch.setattr(R, "_hunt", lambda spec, cands, *a, **k: (_ for _ in ()).throw(R.Refused(",".join(sorted({c["family"] for c in cands})))))
+    with pytest.raises(R.Refused, match="peg"):
+        R._make(_spec("A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws"), {}, str(tmp_path), lambda *a, **k: None, R.default_stages(), type("J", (), {})(), {})
