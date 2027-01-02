@@ -52,6 +52,7 @@ MAX_ASYMMETRY = 0.05           # MY CHOICE: above this share of non-conservative
 MAX_STRAIN = 0.05              # MY CHOICE: typical stress / E at the required load above which small-strain linear buckling is not accepted
 DIRECT_MAX_SEPARATOR = 3500    # MY CHOICE: dofs in the largest separator; above this the iterative route is used 
 DIRECT_MAX_DOFS = 400000       # MY CHOICE: memory guard for the direct route
+FAR_FROM_BUCKLING = 0.02       # MY CHOICE: under this share of the buckling load the growth of bending is bounded (1.5 x the share) instead of solved
 PROOF_SPAN = 10.0              # with no positive factor, stability is proved up to this x the limit, and that is the value reported
 THIN_RT = 10.0                 # MY CHOICE: radius / thickness above which a curved wall counts as a thin shell (SP-8007 gamma there: 0.84)
 SHELL_PATCH = 3.0              # MY CHOICE: a thin curved patch smaller than 3 R t cannot hold one shell buckle (classical half-wave 1.73 sqrt(R t)):
@@ -255,8 +256,8 @@ class BucklingModel(SC.CurvedModel):
 
     tool = "solid_buckling"
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, **_):  # **_: so that a mesh dict can be passed whole
-        super().__init__(points, tets, faces, face_ids, mid, cad_volume, stl_corners)
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, stl_arcs=None, **_):  # **_: so that a mesh dict can be passed whole
+        super().__init__(points, tets, faces, face_ids, mid, cad_volume, stl_corners, stl_arcs)
         self.density = density
         self.sets = {False: np.zeros(self.basis.N), True: np.zeros(self.basis.N)}  # key: constant?
         self.pressures = []
@@ -346,6 +347,34 @@ class BucklingModel(SC.CurvedModel):
             self.u[free] += lin.solve((self.f - self.K @ self.u)[free])
         self.solver = lin.info
         return self.u
+
+    def second_order(self, n, lam=None):
+        """displacement per unit of load when all loads are n times as large and bending is allowed to grow with the compression: (K + n Kg(u)) v = f, with Kg from the stress of the straight shape
+        (first yield of a beam-column: M / (1 - n P / Pcr) and the like). None when the part buckles before n. lam: the lowest buckling factor if known, for parts too big to factorise."""
+        free = self._free(self.D)
+        if lam is not None and lam <= n:
+            return None
+        sig = self._stress_q(self.u)
+        part = self.geometric_stiffness(sig)
+        for c in (False, True):
+            if self.pressures:
+                part = part + self.pressure_stiffness(c)[0]
+        try:
+            lin = _SPDSolver((self.K + n * part).tocsr(), free, self.basis.doflocs, "direct" if self._kept[2].kind == "direct" else "amg")
+            v = np.zeros(self.basis.N)
+            v[free] = lin.solve(self.f[free])
+        except BucklingError:
+            return None
+        return v
+
+    def grown(self, n, lam):
+        """(displacement states whose stress is judged at n x the load, factor on that stress). lam: lowest buckling factor, None without one"""
+        if lam is None:
+            return [self.u], 1.0
+        if n < FAR_FROM_BUCKLING * lam:
+            return [self.u], 1 + 1.5 * n / lam  # above every beam-column there (sec, tan), without another factorisation
+        v = self.second_order(n, lam)
+        return [self.u] + ([] if v is None else [v]), 1.0
 
     def buckle(self, E, nu, modes=3, solver="auto", bound=None, prove_reverse=False, sy=None, symmetry=False, reverse=True):
         """solve; returns a dict with the positive factors (ascending), the lowest-magnitude negative factor, residual bounds and stresses.
@@ -745,11 +774,47 @@ class BucklingModel(SC.CurvedModel):
         return lo
 
 
+PEAK_MESHES, PEAK_TETS = 3, 40000  # MY CHOICE: meshes made only to settle the peak stress, and the largest of them
+
+
+def _peak(M, n, lam, constants):
+    """solid_common.read_peak for all loads together and for the constant ones alone, von Mises; with the bending that compression adds at n x the load (lam: lowest factor, None: no buckling)"""
+    states = [M.u] + ([M.u_sets[True]] if constants else [])
+    grow = 1.0
+    if constants:  # every load n times as large is not what lam counts: the factorisation itself says whether the part still stands
+        v = M.second_order(n)
+        states += [] if v is None else [v]
+    elif lam is not None and lam > n:
+        more, grow = M.grown(n, lam)
+        states += more[1:]
+    now = SC.read_peak(M, states, M.von_mises)
+    return {**now, "v": now["v"] * grow, "peak": now["peak"] * grow}
+
+
+def _settled_peak(models, remesh, h, n, lam, constants, limit, low, band):
+    """(peak on the last mesh, verdict of solid_common.judge_peak): where only the large error band stands in the way, meshes that are finer at the peak show whether it has settled"""
+    a, b = (_peak(M, n, lam, constants) for M in models)
+    M, local = models[-1], []
+    for _ in range(PEAK_MESHES + 1):
+        J = SC.judge_peak(b, a, low, band)
+        if J["judged"] <= limit or b["peak"] * (1 + low) > (1.03 if b["ok"][int(b["v"].argmax())] else 1.33) * limit or low >= band or _ == PEAK_MESHES:
+            break
+        more, count = SC.finer_at(M, b, J["moved"] - b["peak"], limit, low, band)
+        if not more or count > PEAK_TETS:
+            break
+        local = local + more
+        M = remesh(h, local)
+        if M is None:
+            break
+        a, b = b, _peak(M, n, lam, constants)
+    return b, J
+
+
 def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0, bound=None, prove_reverse=False, sy=None, symmetry=False, reverse=True):
     """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
     if mesh is None:
         mesh = SC.mesh_curved(geometry, maxh, grading, curvature)
-    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"))
+    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"), mesh.get("stl_arcs"))
     for fx in fixes:
         M.fix(**fx)
     for fx in buckling_fixes:
@@ -792,7 +857,7 @@ def buckling_check(spec, base):
     spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material or E_mpa + nu, yield_mpa (required unless the material has
     one), fixes, loads (see the module docstring), min_load_factor (default 3, labelled as a default), knockdown (0-1, multiplies the elastic
     factor; needed for thin curved shells), max_mesh_change (default 0.05), reversible (true: the reversed load must pass as well), modes (default 3), min_peak_yield_factor (first yield at the worst point, default
-    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, STL 0.5), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
+    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, STL 0.5, and 0.1, STL 0.2, where the peak has settled; given, it holds everywhere), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
     modes are solved too; false = it really is a frictionless guide), bonded (true: several solids in the file are one welded part)."""
     return _check(spec, base)[0]
 
@@ -843,10 +908,13 @@ def _check(spec, base, need_yield=True):
     if reversible and any(ld.get("constant") for ld in spec["loads"]):
         raise BadJob("solid_buckling: reversible with constant loads is not supported; write a second spec with the reversed load")
     name = spec.get("name", "buckling")
-    runs, M, fail = [], None, None
+    low = band if spec.get("stress_error_band") is not None else SC.STRESS_BAND_FACETS_SETTLED if least == STRESS_BAND_FACETS else SC.STRESS_BAND_SETTLED
+    constants = any(ld.get("constant") for ld in spec["loads"])
+    runs, models, M, fail = [], [], None, None
     facts, slivers = None, ""
     if isinstance(geo, (str, os.PathLike)) and str(geo).lower().endswith(".stl"):
         facts = stl_facts(geo)
+        SC.require_bonded(facts["pieces"], bonded, "solid_buckling")
         slivers = f"; the STL has {facts['slivers']} sliver facets (under {facts['sliver_mm']:.2g} mm high), its thinnest facet is {facts['thinnest_mm']:.2g} mm high"
     for h in (h1, h2):
         try:
@@ -860,7 +928,7 @@ def _check(spec, base, need_yield=True):
             else:
                 raise BucklingError("could not make a second mesh with at least 1.5 x the elements")
             if facts:
-                mesh["stl_corners"] = facts["corners"]
+                mesh["stl_corners"], mesh["stl_arcs"] = facts["corners"], facts["arcs"]
             flat = _no_area(mesh)
             if flat:
                 raise BucklingError(f"cannot be judged: {flat} mesh elements have no volume or a face without area{slivers}. Repair the file")
@@ -876,6 +944,7 @@ def _check(spec, base, need_yield=True):
                 raise BadJob(f"solid_buckling: meshing failed: {e}")
             raise
         r["maxh_mm"] = mesh.get("maxh_used", h)
+        models.append(M)
         if sy and not r["buckled_under_constant_load"]:
             r["yield_factor"] = M.yield_factor(sy, 1)
             r["reverse_yield_factor"] = sy / max(M.typical_stress(0.0, 1.0, -1), 1e-300) if reversible else None
@@ -974,21 +1043,41 @@ def _check(spec, base, need_yield=True):
                          "Does it stay straight under the load that is always there?", v >= bar, v, bar, ">=", "x constant load", perfect))
         pairs.append(("constant-load factor", c1, c))
     if sy:
-        pk, pk1 = fine["peak_yield_factor"], first["peak_yield_factor"]
-        alone = moved(pk1, pk)
-        v = alone / (1 + band)
-        res["judged"]["peak_yield"], res["judged"]["peak_yield_before_band"], res["stress_error_band"] = v, alone, band
+
+        def remesh(h, local):
+            mesh = SC.mesh_curved(geo, h, curvature=h1 / h, local=local)
+            if len(mesh["tets"]) > 1.5 * PEAK_TETS or _no_area(mesh):
+                return None
+            if facts:
+                mesh["stl_corners"], mesh["stl_arcs"] = facts["corners"], facts["arcs"]
+            Q = BucklingModel(**mesh, density=density)
+            for fx in spec["fixes"]:
+                Q.fix(**fx)
+            for ld in spec["loads"]:
+                Q.load(**ld)
+            Q.solve(E, nu)
+            if constants:
+                keep, Q.f, u = Q.f, Q.sets[True], Q.u
+                Q.solve(E, nu)
+                Q.u_sets, Q.f, Q.u = {True: Q.u}, keep, u
+            return Q
+        try:
+            peak, J = _settled_peak(models, remesh, runs[-1]["maxh_mm"], peak_bar, min((q for q in (lam, lam1) if q is not None), default=None), constants, sy / peak_bar, low, band)
+        except BucklingError:  # the finer mesh could not be solved: what there is counts, with the large band
+            peak, J = _settled_peak(models, None, 0.0, peak_bar, None, constants, sy / peak_bar, band, band)
+        pk, alone, v = (sy / max(q, 1e-300) for q in (peak["peak"], J["moved"], J["judged"]))
+        res["judged"]["peak_von_mises_mpa"], res["judged"]["peak_at"], res["judged"]["peak_settled"] = peak["peak"], peak["at"], J["settled"]
+        res["judged"]["peak_yield"], res["judged"]["peak_yield_before_band"], res["stress_error_band"] = v, alone, J["band"]
         names.append("peak_yield")
         rows.append(_row(f"No spot may yield below {peak_bar:g} x load: the worst one yields at {v:.3g} ({pk:.3g} on the finer mesh, less the change between the meshes, divided by "
-                         f"{1 + band:g}, the error band of a peak stress), {fine['peak_von_mises_mpa']:.3g} MPa against {sy:g} MPa."
-                         + (f" It would clear the limit without the band ({alone:.3g}), so the margin is INSIDE the known error: not shown to be safe. Finer fillets in the mesh do not "
-                            "lower the band; a thicker part, a larger radius or a stronger material does help." if v < peak_bar <= alone else "")
+                         f"{1 + J['band']:.3g}, the error band of a peak stress), {peak['peak']:.3g} MPa against {sy:g} MPa."
+                         + (f" It would clear the limit without the band ({alone:.3g}), so the margin is INSIDE the known error: not shown to be safe."
+                            + ("" if J["settled"] else " The large band counts because the peak is not shown to have settled; a smaller maxh_mm may show it.") if v < peak_bar <= alone else "")
                          + (f" The spec sets this limit below the load factor limit of {bar:g}." if peak_bar < bar else ""),
                          "Is every small part of it strong enough?", v >= peak_bar, v, peak_bar, ">=", "x load",
-                         f"largest von Mises stress at any node or quadrature point, all loads together. The error band {band:g} is "
-                         + ("set in the spec" if band > least else f"the worst this tool was measured low ({'1.41' if least == STRESS_BAND_FACETS else '1.34'} x) on parts with a known answer, "
-                            "plus an allowance; see docs/benchmarks/solid_buckling.md")
-                         + ". Only sharp inside corners, support rims and point supports, where elastic stress has no limit, count with the mean stress of their elements; fillets and holes "
+                         f"largest von Mises stress at any node or quadrature point, all loads together, with the bending that compression adds at {peak_bar:g} x the load. The error band is "
+                         + (f"{band:g}, set in the spec" if spec.get("stress_error_band") is not None else f"{low:g} where the peak has settled and {band:g} elsewhere, measured on parts with a known answer; see docs/benchmarks/solid_fea.md")
+                         + ". At sharp inside corners and support rims, where elastic stress has no limit, the stress of the section is led back to the edge from 1 and 2 (corners: 0.4 and 1) wall thicknesses away; fillets and holes "
                          "count in full, set min_peak_yield_factor lower if local yield there is acceptable"))
         if lam is None:
             pairs.append(("yield factor", first["yield_factor"], fine["yield_factor"]))

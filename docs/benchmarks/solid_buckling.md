@@ -93,8 +93,8 @@ against 44.7 straight-sided, where the finer straight mesh gives 52.8.
   The stress in it is the larger of the von Mises level exceeded in 1 % of the volume and the level exceeded in 10 % of the strain energy of the
   buckling mode, so a slim strut on a big block is judged on its own stress.
 - **Peak-yield row**: the worst spot must stay below yield at the limit (`min_peak_yield_factor`, default = `min_load_factor`), all loads together. The peak is the
-  larger of the quadrature-point values and the averaged values at all 10 nodes, and is raised by an error band of 40 % (STL 50 %), see "Known error of the peak
-  stress". Only the rim of a support, a point support and a sharp inside corner, where elastic stress has no limit, count with the volume-mean stress of the elements there.
+  larger of the quadrature-point values and the averaged values at all 10 nodes, and is raised by an error band of 10 % (STL 20 %) where it has settled and 40 % (STL 50 %) elsewhere, see "Known error of the peak
+  stress"; it includes the bending that compression adds at that load. Only the rim of a support, a point support and a sharp inside corner, where elastic stress has no limit, count with the volume-mean stress of the elements there.
   Holes and fillets count in full, which is strict: lower the key if local yield is acceptable there.
 - **Constant-load row**, when there is a constant load: that load alone must be the same factor away from buckling.
 - **Small-strain row**, only when it fails: typical stress / E at the required load above 5 % (rubber) is outside what this method means.
@@ -145,6 +145,9 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 | any JSON job file through the stand-alone verb | | refused | runs |
 
 ## Known error of the peak stress
+
+**Revised 2 Jan 2027.** The band below (40 %, STL 50 %) now holds only where the peak is not shown to have settled; where it is, 10 % (STL 20 %). Up to three extra meshes, finer at the peak, try to show that. The peak also includes the bending that compression adds at the required load, stress at
+support rims and sharp corners is led back from a distance, and flat faces count as a corner from 10 degrees of turn (STL: 25), no longer 75. Rules and measurements: section 4 of docs/benchmarks/solid_fea.md. What follows is the measurement of 1 Jan behind the large band.
 
 Found on real parts, 1 Jan 2027: the corner test took the coarse facets of a fillet (turning more than 40 degrees) for a sharp corner and gave their elements the mean stress. The peak came out
 21-26 % low with no allowance, and only the change between the meshes, which can be next to nothing, stood between that and a pass.

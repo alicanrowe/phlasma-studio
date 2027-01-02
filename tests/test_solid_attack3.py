@@ -1,5 +1,5 @@
 """Third adversarial review, 2 Jan 2027: solid_fea.static_check and the new parts of solid_bolted_fe, solid_plastic and solid_buckling. Every test states the RIGHT answer; the ones marked
-strict xfail still fail: remove the mark with the fix. Simulation only, nothing built."""
+strict xfail still fail: remove the mark with the fix. Findings 2 to 7 were fixed on 2 Jan 2027. Simulation only, nothing built."""
 import math
 
 import pytest
@@ -46,7 +46,6 @@ def test_1_tapped_standoff_is_judged(tmp_path):
     assert not r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 2: the buckling row is one coarse mesh x 0.9, here 3 x too stiff")
 def test_2_thin_panel_has_buckled(tmp_path):
     """400 x 100 x 1 panel, all four edges held out of plane, pressed along its length at 96 MPa. Simply supported plate: 4 pi^2 E / (12 (1 - nu^2)) (t / b)^2 = 74 MPa, a factor of 0.77"""
     L, b, t = 400, 100, 1.0
@@ -56,7 +55,6 @@ def test_2_thin_panel_has_buckled(tmp_path):
     assert not r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 3: two flat faces that meet at less than 75 degrees of turn are not a sharp corner, and no row says so")
 def test_3_sharp_bend_of_74_degrees(tmp_path):
     """bar 10 x 20 bent by 74 degrees with a sharp inside corner, 560 N across its free end. With a real radius of 0.2 mm there (the one the tool assumes) a separate mesh of 3574 elements, plane strain,
     gives 445 MPa, with 1 mm 224 MPa, against a yield of 250. At 78 degrees the tool itself refuses it with a factor under 0.5"""
@@ -72,7 +70,6 @@ def test_3_sharp_bend_of_74_degrees(tmp_path):
     assert not bend(74)["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 4: several solids are welded together unless the job says bonded: false; the other solid checks refuse until the job answers")
 def test_4_loose_strips_are_not_one_bar(tmp_path):
     """two 5 mm strips lying on each other, 2 solids in the file, nothing said about a joint. Loose they share the load: 6 (P / 2) L / (b t^2) = 227 MPa, a factor of 1.10; as one bar it is half of that"""
     P = 378.0
@@ -85,7 +82,6 @@ def test_4_loose_strips_are_not_one_bar(tmp_path):
     assert not r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 5: peak stress is that of the straight shape; the buckling row does not add bending that grows with the axial load")
 @pytest.mark.parametrize("tool", ["static", "buckling"])
 def test_5_strut_with_side_load_yields_below_the_factor(tmp_path, tool):
     """cantilever 20 x 10 x 300, axial P = Pcr / 2.5 and side load H at the tip. First yield of the elastic beam-column, P / A + H tan(kL) / (k W) with k = sqrt(n P / E I), comes at n = 1.28, not 1.5"""
@@ -104,7 +100,6 @@ def test_5_strut_with_side_load_yields_below_the_factor(tmp_path, tool):
     assert not r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 6: the 40 % band on top of the default 1.5 asks for a true margin of 2.1 (STL 2.25) before any mesh change, so no part with a true margin of 2 can pass")
 def test_6_plate_with_a_hole_and_a_margin_of_two(tmp_path):
     """steel plate 120 x 40 x 6, hole d 10 in the middle, pulled by 10.2 kN. Net section 56.7 MPa x Kt 2.42 (3 - 3.14 q + 3.667 q^2 - 1.527 q^3, q = d / width, Peterson) = 137 MPa against 275"""
     q, F = 10 / 40, 10200.0
@@ -113,9 +108,65 @@ def test_6_plate_with_a_hole_and_a_margin_of_two(tmp_path):
     assert r["pass"]
 
 
-@pytest.mark.xfail(strict=True, reason="finding 7: an unfilleted ductile bracket is held to yield at an assumed 0.2 mm radius, so it needs a nominal margin of about 8")
 def test_7_square_steel_angle_with_a_nominal_margin_of_five(tmp_path):
-    """6 mm steel angle, 40 wide, square inside corner, said to be ductile, static load. Root bending 6 F 44 / (40 x 6^2) is a fifth of yield, and the plastic moment is reached at 7.5 x the load"""
+    """6 mm steel angle, 40 wide, square inside corner, said to be ductile, static load. Root bending 6 F 44 / (40 x 6^2) is a fifth of yield, and the plastic moment is reached at 7.5 x the load.
+    Refused until the job accepts a small yielded spot; then the section beside the corner is judged, so the same angle at 0.95 of yield in the root stays refused, and a brittle one is no such case"""
+    from phlasma.core.jobs import BadJob
     F = 275 / 5 * 40 * 6 ** 2 / 6 / 44
-    r = static(tmp_path, box(0, 0, 0, 50, 40, 6) + box(0, 0, 0, 6, 40, 60), yield_mpa=275, maxh_mm=6, fixes=[{"select": at("x", 0)}], loads=[{"select": at("x", 50), "force": [0, 0, -F]}])
-    assert r["pass"]
+
+    def angle(k=1.0, **kw):
+        r = static(tmp_path, box(0, 0, 0, 50, 40, 6) + box(0, 0, 0, 6, 40, 60), yield_mpa=275, maxh_mm=6, fixes=[{"select": at("x", 0)}], loads=[{"select": at("x", 50), "force": [0, 0, -k * F]}], **kw)
+        return r, dict(zip(r["result"]["row_names"], r["rows"]))
+    r, rows = angle()
+    assert not r["pass"] and "corner_radius_mm" in rows["sharp_corners"]["text"] and "corner_yielding" in rows["sharp_corners"]["text"]
+    r, rows = angle(corner_yielding="accept")
+    assert r["pass"] and 5 / 1.4 / 1.15 < rows["factor_of_safety"]["value"] < 5 and "not for loads that repeat" in rows["sharp_corners"]["text"]
+    r, rows = angle(5 / 0.95, corner_yielding="accept", min_factor_of_safety=1)
+    assert not rows["factor_of_safety"]["pass"] and not r["pass"]
+    for bad in ({"corner_yielding": "accept", "material_kind": "brittle"}, {"corner_yielding": True}):
+        with pytest.raises(BadJob, match="corner_yielding"):
+            angle(**bad)
+
+
+def test_8_flange_held_at_its_bolt_holes(tmp_path):
+    """pipe 40 x 32 with a 10 mm flange and an r 4 fillet, held all through its four bolt holes, 5000 N across its end. Away from the holes' rims (over 1 mm) a mesh of 22000 elements has its peak
+    on the fillet, 113 MPa per 4581 N. Right at the rims elastic stress is endless; it used to grow with every mesh (125, 154, 195 MPa)"""
+    f = bd.extrude(bd.Circle(40), 10) + bd.Pos(0, 0, 10) * bd.extrude(bd.Circle(20), 50)
+    f = f.solid().fillet(4, [e for e in f.edges() if e.geom_type == bd.GeomType.CIRCLE and abs(e.center().Z - 10) < 1e-3 and e.radius < 21]) - bd.extrude(bd.Circle(16), 60)
+    spots = [(29 * math.cos(q), 29 * math.sin(q)) for q in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4)]
+    for x, y in spots:
+        f = f - bd.Pos(x, y, 0) * bd.extrude(bd.Circle(4), 10)
+    job = {"maxh_mm": 10, "fixes": [{"select": {"box": [[x - 4.1, y - 4.1, -1], [x + 4.1, y + 4.1, 11]]}} for x, y in spots], "loads": [{"select": at("z", 60), "force": [5000, 0, 0]}]}
+    r = static(tmp_path, f, yield_mpa=275, **job)
+    assert r["pass"] and 0.95 < r["result"]["runs"][-1]["judged_stress_mpa"] / (113 * 5000 / 4581) < 1.25
+
+
+@pytest.mark.parametrize("turn", [15, 45, 90, 120, 180])
+def test_corner_power_solves_the_wedge(turn):
+    from phlasma.cad import solid_common as SC
+    a, q = math.radians(180 + turn), 1 - float(SC.corner_power(turn))
+    assert abs(math.sin(q * a) + q * math.sin(a)) < 1e-9 and (turn != 90 or abs(q - 0.5445) < 1e-4)
+
+
+def test_growth_of_bending_bound_and_solution(tmp_path):
+    """far from buckling the growth of bending is bounded by 1 + 1.5 P / Pcr: above tan(x) / x (side load on a cantilever) and 1 / cos(x) (moment all along). Nearer, the solved state meets the exact
+    beam-column"""
+    from phlasma.cad import solid_common as SC
+    for k in range(1, 201):
+        q = BU.FAR_FROM_BUCKLING * k / 200
+        x = math.pi / 2 * math.sqrt(q)
+        assert 1 + 1.5 * q >= max(math.tan(x) / x, 1 / math.cos(x))
+    L, b, h, E = 300.0, 20.0, 10.0, 205e3
+    EI, W = E * b * h ** 3 / 12, b * h * h / 6
+    bd.export_step(box(0, 0, 0, b, h, L), str(tmp_path / "p.step"))
+    Pcr, H = math.pi ** 2 * EI / (4 * L ** 2), 100.0
+    for share in (0.3, 0.7):
+        P = share * Pcr
+        M = BU.BucklingModel(**SC.mesh_curved(str(tmp_path / "p.step"), 8))
+        M.fix(at("z", 0))
+        M.load(at("z", L), force=[0, H, -P])
+        M.solve(E, 0.3)
+        k = math.sqrt(P / EI)
+        v = M.second_order(1.0)
+        assert SC.read_peak(M, [v], M.von_mises)["peak"] == pytest.approx(P / (b * h) + H * math.tan(k * L) / k / W, rel=0.05)
+        assert M.second_order(1.1 / share) is None  # past buckling

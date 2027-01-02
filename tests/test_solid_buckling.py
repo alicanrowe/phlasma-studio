@@ -635,8 +635,8 @@ def test_part_over_yield_at_a_fillet_fails_and_a_sound_one_passes(tmp_path):
     for over, ok in ((1.3, False), (1.06, False), (1 / 1.7, True)):  # 1.06 passed until 1 Jan 2027
         r = SB.buckling_check({**s, "yield_mpa": STEP_PEAK / over}, str(tmp_path))
         q = rows_of(r)["peak_yield"]
-        assert q["pass"] == ok and r["pass"] == ok and "1.4, the error band" in q["text"] and q["value"] < 1 / over
-    inside = rows_of(SB.buckling_check({**s, "yield_mpa": STEP_PEAK * 1.2}, str(tmp_path)))["peak_yield"]
+        assert q["pass"] == ok and r["pass"] == ok and "the error band" in q["text"] and q["value"] < 1 / over
+    inside = rows_of(SB.buckling_check({**s, "yield_mpa": STEP_PEAK * 1.06}, str(tmp_path)))["peak_yield"]  # a settled peak still keeps 10 %
     assert not inside["pass"] and "INSIDE the known error" in inside["text"]
     wide = SB.buckling_check({**s, "yield_mpa": STEP_PEAK * 1.7, "stress_error_band": 1.0}, str(tmp_path))
     assert not rows_of(wide)["peak_yield"]["pass"]
