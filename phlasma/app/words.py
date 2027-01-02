@@ -680,7 +680,7 @@ def dress(v, root):
     if f and v["status"] == "failed":
         f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
-        f["cause"] = _cause(v, job, f.get("fixes") or [], unit)
+        f["cause"] = _cause(v, job, f.get("fixes") or [], unit) or f.get("weak")
         if bad:
             f["reason"] = f"{bad[0]['name']}? No: it has {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}? No: it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
@@ -692,7 +692,7 @@ def dress(v, root):
             have = {s["id"] for s in v.get("sims") or []}
             f["chart"] = f["chart"] if f["chart"] in have else None
     if isinstance(unit, units.Units):
-        for o, k in [(v, "nearest"), (v, "caveat"), (v, "context_note"), *((c, "reason") for c in v.get("checks") or [])]:
+        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v, "context_note"), *((c, "reason") for c in v.get("checks") or [])]:
             if o.get(k):
                 o[k] = units.say(o[k], unit)
         for q in v.get("sims") or []:

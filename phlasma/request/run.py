@@ -1348,6 +1348,8 @@ def _moves(spec, tops):
     share, t, r = max(near, key=lambda x: (x[0], -x[2]["mass_g"]))
     share = min(share, 0.95)                                      # the quick mesh may have passed what the final one did not
     lack, out, up, down = SPARE / share, [], lambda v, s: round(math.ceil(v / s - 1e-9) * s, 6), lambda v, s: round(math.floor(v / s + 1e-9) * s, 6)
+    inch = bool(re.search(r"\d\s*(?:in\b|inch|\"|\u201d)", str(spec.get("text") or "")))
+    long, thick = (6.35, 1.5875) if inch else (5.0, 1.0)          # a quarter and a sixteenth of an inch for whoever works in them
     extra = max(t.need("strength (main)"), t.asked)               # how much lower the final mesh may read this kind of part
 
     def put(name, was, tos, change, most=MOST_MOVE):
@@ -1375,7 +1377,7 @@ def _moves(spec, tops):
                 out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
     for n, d in enumerate(spec.get("stated_dims") or []):
         if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
-            put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, 1.0), up(d["value"] * (lack * extra) ** 0.5, 1.0)], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
+            put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, thick), up(d["value"] * (lack * extra) ** 0.5, thick)], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
     held = next((i for i in spec.get("interfaces") or [] if i.get("role") == "fixed" and i.get("normal")), None)
     on = next((i for i in spec.get("interfaces") or [] if f and i["id"] == loads[0]["on"]), None)
     if held and on:
@@ -1389,12 +1391,12 @@ def _moves(spec, tops):
                 next(i for i in s["interfaces"] if i["id"] == on["id"])["at"][k] = round(math.copysign(to - tip, at), 6)
                 if have:
                     s["size_mm"]["xyz"[k]] = {q: (to if q in ("eq", "max") else v) for q, v in full.items()}
-            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, 5.0), down(abs(at) / lack / extra + tip, 5.0)], shorter)
+            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, long), down(abs(at) / lack / extra + tip, long)], shorter)
         high = {"x": "z", "z": "x", "y": "z"}["xyz"[k]]
         tall = (spec.get("size_mm") or {}).get(high, {})
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
-            put(f"size_mm.{high}", was_h, [up(was_h * lack, 5.0), up(was_h * lack * extra, 5.0)], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
+            put(f"size_mm.{high}", was_h, [up(was_h * lack, long), up(was_h * lack * extra, long)], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
     return out, (share, t, r)
 
 
@@ -1459,6 +1461,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 break
     if not out and spec.get("loads") and not spec.get("solid"):
         moves, top = _moves(spec, tops)
+        judge.tried_moves = [m[0] for m in moves]
         for m in moves:
             if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log)):
                 out.append(got)
@@ -1483,7 +1486,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 break
     close = [(r["mass_g"], str(r["params"]), t, r, bad) for t in tops for r in t.seen.values() if "error" not in r for bad in [[w for w in r["rows"] if not w["ok"]]]
              if bad and all(w["name"].startswith("strength") for w in bad)]
-    for m in _stronger(spec) if close and not out else []:        # a design that only its strength stops: the same shape in the stronger material, one final judge and no search
+    for m in _stronger(spec) if close and all(o["change"] == "loads.0.force_n" for o in out) else []:        # a design that only its strength stops: the same shape in the stronger material, one final judge and no search
         from .matdb import MATERIALS as tab
         s2, up = {**copy.deepcopy(spec), "material": m}, tab[m]["sy"] / tab[spec["material"]]["sy"]
         for *_, t, r, bad in sorted(close, key=lambda x: x[:2]):
@@ -1492,7 +1495,7 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 if "error" not in fin and all(w["ok"] for w in fin["rows"]):
                     out.append({"change": "material", "from": spec.get("material"), "to": m, "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"], "plain": f"{m} instead of {spec.get('material')}"})
                 break
-        if out:
+        if out and out[-1]["change"] == "material":
             break
     for m in _stronger(spec) if not out else []:                  # one change that works is enough; another material is the dearest to search
         r = _try_spec({**copy.deepcopy(spec), "material": m}, stages, judge, log, seed, f"material {m}")
@@ -1909,6 +1912,7 @@ def _bent(spec, stages, opts):
         s["assumed"] = [a for a in s.get("assumed") or [] if a is not was] + [{"key": "material", "value": key, "why": why}]
     s.update(material=key, process="sheet")
     if _too_thin(s, key):
+        opts["not_bent"] = True
         return None
     s["assumed"] = (s.get("assumed") or []) + [{"key": "process", "value": "sheet", "why": "the request names no process; this shape is one thickness throughout, so it is bent from sheet and not milled from a block"}]
     try:
@@ -1978,7 +1982,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         got = _hunt(flat[0], flat[1], doc, stages, judge, opts, log, budget, seed, more, "sheet")
         if got[2] is None:
             log("sheet", passes=False)
-            got, judge.top = None, None
+            got, judge.top, opts["not_bent"] = None, None, True
             doc.pop("grades", None)
     if got is not None:
         cands, out_of_shape, left_out = flat[1], [], []
@@ -1989,6 +1993,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     left_out += [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": "not judged: the time limit was reached, or it could not be set up (see the log)", "best_mass_g": None, "designs_judged": 0} for c in cands if c["id"] not in {t.cand["id"] for t in tops}]
     judge.show = None
+    if opts.get("not_bent"):
+        doc["not_bent"] = True
     if win is not None:
         try:
             doc["pull"] = pulled(win, rec, fin)
@@ -2014,6 +2020,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         elif str(opts.get("relax", True)).lower() not in ("false", "0"):
             judge.stop_at = time.time() + more * RELAX_S
             d["would_pass_with"] = relaxations(spec, tops, stages, judge, log, seed)
+            d["tried"] = getattr(judge, "tried_moves", [])
             m = next((r for r in d["would_pass_with"] if r["change"] == "max_mass_g"), None)
             if m and (d.get("blocking") or {}).get("name") == "mass":
                 d["best_value"] = m["mass_g"]

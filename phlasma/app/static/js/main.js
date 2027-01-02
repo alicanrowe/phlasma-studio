@@ -468,7 +468,7 @@ function finished(s) {
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
   const kg = v.status === 'verified' && weighs(v); if (kg) kids.push(h('p', { class: 'weighs' }, 'Weighs ', h('b', { text: kg }), '.'));
   for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
-  if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
+  if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })]), ...(v.taller ? [' ', h('button', { type: 'button', class: 'link', onclick: () => run(v.taller.set), text: regroup(v.taller.text) })] : [])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
   const acts = [], report = broken && v.files?.find((f) => /report\.html$/.test(f.path));
   if (report) acts.push(h('a', { class: 'line', href: api.file(v.id, report.path), target: '_blank', rel: 'noopener', text: 'Report' }));

@@ -12,6 +12,7 @@ import threading
 
 from . import anchors, make_spec, taken
 from .make_spec import material
+from ..request.units import G0
 from .runs import _obj, _read, _write
 
 PATIENCE = 1.5          # times run.py's clock guards: here someone sees it work and can stop it, and other runs may share the machine. MY CHOICE
@@ -655,6 +656,9 @@ def build(root, a, run):
         new = {k: x for k, x in more["set"].items() if x != (m.get("params") or {}).get(k)}
         size = _list([f"{make_spec.hold_label(k).lower()} {_mm(x)}" for k, x in new.items()]) if len(new) < 3 else "a little larger all over"
         v["roomier"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in more["set"].items()}, "text": f"Give it more room: {size}, about {_weight(more['mass_g'])}", "run": True}
+    t = (m.get("pull") or {}).get("taller")
+    if status == "verified" and t:
+        v["taller"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in {**make_spec.held(job), **t["set"]}.items()}, "text": f"Make the back leg {t['by_mm']:g} mm taller, about {_weight(t['mass_g'])}", "run": True}
     if status == "failed" and parts:
         v["nearest"] = "This is the closest design that was tried. It doesn\u2019t do what you asked, so there are no files to make it from."
         v["context_note"] = v["nearest"]
@@ -708,7 +712,29 @@ def failure(m, run, failed, status, N):
         more.append("The search ran out of time, so a longer one may still find a design. Press \u201cTry again\u201d when the computer is less busy.")
     if m.get("grades"):
         more.append(f"Your request names no grade, so {_list([material(g['material']) for g in m['grades']])} were each tried.")
-    return {"title": f"{len(failed)} check{'s' if len(failed) != 1 else ''} failed" if failed else "No shape passes", "reason": failed[0]["name"] if failed else _plainly(raw), "detail": raw, "feedback": more, "checks": [c["id"] for c in failed], "fixes": []}
+    return {"title": f"{len(failed)} check{'s' if len(failed) != 1 else ''} failed" if failed else "No shape passes", "reason": failed[0]["name"] if failed else _plainly(raw), "detail": raw, "feedback": more, "checks": [c["id"] for c in failed], "fixes": [], "weak": _weak(m)}
+
+
+def _weak(m):
+    """{"text", "keys"}: why the closest design breaks, where its strength is what fails: the place, the stress there and the most it may be"""
+    from ..request.matdb import MATERIALS
+    spec = m.get("spec") or {}
+    mat = MATERIALS.get(spec.get("material"))
+    r = min((r for r in m.get("rows") or [] if r["name"].startswith("strength (") and not r.get("ok") and isinstance(r.get("margin"), (int, float))), key=lambda r: r["margin"], default=None)
+    s = r and re.search(r"von Mises ([\d.]+) MPa.*? at \(([-\d., ]+)\)", r.get("method") or "")
+    if not s or not mat:
+        return None
+    at, where = [float(x) for x in s[2].split(",")], "at its most loaded spot"
+    hold = next((f for f in spec.get("interfaces") or [] if f.get("role") == "fixed" and f.get("normal")), None)
+    if "beside the washer" in r["method"]:
+        where = "beside a screw"
+    elif hold and str((m.get("diagnosis") or {}).get("candidate")).startswith("angle"):
+        k, t = "xyz".index(hold["normal"][1]), max([v for n, v in ((m.get("diagnosis") or {}).get("params") or {}).items() if n in ("t", "t_fixed", "t_load")], default=0)
+        face = (hold.get("at") or [0, 0, 0])[k] or 0
+        where = "in the corner, where the arm meets the back" if t and abs(at[k] - face) <= 2.5 * t else "along the arm"
+    name, most, n = material(spec["material"]), mat["sy"] / r["limit"], float(s[1])
+    what = f"{name[:1].upper() + name[1:]} splits along the grain {where}" if mat["family"] == "wood" else f"It is too weak {where}"
+    return {"text": f"{what}: {n:.2g} MPa there, and {most:.2g} MPa is the most this part may take.", "keys": [], "key": None, "label": ""}
 
 
 def _list(ws):
@@ -752,7 +778,22 @@ def caveat(m, spec):
         return "Your request gives no load, so its strength isn\u2019t checked. Say what it holds, like \u201cholds 200 N\u201d, to have that worked out."
     if spec.get("process") == "fdm":
         return "A print is weakest between its layers, and that is what the strength here counts on. Your printer and its settings can still give less." + (" " + to if to else "")
-    return to
+    return " ".join(x for x in (to, _pull(m)) if x)
+
+
+def _pull(m):
+    """how hard the screws are pulled out of what they sit in, and what a taller back leg would make of it: nothing here can check a plug, so the number is what someone needs to choose one"""
+    p = m.get("pull") or {}
+    if not p.get("each_n"):
+        return ""
+    who = "The screw" if p["screws"] == 1 else "Each screw" if p["hardest"] >= p["screws"] else "The screw that works hardest"
+    t = p.get("taller")
+    return f"{who} is pulled out with about {_two(p['each_n'])} N, so choose plugs for that." + (f" With a back leg {t['by_mm']:g} mm taller it is about {_two(t['each_n'])} N." if t else "")
+
+
+def _two(x):
+    """two figures: the pull is an estimate"""
+    return f"{float(f'{x:.2g}'):,.0f}" if x >= 10 else f"{x:.2g}"
 
 
 def notes(m, job):
@@ -777,6 +818,12 @@ def notes(m, job):
     warn = [_plainly(re.sub(r"^(?:main|[\w.-]+): ", "", str(w))) for w in m.get("warnings") or []]
     if isinstance(job.get("spec"), dict) and job.get("facts") is not None and make_spec.edits(job):
         warn.append("You changed this part after it was read, so the second reading of your words no longer applies and wasn\u2019t checked against it.")
+    if m.get("not_bent") and m.get("status") == "verified":
+        warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
+    p = m.get("pull") or {}
+    if p.get("each_n"):
+        how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
+        warn.append(f"Pull on the wall screws: up to {_two(p['each_n'])} N each. That is {how}. Tightening isn\u2019t counted.")
     if warn:
         out.append({"id": "warnings", "title": "Worth knowing", "items": list(dict.fromkeys(warn))})
     return out
@@ -876,6 +923,35 @@ def _drawn(root, spec, c, params, sub, ins):
     return {"parts": parts, "joints": joints, "dims": dims(spec, c["design"], params, parts[0]["bbox"], N, [k for k, v in c["free"].items() if k in make_spec.PARAM and _searched(v)])}
 
 
+def _put(w, by, spec):
+    """the job keys and values of one change run.py found (or of two together), {} when the sentence has no place for it"""
+    put = {}
+    for c in [w, *([w["also"]] if w.get("also") else [])]:
+        p, to = str(c["change"]).split("."), c["to"]
+        if p[0] == "loads" and p[-1] == "force_n":
+            i = by.get(f"load{p[1]}") or {}
+            put[f"load{p[1]}"] = round(to / (G0 if i.get("unit") == "kg" else 1.0), 4)
+        elif p[0] == "interfaces" and p[-1] == "screw":
+            put[f"i{p[1]}_screw"] = to
+        elif p[0] == "stated_dims":
+            put[f"dim_{p[1]}"] = to
+        elif p[0] == "interfaces" and p[-1] == "at":
+            n = next(n for n, f in enumerate(spec["interfaces"]) if f["id"] == p[1])
+            put[f"i{n}_reach"] = to
+        elif p[0] == "size_mm" and len(p) == 2:
+            key = next((q for q in (f"size_{p[1]}", f"size_{p[1]}_max") if q in by), None)
+            if key is None:
+                return {}
+            put[key] = to
+            on = next((n for n, f in enumerate(spec["interfaces"]) if spec.get("loads") and f["id"] == spec["loads"][0]["on"]), None)
+            at = by.get(f"i{on}_reach")
+            if at and at["label"] and p[1] == next((f["normal"][1] for f in spec["interfaces"] if f.get("role") == "fixed" and f.get("normal")), ""):          # the load stays as far from the end as it was
+                put[f"i{on}_reach"] = round(to - (c["from"] - at["value"]), 4)
+        else:
+            return {}
+    return put if put and all(k in by for k in put) else {}
+
+
 def cures(root, job):
     """single changes that were seen to pass while the run looked for them: [{text, set, change}], and a note. A smaller safety margin is never offered"""
     from .words import value_of
@@ -891,16 +967,24 @@ def cures(root, job):
             put = {f"size_{a}_max": s["max"] for a, s in (w.get("to") or {}).items() if f"size_{a}_max" in by and isinstance(s.get("max"), (int, float))}
             if put:
                 out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v)}" for q, v in put.items()]), "set": put, "change": 0.3, "says": "A design this size passed while it was looked for."})
+        elif (put := _put(w, by, m["spec"])):
+            first = next(iter(put))
+            said = [say(by[q], by[q]["value"], v) for q, v in put.items() if not (q.endswith("_reach") and len(put) > 1)]
+            out.append({"text": " and ".join([said[0], *(x[:1].lower() + x[1:] for x in said[1:])]), "set": put, "change": round(abs(w["to"] / w["from"] - 1), 4) if isinstance(w["to"], (int, float)) else 0.1 if by[first]["source"] != "stated" else 0.3, "says": "A design with this passed while it was looked for."})
         elif k in by:
             now = m["spec"]["material"] if k == "material" else w["from"]
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "says": "A design with this passed while it was looked for."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
     loads = [k for k in by if re.match(r"load\d+$", k)]
-    if bad and len(loads) == 1 and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
+    if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
         to = math.floor(i["value"] * f / i["step"]) * i["step"]
         if 0.5 <= f < 1 and to >= i["min"]:
             out.append({"text": say(i, i["value"], to), "set": {i["key"]: round(to, 6)}, "change": round(1 - f, 4), "says": "Worked out from the closest design, which carries this much."})
+    tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}
+    had = [w for w, k in tried.items() if any(str(t).startswith(k) for t in d.get("tried") or [])]
+    if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
+        note = (note + f" Nothing {' or '.join(had)} in {material(m['spec']['material'])} held the load.").strip()
     return sorted(out, key=lambda f: f["change"]), note
 
 

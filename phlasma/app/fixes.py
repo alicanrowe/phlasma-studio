@@ -321,6 +321,25 @@ def _full(app, root, fix):
     return rid
 
 
+def _prove(app, root, found, t0, save):
+    """run the first few of `found` in full; one that fails is taken out"""
+    full, slowest = 0, 0.0
+    for f in list(found):
+        if full == VERIFY or time.time() - t0 + slowest > TOTAL_S:
+            break
+        t1 = time.time()
+        try:
+            f["run"] = _full(app, root, f)
+        except Exception:  # noqa: BLE001 - a candidate that breaks is not a fix
+            f["run"] = None
+        if f["run"]:
+            f["result"], full = "verified", full + 1
+        else:
+            found.remove(f)
+        slowest = max(slowest, time.time() - t1)
+        save("searching")
+
+
 def search(root):
     """find the fixes of one failed or refused run, writing fixes.json as they come"""
     t0, app = time.time(), _read(os.path.join(root, "app.json"))
@@ -334,7 +353,9 @@ def search(root):
         from . import make_view
         got, note = make_view.cures(root, app["job"])
         found += [{**f, "result": "buildable", "run": None} for f in got]
-        note = note if found or note else "This kind of part has no search for fixes yet."
+        save("searching")
+        _prove({**app, "job": {k: v for k, v in app["job"].items() if v is not None}}, root, found, t0, save)
+        note = note if found or note else "No single change that was tried cures this."
         save("done")
         return 0
     if app["verb"] not in HELPS:
@@ -361,21 +382,7 @@ def search(root):
     far.sort(key=lambda f: f["change"])
     found.sort(key=lambda f: (f["change"], f["text"]))
     del found[SHOW:]
-    full, slowest = 0, 0.0
-    for f in list(found):
-        if full == VERIFY or time.time() - t0 + slowest > TOTAL_S:
-            break
-        t1 = time.time()
-        try:
-            f["run"] = _full({**app, "job": job}, root, f)
-        except Exception:  # noqa: BLE001 - a candidate that breaks is not a fix
-            f["run"] = None
-        if f["run"]:
-            f["result"], full = "verified", full + 1
-        else:
-            found.remove(f)
-        slowest = max(slowest, time.time() - t1)
-        save("searching")
+    _prove({**app, "job": job}, root, found, t0, save)
     if not found and not note:
         note = f"No single change cures this. {tried} designs were tried, and safety margins were left alone."
         if far:

@@ -20,6 +20,7 @@ def _material(v):
 ROWS = [  # (key, words in the record's reason, the line: str.format with v (the value with mm), raw (as it is), m (the match in the reason)); "" says nothing
     (r"material$", r"names no material|no material stated", lambda v, m, k: f"Material: {_material(v)}, because you didn\u2019t name one." if v else ""),
     (r"material$", r"'(.+?)' is taken as", lambda v, m, k: f"Material: {_material(v)}, because you said only \u201c{m[1]}\u201d."),
+    (r"process$", r"one thickness throughout", lambda v, m, k: "How it\u2019s made: bent from sheet, because you didn\u2019t say and it is one thickness all over. Milling it from a block would turn most of the block into chips."),
     (r"process$", r"", lambda v, m, k: f"How it\u2019s made: {({'cnc': 'machined', 'laser': 'laser cut', 'sheet': 'bent from sheet', 'fdm': '3D printed'}).get(v, v)}, because you didn\u2019t say."),
     (r"loads$|context\.things$|units$|orientation$|size\.order$|base\.\w$|context\.(?:grid|held_mm|length_meaning|screw_length|clears_mm|pivot|motor|bearing|\w+_screw(?:_mm)?)$|approximate$", r"", lambda v, m, k: ""),
     (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. That is 8 times the screw\u2019s thickness, or less where there isn\u2019t room." if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
