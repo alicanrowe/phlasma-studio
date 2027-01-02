@@ -9,7 +9,7 @@ from phlasma.app import make_view, words, working, wrong
 def test_a_spring_is_made_to_push_what_was_asked():
     from phlasma.cad import spring
     for F, y, d, C in ((40, 15, 1.5, 11.7), (12, 8, 1.0, 9), (300, 25, 4.0, 7)):
-        s = spring.design(F, y, d, C, 76850.0, 0.15)
+        s = spring.design(F, y, d, C, 76850.0, 0.15, aim=True)
         assert abs(s["k"] * y / F - 1) < 0.004 and (s["Na"] * 4) % 1 == 0 and s["C"] == pytest.approx(s["D"] / d)
 
 

@@ -33,12 +33,13 @@ def sut(d):
     return A_MPA / d ** M_EXP
 
 
-def design(F, y, d, C, G_mpa, clash):
+def design(F, y, d, C, G_mpa, clash, aim=False):
+    """a spring of this wire and index. `aim`: its width is then set so that it pushes F at y, which whole quarter turns alone would miss by up to a few percent"""
     D = C * d
     k_req = F / y
     Na = G_mpa * d ** 4 / (8 * D ** 3 * k_req)
     Na = max(round(Na * 4) / 4.0, 1.0)
-    if Na > 1.0:          # the quarter turn moved the stiffness by up to a few percent: the coil's width takes that back, so that the spring pushes what was asked
+    if aim and Na > 1.0:
         D = round((G_mpa * d ** 4 / (8 * k_req * Na)) ** (1 / 3), 2)
         C = D / d
     k = G_mpa * d ** 4 / (8 * D ** 3 * Na)
@@ -127,7 +128,7 @@ def spring(job, out, log, **opts):
         return (c["D"] - c["d"] >= min_id and shut_od(c, c["L0"] - c["Ls"]) <= od and 1 - tol <= lo * c["k"] * y / F and hi * c["k"] * y / F <= 1 + tol and 0.45 * sut(c["d"]) / (hi * c["tau_solid"]) >= nf * room
                 and 2.63 * c["D"] / alpha > c["L0"] * room and not (forcing > 0 and surge_hz(c, lo) < surge_n * forcing * room) and not (cycles >= FATIGUE_FROM and fatigue_n(c, F, fmin, hi) < fat_n * room))
     aim = math.floor((od - hole_play(od)) * 10 + 1e-9) / 10
-    sizes = [[design(F, y, d, (D - d) / d, G, clash) for d in WIRES if 4 <= (D - d) / d <= 12] for D in (round(aim - 0.1 * i, 1) for i in range(int(aim * 10)))]
+    sizes = [[design(F, y, d, (D - d) / d, G, clash, aim=True) for d in WIRES if 4 <= (D - d) / d <= 12] for D in (round(aim - 0.1 * i, 1) for i in range(int(aim * 10)))]
     tried = sum(map(len, sizes))
     best = None
     for room, (few, many) in ((ROOM, COILS), (1.0, COILS), (1.0, (1.0, math.inf))):
