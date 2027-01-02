@@ -510,7 +510,8 @@ def _biggest_drop(checks, was, rows):
     if not got:
         return ""
     _, name, r0, r1 = min(got)
-    return f"the biggest drop in margin is {low(name)}, from {'over 10\u00d7' if r0 > 10 else times(r0)} to {times(r1)} what\u2019s needed."
+    before = "over 10\u00d7" if r0 > 10 else times(r0)
+    return f"the biggest drop in margin is {low(name)}, from {before} to {times(r1)} what\u2019s needed."
 
 
 def compare(new, old, unit=None):
