@@ -236,13 +236,57 @@ def recover(V, F, real_flats=False, free=True):
 
     def take(kind, s):
         face[s] = len(kinds)
+        for _ in range(20):  # skewed facets at a pole or a seam turn far, yet all their corners lie on the surface and it bulges out no further than under one allowed step (twice that with the face on all three sides)
+            on = face == len(kinds)
+            near = np.bincount(f[on[g]], minlength=nf) + np.bincount(g[on[f]], minlength=nf)
+            t = np.nonzero((face == -1) & (near >= 2))[0]
+            if len(t):
+                x = V[F[t]].reshape(-1, 3)
+                off = np.linalg.norm(_place(kind, x)[0] - x, axis=1).reshape(-1, 3).max(axis=1)
+                y, n = _place(kind, C[t])
+                side = np.sign(np.einsum("ij,ij->i", _place(kind, C[s])[1], N[s]).sum())
+                t = t[(off < 2 * grain) & (np.linalg.norm(y - C[t], axis=1) < np.where(near[t] == 3, 2, 1) * (1 - math.cos(math.radians(MAX_STEP / 2))) * _radius(kind)) & (side * np.einsum("ij,ij->i", n, N[t]) > 0.3)]
+                t = t[np.bincount(plane_of[t], minlength=nf)[plane_of[t]] == np.bincount(plane_of, minlength=nf)[plane_of[t]]]  # an end cap is one flat, its corner triangles are not part of the side
+            if not len(t):
+                break
+            face[t] = len(kinds)
         kinds.append(kind)
+
+    def choose(s, x, c, share=1.0):
+        """ball or surface of revolution through the corners x of facets s; a ball also goes through the two rims of a hole, so the normals decide"""
+        best, least = None, np.inf
+        for kind in (_ball(x), _turned(x, c[s], N[s], A[s])):
+            if kind is None or not _radius(kind) < 50 * size:
+                continue
+            for again in range(2):
+                if fits(kind, s).mean() >= share:
+                    off = float((A[s] * (1 - np.abs(np.einsum("ij,ij->i", _place(kind, C[s])[1], N[s])))).sum() / A[s].sum())
+                    if off < 0.8 * least:
+                        best, least = kind, off
+                    break
+                kind = _tuned(kind, x)
+        return best
+
+    def spread(t):
+        return (N[t] @ N[t].T if len(t) < 2000 else N[t[::len(t) // 1000]] @ N[t].T).min() < math.cos(math.radians(40))
 
     if not real_flats:
         size_of = np.bincount(plane_of)
         members = np.argsort(plane_of, kind="stable")
         start = np.r_[0, np.cumsum(size_of)]
         part = lambda c: members[start[c]:start[c + 1]]  # noqa: E731
+        # one shape between sharp edges: the facets of a coarse cone are too skewed to start from a few
+        k = turn <= MAX_STEP
+        patch = connected_components(coo_matrix((np.ones(k.sum()), (f[k], g[k])), shape=(nf, nf)), directed=False)[1]
+        for c in np.nonzero(np.bincount(patch) >= 16)[0]:
+            s = np.nonzero(patch == c)[0]
+            if not spread(s):
+                continue
+            kind = choose(s, V[np.unique(F[s])], C, 0.9)
+            if kind is not None:
+                better, t = grow(kind, s[fits(kind, s)])
+                if better is not None:
+                    take(better, t)
         # doubly curved, and cones: from a patch of facets round a seed
         tried, rng = 0, np.random.default_rng(1)
         bend = np.zeros(nf)
@@ -276,20 +320,10 @@ def recover(V, F, real_flats=False, free=True):
                 x = V[np.unique(F[s])]
                 if len(x) < 8:
                     continue
-                best = None
-                for kind in (_ball(x), _turned(x, mid[s], N[s], A[s])):
-                    if kind is None or not _radius(kind) < 50 * size:
-                        continue
-                    for again in range(2):
-                        if fits(kind, s).all():
-                            best = kind
-                            break
-                        kind = _tuned(kind, x)
-                    if best:
-                        break
+                best = choose(s, x, mid)
                 if best:
                     better, t = grow(best, s)
-                    if better is not None and len(t) >= len(s) and (N[t] @ N[t].T if len(t) < 2000 else N[t[::len(t) // 1000]] @ N[t].T).min() < math.cos(math.radians(40)):
+                    if better is not None and len(t) >= len(s) and spread(t):
                         take(better, t)
                         break
                 if len(s) > 40:
