@@ -5,6 +5,7 @@ import math
 import re
 
 from .lexicon import BEARING_SOURCE, BEARINGS, NEMA, NEMA_SOURCE
+from . import timber as TB
 from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
@@ -100,9 +101,11 @@ class Frame:
                 p.unsupported.append(f"inch thread {u} (only metric threads are in the screw table)")
             if abs(inch - 0.25) < 1e-6:
                 d, why = 0.281 * 25.4, "1/4 in screw: 0.281 in (9/32 drill), ASME B18.2.8 normal fit as quoted at eng-tips.com/threads/523458"
+            elif m and "#" + m[1] in TB.BITS:
+                d, why = TB.HOLES["#" + m[1]], f"{u} screw, {inch:.3f} in across: its hole is drilled with a {TB.BITS['#' + m[1]]} in bit, MY CHOICE"
             else:
                 d, why = inch * 25.4 * 1.1, f"{u} screw, {inch:.3f} in across: its hole is a tenth wider, MY CHOICE"
-            d = round(d, 2)
+            d = round(d, 3 if m else 2)
             p.assume(f"interfaces.{iid}.d_mm", d, why)
             p.assume(f"context.{iid}_screw", f"{u}", "inch screw, its hole is a plain hole in the spec")
             return {**out, "hole": "plain", "d_mm": d, "screw": None}, inch * 25.4
