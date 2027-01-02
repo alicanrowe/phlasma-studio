@@ -67,9 +67,9 @@ def files(v):
             part, group, label, about = ONE[f["name"]]
             if f["name"] == "buy.csv" and v.get("verb") in ("vest", "skirt"):
                 about = "Everything to buy, with how much and what size. Opens in a spreadsheet."
-        elif f["name"] == "pattern.pdf":
-            n = f.get("sheets")
-            part, group, label, about = "Pattern pieces", "print", "PDF pattern to print" + (f" at home, {n} sheets" if n else " at home"), f"Full size on {f.get('paper') or 'A4'}, to tape together. Print at 100%, then measure the square on the first sheet."
+        elif f["name"] in ("pattern.pdf", "pattern-letter.pdf", "pattern-a4.pdf"):
+            n, size = f.get("sheets"), {"letter": "US Letter"}.get(f.get("paper"), f.get("paper") or "A4")
+            part, group, label, about = "Pattern pieces", "print", f"PDF pattern to print at home, {n} {size} sheets" if n else "PDF pattern to print at home", f"Full size on {size} paper, to tape together. Print at 100%, then measure the square on the first sheet."
         elif f["name"] == "pattern-large.pdf":
             n = f.get("sheets") or 1
             part, group, label, about = "Pattern pieces", "print", f"PDF pattern for a copy shop, {n} {'sheet' if n == 1 else 'sheets'}", f"Full size on {f.get('paper') or 'A0'}, nothing to tape. Ask for it at 100%, then measure the square on it."
@@ -92,7 +92,7 @@ def files(v):
             if ext != ".pdf":
                 continue          # a part that fails its checks is there to be looked at, not to be made
             group, about = "more", "Views and sizes, to look at. It fails a check, so don't make it from this."
-        what = re.sub(r"( at home|, \d+ sheets?).*", "", label.split(" ", 1)[-1])
+        what = re.sub(r", \d+ sheets?.*", "", re.sub(r" at home(?:, \d+ (.+) sheets)?", lambda m: f" {m[1]}" if m[1] else "", label.split(" ", 1)[-1]))
         lacks = _lacks(v, part) if group == "cut" else ""
         out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "Check data", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}

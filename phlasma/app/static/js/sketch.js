@@ -1,0 +1,32 @@
+// A few lines of what was asked for, for the list of parts: what stands where a photograph would be while a part is being worked out, or when there is none because it
+// couldn't be built. Drawn from the request's own sizes, in proportion; what has no size yet is dashed. No words: the title beside it has them.
+import { s } from './dom.js';
+import { plan } from './outline.js';
+
+const SX = [0.83, 0.28], SY = [0.557, -0.38], SZ = -0.9, flat = ([x, y, z]) => [x * SX[0] + y * SY[0], x * SX[1] + y * SY[1] + z * SZ];
+const arc = (x, y, rx, ry = rx, a = 0, b = Math.PI * 2, n = 48) => Array.from({ length: n + 1 }, (_, i) => { const t = a + ((b - a) * i) / n; return [x + rx * Math.cos(t), y + ry * Math.sin(t)]; });
+const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+
+/** each kind of part as [points, dashed] lines, y down */
+const KIND = {
+  clamp: (v) => { const O = v('opening_mm', 80), T = v('throat_mm', 60), a = Math.max(10, Math.sqrt(O * T) * 0.32), x = T + a * 0.5, r = a * 0.3; return [[[[x, 0], [0, 0], [0, O], [x, O]]], [[[x, 0], [x, -a], [-a + r, -a], [-a, -a + r], [-a, O + a - r], [-a + r, O + a], [x, O + a], [x, O]], true], [[[T - r, O * 0.28], [T - r, -a - O * 0.55]], true], [[[T + r, O * 0.28], [T + r, -a - O * 0.55]], true], [[[T - a * 0.6, O * 0.28], [T + a * 0.6, O * 0.28]], true], [[[T - a * 1.5, -a - O * 0.55], [T + a * 1.5, -a - O * 0.55]], true]]; },
+  stage: (v) => { const X = v('x_travel_mm', 200), Y = v('y_travel_mm', 150), W = X + 90, D = Y + 90, sq = (x0, y0, x1, y1, z) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]].map(flat); return [[sq(-W / 2, -D / 2, W / 2, D / 2, 0), true], [[[-W / 2, -D / 2, 0], [-W / 2, -D / 2, -14], [W / 2, -D / 2, -14], [W / 2, D / 2, -14], [W / 2, D / 2, 0]].map(flat), true], [[[W / 2, -D / 2, 0], [W / 2, -D / 2, -14]].map(flat), true], [sq(-X / 2, -Y / 2, X / 2, Y / 2, 40)], [sq(-45, -45, 45, 45, 62), true]]; },
+  spring: (v) => { const D = v('max_od_mm', 20), L = D * 1.7, n = 6; return [[Array.from({ length: n * 40 + 1 }, (_, i) => { const t = (i / 40) * 2 * Math.PI; return [(D / 2) * Math.cos(t), (L * i) / (n * 40) + D * 0.12 * Math.sin(t)]; })]]; },
+  shaft_bearing: (v) => { const L = v('span_mm', 120), r = Math.max(v('min_bore_mm', 10), L * 0.09) / 2, R = r * 2.4, w = r * 1.5, b = (x) => [[box(x - w / 2, -R, x + w / 2, -r)], [box(x - w / 2, r, x + w / 2, R)]]; return [[box(-w, -r, L + w, r), true], ...b(0), ...b(L), [[[L * v('load_position', 0.5), -R * 2.1], [L * v('load_position', 0.5), -r]]], [[[L * v('load_position', 0.5) - r * 0.5, -r * 1.9], [L * v('load_position', 0.5), -r], [L * v('load_position', 0.5) + r * 0.5, -r * 1.9]]]]; },
+  screw_jack: (v) => { const S = v('stroke_mm', 150), r = S * 0.05, B = S * 0.24; return [[box(-r, -S, r, 0)], [box(-B, -S - r, B, -S), true], [box(-B, 0, B, r * 1.6), true], [box(-B * 0.8, S * 0.5, B * 0.8, S * 0.5 + B * 1.5), true], [[[-B * 0.8, r * 1.6], [-B * 0.8, S * 0.5]], true], [[[B * 0.8, r * 1.6], [B * 0.8, S * 0.5]], true]]; },
+  spur_gear: (v) => { const k = Math.min(8, Math.max(1, v('ratio', 3))), r = 20, R = r * k, N = Math.round(14 * k), cog = (x, y, q, n, turn = 0) => Array.from({ length: n * 4 + 1 }, (_, i) => { const a = ((i - 0.5 + turn) / (n * 4)) * 2 * Math.PI, e = q + (i % 4 < 2 ? 2.4 : -2.4); return [x + e * Math.cos(a), y + e * Math.sin(a)]; }); return [[cog(0, 0, r, 14)], [cog(r + R, 0, R, N, N % 2 ? 0 : 2)] /* a tooth of one in a gap of the other */, [arc(0, 0, r * 0.28), true], [arc(r + R, 0, Math.max(6, R * 0.14)), true]]; },
+  pressure_vessel: (v) => { const D = v('inner_diameter_mm', 60), L = v('length_mm', 150), R = D / 2 + Math.max(v('min_wall_mm', 2), D * 0.03), F = R * 1.55, e = 0.3, t = D * 0.14; return [[arc(0, 0, F, F * e), true], [arc(0, t, F, F * e, 0, Math.PI), true], [[[-F, 0], [-F, t]], true], [[[F, 0], [F, t]], true], [[[-R, t + F * e * 0.75], [-R, L]]], [[[R, t + F * e * 0.75], [R, L]]], [arc(0, L, F, F * e, -0.27 * Math.PI, 1.27 * Math.PI), true], [arc(0, L + t, F, F * e, 0, Math.PI), true], [[[-F, L], [-F, L + t]], true], [[[F, L], [F, L + t]], true]]; },
+  shaft_key: (v) => { const d = v('shaft_diameter_mm', 25), r = d / 2, w = d * 0.16; return [[arc(0, 0, r)], [arc(0, 0, r * 2), true], [box(-w, -r - w * 0.9, w, -r + w * 1.1)]]; },
+  vest: (v) => { const C = v('chest_mm', 1000) / 4, L = v('length_mm', 620), S = v('shoulder_mm', 450) / 2, N = v('neck_drop_mm', 200), W = v('waist_mm', 880) / 4 + 15, n = 85, half = (q) => [[q * n, 0], [q * S, 40], [q * (S - 30), 150], [q * C, 265], [q * W, 440], [q * (C - 8), L], [0, L + 10]]; return [[half(1)], [half(-1)], [[[-n, 0], [0, N], [n, 0]]], [[[0, N], [0, L + 10]]]]; },
+  skirt: (v) => { const W = v('waist_mm', 760) / 4, L = v('length_mm', 550), H = (v('hip_mm', 1000) + v('flare_mm', 180)) / 4 + L * 0.12; return [[[[-W, 0], [W, 0], [W, 35], [-W, 35], [-W, 0]]], [[[-W, 35], [-H, L], ...arc(0, L, H, 26, Math.PI, 0, 24), [W, 35]]], ...[-0.45, 0.1, 0.55].map((q) => [[[q * W * 1.1, L * 0.42], [q * H, L + 24 * Math.sqrt(1 - q * q)]], true])]; },
+};
+
+/** the lines of a request in a picture of w by h, or null when it says too little to draw */
+export function sketch(verb, inputs, w = 320, h = 240) {
+  const by = new Map((inputs || []).map((i) => [i.key, i.value])), v = (k, d) => (typeof by.get(k) === 'number' && by.get(k) > 0 ? by.get(k) : d); let lines;
+  if (KIND[verb]) lines = KIND[verb](v);
+  else { const p = plan(inputs || []); if (!p) return null; lines = [...p.lines.map((l) => [l.pts.map(flat), !l.sure, l.soft]), ...p.marks.filter((m) => m.arrow).map((m) => { const [a, b] = m.arrow.map(flat), n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / n, (b[1] - a[1]) / n], k = n * 0.22; return [[a, b, [b[0] - k * (u[0] + 0.5 * u[1]), b[1] - k * (u[1] - 0.5 * u[0])], b, [b[0] - k * (u[0] - 0.5 * u[1]), b[1] - k * (u[1] + 0.5 * u[0])]], !m.sure]; })]; }
+  const P = lines.flatMap((l) => l[0]), lo = [0, 1].map((k) => Math.min(...P.map((q) => q[k]))), hi = [0, 1].map((k) => Math.max(...P.map((q) => q[k]))), k = Math.min((w * 0.72) / (hi[0] - lo[0] || 1), (h * 0.74) / (hi[1] - lo[1] || 1)); if (!(k > 0) || !Number.isFinite(k)) return null;
+  const at = (q) => [w / 2 + (q[0] - (lo[0] + hi[0]) / 2) * k, h / 2 + (q[1] - (lo[1] + hi[1]) / 2) * k].map((x) => x.toFixed(1)).join(' ');
+  return s('svg', { class: 'outline sketch', viewBox: `0 0 ${w} ${h}`, 'aria-hidden': 'true' }, lines.map(([pts, loose, soft]) => s('path', { class: soft ? 'soft' : loose ? 'loose' : null, d: `M${pts.map(at).join('L')}` })));
+}

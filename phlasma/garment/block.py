@@ -6,7 +6,7 @@ requirements -> body made to measure (form.py) -> drafted pieces (draft.py) -> s
 thresholds as every other garment job) -> checks measured on the draped cloth -> cut files. Simulation only, nothing built.
 
 Outputs: <verb>.json (everything the window shows), pattern.dxf (1:1 mm; layers CUT, STITCH, FOLD, GRAIN, NOTCH, TEXT), pattern.svg (1:1 mm), garment.glb,
-pattern.pdf (1:1 on A4 or letter sheets), pattern-large.pdf (1:1 on A0 or 36 x 48 in), todo.json (sewing order), buy.json, strain.f32, draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
+pattern.pdf (1:1 on A4 or letter sheets, and pattern-letter.pdf or pattern-a4.pdf on the other), pattern-large.pdf (1:1 on A0 or 36 x 48 in), todo.json (sewing order), buy.json, strain.f32, draped pieces, out/live/ (frames of the drape), state.npz (a changed measurement with the same cut starts from it, `_parent` in the job).
 
 Numbers: garment leather 0.8 mm (sheep garment leathers are 0.64 to 0.96 mm: Memon 2021, Materials 14:4553, Table 3), 0.53 kg/m2 (the middle of 600 to 720
 kg/m3, Compte 2022, JALCA 117:480, Table IV), bending measured on goat nappa (Phebe 2012; Memon's sheep reads 94 to 125, the same). It is not tooling hide:
@@ -252,6 +252,9 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     BP.write_dxf(os.path.join(out, "pattern.dxf"), drawn, title)
     BP.write_svg(os.path.join(out, "pattern.svg"), drawn, title, width, used)
     sheets = PR.write_pdf(os.path.join(out, "pattern.pdf"), drawn, title, todo, key, unit)
+    spare = "cm" if unit == "in" else "in"          # the home paper of the other half of the world
+    other = {"name": f"pattern-{PR.PAPER[spare]['name'].lower()}.pdf", "paper": PR.PAPER[spare]["name"]}
+    other["sheets"] = PR.write_pdf(os.path.join(out, other["name"]), drawn, title, todo, key, unit, spare)
     big = PR.write_large(os.path.join(out, "pattern-large.pdf"), drawn, title, unit)
 
     # the body, drawn and collided with: one mesh
@@ -404,7 +407,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
             {"label": "Length of " + ("hide" if mat == "leather" else "cloth") + " in the layout", "value": round(used), "unit": "mm"}]
     sm = {"verb": verb, "measurements": {k: v for k, v in m.items() if k not in ("profile", "ridge")}, "why": why, "body": body_spec, "body_girths_mm": {k: round(v, 1) for k, v in body.girths.items()}, "facts": facts, "material": {"id": mat, **M, "colour": col, "rgb": COLOUR[col]},
           "pieces": [{"name": p.name, "outline": np.round(p.outline(), 2).tolist(), "cut": np.round(p.cut_line(sa), 2).tolist(), "grain": np.round(p.grain, 2).tolist(), "count": p.cut, "notches": [np.round(BP.notch(p, e, f, max(sa, 4.0)), 2).tolist() for e, f in p.notches], "marks": BP.sewn(p, plain[p.name], folds), "width_mm": round(n[1], 1), "length_mm": round(n[2], 1)} for p, n in zip(pieces, need)],
-          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "print_paper": PR.PAPER[unit]["name"], "large": big, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
+          "checks": checks, "dims": dims, "results": res, "parts": gl, "strain": strain, "print_sheets": sheets, "print_paper": PR.PAPER[unit]["name"], "print_other": other, "large": big, "frames": w.frames, "frame_dt": w.every * o["dt"], "warm_start": bool(warm), "mesh_mm": o["h"] * 1000, "particles": int(len(X)), "device": str(dev),
           "assumptions": [*(["garment leather 0.8 mm thick, 0.53 kg/m2, bending as measured on 0.6 mm goat nappa (Phebe 2012, JALCA 107:78, Table I)"] if mat == "leather" else ["the cloth's bending (a bending length of 2.2 cm) is ours, not measured"]), "seams bend like the sheet beside them, at rest flat"],
           "limits": ["simulation only, nothing built", "the body is a tailor's form that matches the girths asked for, not a scan", "one layer of cloth: no lining, interfacing or facings"]}
     with open(os.path.join(out, f"{verb}.json"), "w") as fh:

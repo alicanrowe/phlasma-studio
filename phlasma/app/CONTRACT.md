@@ -86,7 +86,7 @@ Sim, one of:
 - Sizes are settled before a run: `/api/parse` lists every size of a garment that wasn't given in `assumed`, in round numbers of the unit that was typed (8 in, 3/8 in), and the run uses just those. `POST /api/runs` with a `parent` works the assumed ones out again from what changed (a larger chest, a larger waist) and answers with the `job` and `why` it really starts.
 - The stitching part has `rides` (url): little-endian uint32 pairs, one for each of its points: the point of `cloth.glb` it is sewn to, and the one across its seam (the same again off a seam). While the two are more than 4 mm apart the seam is open and the stitch isn't there yet.
 - `sims[].strain.say`: the most stretch anywhere, and the figure the check is held to with its limit. Pattern marks are always in cm; the window turns them into its own unit.
-- Files: `pattern.pdf` has `sheets` and `paper` ("A4", "letter"); `pattern-large.pdf` (for a copy shop, pieces whole) has `sheets` and `paper` ("A0", "36 × 48 in", or a roll's width). It is missing when a piece is too wide for any roll.
+- Files: `pattern.pdf` has `sheets` and `paper` ("A4", "letter"), and so has the same pattern on the other of the two papers, `pattern-letter.pdf` or `pattern-a4.pdf`; `pattern-large.pdf` (for a copy shop, pieces whole) has `sheets` and `paper` ("A0", "36 × 48 in", or a roll's width). It is missing when a piece is too wide for any roll.
 - `parent` matters: an edited garment whose pieces have the same cut starts from its parent's drape and is done in about half the time.
 
 ### Words (words.py)
