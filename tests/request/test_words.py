@@ -200,3 +200,22 @@ def test_no_name_stands_for_two_materials_and_every_record_says_its_state():
     for r in matdb_more.RECORDS:
         assert r["source"] and r["condition"] and (r.get("grain_rows") or W.stands("x", r["key"])[-1].startswith(r["key"]))
     assert not {k for v in matdb.GROUPS.values() for k in v} - set(matdb.MATERIALS)
+
+
+def test_abs_and_two_more_steels():
+    from phlasma.request import matdb
+    assert set(matdb.family("ABS")) == {"ABS", "abs_sheet"} and matdb.family("PLA") == ["PLA"]
+    assert matdb.family("409 stainless") == ["409"] and matdb.family("steel 51CrV4") == ["51CrV4"]
+
+
+def test_lettering_and_lags_need_no_second_try():
+    from phlasma.request import llm_spec as L
+    text = "a hook with her initials M.K. on the side"
+    a = L._settled({"solid": [{}], "unsupported": ["her initials M.K. on the side"]}, text)
+    assert a["unsupported"] == [] and a["notes"][0]["quote"] == "her initials M.K. on the side"
+    assert L._settled({"solid": [{}], "unsupported": ["a ball bearing runner"]}, text)["unsupported"]
+    assert L._settled({"solid": [{}], "unsupported": ["her name in gold"]}, text)["unsupported"]          # not the person's words
+    lag = {"interfaces": [{"id": "w", "hole": "plain", "d_mm": "h", "wood_screw": "9.525 mm"}]}
+    b = L._settled(lag, "four holes for 3/8 lags")
+    assert "wood_screw" not in b["interfaces"][0] and b["assumed"][0]["key"] == "interfaces.w.wood_screw"
+    assert L._settled(lag, "four holes for 3/8 screws") == lag

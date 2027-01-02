@@ -683,3 +683,9 @@ def test_an_edge_asked_to_be_sharp_may_be_thin():
     S0 = spec([], process="cnc")
     assert "minimum wall" in {r["name"] for r in J.judge({**S0, "text": "a blade 100 x 60 x 3"}, blade)["rows"] if not r["ok"]}
     assert "minimum wall" not in bad(J.judge({**S0, "text": "a blade 100 x 60 x 3, long edge ground sharp"}, blade))
+
+
+def test_a_wall_the_person_gave_is_no_fault():
+    bob = cand([{"id": "b", "type": "revolve", "axis": "z", "at": [0, 0, 0], "profile": [[3, 0], [10.15, 0], [10.15, 1], [4.5, 1], [4.5, 10], [10.15, 10], [10.15, 11], [3, 11]]}])
+    s = {**spec([], process="cnc", material="POM_C"), "dims": {"ft": {"value": 1.0, "quote": "1 mm thik"}}}
+    assert "minimum wall" not in bad(J.judge(s, bob)) and "minimum wall" in bad(J.judge({**s, "dims": {}}, bob))

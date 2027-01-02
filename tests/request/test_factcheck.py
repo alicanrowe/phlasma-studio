@@ -77,3 +77,49 @@ def test_a_square_socket_has_play_for_its_drive():
     S = lambda w, d=16: Cylinder(13, 40) - Pos(0, 0, 20 - d / 2) * Box(w, w, d)
     f = {"fact": "pocket", "w_mm": 12.7, "l_mm": 12.7, "depth_mm": 16, "quote": "a 1/2 inch square socket in it, 16 mm deep"}
     assert [_seen(S(*a), f)[0] for a in ((12.9,), (12.7,), (12.4,), (13.5,), (12.9, 14))] == [True, True, False, False, False]
+
+
+def test_right_parts_of_set_8_the_check_could_not_measure():
+    import math
+    from build123d import Box, BuildPart, Cylinder, Pos, Rot, Sphere
+    ball = Sphere(23.8) & Pos(0, 0, 3) * Box(60, 60, 47.6)
+    D = lambda d, **k: {"fact": "outer_d", "d_mm": d, "quote": f"{d} diameter", **k}
+    assert _seen(ball, D(47.6)) == [True] and _seen(ball, D(45)) == [False]
+    bush = Cylinder(11, 12) - (Cylinder(12, 3) - Cylinder(8, 3)) - Cylinder(4.5, 12)
+    assert _seen(bush, D(22, length_mm=12), text="22 OD, 12 long, groove round the middle 3 wide") == [True, True]
+    assert _seen(bush, D(22, length_mm=12), text="22 OD, 12 long") == [True, False]
+    cope = Cylinder(16, 50) - Pos(0, 0, 38 - 25 + 25) * Rot(0, 90, 0) * Cylinder(25, 60)          # the lowest line of the saddle is 38 up from the flat end
+    low = lambda mm: {"fact": "distance", "mm": mm, "from": "face", "to": "slot", "quote": "from the flat to the lowest point of the cope"}
+    assert _seen(cope, low(38)) == [True] and _seen(cope, low(40)) == [False]
+    beam = Box(120, 20, 20) - Box(20, 20, 4)
+    for x in (-10, 10):
+        beam -= Pos(x, 0, 0) * Rot(90, 0, 0) * Cylinder(7, 20)
+    two = lambda mm: {"fact": "spacing", "mm": mm, "d_mm": 14, "pattern": "pair", "quote": "two 14 mm bores, 20 apart"}
+    assert _seen(beam, two(20), {"fact": "centred", "what": "holes d=14", "on": "both", "quote": "in the middle"}) == [True, True] and _seen(beam, two(22)) == [False]
+    half = (Cylinder(100, 20) - Cylinder(46, 20)) & Pos(0, 100, 0) * Box(200, 200, 20)
+    for a, n in ((22.5, 0), (67.5, 1), (112.5, 2), (157.5, 3)):
+        half -= Pos(80 * math.cos(math.radians(a)), 80 * math.sin(math.radians(a)), 0) * Cylinder(9, 20)
+    ring = [{"fact": "holes", "count": 4, "d_mm": 18, "quote": "four 18 mm holes"}, {"fact": "spacing", "d_mm": 18, "pattern": "circle", "bcd_mm": 160, "quote": "on the 160 pitch circle"}, {"fact": "angle", "deg": 22.5, "quote": "the outer ones 22.5 deg up from the parting face"}]
+    assert _seen(half, *ring, text="one half of a split ring") == [True] * 3
+    assert _seen(half, *ring[:2], text="a ring") == [True, False]
+    plate = Box(50, 50, 10)
+    for x in (-15, 15):
+        plate -= Pos(x, 0, 0) * Cylinder(6.45, 10)
+    pin = lambda q: {"fact": "holes", "count": 2, "d_mm": 12.7, "quote": q}
+    assert _seen(plate, pin("two 1/2 in pin holes")) == [True] and _seen(plate, pin("two 1/2 in holes")) == [False]
+
+
+def test_ten_thirty_two_is_a_number_ten_screw():
+    assert F.screw_range("10-32")[2].startswith("#10") and F.screw_range("10-32")[0] < 5.2 < F.screw_range("10-32")[1]
+    assert F.screw_range("1-8", True)[0] > 20
+
+
+def test_a_process_that_is_only_allowed_is_no_demand():
+    from build123d import Box
+    f = lambda q: {"fact": "process", "name": "wire EDM", "quote": q}
+    assert _seen(Box(10, 10, 2), f("wire EDM is fine")) == [True] and _seen(Box(10, 10, 2), f("wire EDM please")) == [False]
+
+
+def test_a_play_in_weight_may_be_spelt_out():
+    from phlasma.request import schema as S
+    assert S.mass_band("Mass 2 kg, one percent either way.") == (1980, 2020)

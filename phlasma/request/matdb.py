@@ -203,7 +203,7 @@ def resolve(name):
 
 
 # words that ask for one grade: a family's other grades may not stand in for it when it is not on record
-GRADE = re.compile(r"(?<![a-z0-9.])(?:[1-8]\d{3}|s\d{3}\w*|en ?\d+\w*|\d\d-\d(?: ?ph)?|4[1-4]\d\w?|hardened|spring|tool|maraging|weathering)(?![a-z0-9])")
+GRADE = re.compile(r"(?<![a-z0-9.])(?:[1-8]\d{3}|s\d{3}\w*|en ?\d+\w*|\d\d-\d(?: ?ph)?|4(?:09|[1-4]\d)\w?|hardened|spring|tool|maraging|weathering)(?![a-z0-9])")
 
 
 # what fills a plastic: another material than the plain one
@@ -238,7 +238,7 @@ def family(words):
     low = " ".join(re.findall(r"[a-z0-9./%-]+", str(words).lower().replace("_", " ")))
     names = {**{k: (k,) for k in MATERIALS}, **{a: (k,) for a, k in ALIASES.items()}, **GROUPS}
     keys = {k.lower().replace("_", " "): v for k, v in names.items()}
-    if str(words) in MATERIALS:
+    if str(words) in MATERIALS and not (low in GROUPS and not re.search(r"\d", low)):          # "ABS" is a key and the name of a family
         return [str(words)]
     full = filled(low)
     if full is not None:
@@ -262,7 +262,7 @@ def kin(key):
     m = MATERIALS[key]
     if m["family"] != "metal":
         return m["family"]
-    return "aluminium" if 2.5 < m["rho"] < 2.9 else "copper alloy" if re.match("copper|brass|bronze|becu", key) else "stainless" if key in GROUPS["stainless"] or re.match("3\\d\\d_|303|4[1-4]\\d|17-4|2205", key) else "steel" if 7.6 < m["rho"] < 7.95 else key
+    return "aluminium" if 2.5 < m["rho"] < 2.9 else "copper alloy" if re.match("copper|brass|bronze|becu", key) else "stainless" if key in GROUPS["stainless"] or re.match("3\\d\\d_|303|409|4[1-4]\\d|17-4|2205", key) else "steel" if 7.6 < m["rho"] < 7.95 else key
 
 
 _SHORT = {"o1", "a2", "d2", "s2", "s7", "h13", "en8", "en3", "en24", "en19", "en1a", "g10", "pb2", "pps", "psu", "pei", "ppo", "ppe", "pc", "pp", "w90", "cr4", "43a", "43b", "ecocast", "peek"}

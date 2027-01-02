@@ -322,7 +322,7 @@ _TAP, _CSK, _CBORE = r"\btapped\b|\bthreaded\b|\bthreads?\b|\btap\b", r"\bcounte
 # shape words that a reading should account for in a quote. A missing one is a doubt, not an error: many name the part, not a detail of it
 _SHAPE = (r"fillet\w*|round(?:ed)?|radius\w*|chamfer\w*|bevel\w*|taper\w*|slots?|slotted|grooves?|notch\w*|keyway|ribs?|gussets?|flanges?|lips?|hooks?|hex(?:agonal)?|knurl\w*|splines?|spokes?|lugs?|boss(?:es)?|hubs?|"
           r"steps?|stepped|recess\w*|pockets?|dovetail|teeth|fins?|prongs?|countersunk|counterbored|flats?|cut-?outs?|windows?|engrav\w*|lettering|logo|blind|symmetric\w*")
-_ASIDE = r"\b(?:pull\w*|tension|side\w*|lateral\w*|along|axial\w*|push\w*|up|upwards?|lift\w*|horizontal\w*|plane|any direction|every direction|edgeways|across|squeez\w*|clamp\w*|compress\w*|each way)\b"
+_ASIDE = r"\b(?:square to|perpendicular|right angles|radial\w*|pull\w*|tension|side\w*|lateral\w*|along|axial\w*|push\w*|up|upwards?|lift\w*|horizontal\w*|plane|any direction|every direction|edgeways|across|squeez\w*|clamp\w*|compress\w*|each way)\b"
 
 
 def _said(spec):
@@ -347,6 +347,27 @@ def _idle(spec, facts, text):
     at = [s for f in (facts or {}).get("facts") or [] for s in S.spans(f["quote"], text)]
     idle = [k for k, d in D.items() if k not in live and d.get("quote")]
     return [f"dims.{k} ({D[k]['quote']!r}) is used by nothing in solid, interfaces or limits, so the part would not have it: use it where it belongs" for k in idle if not any(max(a, p) < min(b, q) for a, b in S.spans(D[k]["quote"], text) for p, q in at)]
+
+
+_MARKS = re.compile(r"\b(?:initials?|letter(?:s|ing)?|engrav\w*|name|logo|monogram|words?|writing|write|number(?:s|ed)?|label\w*|stamp\w*|text|emboss\w*|etch\w*)\b", re.I)
+
+
+def _settled(raw, text):
+    """two habits of readers that need no second try: lettering on a part put down as something that cannot be done (it is a wish about a finished part, and goes on the drawing), and a lag screw written
+    as a wood screw of a size the table does not have (its hole is a plain one)"""
+    marks = [u for u in raw.get("unsupported") or [] if isinstance(u, str) and _MARKS.search(u)]
+    if marks and raw.get("solid") and len(marks) == len(raw["unsupported"]) and all(S._plain(u) in S._plain(text) for u in marks):
+        raw = {**raw, "unsupported": [], "notes": [*(raw.get("notes") or []), *({"quote": u, "why": "lettering is not modelled: it is put on the finished part, and the drawing says so"} for u in marks)]}
+    if isinstance(raw.get("interfaces"), list):
+        new, said = [], []
+        for i in raw["interfaces"]:
+            if isinstance(i, dict) and i.get("wood_screw") and i["wood_screw"] not in S.WOOD_SCREWS and i.get("hole") == "plain" and i.get("d_mm") and re.search(r"\blag", text, re.I):
+                said.append({"key": f"interfaces.{i.get('id')}.wood_screw", "value": None, "why": "a lag screw: its hole is made, and how well the lag holds in the wood is not worked out"})
+                i = {k: v for k, v in i.items() if k != "wood_screw"}
+            new.append(i)
+        if said:
+            raw = {**raw, "interfaces": new, "assumed": [*(raw.get("assumed") or []), *said]}
+    return raw
 
 
 def _on_record(raw, text):
@@ -492,14 +513,14 @@ def accept(answer, text, facts=None):
         except BadJob as e:
             res["feedback_facts"] = list(getattr(e, "problems", [str(e)]))
     try:
-        raw = _on_record(_load(answer), text)
+        raw = _settled(_on_record(_load(answer), text), text)
         spec = S.validate({**raw, "text": text, "read_by": "language model"}, wrong)
         res["feedback"] = list(wrong)
         if not S.refusal(spec):          # a list of questions or refusals is an answer too; numbers and words count only when something would be built
             told = {S._near(t, text) for t in S.readings(text) if any(a <= t["a"] and t["b"] <= b for a, b in W.heard(text))}
             g, (hard, soft) = S.ground(spec, text, collect=True), _words(spec, text)
             quoted = _quoted(raw, text) if wrong else []          # the number of a broken element is not a dropped one
-            res["feedback"] += g["problems"] + [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"] if u.split(" (in ")[0] not in quoted and u not in told] + hard
+            res["feedback"] += g["problems"] + [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"] if u.split(" (in ")[0] not in quoted and u not in told and u.split(" (in ")[0] not in str(raw.get("material_name") or "").split()] + hard
             res["doubts"] = g["doubts"] + soft
             have = {a["key"] for a in spec["assumed"]}
             spec["assumed"] += [a for a in g["chosen"] if a["key"] not in have]

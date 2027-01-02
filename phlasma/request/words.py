@@ -105,7 +105,7 @@ STANDS = [(r"\b(?:aisi |sae )?1045\b", "C45", "1045 was worked out as C45, the E
           (r"\bpine\b(?<!white pine)(?<!yellow pine)(?<!southern pine)", "white_pine", "pine was worked out as eastern white pine, the weakest on record")]
 
 
-HARDENS = ("O1", "A2", "D2", "S7", "S2", "H13", "1075", "1095", "8620", "440C", "420", "410")
+HARDENS = ("O1", "A2", "D2", "S7", "S2", "H13", "1075", "1095", "8620", "51CrV4", "440C", "420", "410")
 
 
 def stands(text, key):

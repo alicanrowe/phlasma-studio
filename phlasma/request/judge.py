@@ -578,7 +578,8 @@ class _Given:
         return any(abs(a + k * b - L) < TOL for a in v for b in v if a != b for k in (1, 2)) or any(abs(a + b + c - L) < TOL for a, b, c in itertools.combinations(v, 3))
 
     def wall(self, t):
-        return any(abs(v - t) < TOL for v in self.size.values()) or self._dim(t, r"thick|wall|sheet|gauge|plate|shim|^t\b")
+        d = [v for _, v in self.dims]
+        return any(abs(v - t) < TOL for v in self.size.values()) or any(abs(v - t) < TOL for v in d) or any(abs(abs(a - b) / 2 - t) < 0.02 for a, b in itertools.combinations(d, 2))          # a flange "1 mm thik"; a sleeve of 41 bored 40.1
 
     def radius(self, r):
         return self._dim(r, r"rad|bend|round|fillet|^\w*_r\b|^r\b|\br\s?\d") or any(f.get("kind") in ("fillet", "corner_radius") and f.get("value_mm") and abs(f["value_mm"] - r) < TOL for f in self.spec.get("features") or [])
@@ -790,7 +791,7 @@ def _make_rows(M, mat, spec, cand):
             if min(walls, default=0.0) >= lim:
                 rows[0]["given"] = f"the sharp edge was asked for; the thinnest wall with parallel faces is {min(walls):.3g} mm"
         rows += [{**row(f"make ({r['key']})", r["value"], r["limit"], r["op"], r["unit"], "rule", f"{p}: {r['method']}", "", r["plain"]), "given": r["given"]} for r in _process(M, mat, p, spec, cand)]
-        if p == "laser" and p != stated and best is not None and _flatness(M)[2] < 0.95:
+        if p == "laser" and p != stated and best is not None and (_flatness(M)[2] < 0.95 or _flatness(M)[1] > 20):
             continue                                             # not a flat part at all: its laser rows would only hide what is wrong with it
         k = (round(min(1.0 if r["given"] else min(r["margin"], 1.0) for r in rows), 9), round(min(min(r["margin"], 1.0) for r in rows), 9))      # a process that needs no excuse goes before one that does
         if best is None or k > best[0]:
