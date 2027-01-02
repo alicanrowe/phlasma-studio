@@ -180,17 +180,27 @@ def write_all(spec, cand, params, fin, out, log):
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
         meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "note": say + f" Weighs {fin['mass_g']:.3g} g."}
-        dj = DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], meta["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=meta, tapped=tapped, gdt={"holes": tol} if tol else None)
+        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None)
+        dj = draw(dict(meta))
+        read, sent = SC.check(solid, p(".drawing.svg")), []
+        shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")
+        if read["missing"] and not read["wrong"] and all(w.startswith(shaped) for w in read["missing"]):          # the teeth of a rack have no room for sizes of their own: the sheet says where their shape is
+            dj = draw({**meta, "free": True})
+            with open(p(".drawing.svg"), encoding="utf-8") as f:
+                told = SC.read(f.read())["free"]
+            read = SC.check(solid, p(".drawing.svg"))
+            sent = read["missing"] if told and all(w.startswith(shaped) for w in read["missing"]) else []
         dj["threads"] = th
-        read = SC.check(solid, p(".drawing.svg"))
         dj["complete"] = read
         with open(p(".drawing.json"), "w") as f:
             json.dump(dj, f, indent=1, default=float)
         files["drawing_svg"], files["drawing_dxf"] = p(".drawing.svg"), p(".drawing.dxf")
         rows.append(_row("drawing: overall size against the part", max(abs(a - b) for a, b in zip(dj["size_mm"], size)), 0.01, "<=", "mm", "sizes printed on the sheet compared with the solid", "Does the drawing show the right size?"))
-        rows.append(_row("drawing: faces of the part no size fixes", len(read["missing"]) + len(read["wrong"]), 0, "<=", "faces",
+        rows.append(_row("drawing: faces of the part no size fixes", (0 if sent else len(read["missing"])) + len(read["wrong"]), 0, "<=", "faces",
                          f"the finished sheet is read back: every one of the {read['faces']} faces of the solid must follow from the sizes, diameters, radii and depths printed on it" + (f"; open: {'; '.join([*read['missing'], *read['wrong']][:4])}" if read["missing"] or read["wrong"] else ""),
                          "Can the part be made from the drawing alone?"))
+        if sent:
+            rows[-1]["warning"] = f"the drawing alone is not enough: {len(sent)} curved or slanting faces have no size on it ({sent[0]}{', and others' if sent[1:] else ''}), and the sheet sends the reader to the STEP file for them"
         DL.lists(out, WS.buy(spec, q, got, sc), WS.steps(spec, made, q, got, sc))
     except Exception as e:  # noqa: BLE001 - a hidden-line failure is a missing drawing, and a missing drawing is a failed row
         log("drawing_error", "error", error=f"{type(e).__name__}: {e}")

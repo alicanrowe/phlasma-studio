@@ -35,12 +35,17 @@ def plan(spec):
     # the axis, and everything on it
     central = [it for it in st.items if it["kind"] in ("bore", "boss") or it.get("d") and it["kind"] == "cavity" or it["kind"] == "pad" and it["i"].get("d_mm") or
                it["kind"] == "bolt_pattern" and (len(it["pts"]) == 1 or it["i"].get("layout") == "circle")]
-    if st.items and not central:
+    if st.items and not central and not od:
         raise No("nothing round to turn about: no bore, peg, round face, single hole or bolt circle")
     if not od and any(math.hypot(h["u"] - st.holes[0]["u"], h["v"] - st.holes[0]["v"]) > 1e-3 for h in st.holes) and not any(it["kind"] in ("bore", "boss", "cavity") or it["kind"] == "bolt_pattern" and it["i"].get("layout") == "circle" for it in central):
         raise No("only flat hole patterns and no stated diameter; the plate family makes that")
     c = central[0]["uv"] if central else [0.0, 0.0]
-    for it in st.items:
+    away = [it for it in st.items if math.hypot(it["uv"][0] - c[0], it["uv"][1] - c[1]) > 1e-3]
+    disc = bool(od and st.items and (away or not central) and all(it["kind"] in ("slot", "bore", "bolt_pattern", "cavity") for it in st.items))          # a round plate with openings beside its middle
+    if disc:
+        c = [0.0, 0.0]
+        ask.assume("outline_centre", c, "openings are placed from the middle of the round plate")
+    for it in st.items if not disc else ():
         if math.hypot(it["uv"][0] - c[0], it["uv"][1] - c[1]) > 1e-3:
             raise No(f"{it['id']} is {math.hypot(it['uv'][0] - c[0], it['uv'][1] - c[1]):g} mm off the axis of {central[0]['id']}; a turned part has one axis")
         if it["kind"] == "bolt_pattern" and it["i"].get("layout") == "line" and not od:
@@ -61,6 +66,9 @@ def plan(spec):
         hard, near = (h + r["hard"], h + r["r"]) if "r" in r else [math.hypot(abs(r["c"][0] - c[0]) + r["half"][0], abs(r["c"][1] - c[1]) + r["half"][1])] * 2
         a = reach.setdefault(r["id"], [0.0, 0.0])
         a[0], a[1] = max(a[0], hard), max(a[1], near)
+    for it in st.items:                                  # a slot that lies at an angle reaches less far than the box round it
+        if it["kind"] == "slot" and it["id"] in reach:
+            reach[it["id"]] = [max(math.hypot(u - c[0], v - c[1]) for p in it["pts"] for u, v, _ in S.slot_circles(it["uv"][0] + p[0], it["uv"][1] + p[1], it["w"], it["l"], it["along"])) + it["w"] / 2 + wall] * 2
     need, like = (max((v[j] for v in reach.values()), default=0.0) for j in (0, 1))
     worst = max(reach, key=lambda i: reach[i][0]) if reach else None
     cap = od or od_max
@@ -122,7 +130,7 @@ def plan(spec):
     ask.done()
     off = {s: [h for h in st.holes if h not in holes and any(x["same"] is s for x in [h["it"]] + h["others"])] for s in (True, False)}
     return dict(ask=ask, st=st, c=c, od=od, od_lo=max(min(float(math.ceil(2 * like - 1e-6)), cap) if 2 * like <= cap else 2 * need, od_min), od_max=od_max, L=L, l=(lo, hi), cham=cham, holes=holes, off=off, cups=cups,
-                hub_d=hub_d, hub_lim=hub_lim, tf=tf, reach=reach, need=need)
+                hub_d=hub_d, hub_lim=hub_lim, tf=tf, reach=reach, need=need, disc=disc)
 
 
 def match(spec):
@@ -176,6 +184,10 @@ def make(spec):
         tube(p, "OD")
         out.append(_emit(P, p, "round_straight", "one outside diameter: turned or sawn from bar in one go", [[0.0, 0.0], ["OD", 0.0], ["OD", "L"], [0.0, "L"]], walls, flat=True))
     flat_only = ask.process in S.FLAT
+    if P["disc"]:
+        if stepped:
+            raise No("a hub or flange is stated, but openings beside the axis leave no room for it")
+        return out
     if stepped and (flat_only or slots):
         raise No("a hub or flange is stated, but " + (f"process {ask.process} makes a flat part" if flat_only else "a slot or pocket in the end face leaves no room for it"))
     fully = P["od"] and P["L"] and not stepped and not ask.loads

@@ -54,6 +54,7 @@ LIGHT_G = 150.0          # and is not tried when a plain one that meets everythi
 GRADE_S = 120            # what the other grades may take together, on top of SEARCH_S, when the request leaves the grade open
 FINAL_S = 90             # after this long in final judging no further design goes up (the first always does); a failure cut short so says so
 SEARCH_S, RELAX_S = 130, 60   # clock guards on the whole search and on the search for a relaxation after a failure
+GUESS_S = 90             # and on moving the reader's own guesses (guesses.py)
 CALL_TIMEOUT_S = {"coarse": 120, "final": 240}
 
 
@@ -103,7 +104,7 @@ def quick_facts(facts, spec, cand, params):
     b = FT.build(cand["design"], params)
     if not b["ok"]:
         raise RuntimeError(b["error"])
-    return measure_facts({"solid": b["solid"]}, facts, spec, cand, params, "coarse")
+    return measure_facts({"solid": b["solid"], "detail": {"params": b["params"]}}, facts, spec, cand, params, "coarse")
 
 
 def mass_of(spec, cand, params):
@@ -460,7 +461,9 @@ def _extent_uv(itf):
         return float(itf.get("w_mm") or itf.get("d_mm") or 0), float(itf.get("h_mm") or itf.get("d_mm") or 0), "pad"
     if k == "slot":
         w, l = float(itf.get("w_mm") or 0), float(itf.get("l_mm") or 0)
-        return (l, w, "slot") if itf.get("along", "u") == "u" else (w, l, "slot")
+        from .schema import turn
+        c, s = turn(itf.get("along", "u"))
+        return abs(c) * (l - w) + w, abs(s) * (l - w) + w, "slot"
     if k == "cavity":
         return float(itf.get("w_mm") or 0), float(itf.get("l_mm") or 0), "cavity"
     return 0.0, 0.0, k
@@ -1642,6 +1645,8 @@ def make(job, out, log, **opts):
     except ImportError:                                           # no such module on Windows
         pass
     doc["verified"] = doc["status"] == "verified"                 # the flag the generator contract reads
+    if doc["verified"] and str(opts.get("howto", "")).lower() in ("true", "1"):
+        doc["howto"] = _howto(out, doc, log)
     from .report import write_report
     doc["files"]["report"] = write_report(doc, os.path.join(out, "report.md"))
     path = os.path.join(out, "make.json")
@@ -1652,6 +1657,16 @@ def make(job, out, log, **opts):
         raise BadJob(doc["reason"])
     return {"outputs": {"make": path, **{k: v for k, v in doc["files"].items() if v}}, "checks": {"every_requirement_met": {"pass": doc["status"] == "verified", "reason": doc["reason"]}},
             "metrics": {"status": doc["status"], "candidate": doc.get("winner"), "mass_g": doc.get("mass_g"), "judge_calls": doc.get("judge_calls"), "verified": doc["verified"]}}
+
+
+def _howto(out, doc, log):
+    """how to make a verified part, from phlasma/cad/howto.py, which writes only to <out>/howto. It gets a copy of the run's record, so neither it nor a failure in it can change the part's rows or status"""
+    try:
+        from ..cad import howto
+        return howto.for_make(out, copy.deepcopy(_finite(doc)), log)
+    except Exception as e:  # noqa: BLE001 - the part is verified whether or not someone can say how to machine it
+        log("howto_error", "error", error=f"{type(e).__name__}: {e}")
+        return {"result": "error", "why": f"{type(e).__name__}: {e}"}
 
 
 def _warned(doc, res):
@@ -1718,6 +1733,45 @@ def stock_of(cand, fin):
     return {"form": "block", "size_mm": v, "text": f"a block at least {say(v)}, which leaves {MILL_OFF:g} mm to mill off each face"}
 
 
+def _mended(spec, stages, judge, log, free, seconds):
+    """a described part that does not pass, with the reader's own guesses moved as little as will do (guesses.py) -> the new spec, or None. Every try is judged like any other design"""
+    from . import guesses as GU
+    names = GU.guesses(spec) if spec.get("solid") else []
+    if not names:
+        return None
+    stop = time.time() + seconds
+
+    def design(vals):
+        s = GU.moved(spec, vals)
+        c = stages["candidates"](s)
+        if not c:
+            return None
+        mid = {k: (v[0] + v[1]) / 2 if isinstance(v, (list, tuple)) else v["low"] for k, v in c[0]["free"].items()}
+        return s, c[0], {**mid, **variables(c[0], s)[1], **{k: v for k, v in (free or {}).items() if k in mid}}
+
+    def rows(vals, level):
+        d = design(vals)
+        r = judge(*d, level) if d else {"error": "no design"}
+        return None if "error" in r else r["rows"]
+
+    def holes(vals):
+        d = design(vals)
+        return GU.handles(d[1], d[2]) if d else None
+    first = []
+
+    def score(vals):
+        r = rows(vals, "coarse")
+        if r is not None and all(w["ok"] for w in r):          # a hole that has run out through the edge is a notch, whatever its diameter
+            first[:] = first or [holes({})]
+            if first[0] is not None and (holes(vals) or 0) < first[0]:
+                return math.inf
+        return math.inf if r is None else 0 if all(w["ok"] for w in r) else max(1e-9, sum(max(0.0, x) for x in violations(r).values()))
+    judge.stop_at = stop
+    new = GU.mend(names, {n: float(spec["dims"][n]["value"]) for n in names}, score, late=lambda: time.time() > stop, sure=lambda p: all(w["ok"] for w in rows(p, "final") or [{"ok": False}]))
+    log("guesses", may_move=names, moved=new)
+    return GU.moved(spec, new) if new else None
+
+
 def _make(spec, doc, out, log, stages, judge, opts):
     spec = defaults(spec)
     doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
@@ -1726,6 +1780,10 @@ def _make(spec, doc, out, log, stages, judge, opts):
         raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
     cands = stages["candidates"](spec)
     log("candidates", ids=[c["id"] for c in cands])
+    if not cands and not opts.get("_mended"):
+        new = _mended(spec, stages, judge, log, None, GUESS_S)
+        if new:
+            return _make(new, doc, out, log, stages, judge, {**opts, "_mended": True})
     if not cands:
         why = stages["why_none"](spec)
         raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
@@ -1774,6 +1832,13 @@ def _make(spec, doc, out, log, stages, judge, opts):
     if win is None:
         d = diagnose(tops, fin)
         b = d.get("blocking") or {}
+        new = None if opts.get("_mended") or opts.get("hold") else _mended(spec, stages, judge, log, d.get("params"), more * GUESS_S)
+        if new:
+            keep = {k: doc.get(k) for k in ("spec", "requirements", "assumed", "grades")}
+            _make(new, doc, out, log, stages, judge, {**opts, "_mended": True, "show": None})
+            if doc["status"] == "verified":
+                return
+            doc.update(keep, files={}, winner=None)          # no better: the report is about the part as it was read
         if grades[1:]:
             d["reason"] += f", with {spec['material']}, the last of the grades tried ({', '.join(g['material'] for g in grades)}); the request names none"
         fixed = (bool(spec.get("solid")) or b.get("source") == "fact") and b.get("source") in ("stated", "rule", "fact") and b.get("name") != "mass" and all(t.fast or not t.space or t.why for t in tops) and any(t.fast or not t.space for t in tops)
@@ -1803,6 +1868,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
     _made_by(doc, fin)
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
     doc["stock"] = stock_of(win.cand, fin)
+    doc["process"], doc["material"], doc["flat"] = (fin.get("detail") or {}).get("process"), (fin.get("detail") or {}).get("material"), bool(win.cand.get("flat"))
+    doc["threads"] = F.threads(win.cand, rec["params"])
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)
@@ -1811,6 +1878,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc.update(status="failed", reason=f"the design passed the final judge but its files could not be written and checked: {type(e).__name__}: {e}")
         return
     doc["files"], doc["rows"] = files, fin["rows"] + extra["rows"]
+    doc["warnings"] += [str(r["warning"]) for r in extra["rows"] if r.get("warning")]
     bad = [r for r in doc["rows"] if not r["ok"]]
     if bad or not extra["record_ok"]:
         doc.update(status="failed", reason="the written files do not match the judged part: " + "; ".join(_say(r) for r in bad) if bad else f"the evidence record was not accepted: {extra['record_why']}")

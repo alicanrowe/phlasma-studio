@@ -706,6 +706,17 @@ def _hole_tag(v, g):
     return tag
 
 
+def _arc_note(v, r, at):
+    """(what a radius note says, what it stands on). Equal arcs whose middles stand evenly round a circle, as the finger scallops of a knob do, say so and need no places of their own"""
+    mid = [c for n, (_, c, _) in enumerate(at) if not any(math.dist(c, q[1]) < 0.03 for q in at[:n])]
+    ring = _ring_of(mid) if len(mid) not in (0, 4) else None          # four may be the corners of a square
+    tag = {"arcs": SC.tag(v.V["d"], [p for _, _, p in at])}
+    if not ring or ring[2] < 0.03:
+        return f"R{size(r)}", tag
+    c = ring[0] * v.V["x"] + ring[1] * v.V["u"] + np.dot(at[0][2], v.V["d"]) * v.V["d"]
+    return f"R{size(r)}, equally spaced on \u00d8{size(2 * ring[2])}", {**tag, "ring": " ".join(f"{q + 0.0:.3f}" for q in (*c, 2 * ring[2]))}
+
+
 def _symbol(pg, kind, x, y):
     """a control-frame symbol centred on (x, y)"""
     if kind == "position":
@@ -1247,7 +1258,7 @@ def _said_so_far(views, notes, arcs, bevels):
     """the plan, in the words and places the sheet will carry"""
     L = [(q["text"], q["tag"]) for v in views for q in v.dims]
     L += [(text, _hole_tag(v, g)) for v, text, g, _ in notes]
-    L += [(f"R{size(r)}", {"arcs": SC.tag(v.V["d"], [p[2] for p in at])}) for v, q in arcs.values() for r, at in q.items()]
+    L += [_arc_note(v, r, at) for v, q in arcs.values() for r, at in q.items()]
     L += [(f"{size(h)} \u00d7 {a:g}\u00b0", {"bevels": SC.tag(at[0][1]["axis"], [c["big"][0] for _, c in at])}) for (_, h, a), (_, at) in bevels.items()]
     for v in views:
         lines = {}
@@ -1453,7 +1464,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     _read_all(gdt or {})
     meta = dict(meta or {})
-    meta["free"] = not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape))
+    meta["free"] = bool(meta.get("free")) or (not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape)))
     tapped = {float(k): v for k, v in (tapped or {}).items()}
     hs = holes(shape) if not fast else []
     crowd = None if fast else fits(shape)
@@ -1637,14 +1648,14 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
             frames.append(("position", [(f"\u00d8{_zone(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
             facts["gdt"]["frames"].append({"feature": f"{len(g)} holes d={g[0]['d']}", "symbol": "position", "zone": spec["position"], "modifier": spec.get("modifier", "RFS"), "datums": spec.get("datums", []), "size_tol": list(spec.get("size_tol", [0.0, 0.0]))})
         ok &= Note(text, targets, frames, tag=_hole_tag(v, g)).place(pg, area)
-    for v, r, at, where in [(v, r, [p[:2] for p in at], [p[2] for p in at]) for v, q in arcs.values() for r, at in sorted(q.items())]:
+    for v, r, at, (words, tag) in [(v, r, [p[:2] for p in at], _arc_note(v, r, at)) for v, q in arcs.values() for r, at in sorted(q.items())]:
         n = f"{len(at)}\u00d7 " if len(at) > 1 else ""
         targets = []
         for (px, py), (cx, cy) in at:
             x, y = v.at(px, py)
             q = math.hypot(cx - px, cy - py) or 1.0
             targets += [(x, y, (cx - px) / q, -(cy - py) / q), (x, y, -(cx - px) / q, (cy - py) / q)]
-        ok &= Note(f"{n}R{size(r)}", targets, tag={"arcs": SC.tag(v.V["d"], where)}).place(pg, area)
+        ok &= Note(f"{n}{words}", targets, tag=tag).place(pg, area)
     for (_, h, a), (v, at) in (bevels or {}).items():
         targets = []
         for pair, _ in at:
