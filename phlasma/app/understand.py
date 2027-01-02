@@ -147,8 +147,11 @@ def question(w, why, t):
     """one unclear thing -> the question a person would ask about it"""
     m = re.match(r"material (.+)", w)
     at = _find(m[1] if m else w, t)
-    if m or re.fullmatch(WOOD, w, re.I) or at and MADE_OF.search(t[:at[0]]) and re.fullmatch(r"[A-Za-z][A-Za-z -]*", w) and not COULD.search(w):
-        return f"Which material should it be? I have no figures for {'wood' if re.fullmatch('wooden|timber', w, re.I) else _q(m[1] if m else w)}, but I do for aluminium, steel, stainless, brass and the plastics people print with."
+    name = m[1] if m else w
+    if re.fullmatch(WOOD, name, re.I):
+        return ("Which wood should it be" if re.fullmatch("wooden|wood|timber", name, re.I) else f"Which material should it be? I have no figures for {_q(name)}. Of the woods") + (", white oak or birch plywood? Those are the two I have figures for." if re.fullmatch("wooden|wood|timber", name, re.I) else " I know white oak and birch plywood.")
+    if m or at and MADE_OF.search(t[:at[0]]) and re.fullmatch(r"[A-Za-z][A-Za-z -]*", w) and not COULD.search(w):
+        return f"Which material should it be? I have no figures for {_q(name)}, but I do for aluminium, steel, stainless, brass, oak, birch plywood and the plastics people print with."
     m = re.match(r"(\d+) holes on a ([\d.]+) x ([\d.]+) pattern", w)
     if m:
         return f"How many holes are there, and where? A pattern of {m[2]} by {m[3]} mm has four, one at each corner, and I read {_word(int(m[1]))}."
@@ -368,10 +371,18 @@ def request(text, read):
     if spans and len(spans) == len(no):
         s = cut(text, spans)
         again = request(s, read) if s != text and len(s) < len(text) else None
+        if len(spans) == 1 and re.fullmatch(WOOD, text[slice(*spans[0])], re.I):          # a wood there are figures for, in its place
+            a, b = spans[0]
+            s2 = text[:a] + "birch plywood" + text[b:]
+            q = request(s2, read)
+            if q and q.get("verb"):
+                return _ask(question(no[0][1], no[0][2], t), spans, {"text": s2, "say": "Use birch plywood"})
         if again and again.get("verb"):
-            w = _list([text[a:b] for a, b in spans])
-            rest = {"text": s, "say": f"Go on without {w}"}
+            rest = {"text": s, "say": f"Go on without {_list([text[a:b] for a, b in spans])}"}
     first = no[0]
+    two = re.match(r"two (?:materials|processes)$", first[1])
+    if two and not spans:          # both words, in the person's own sentence
+        spans = [q for q in (_find(x, text) for x in re.split(", | and ", first[2])) if q]
     m = re.match(r"1 holes on a ([\d.]+) x ([\d.]+) pattern", first[1])
     if m:          # the one hole and the four places it was given
         one, pat = re.search(r"\b(?:an?|one|1)\s+((?:\w+\s+|[\d.]+\s*)*?)hole\b", text, re.I), re.search(rf"(?<![\d.]){re.escape(m[1])}\s*(?:mm|cm|in)?\s*(?:x|by|\u00d7)\s*{re.escape(m[2])}[^,.;]*", text, re.I)

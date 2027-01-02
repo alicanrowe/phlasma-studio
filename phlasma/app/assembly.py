@@ -85,10 +85,10 @@ def notes(verb, job, s):
         return "Brackets, guides, couplings and screws are drawn at their makers' sizes and checked for clashes. Friction in the plastic screw supports, and wires, aren't counted."
     if verb == "spur_gear":
         solid = [k for k, w in (s.get("wheels") or {}).items() if w["kind"] == "shaft"]
-        return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a bore would leave too little metal. The shafts are sized for twist only.")
+        return ("The shafts are sized for twist only and drawn short." if not solid else f"The {' and the '.join(solid)} {'is' if len(solid) == 1 else 'are'} one piece with {'its' if len(solid) == 1 else 'their'} shaft: a hole for a shaft would leave too little metal. The shafts are sized for twist only.")
     return {"pressure_vessel": "The tube's file has its flanges, bolt holes and O-ring grooves. The flange check is a simple one; how the flange bends the thin wall isn't checked.",
             "screw_jack": "The screw's file is a plain rod; the nut's file is bored for tapping. The thrust bearing and the support at the top are drawn in proportion: pick them for the load. Wear of the nut isn't checked.",
-            "shaft_bearing": "The bearings' bore, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
+            "shaft_bearing": "The bearings' hole, outside and width are checked; their balls and cage are only drawn. The housing's strength isn't checked.",
             "shaft_key": "Only the key is made here. The shaft's ends and the outside of the hub are drawn to show where it sits.",
             "spring": None}.get(verb)
 
@@ -315,10 +315,10 @@ def spur_gear(job, s, man, get):
         mesh, vol = toothed(tooth_outline(m, n), F, W[name])
         return {"solid": mesh, "volume_mm3": vol, "step": get.has(name)}
     mat = job.get("material", "1018_cold_drawn")
-    parts = [{**part("pinion", f"Pinion, {n1} teeth", None, mat), **wheel("pinion", n1)}, {**part("gear", f"Gear, {n2} teeth", None, mat, at(C, rot=spin(math.pi - math.pi / n2))), **wheel("gear", n2)}]      # the same phase the run's mesh check used
+    parts = [{**part("pinion", f"Small gear, {n1} teeth", None, mat), **wheel("pinion", n1)}, {**part("gear", f"Large gear, {n2} teeth", None, mat, at(C, rot=spin(math.pi - math.pi / n2))), **wheel("gear", n2)}]      # the same phase the run's mesh check used
     for p in parts:
         p.update(finish="ground")
-    turn = [joint("pinion_turn", "Pinion", "revolute", "pinion", (0, 0, 0), (0, 0, 1), -180, 180), joint("gear_turn", "Gear", "revolute", "gear", (C, 0, 0), (0, 0, 1), -180.0 * n1 / n2, 180.0 * n1 / n2, ratio_of={"joint": "pinion_turn", "ratio": -n1 / n2})]
+    turn = [joint("pinion_turn", "Small gear", "revolute", "pinion", (0, 0, 0), (0, 0, 1), -180, 180), joint("gear_turn", "Large gear", "revolute", "gear", (C, 0, 0), (0, 0, 1), -180.0 * n1 / n2, 180.0 * n1 / n2, ratio_of={"joint": "pinion_turn", "ratio": -n1 / n2})]
     for p in (0, 1):
         name = parts[p]["id"]
         w = W[name]
