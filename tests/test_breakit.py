@@ -27,4 +27,4 @@ def _params():
 @pytest.mark.parametrize("case", _params())
 def test_case(case):
     r = H.score_one(case)
-    assert r["result"] == "correct", r
+    assert r["result"] == "correct", json.dumps(r, default=str)          # as text: pytest cuts a dict short, and a failure seen once online is then lost
