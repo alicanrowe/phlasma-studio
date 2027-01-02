@@ -1,7 +1,12 @@
 """The verdict names the place, and says ok only when the sheet vouches for the part (cases: breakit/cases_verdict6.py)."""
-import pytest
+import json
 
-from tests.breakit import cases_verdict6 as C
+import numpy as np
+import pytest
+from scipy.spatial import cKDTree
+
+from phlasma.cad import overlay_sheet as O
+from tests.breakit import cases_verdict6 as C, cases_verdict6b as D
 
 
 def _text(r, k):
@@ -37,3 +42,33 @@ def test_rounds_swapped_are_named_under_their_arrows():
 def test_left_out_reasons(why, ok):
     r = C.full(C.plate(), C.plate_sheet(more=[C.DEEP]), C.ROWS + C.VOL(C.plate()), left_out={"d3": why}, overlay=False)
     assert (r["status"] == "ok") is ok and r["status"] in ("ok", "not_fully_checked")
+
+
+# ---- right, wrong and undecided said apart (cases: breakit/cases_verdict6b.py)
+def _case(i):
+    return next(c for c in D.CASES if c.id == f"verdict6b/{i}").run()
+
+
+@pytest.mark.parametrize("i", ["ink-crowd", "seam-thin", "tone-right", "count-right", "conflict-row", "shape-a-little"])
+def test_a_right_part_is_not_called_wrong(i):
+    assert _case(i)[0] == "pass"
+
+
+@pytest.mark.parametrize("i", ["seam-wide", "tone-groove-missing", "count-three", "conflict-part-wrong", "shape-plainly"])
+def test_a_wrong_part_is_called_wrong(i):
+    v, said = _case(i)
+    assert v == "fail" and "check_failed" in said
+
+
+def test_undecided_things_come_in_a_list_largest_first():
+    r = C.full(C.plate(floor=7.15), D.plate_sheet())
+    mm = [q["mm"] for q in json.load(open(r["outputs"]["report"]))["undecided"] if q["mm"] is not None]
+    assert r["status"] == "not_fully_checked" and mm and mm == sorted(mm, reverse=True)
+
+
+def test_hidden_lines_on_flat_pieces_are_the_kernels():
+    d, x = np.array([1, 1, -1]) / 3 ** .5, np.array([1, -1, 0]) / 2 ** .5
+    s = C.bracket().wrapped
+    a, b = O.project(s, d, x, 7.0), O.faceted(s, d, x, 7.0)
+    A, B = (np.concatenate(e["sharp"] + e["smooth"]) for e in (a, b))
+    assert abs(A @ [1, 0]).max() < 200 and np.percentile(cKDTree(B).query(A)[0], 99) < 0.1 and np.percentile(cKDTree(A).query(B)[0], 99) < 0.1

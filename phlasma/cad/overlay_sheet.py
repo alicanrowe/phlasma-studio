@@ -18,7 +18,9 @@ lines that melt into one on the sheet melt in the comparison too. Then
   no_edge     drawn lines and arcs inside or joined to the view that no edge of the part explains, after dimensions, extension lines, hatching (in sections), dashed lines and text are taken out
 Dimension ink is known by the arrows read_sheet found or was told of ("sheet"): the line between two arrows, the line an arrow stands on and that ends a little past it, a leader that ends at its arrow. Chain and dashed
 lines are known by their gaps, and the pen of the outline is measured on each view (`line_mm`).
-A row with "open" proves nothing, and says why: less than a line's width off, a smooth edge, a number standing over it, a stroke that may be an extension line or an edge. The others add up to `plain_mm`.
+A row with "open" proves nothing, and says why: less than a line's width off, a smooth edge, a number standing over it, a stroke that may be an extension line or an edge, a stroke thinner than
+1/1.41 of this view's outlines (thin lines are half as wide as outlines in ISO 128, and a step is drawn as an outline). The others add up to `plain_mm`.
+In a shaded picture the tone under the lines is taken away first. A picture is often no true isometric: solve direction and up from three or four places you can name on it, then check that nothing is left over.
 A part with more than 150 free-form faces (a cut thread) is broken into flat pieces a tenth of a pixel fine before its hidden lines are found.
 Each row has a place in mm (the coordinate along the view direction is null), a place in px, and a length. `compare.png` shows them: part green, not_drawn and beside red, no_edge blue.
 The report is what part_check wants as "overlay": it holds the STEP's sha256, every view's placing, and which faces of the part this drawing vouches for (sheet_evidence.py).

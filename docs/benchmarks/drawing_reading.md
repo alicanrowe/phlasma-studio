@@ -233,7 +233,9 @@ All four rewritten jobs pass the benchmark's own gate (OCP 7.9), 124 for the fir
 What changed: `ball_ext.py` rolls the ball itself when the kernel refuses and puts the faces together from its path; `rounds_ext` does the refused edges first and the rest after. The old refusal on 121 was our own check, which took the
 walls for flat. Cost: nothing where the kernel works at once; 0.2 to 2 s for each run of edges the ball does; 124's last feature takes about 6 minutes, 2 of them one kernel call that never comes back.
 
-## The verdict on a finished part (lane verdict6)
+## The verdict on a finished part (lane verdict6), first round
+
+Superseded in part by the second round below: statuses, conflicts, counts and the time of 109 have changed since.
 
 Question: does `cad part_check` say ok on a right part without an invented volume, and not ok on a wrong one, with the place? Changes: `phlasma/cad/sheet_evidence.py`, and the rows described in `docs/READING_DRAWINGS.md`, section 6c.
 
@@ -277,3 +279,57 @@ Added by hand to the builders' inputs: nothing for the tables above. For 130, tw
 called six places in it wrong, so the right part went from `not_fully_checked` to `check_failed`. The other fourteen were not completed by hand.
 
 Limits. A sheet that contradicts itself is not noticed. The count in "(4X)" on a diameter is not compared with the holes. Arrow places read by eye (up to 20 px off) give open items, not verdicts. 109, a part with a modelled thread, takes 20 to 30 minutes.
+
+## The verdict on a finished part, second round (lane verdict6b)
+
+Since this round `check_failed` means: something printed is contradicted, or a drawn outline is absent or plainly elsewhere by more than a line's width, over more than the view's limit (1.5 % of its edges, at least 3 mm; both numbers stand in
+the verdict). Everything undecided is `not_fully_checked`, with one list, `undecided`, largest first. The line width is measured per view and was chosen as the limit before the sixteen parts were looked at.
+
+**Planted cases** (`tests/breakit/cases_verdict6b.py`). Scored by status: a wrong part must be `check_failed`, a right one must not be.
+
+| | Cases (bad/good) | False passes first → now | False alarms first → now | Crashes |
+|---|---|---|---|---|
+| dev | 17 (7/10) | 1 → 0 | 5 → 0 | 0 |
+| held out | 15 (7/8) | 1 → 0 | 6 → 0 | 0 |
+
+"First" is the frozen score of each case before its fix; the last eight cases (line weight, shaded pictures) were planted later, each before its own fix. One dev conflict was changed after the freeze: 80.0 and 80.1 can both be rounded from
+80.05, so that sheet did not contradict itself; it prints 80.3 now. The held-out column is not fully blind: two held-out cases went wrong during the work and showed a fault in the new code, which was then repaired by general rules.
+The cases of the first round now give 0 false passes and 2 false alarms (one of them a true "not fully checked"), in 68 s instead of 240.
+
+**The sixteen parts again.** Same inputs, nothing added by hand. Practice, not blind.
+
+| Examiner says | ok | not_fully_checked | check_failed |
+|---|---|---|---|
+| complete (8) | 0 | 4: 105, 109, 114, 146 | 4: 125, 133, 136, 141 |
+| not complete (8) | **0** | 2: 134, 137 (only the sheet's own contradiction is at fault) | 6: 104, 110, 130, 139, 140, 148 |
+
+The aim was no right part with `check_failed`. It is not met. The four are refused for shape that no number states and that lies further from the drawn line than its width:
+
+| Part | Views over the limit, mm (limit) |
+|---|---|
+| 125 | A-A 58.5 (36.0): a crease of the lofted body 2 to 4 mm from the drawn one |
+| 133 | front 46.7 (17.3), side 23.2 (15.8), B-B 33.2 (15.7): blends and ribs 0.5 to 3.2 mm off |
+| 136 | six views; in B-B 862 mm of edge 4.9 mm off, where a line is 2.3 mm wide |
+| 141 | plan 179 (143), side 50.7 (49.5), AAl 19.6 (18.1): just over; the largest piece stands 2.0 mm off with a line of 1.6 |
+
+Nothing was tuned to let them pass. 141 would have passed under the version before the last fixes.
+
+| Wrong part | True miss named? |
+|---|---|
+| 104, 110, 130 | as in the first round; 35.5 on 110 is now listed as a conflict of the sheet |
+| 134 | yes: 281 against 334 and 308, as `sheet_conflict` |
+| 137 | only when the printed "4X" is given as `count`, which the builder had not done: `sheet_conflict` on that id |
+| 140 | no. It is refused for other lines. The builder's rows measure 101 at one corner and 200 between other faces, so both are true of the part |
+| 139, 148 | as in the first round: open, not named as wrong |
+
+On 136 two more "off centre" conflicts are listed (1.4 mm); nobody has confirmed them.
+
+**Views added by hand.** None of the three reaches ok.
+
+| Part | Added | What it settled | What is left |
+|---|---|---|---|
+| 105 | detail C and both pictures, named in `views` too | all arrows, all ten chamfers, every view | 33 mm of small strokes in the plan, section and pictures, each view far below its limit, and thin lines nobody has explained |
+| 114 | the two pictures named in `views` | both pictures vouched for | the flat pattern can't be laid over a folded part: ten edge callouts and 12 lengths |
+| 146 | both pictures (100 % and 99.8 % of the edges found) | every view | 14 faces not shown anywhere, three sizes the builder left out, small differences |
+
+**109.** Of its 20 minutes 17 were one kernel call: exact hidden-line removal looking along the cut thread. Parts with more than 150 free-form faces now have their hidden lines found on flat pieces a tenth of a pixel fine; 109 takes under 2 minutes in all.

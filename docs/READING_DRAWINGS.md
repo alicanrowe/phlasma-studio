@@ -204,7 +204,7 @@ The features you can name are listed in `phlasma/cad/stated_dims.py`. A radius o
 
 | Row | Do |
 |---|---|
-| `views_laid_over`: nobody laid the part over ... | place that view too. For a picture that is a true isometric, try direction [-1, -1, -1] and its mirror images |
+| `views_laid_over`: nobody laid the part over ... | place that view too. For a picture that is a true isometric, try direction [-1, -1, -1] and its mirror images. Many are not: take the image vectors of x, y or z from corners you can name, and solve. If the outline fits and the inside does not, you look at it from behind. Name each picture in the `views` of read_sheet too |
 | `unprinted_shape` | no number states it, and your line stands beside the drawn one by so many mm. It fails above the width of a drawn line. Move the edge to where the sheet draws it |
 | `sheet_conflict` | the sheet contradicts itself. Say which number you followed and why, by id. Don't build a notch that satisfies both |
 | `counts_met` | a hole is missing, or has another size |

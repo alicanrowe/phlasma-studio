@@ -8,5 +8,5 @@
  "engineering/good-two-solids-glued": "solid_fea refuses a file with several solids until the job says bonded: true (2 Jan 2027). The case says nothing about the joint, and nothing in the file tells two glued halves from two loose strips, so the refusal is meant",
  "round5/blunt-edges-right": "the case is wrong, not the check: R1 on the 60 degree corners cuts the 80.0 over corners to 79.69, so the part misses its own stated length. Held out, so left as frozen; the callout itself is judged right in tests/test_edge_callouts.py",
  "verdict6/bracket-right-middles": "overlay_sheet: an extension line drawn inside the view, next to an edge, is taken for that edge standing 0.36 mm off over 6.4 mm. A false alarm, held out, not tuned to",
- "verdict6/left-out-same": "overlay_sheet: the number of a dimension stands so close under the view that its white ground cuts 7.6 mm out of the outline, so the sheet really draws no edge there and the view fails at 3 mm. The place named is right, the alarm is not about the part"
+ "verdict6/left-out-same": "now not_fully_checked, before check_failed. overlay_sheet: the number of a dimension stands so close under the view that its white ground cuts 7.6 mm out of the outline, so the sheet really draws no edge there and the view fails at 3 mm. The place named is right, the alarm is not about the part"
 }
