@@ -287,6 +287,21 @@ def test_steep_fall_does_not_blame_the_holder_for_removed_stock():
     assert not [e for e in s.events if e["check"] == "holder"]
 
 
+def test_flutes_over_a_hollow():
+    """skin 0.5 mm thick over a hollow, flutes 2 mm, neck thinner than the cutter, tip 6 mm down. Straight down: never more than 0.5 mm of stock along the flutes, the neck
+    follows through a hole already cut, so an alarm of 4 mm is wrong. Then sideways with the tip 6 mm down: the skin stands 4 mm above the flutes, at the neck: alarm is right"""
+    t = FLAT(flute_len=2, shank_d=5.0)
+    u = np.full((200, 300), -0.5)
+    down, side = "G0 X0 Y0\nG1 Z-6 F100", "G0 X0 Y0\nG1 Z-6 F100\nX10"
+    depth = lambda code, under: [e["depth_mm"] for e in run(code, t, under=under).events if e["check"] == "flute"]  # noqa: E731
+    assert depth(down, None) == [4.0] and depth(down, u) == []
+    assert depth(side, None) == [4.0, 4.0] and depth(side, u) == [4.0]
+    assert "shank" in {e["check"] for e in run(side, FLAT(flute_len=2), under=u).events}
+    assert depth("G0 X0 Y0\nG1 Z0 F100\nX1 Z-6", u) != []                                # down a ramp: the neck does meet it
+    assert depth(down, np.full_like(u, -2.5)) == [0.5] and depth(down, np.full_like(u, -2.0)) == []      # the skin itself longer than the flutes
+    assert np.array_equal(run(side, t).hf.z, run(side, t, under=u).hf.z)                  # only the flute check listens to it
+
+
 def test_centre_plunge():
     code = "G0 X0 Y0\nG1 Z-1 F100\nX10 F300"
     assert [e["check"] for e in run(code, FLAT(), non_center_cutting={1}).events] == ["centre_plunge"]

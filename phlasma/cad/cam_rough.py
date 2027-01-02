@@ -375,8 +375,14 @@ def _region_field(poly, X, Y, px):
         near = shapely.contains_xy(poly.buffer(3 * px), X, Y)
     else:
         near = np.abs(G) < 3 * px
-    d = shapely.distance(poly.boundary, shapely.points(X[near], Y[near]))
-    G[near] = np.where(inside[near], d, -d)
+    if near.any():
+        c = [shapely.get_coordinates(q) for q in shapely.get_parts(poly.boundary)]       # edge by edge in a tree: the same distance, without trying every edge for every point
+        tree = shapely.STRtree(shapely.linestrings(np.concatenate([np.stack([q[:-1], q[1:]], 1) for q in c])))
+        q = shapely.points(X[near], Y[near])
+        k = tree.query_nearest(q, all_matches=False)
+        d = np.empty(len(q))
+        d[k[0]] = shapely.distance(q[k[0]], tree.geometries[k[1]])
+        G[near] = np.where(inside[near], d, -d)
     return np.ascontiguousarray(G)
 
 
@@ -527,23 +533,32 @@ class _Rough:
             not self._crumb(q, z + self.o["cusp"]) and \
             _ring_free(q[0], q[1], self.B0, self.Ds, self.Ns, self.rr, self.rho, self.g)
 
+    def _window(self, q, r):
+        """the pixels that can be within r of q, and one more all round"""
+        i, j = (q[0] - self.x0) / self.px, (q[1] - self.y0) / self.px
+        n = r / self.px + 2
+        return slice(max(0, int(j - n)), max(0, int(j + n) + 1)), slice(max(0, int(i - n)), max(0, int(i + n) + 1))
+
     def _crumb(self, q, z):
         """stock over z on a pixel well inside the cutter at q that was never cut whole (a sliver may stand between the pixel centres), or the corner of
         an untouched pixel under its rim"""
-        rho = np.hypot(self.X - q[0], self.Y - q[1])
+        w = self._window(q, self.tool.r + self.px)
+        X, Y = self.X[w], self.Y[w]
+        rho = np.hypot(X - q[0], Y - q[1])
         m = rho <= self.tool.r - 0.75 * self.px
-        if (self.Hc[m] > z + self.tool.profile(rho[m]) + 1e-6).any():
+        if (self.Hc[w][m] > z + self.tool.profile(rho[m]) + 1e-6).any():
             return True
         h = 0.5 * self.px                                           # a pixel this level has not touched is solid to its corners
-        rho = np.hypot(np.maximum(np.abs(self.X - q[0]) - h, 0.0), np.maximum(np.abs(self.Y - q[1]) - h, 0.0))
-        m = (rho < self.tool.r - 0.02) & (self.D - self.rho[0] > 1.5 * h)
-        return bool((self.H[m] > z + self.tool.profile(rho[m]) + 1e-6).any())
+        rho = np.hypot(np.maximum(np.abs(X - q[0]) - h, 0.0), np.maximum(np.abs(Y - q[1]) - h, 0.0))
+        m = (rho < self.tool.r - 0.02) & (self.D[w] - self.rho[0] > 1.5 * h)
+        return bool((self.H[w][m] > z + self.tool.profile(rho[m]) + 1e-6).any())
 
     def _ridge(self, q, z, tol, side):
         """stock higher than tol into the cutter at q, z, with the cutter grown sideways by `side`"""
-        rho = np.hypot(self.X - q[0], self.Y - q[1]) - side
+        w = self._window(q, self.tool.r + side)
+        rho = np.hypot(self.X[w] - q[0], self.Y[w] - q[1]) - side
         m = rho <= self.tool.r - 0.02
-        return bool((self.H[m] > z + self.tool.profile(np.maximum(rho[m], 0.0)) + tol).any())
+        return bool((self.H[w][m] > z + self.tool.profile(np.maximum(rho[m], 0.0)) + tol).any())
 
     def emit(self, P, z, tag):
         for q in _prims(P, self.o["fit_tol"]):
@@ -632,21 +647,27 @@ class _Rough:
         left = self.goal > 0
         if left.sum() * self.px ** 2 < self.o["min_patch"]:
             return None
-        d_left, ind = edt(~left, return_indices=True)
-        room = np.full(left.shape, BIG)
+        jj, ii = np.flatnonzero(left.any(1)), np.flatnonzero(left.any(0))
+        # starts lie within rho[0] + clr + 5 px of what is left, and material only counts within rho + clr of them: nothing farther off changes the choice
+        n = max(0, int((float(self.rho[0]) + float(np.max(self.rho)) + 2 * self.clr) / self.px)) + 12
+        j0, i0 = max(0, jj[0] - n), max(0, ii[0] - n)
+        w = slice(j0, jj[-1] + n + 1), slice(i0, ii[-1] + n + 1)
+        d_left, ind = edt(~left[w], return_indices=True)
+        room = np.full(d_left.shape, BIG)
         for m in range(len(self.rho)):
-            mat = self._mat(m)
+            mat = self._mat(m)[w]
             if mat.any():
                 room = np.minimum(room, edt(~mat) * self.px - 0.5 * self.px - self.rho[m])
-        near = (self.G >= 0.1 * self.px) & ~ban & (d_left * self.px < self.rho[0] + self.clr + 5 * self.px)
+        near = (self.G[w] >= 0.1 * self.px) & ~ban[w] & (d_left * self.px < self.rho[0] + self.clr + 5 * self.px)
         for need in (self.clr, 0.5 * self.px, 0.0):                 # the whole disc in air, with side clearance if there is room for it
             jj, ii = np.nonzero(near & (room >= need))
+            jj, ii = jj + j0, ii + i0
             if len(jj):
                 p = self.prog.pos
                 for k in np.argsort(np.hypot(self.X[jj, ii] - p[0], self.Y[jj, ii] - p[1]))[::3][:60]:
                     q = np.array([self.X[jj[k], ii[k]], self.Y[jj[k], ii[k]]])
                     if self._free(q, self.z):
-                        a, b = ind[0][jj[k], ii[k]], ind[1][jj[k], ii[k]]
+                        a, b = ind[:, jj[k] - j0, ii[k] - i0] + (j0, i0)
                         return q, math.atan2(self.Y[a, b] - q[1], self.X[a, b] - q[0]) + 0.5 * math.pi
         return None
 

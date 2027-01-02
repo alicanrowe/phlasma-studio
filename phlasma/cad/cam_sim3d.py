@@ -18,6 +18,7 @@ offcuts stay in place, tip positions in the work frame (no tool length or offset
 Approach and machine-zero moves (flags set by posts.read_back): judged where the work frame gives their height, else counted in a note."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import struct
@@ -175,8 +176,8 @@ def _note(ev, k, pen, x, y, z):
 
 
 @nb.njit(cache=True)
-def _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev):
-    """lower the stock to the swept cutter; returns the removed height sum and the deepest axial engagement; notes rapid and flute-length events"""
+def _carve(h, und, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev):
+    """lower the stock to the swept cutter; returns the removed height sum and the deepest axial engagement; notes rapid and flute-length events. und: see _step"""
     ny, nx = h.shape
     bx0, by0, bx1, by1 = _box(p)
     i0, i1 = _span(bx0 - R, bx1 + R, x0, px, nx)
@@ -201,7 +202,11 @@ def _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
                 if rapid:
                     _note(ev, 0, hh - z, x, y, z)
                 elif hh - tip > flute + tol:
-                    _note(ev, 4, hh - tip - flute, x, y, tip)
+                    w = hh - tip
+                    if und.size:
+                        w = min(w, hh - und[j, i])
+                    if w > flute + tol:
+                        _note(ev, 4, w - flute, x, y, tip)
     return tot, ap
 
 
@@ -257,14 +262,16 @@ def _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev):
 
 
 @nb.njit(cache=True)
-def _step(h, last, T, bmax, x0, y0, px, p, tl, bod, nbod, floor, tol, idx, rapid, ev, res):
+def _step(h, und, last, T, bmax, x0, y0, px, p, tl, bod, nbod, floor, tol, idx, rapid, ev, res):
+    """und: height under which a column is empty, or an array without pixels. Only a move straight down may count on it: there the flutes have passed through a thin skin
+    before the neck gets to it, and no more than the skin is ever in them. A move sideways or down a ramp brings the neck against the skin: the full depth counts"""
     R, rf, rc, flute, core, tanp = tl[0], tl[1], tl[2], tl[3], tl[4], tl[5]
     vertical = p[0] == 0.0 and p[10] < VERT
     if core > 0 and p[0] == 0.0 and not rapid and p[7] < p[4] and (vertical or -p[11] >= tanp):
         _core(h, x0, y0, px, p, core, rf, rc, floor, tol, ev)
     if not vertical:                                                # the shank arrives with the flutes, the holder ahead of them: test the uncut stock
         _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev)
-    v, ap = _carve(h, last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
+    v, ap = _carve(h, und if vertical else und[:0], last, x0, y0, px, p, R, rf, rc, floor, tol, idx, rapid, flute, ev)
     if vertical:                                                    # straight down: the flutes open the hole before the shank enters it
         _bodies(h, T, bmax, x0, y0, px, p, bod, nbod, floor, tol, ev)
     res[0] += v
@@ -277,7 +284,7 @@ def _chords(sw, r, tol):
 
 
 @nb.njit(cache=True)
-def _run(M, tl, bod, nbod, h, last, T, x0, y0, px, floor, tol, sweep_tol, ev, res):
+def _run(M, tl, bod, nbod, h, und, last, T, x0, y0, px, floor, tol, sweep_tol, ev, res):
     """M rows: type (0 rapid, 1 line, 2 arc), tool row (-1 = skip), start xyz, end xyz, cx, cy, dir (+1 ccw), sweep, r_start, r_end"""
     ny, nx = h.shape
     bmax = np.full((ny // _BLK + 1, nx // _BLK + 1), np.inf)
@@ -286,7 +293,7 @@ def _run(M, tl, bod, nbod, h, last, T, x0, y0, px, floor, tol, sweep_tol, ev, re
         q, k = M[n], int(M[n, 1])
         if k < 0:
             continue
-        a = (h, last, T, bmax, x0, y0, px, p, tl[k], bod[k], nbod[k], floor, tol, n, q[0] == 0.0, ev[n], res[n])
+        a = (h, und, last, T, bmax, x0, y0, px, p, tl[k], bod[k], nbod[k], floor, tol, n, q[0] == 0.0, ev[n], res[n])
         if q[0] < 2:
             c = 1
             if q[7] < q[4] and math.hypot(q[5] - q[2], q[6] - q[3]) >= VERT:
@@ -458,13 +465,15 @@ def _approach(i, m, q, high, errors, event, prev, top, limits):
 
 
 def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=None, table_z=None, fixtures=(), non_center_cutting=(), plunge_deg=45.0,
-              contact_tol=0.005, clearance=0.0, sweep_tol=5e-4, arc_tol=0.01):
+              contact_tol=0.005, clearance=0.0, sweep_tol=5e-4, arc_tol=0.01, under=None):
     """Replay. moves: output of cam.parse_gcode (or its move list); tools: {id: Tool3}; stock: HeightField, or box (x0, y0, z0, x1, y1, z1) with px.
     bottom: underside of a HeightField stock (cuts below it are air); leave it out and everything below counts. target: mesh / triangles / HeightField the
     shank and holder must also miss. limits: (xmin, ymin, zmin, xmax, ymax, zmax) for the tip. fixtures: boxes, tested with the cutter as a full cylinder.
     non_center_cutting: tool ids (or Tool attribute center_cutting=False; attribute core_r, default 0.3 r, this module's own choice) that must not
     fall steeper than plunge_deg onto material under their centre. contact_tol: overlap (radial and axial) below this is not contact.
-    clearance: extra radius on shank and holder. A shank as wide as the cutter counts as rubbing when material above the flutes is within one pixel."""
+    clearance: extra radius on shank and holder. A shank as wide as the cutter counts as rubbing when material above the flutes is within one pixel.
+    under: array like stock.z, the height under which a column holds no stock at all (an earlier setup came from below). It counts in the flute check of moves
+    straight down only, which otherwise takes the stock for solid down to the tip."""
     errors, notes = [], []
     if isinstance(moves, dict):
         errors += [str(e) for e in moves.get("errors", [])]
@@ -583,7 +592,7 @@ def simulate3(moves, tools, stock, *, px=None, bottom=None, target=None, limits=
     h, last = np.array(stock.z, float), np.full(stock.z.shape, -1, np.int64)
     ev, res = np.zeros((n, len(KINDS), 4)), np.zeros((n, 2))
     T = np.full_like(h, -np.inf) if tg is None else tg.T
-    _run(M, tl, bod, nb_, h, last, T, stock.x0, stock.y0, px, floor, contact_tol, sweep_tol, ev, res)
+    _run(M, tl, bod, nb_, h, np.zeros((0, 0)) if under is None else np.ascontiguousarray(under, dtype=float), last, T, stock.x0, stock.y0, px, floor, contact_tol, sweep_tol, ev, res)
     for i, k in np.argwhere(ev[:, :, 0] > 0):
         event(int(i), KINDS[k], ev[i, k, 0], ev[i, k, 1:])
     if len(fixtures):
@@ -815,15 +824,27 @@ def _disc_max(T, n, r):
 
 
 @nb.njit(cache=True)
-def _closing(T, over, CL, di, dj, dz, out):
-    """CL (in: body limits) raised to the lowest clear tip height where needed, then the lowest swept surface at the `over` pixels"""
+def _closing(T, over, CL, known, di, dj, dz, out):
+    """CL (in: body limits) raised to the lowest clear tip height where needed and not `known` yet, then the lowest swept surface at the `over` pixels"""
     ny, nx = T.shape
-    need = np.zeros(T.shape, np.bool_)
+    lo, hi = dj.min(), dj.max()
+    half = np.zeros(hi - lo + 1, np.int64)                          # the disc row by row
+    for k in range(len(di)):
+        half[dj[k] - lo] = max(half[dj[k] - lo], di[k])
+    edge = np.zeros((ny, nx + 1), np.int64)
     for j, i in zip(*np.nonzero(over)):
-        for k in range(len(di)):
-            a, b = j + dj[k], i + di[k]
-            if 0 <= a < ny and 0 <= b < nx:
-                need[a, b] = True
+        for r in range(len(half)):
+            a = j + lo + r
+            if 0 <= a < ny:
+                edge[a, max(i - half[r], 0)] += 1
+                edge[a, min(i + half[r], nx - 1) + 1] -= 1
+    need = np.zeros(T.shape, np.bool_)
+    for j in range(ny):
+        c = 0
+        for i in range(nx):
+            c += edge[j, i]
+            need[j, i] = c > 0 and not known[j, i]
+            known[j, i] |= c > 0
     for j, i in zip(*np.nonzero(need)):
         v = CL[j, i]
         for k in range(len(di)):
@@ -838,18 +859,23 @@ def _closing(T, over, CL, di, dj, dz, out):
                 out[j, i] = min(out[j, i], CL[a, b] + dz[k])
 
 
-def reachable_surface(T, px, tools, over):
+def reachable_surface(T, px, tools, over, kept=None):
     """lowest surface any of `tools` (shank and holder included) can leave at the `over` pixels without touching T; inf elsewhere. Radii are reduced by
-    0.75 px so that grid rounding calls a doubtful pixel reachable, never the other way round."""
+    0.75 px so that grid rounding calls a doubtful pixel reachable, never the other way round.
+    kept: a dict that belongs to this T and px; what was worked out about T stays in it for the next call."""
+    kept = {} if kept is None else kept
     best = np.full(T.shape, np.inf)
     for t in tools:
         n = int(math.ceil(t.r / px))
         P, O = np.pad(T, n, constant_values=-np.inf), np.pad(over, n)
-        cl = np.full(P.shape, -np.inf)
-        for zl, r, _name in t.body():
-            if T.max() - zl > T.min():
-                rr = max(r / px - 0.75, 0.5)
-                cl = np.maximum(cl, _disc_max(P, int(math.ceil(rr)), rr) - zl)
+        key = (t.r, t.corner_r, *[(z, r) for z, r, _ in t.body()])
+        if key not in kept:
+            cl = np.full(P.shape, -np.inf)
+            for zl, r, _name in t.body():
+                if T.max() - zl > T.min():
+                    rr = max(r / px - 0.75, 0.5)
+                    cl = np.maximum(cl, _disc_max(P, int(math.ceil(rr)), rr) - zl)
+            kept[key] = cl, np.zeros(P.shape, bool)
         R = max(t.r - 0.75 * px, 0.5 * px)
         rc = min(t.corner_r, R)
         g = np.arange(-n, n + 1)
@@ -858,9 +884,124 @@ def reachable_surface(T, px, tools, over):
         m = rho <= R
         q = np.clip(rho[m] - (R - rc), 0, rc)
         out = np.full(P.shape, np.inf)
-        _closing(P, O, cl, di[m], dj[m], rc - np.sqrt(rc * rc - q * q), out)
+        _closing(P, O, *kept[key], di[m], dj[m], rc - np.sqrt(rc * rc - q * q), out)
         best = np.minimum(best, out[n:-n, n:-n])
     return best
+
+
+def fits(mesh, tool, P, h, need, z_floor, px=0.0, bodies=True, node=0.1, finest=0.005, most=60000):
+    """Exact reach of ONE cutter, true size: may it, anywhere, take the stock h (n,) at the points P (n, 2) down to need (n,) without touching the part?
+    Branch and bound over the tool centre. A cutter shrunk by d lies inside every copy of the real one moved by up to d, so its drop-cutter height (closed form
+    on triangles, cam_finish) bounds all centres within d of a node from below; the same holds for shank and holder, which are flat cylinders. Nodes whose bound
+    helps no point are dropped, the rest split in four. -> (state (n,): 1 = a centre was found, 0 = proved impossible, 2 = open: only centres in a strip under about
+    `finest` mm would do, or there were more than `most` nodes; the found centre (n, 3), nan where none). Bodies as the replay has them: a shank as wide as the
+    cutter also keeps px off a wall. Only the finished part counts, not stock that is still in the way."""
+    from scipy.spatial import cKDTree
+    from . import cam_finish as F
+    mesh = mesh if isinstance(mesh, F.Mesh) else F.Mesh(mesh)
+    P, h, need = np.ascontiguousarray(np.asarray(P, float).reshape(-1, 2)), np.array(h, float), np.ascontiguousarray(np.asarray(need, float))
+    R, rc, fl = float(tool.r), float(tool.corner_r), float(z_floor)
+    bod = [(z, r + (px if name == "shank" and r >= R - 0.005 else 0.0)) for z, r, name in tool.body() if z < mesh.hi[2] - fl] if bodies else []
+    tip = lambda G, r, c: F._tip_many(G, (max(r, 1e-3), max(c, 0.0), 0.0, fl), mesh.ix)[0]
+    at, left, s, state = np.full((len(P), 3), np.nan), h > need, float(node), np.zeros(len(P), np.int8)
+    state[~left] = 1
+    lo, hi = P.min(0) - R - node, P.max(0) + R + node
+
+    def height(G):
+        z = tip(G, R, rc)
+        for zl, r in bod:
+            z = np.maximum(z, tip(G, r, 0.0) - zl)
+        return z
+    if left.sum() > 200:                                             # most points of a large area are easy: the best node of a coarse grid first
+        q = max(node, R / 8)
+        X, Y = np.arange(lo[0], hi[0] + q, q), np.arange(lo[1], hi[1] + q, q)
+        N, k = np.empty((int(left.sum()), 4, 3)), np.flatnonzero(left)
+        F._best_node(np.ascontiguousarray(P[k]), X, Y, height(np.stack(np.meshgrid(X, Y), -1).reshape(-1, 2)).reshape(len(Y), len(X)), R, rc, N)
+        b = N[np.arange(len(k)), N[:, :, 0].argmin(1)]
+        ok = b[:, 0] <= need[k]
+        at[k[ok], :2] = b[ok, 1:]
+        at[k[ok], 2] = b[ok, 0] - tool.profile(np.hypot(*(b[ok, 1:] - P[k[ok]]).T))
+        h[k[ok]], left[k[ok]] = b[ok, 0], False
+    G = np.stack(np.meshgrid(np.arange(lo[0], hi[0] + s, s), np.arange(lo[1], hi[1] + s, s)), -1).reshape(-1, 2)
+    while left.any():
+        d = 0.7072 * s
+        G = np.ascontiguousarray(G[np.isfinite(cKDTree(P[left]).query(G, distance_upper_bound=R + d)[0])])
+        if not len(G):
+            break
+        if len(G) > most * (40 if s == node else 1):
+            state[left] = 2
+            break
+        low = np.maximum(tip(G, R - d, rc - d) - min(d, rc), fl)     # the shrunk shape of a nosed cutter starts min(d, rc) above the tip
+        for z, r in bod:
+            low = np.maximum(low, tip(G, r - d, 0.0) - z)
+        keep = np.zeros(len(G), bool)
+        F._useful(*F._cells(P[left], need[left]), G, low, d, R, rc, keep)
+        G, low = np.ascontiguousarray(G[keep]), low[keep]
+        if not len(G):
+            break
+        z, w = height(G), np.flatnonzero(left)
+        hw = h[w]
+        for k in F._serve(np.ascontiguousarray(P[w]), need[w], hw, G, z, R, rc):
+            q = np.hypot(*(P - G[k]).T)
+            hit = (q <= R - F.RIM) & (z[k] + tool.profile(np.minimum(q, R)) <= need + 1e-9) & np.isnan(at[:, 0])
+            at[hit] = [*G[k], z[k]]
+        h[w] = hw
+        left = h > need
+        s *= 0.5
+        if s < finest:                                               # what is still open now: no proof either way
+            for k in np.flatnonzero(left):
+                r = np.maximum(np.hypot(*(G - P[k]).T) - d, 0.0)
+                state[k] = 2 if ((r <= R - F.RIM) & (low + tool.profile(np.minimum(r, R)) <= need[k])).any() else 0
+            break
+        G = np.concatenate([G + [a * 0.5 * s, b * 0.5 * s] for a in (-1, 1) for b in (-1, 1)])
+    state[~np.isnan(at[:, 0])] = 1
+    return state, at
+
+
+SNUG = 0.015                                                          # mm over tolerance: when only a place good to 5 um would help, that much is not "reachable"
+
+
+def fits_or_snug(mesh, tool, P, h, need, z_floor, px, depth, limit, bodies=True):
+    """fits() -> (fits or not, centres). Open cases are asked again to 0.5 um, in squares of one cutter radius so that the search stays small; what is open even then (a cutter in a slot of exactly its own width) counts as
+    fitting. Not asked again: pixels whose depth is within SNUG of the limit, they count as not fitting, every fillet left by a nose has a rim of them"""
+    st, at = fits(mesh, tool, P, h, need, z_floor, px, bodies)
+    k = np.flatnonzero((st == 2) & (depth > limit + SNUG))
+    st[st == 2] = 0
+    if len(k):
+        sq = np.unique(np.floor(np.asarray(P)[k] / tool.r).astype(int), axis=0, return_inverse=True)[1].reshape(-1)
+        for q in range(sq.max() + 1):
+            j = k[sq == q]
+            st[j], at[j] = fits(mesh, tool, P[j], h[j], need[j], z_floor, px, bodies, finest=5e-4, most=8000)
+    return st > 0, at
+
+
+def _stuck(tg, near, P, h, T, limit, band, px, tools):
+    """points where no tool can bring the stock within tolerance, or take more than `limit` off it (a pass is missing there, even if a corner would remain).
+    A drill counts as flat, as in the replay, and as 0.75 px smaller, because its hole is as wide as it is and the facets of that hole are not: so the cone it
+    leaves is called reachable; cam3d_causes calls it drill_point"""
+    from . import cam_finish as F
+    mesh, left = F.Mesh(tg.tri), np.ones(len(P), bool)
+    need, depth, fl = tolerated(near, P, T, h, limit, band), near(np.column_stack([P, h]), np.minimum(h - T + 1e-9, limit + 2 * SNUG))[0], float(tg.T.min())
+    for t in tools:
+        k = np.flatnonzero(left)
+        if len(k):
+            if t.kind == "drill":
+                t = dataclasses.replace(t, d=max(t.d - 1.5 * px, 0.5 * t.d), kind="flat")
+            left[k] = ~fits_or_snug(mesh, t, P[k], h[k], need[k], fl, px, depth[k], limit)[0]
+            k = k[left[k] & (h[k] - limit > need[k])]
+            left[k] = fits(mesh, t, P[k], h[k], h[k] - limit, fl, px)[0] != 1 if len(k) else left[k]
+    return left
+
+
+def tolerated(near, P, T, h, limit, band):
+    """highest stock over each point P (n, 2) that verdict() still accepts, between the target T and the stock h there (bisection on the distance to the surface)"""
+    lo, hi, far = np.array(T, float), np.array(h, float), 1.1 * max(limit, band) + 1e-6    # no need to know a distance beyond that
+    for _ in range(14):
+        z = 0.5 * (lo + hi)
+        d, nz = near(np.column_stack([P, z]), np.minimum(np.maximum(z - T, 0.0) + 1e-9, far))
+        ok = d <= np.where(nz < STEEP_NZ, max(limit, band), limit)
+        lo, hi = np.where(ok, z, lo), np.where(ok, hi, z)
+    return lo
 
 
 # ---------------------------------------------------------------- verdict
@@ -879,12 +1020,17 @@ def _where(sim, mask, P, k, signed):
     return d
 
 
-def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachable="fail", band=None, region=None, reach_tools=None):
+def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachable="fail", band=None, region=None, reach_tools=None, reach="exact"):
     """Judge the finished stock against the target. A pixel is a gouge (or leftover) when the stock point lies below (above) the target and farther than
     gouge_tol (leftover_limit) from its surface; on surfaces steeper than 60 deg the tolerance is at least `band` (default: gouge_tol for a mesh, one pixel
     for a HeightField target). Leftover over the limit is split into what reach_tools (default: the tool table) could have cut and what none of them can:
     unreachable = the best of those tools would itself leave more than half the tolerance there, and the stock is at most leftover_limit above what it
-    would leave (within 2 pixels sideways). unreachable="report" lets only that kind pass, so it can excuse up to leftover_limit on top of the ideal. region: boolean mask, leftover is judged only there (gouges always everywhere)."""
+    would leave (within 2 pixels sideways). unreachable="report" lets only that kind pass, so it can excuse up to leftover_limit on top of the ideal. That test
+    shrinks the cutters by 0.75 px and so calls too much reachable. With unreachable="fail" and a mesh target the two kinds are told apart by fits() instead: true
+    cutters, shank and holder on the triangles, to 0.01 mm; reachable = a tool could bring the pixel within tolerance, or more than leftover_limit lower. This changes the label only: everything left over fails either way. reach="pixel": the old label, quicker.
+    region: boolean mask, leftover is judged only there (gouges always everywhere)."""
+    if reach not in ("exact", "pixel"):
+        raise ValueError("reach is 'exact' or 'pixel'")
     if unreachable not in ("fail", "report"):
         raise ValueError("unreachable is 'fail' or 'report'")
     hf, px = sim.hf, sim.hf.px
@@ -911,9 +1057,9 @@ def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachabl
     if region is not None:
         ignored = float((left & ~region).sum()) * px * px
         left = left & region
-    stuck = np.zeros_like(left)
+    stuck, exact = np.zeros_like(left), False
     if left.any():
-        best = reachable_surface(tg.T, px, list((reach_tools if reach_tools is not None else sim.tools.values())), left)
+        best = reachable_surface(tg.T, px, list((reach_tools if reach_tools is not None else sim.tools.values())), left, tg.__dict__.setdefault("_kept", {}))
         P = np.stack([X[left], Y[left], np.minimum(best[left], 1e9)], 1)
         dz = P[:, 2] - tg.T[left]
         d, nz = near(P, np.minimum(np.maximum(dz, 0), max(3 * leftover_limit, 3 * band, 3 * px)))
@@ -921,6 +1067,10 @@ def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachabl
         lim = np.where(nz < STEEP_NZ, max(leftover_limit, band), leftover_limit)
         cut = maximum_filter(np.where(np.isfinite(best), best, -np.inf), size=5)[left]      # the ideal surface within 2 pixels
         stuck[left] = (d > 0.5 * lim) & (hf.z[left] <= cut + leftover_limit)
+        if unreachable == "fail" and not tg.sampled and reach != "pixel":        # both kinds fail here, so the exact answer moves the label and never the verdict
+            exact = True
+            stuck[left] = _stuck(tg, near, np.column_stack([X[left], Y[left]]), hf.z[left], tg.T[left], leftover_limit, band, px,
+                                 list(reach_tools if reach_tools is not None else sim.tools.values()))
     out = {}
     for name, mask in (("gouge", gouge), ("leftover", left), ("leftover_reachable", left & ~stuck), ("leftover_unreachable", stuck)):
         P = np.argwhere(mask)
@@ -945,7 +1095,7 @@ def verdict(sim, target=None, *, gouge_tol=0.02, leftover_limit=0.05, unreachabl
     ok["leftover_reachable"] = not (left & ~stuck).any()
     ok["leftover_unreachable"] = not stuck.any() or unreachable == "report"
     ok["undercut"] = tg.undercut_mm2 <= 1e-6 or unreachable == "report"
-    out.update({"pass": all(ok.values()), "checks": ok, "undercut_mm2": round(tg.undercut_mm2, 4), "unreachable_policy": unreachable,
+    out.update({"pass": all(ok.values()), "checks": ok, "undercut_mm2": round(tg.undercut_mm2, 4), "unreachable_policy": unreachable, "reach_test": "exact" if exact else "pixel",
                 "gouge_tol_mm": gouge_tol, "leftover_limit_mm": leftover_limit, "_maps": {"dist": dist, "gouge": gouge, "left": left, "stuck": stuck}})
     return out
 
