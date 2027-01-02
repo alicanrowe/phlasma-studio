@@ -181,7 +181,8 @@ def _face(r, N, iid, rest, yes):
     say = "Measured on the finished model."
     if rest == "holes found":
         n = int(r["limit"])
-        return yes(f"All {n} {hs} are there" if n > 1 else "The hole is there", f"Are there {n} holes where the screws go?" if n > 1 else "Is there a hole where the screw goes?", N.mine(iid, "count"), say)
+        every = "Both" if n == 2 else f"All {n}"
+        return yes(f"{every} {hs} are there" if n > 1 else "The hole is there", f"Are there {n} holes where the screws go?" if n > 1 else "Is there a hole where the screw goes?", N.mine(iid, "count"), say)
     if rest == "hole diameter error":
         want = f.get("d_mm")
         got = _measured(r)

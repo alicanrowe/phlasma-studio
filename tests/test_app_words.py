@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from phlasma.app import catalog, charts, fixes, parse, runs, server, view, words as W
+from phlasma.app import catalog, charts, fixes, parse, runs, server, units, view, words as W
 from phlasma.core.jobs import BadJob
 
 CLAMP = {"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}
@@ -176,7 +176,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load? No: it has 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load: no, only 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
     assert server.words is W
 
 
@@ -319,3 +319,35 @@ def test_a_jack_no_motor_can_drive_says_what_the_best_one_manages():
         r = W.refusal("screw_jack", job, q.why_not(job), [])
     c = charts.build("screw_jack", job, "/nowhere")[0]
     assert f"raises {b['load']} N at that speed" in r["reason"] and r["chart"] == c["id"] == "motor" and c["limit"]["met"] is False
+
+
+def test_a_failure_is_said_in_plain_words():
+    assert W.headline(1, 17) == "1 check fails, 16 pass" and W.headline(3, 4) == "3 checks fail, 1 passes" and W.headline(1, 1) == "1 check fails"
+
+
+def test_sizes_let_go_together_are_said_together():
+    d = W.changes("clamp", {**CLAMP, "a_mm": [14, 14], "t_mm": [12, 12]}, {**CLAMP, "force_n": 1000})
+    assert W.label(d).endswith("rame width and plate thickness no longer fixed")
+
+
+def test_how_good_the_figure_is_says_what_is_left_after_allowing_for_it():
+    c = {"id": "R9", "name": "The stress figure can be trusted", "question": "", "status": "pass", "value": 15.0, "limit": 10.0, "op": "<=", "unit": "%", "margin": 1, "yes_no": False, "back": True, "method": "x", "source": "", "assumes": "", "inputs": [],
+         "said": {"actual": "15% change", "asked": "at most 10%"}, "told": {"method": "Done twice.", "sources": [], "assumes": ""},
+         "reason": "The stress peak still moves 15 % between the meshes; raised by all that could still come (Richardson, first order) the strength factor is 7.60, and 2 is needed"}
+    W._check(c, {}, None, "make")
+    W._check(c, {}, None, "make")
+    assert c["actual_text"] == "good to about 15%" and c["asked_text"].startswith("still 3.8\u00d7") and "reason" not in c
+    assert "Richardson" not in json.dumps({k: v for k, v in c.items() if k != "sealed"}) and "7.6" in c["method"] and "15%" in c["method"]
+
+
+def test_a_fit_is_not_called_the_closest_to_its_limit():
+    fit = {**check(20.1, 20, name="Key fits in the hub"), "unit": "mm"}
+    for c in (strong := [fit, check(2.4, 2, name="Key doesn't shear")]):
+        W._check(c, {}, None, "shaft_key")
+    assert fit["kind"] == "match" and "shear" in W.closest(strong)["text"] and "fits" not in W.closest(strong)["text"]
+
+
+def test_sentences_about_a_part_read_in_inches():
+    u = units.Units({"size_x": "in"}, [{"key": "size_x", "unit": "mm"}])
+    assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.00394 in"
+    assert units.say("at least 120.65 \u00d7 76.2 mm", u) == "at least 4 3/4 \u00d7 3 in"
