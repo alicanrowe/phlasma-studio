@@ -36,7 +36,7 @@ FACTS = {          # fact -> (its keys, [groups of which one key at least is nee
 }
 DEFAULT = {"which": "any", "pattern": None, "direction": "any"}
 # What a distance may go from and to. "pattern M3" is the centre of a group of equal holes
-ENDS = re.compile(r"(?:the )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
+ENDS = re.compile(r"(?:the )?(?:(?:threaded|tapped|clearance) )?(holes?|bores?|screw|bolt|dowel|pin|boss|od|outer|round|shaft|peg|edges?|face|wall|side|base|bottom|top|end|floor|back|front|foot|plate|flange|slot|gap|notch|pocket|pattern)\b", re.I)
 GROUP = re.compile(r"\b(?:pattern|group|set|block)s?\b", re.I)
 _UNIT = {"force_n": "FK", "mass_kg": "K", "torque_nmm": "T", "mass_g": "K"}
 
@@ -140,6 +140,9 @@ def validate(facts, text, doubts=None):
     c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": [], "unmeasured": []}
     for n, f in enumerate(S._list(facts, "facts")):
         with c:
+            if isinstance(f, dict) and f.get("fact") == "slot" and f.get("quote") and all(f.get(k) is None for k in FACTS["slot"][1][0]):          # "ten straight fins": slots with no size said are listed as not checked
+                out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": "the slots have no stated size to measure"})
+                continue
             g = _fact(f, n, text, q)
             odd = g.pop("_odd", [])
             if doubts is not None:

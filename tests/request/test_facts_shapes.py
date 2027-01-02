@@ -30,6 +30,28 @@ def double_d(d=20, flats=13.0, off=60):
     return Box(160, 40, 6) - (Cylinder(d / 2, 20) & Box(40, flats, 20)) - Pos(off, 0, 0) * Cylinder(4.5, 20)
 
 
+def tapped(off=80.0):
+    return Box(200, 20, 6) - Pos(-60, 0, 0) * (Cylinder(5, 20) & Pos(-1, 0, 0) * Box(10, 10, 20)) - Pos(-60 + off, 0, 0) * Cylinder(2.5, 20)          # a D-shaped bore and a hole drilled for an M6 tap
+
+
+def knob(deep=6.0, through=8.4):
+    from build123d import RegularPolygon, extrude
+    hexagon = Pos(0, 0, 10 - deep) * extrude(RegularPolygon(13.2 / 2, 6, major_radius=False), 20)
+    return Cylinder(20, 20) - hexagon - Cylinder(through / 2, 40)
+
+
+def tray(lip=20.0, t=2.0):
+    return Box(60, 30, t) + Pos(30 - t / 2, 0, lip / 2 - t / 2) * Box(t, 30, lip)
+
+
+def adapter(a=200.0, b=75.0):
+    p = Box(240, 140, 3)
+    for x, y in ((a, 100), (b, 75)):
+        for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            p -= Pos(i * x / 2, j * y / 2, 0) * Cylinder(2.25, 9)
+    return p
+
+
 def rows(p, *fs):
     r = J.fact_rows(p.solid(), {"schema": "phlasma.facts/1", "facts": list(fs)})
     return [x["name"] for x in r if not x["ok"]]
@@ -49,6 +71,30 @@ def test_shape(right, wrong, fact, turn):
     T = TURN if turn else Pos(0, 0, 0)
     assert not rows(T * right, fact)
     assert rows(T * wrong, fact)
+
+
+M6 = dict(fact="holes", count=1, screw="M6", thread="M6", quote="an M6 threaded hole")
+ARM = {"fact": "distance", "mm": 80, "from": "bore", "to": "hole M6"}
+LIP = dict(fact="edge", mm=20, quote="with a 20 mm lip up")
+TWO = [dict(fact="holes", count=8, screw="M4"), dict(fact="spacing", screw="M4", pattern="rect", dx=200, dy=100), dict(fact="spacing", screw="M4", pattern="rect", dx=75, dy=75)]
+
+
+@pytest.mark.parametrize("turn", [False, True])
+@pytest.mark.parametrize("right,wrong,facts", [
+    (tapped(), tapped(off=79), [M6, ARM]), (tapped(), tapped(off=79), [{**ARM, "to": "threaded hole M6"}]),
+    (knob(), knob(deep=5), [dict(fact="pocket", depth_mm=6)]), (knob(), knob(deep=7), [dict(fact="pocket", depth_mm=6)]), (knob(), knob(deep=25), [dict(fact="pocket", depth_mm=6)]),
+    (tray(), tray(lip=23), [LIP]), (tray(), tray(lip=17), [LIP]),
+    (adapter(), adapter(b=80), TWO), (adapter(), adapter(a=190), TWO),
+])
+def test_what_the_fourth_blind_set_refused(right, wrong, facts, turn):
+    T = TURN if turn else Pos(0, 0, 0)
+    assert not rows(T * right, *facts)
+    assert rows(T * wrong, *facts)
+
+
+def test_a_clearance_hole_is_not_the_threaded_hole_of_a_distance():
+    p = Box(200, 20, 6) - Pos(-60, 0, 0) * Cylinder(5, 20) - Pos(20, 0, 0) * Cylinder(3.3, 20)
+    assert not rows(p, {**ARM}) and rows(p, {**ARM, "to": "threaded hole M6"}) and len(rows(p, M6, ARM)) == 2
 
 
 def test_the_round_end_of_a_slot_is_not_a_hole():
