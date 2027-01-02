@@ -367,7 +367,7 @@ def _fields(spec, like=None):
         ways = [(timber.way(spec, w), t) for w, t in GRAINS] if timber.is_bracket(spec) else [(timber.way(spec, None), "along the length"), (timber.way(spec, "width"), "across the width")]
         ways = list(dict(reversed(ways)).items())[::-1]          # two words for one axis: the first stands
         add(_choice("grain", "Grain", spec.get("grain") or ways[0][0], ways, "Wood is many times stronger along its grain than across it."), at("grain"), "grain")
-    add(_choice("process", "Process", spec.get("process"), [(k, w) for k, w in (SAWN if sawn else PROCESS).items() if not sawn or k != "laser" or spec.get("process") == k], "How it will be made. It decides which shapes and thicknesses are allowed.", unsaid="any process"), at("process"), "process")
+    add(_choice("process", "Process", spec.get("process"), [(k, w) for k, w in (SAWN if sawn else {**PROCESS, "cnc": SAWN["cnc"]} if timber.plywood(spec) and not described else PROCESS).items() if not sawn or k != "laser" or spec.get("process") == k], "How it will be made. It decides which shapes and thicknesses are allowed.", unsaid="any process"), at("process"), "process")
     lim = spec.get("limits") or {}
     for q, (label, u) in LIMIT.items():
         v = lim.get(q)
@@ -476,7 +476,7 @@ def resolve(job):
         s["assumed"] = [a for a in s.get("assumed") or [] if str(a.get("key")) not in gone]
         if "material" in ch:
             s.pop("material_name", None)
-        if "material" in ch or timber.solid(s):
+        if "material" in ch or timber.sawn(s):
             timber.settle(s)
     out = {"text": job.get("text") or base.get("text") or "", "spec": s, "edited": bool(ch), "hold": held(job)}
     if job.get("facts") is not None and not ch:

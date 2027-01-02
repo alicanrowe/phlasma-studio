@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { Pane, shelf } from './dialogs.js';
 import { h, mark } from './dom.js';
 import { clockWords, plural, regroup } from './format.js';
+import { shootSetups } from './setups.js';
 
 const LIVE = ['waiting', 'working'], on = (a) => LIVE.includes(a?.state);
 
@@ -22,7 +23,7 @@ export class Howto extends Pane {
   /** a finished version comes on screen, with what is known of how to make it */
   take(v) {
     if (this.id === v.id && this.d.open) return; this.unmark(); if (this.d.open) this.d.close();
-    this.id = v.id; this.set(v.howto || null);
+    this.id = v.id; this.v = v; this.set(v.howto || null);
   }
   set(a) {
     const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
@@ -34,9 +35,9 @@ export class Howto extends Pane {
     const id = this.id; let a; try { a = await api.howto(id); } catch (e) { if (this.id !== id) return; if (e.code) return this.set({ state: 'error', why: e.message }); this.lost = true; if (this.d.open) this.draw(); this.t = setTimeout(() => this.look(), 3000); return; } // the program was closed: what it was doing is known once it answers again
     if (this.id === id) { this.lost = false; this.set(a); }
   }
-  async begin(again) {
+  async begin(again, way) {
     const id = this.id; this.told.textContent = ''; this.set({ state: 'waiting', started: Date.now() / 1000, steps: [] });
-    try { const a = await api.askHowto(id, again); if (this.id === id) this.set(a); } catch (e) { if (this.id === id) this.set({ state: 'error', why: e.message }); }
+    try { const a = await api.askHowto(id, again, way); if (this.id === id) this.set(a); } catch (e) { if (this.id === id) this.set({ state: 'error', why: e.message }); }
   }
   async halt() { const id = this.id; try { await api.stopHowto(id); } catch { /* the next look says how it stands */ } if (this.id === id) { await this.look(); this.body.querySelector('button')?.focus(); } }
   open() { this.unmark(); this.sig = ''; if (this.a.state === 'none') this.begin(); this.d.showModal(); this.draw(); this.body.scrollTop = 0; this.edge(); }
@@ -65,16 +66,21 @@ export class Howto extends Pane {
   answer(a) {
     const sec = (t, ...kids) => h('section', {}, h('h2', { text: t }), ...kids), list = (l, tag = 'ul') => h(tag, { class: 'todo' }, l.map((x) => h('li', { text: regroup(x) }))), files = a.files.map((f) => ({ ...f, about: regroup(f.about), says: a.label })), { row } = shelf(this.id, files, true), rows = (l) => h('ul', { class: 'files' }, l.map(row));
     const main = files.filter((f) => f.group !== 'more'), more = files.filter((f) => f.group === 'more');
-    const same = new Map(); for (const t of a.tools) same.set(t.source, [...(same.get(t.source) || []), t.name]);
+    const at = (q) => files.find((f) => f.group === 'cut' && f.label.startsWith(`${q.name}, `)), own = new Set(a.setups.map(at).filter(Boolean)), loose = main.filter((f) => !own.has(f)), shots = a.setups.map(() => h('div', { class: 'setup-pic' })); if (shots.length) shootSetups(this.v, a.setups, shots);
+    const say = (k, x) => h('div', {}, h('dt', { text: k }), h('dd', {}, x)), same = new Map(); for (const t of a.tools) same.set(t.source, [...(same.get(t.source) || []), t.name]);
     this.body.replaceChildren(...[
       h('p', { class: 'howto-head', text: regroup(a.headline) }), ...(a.result === 'refused' ? [...a.why, ...a.instead] : [...a.instead, ...a.why]).map((x) => h('p', { class: 'f-say', text: regroup(x) })),
       a.again ? h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true), text: 'Try again' })) : null,
       a.spots.length ? sec(a.spots.length === 1 ? 'The place' : 'The places', h('ol', { class: 'f-rows howto-spots' }, a.spots.map((s, n) => h('li', {}, h('span', { text: regroup(s.text) }), h('button', { type: 'button', class: 'f-kind', onclick: () => this.point(n), 'aria-label': `Show on the part: ${s.text}`, text: 'Show on the part' })))), a.more_spots ? h('p', { class: 'f-say', text: `${plural(a.more_spots, 'more place')} like these ${a.more_spots === 1 ? 'isn’t' : 'aren’t'} listed.` }) : null) : null,
       a.suggest.length ? sec('What you can do', list(a.suggest)) : null,
+      a.start ? sec('Start from', h('p', { text: regroup(a.start.name) }), h('p', { class: 'f-say', text: regroup(a.start.spec) })) : null,
+      a.steps.length ? sec('What to do', list(a.steps, 'ol')) : null,
       a.machine ? sec('Machine', h('p', { text: regroup(a.machine.name) }), h('p', { class: 'f-say', text: regroup(a.machine.source) })) : null,
-      main.length ? sec('Files to save', h('p', { class: 'f-say', text: a.label }), rows(main)) : null,
-      a.by_hand.length ? sec('Do by hand', list(a.by_hand, 'ol')) : null,
-      a.tools.length ? sec('Cutters', ...[...same].map(([source, names]) => h('div', {}, h('p', { class: 'f-say', text: source === 'Yours' ? 'These are from your own list.' : 'The program was made for these. They are assumed, so check that you have them.' }), h('ul', { class: 'todo' }, names.map((n) => h('li', { text: n })))))) : null,
+      ...a.setups.map((q, n) => sec(a.setups.length > 1 ? `Setup ${n + 1}: ${q.name.toLowerCase()} up` : 'Setup', shots[n], h('dl', { class: 'setup' }, say('Stock', `${regroup(q.stock)}, left to right, front to back, height`), say('Zero', regroup(q.zero)), say('Side up', regroup(q.up)), say('Hold it', regroup(q.hold)), say('Cutters, in order', h('ol', {}, q.cutters.map((x) => h('li', { text: regroup(x) }))))), at(q) ? rows([at(q)]) : null)),
+      loose.length ? sec('Files to save', h('p', { class: 'f-say', text: a.label }), rows(loose)) : own.size ? h('p', { class: 'f-say howto-label', text: a.label }) : null,
+      a.by_hand.length ? sec(a.setups.length ? 'After the machine' : 'Do by hand', list(a.by_hand, 'ol')) : null,
+      a.tools.length && !a.setups.length ? sec('Cutters', ...[...same].map(([source, names]) => h('div', {}, h('p', { class: 'f-say', text: source === 'Yours' ? 'These are from your own list.' : 'The program was made for these. They are assumed, so check that you have them.' }), h('ul', { class: 'todo' }, names.map((n) => h('li', { text: n })))))) : null,
+      a.also === 'cnc3' ? sec('Another way', h('p', { class: 'f-say', text: 'It can be milled as well. Working out the program takes minutes, and its answer takes the place of this one.' }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true, 'cnc3'), text: 'Work out a milling program' }))) : a.second ? sec('Another way', h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true), text: 'Go back to the first answer' }))) : null,
       a.assumes.length ? sec('What this takes for granted', list(a.assumes)) : null,
       more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More files' }), h('p', { class: 'f-say', text: a.label }), rows(more)) : null,
       a.sources.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'Where the speeds come from' }), ...a.sources.map((x) => h('p', { text: regroup(x) }))) : null,
