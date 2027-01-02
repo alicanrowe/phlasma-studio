@@ -907,7 +907,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                    "balance_error": float(np.linalg.norm(ap + sum(r[1] for r in rc)) / max(np.linalg.norm(ap), 1e-9)) if np.linalg.norm(ap) > 1e-9 else 0.0}
             if FIELD is not None and not (name in FIELD and FIELD[name]["tets"] == len(f.conn) and FIELD[name]["peak"] >= peak):          # of a case held two ways, the worse one
                 skin = np.unique(f.bf)
-                FIELD[name] = {"p": f.p[skin], "tri": np.searchsorted(skin, np.where(f.sign[:, None] > 0, f.bf, f.bf[:, ::-1])), "vm": vm[skin], "u": u[skin], "peak": peak, "at": np.asarray(where, float), "tets": len(f.conn), "out": out[skin], "disp": float(d.max())}
+                FIELD[name] = {"p": f.p[skin], "tri": np.searchsorted(skin, np.where(f.sign[:, None] > 0, f.bf, f.bf[:, ::-1])), "vm": vm[skin], "s": f.sig[:, skin].T, "u": u[skin], "peak": peak, "at": np.asarray(where, float), "tets": len(f.conn), "out": out[skin], "disp": float(d.max())}
             if name not in res:
                 res[name] = {**one, "no_ground": sorted(open_), "ways": ["clamped by the washers" if open_ else "as held"], "also": []}
                 continue

@@ -243,7 +243,7 @@ export class Viewer {
     if (n !== this.seq) return false;
     if (!geos) return null;
     this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
-    const box = boxOf(shape || geos), round = self && finishOf(self, self.section_glb && self.bbox ? new Box3(new Vector3(...self.bbox[0]), new Vector3(...self.bbox[1])) : box, shape || geos), mat = stressSurface(sim.max_mpa, sim.yield_mpa, self?.material, round);
+    const mat = stressSurface(sim.max_mpa, sim.yield_mpa);
     for (const g of geos) {
       const c = g.getAttribute('position').count;
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
@@ -253,7 +253,7 @@ export class Viewer {
     grp.children.forEach((x) => { if (solid(x)) { x.castShadow = false; x.receiveShadow = false; } });
     for (const q of grp.children.filter(solid).map((x) => x.geometry)) { // the light on its edges, which bend with it
       if (!q.userData.bevel) { const P = q.getAttribute('position').array, D = q.getAttribute('_disp').array, key = (a, i) => `${Math.round(a[i] * 1e3)},${Math.round(a[i + 1] * 1e3)},${Math.round(a[i + 2] * 1e3)}`, by = new Map(); for (let i = 0; i < P.length; i += 3) by.set(key(P, i), i); q.userData.edges = creases(q, 35); q.userData.bevel = bevels(q.userData.edges); const a = q.userData.bevel.getAttribute('position').array, d = new Float32Array(a.length); for (let i = 0; i < a.length; i += 3) { const j = by.get(key(a, i)); if (j != null) d.set(D.subarray(j, j + 3), i); } q.userData.bevel.setAttribute('_disp', new BufferAttribute(d, 3)); }
-      const m = new Mesh(q.userData.bevel, edgeLight(0.7, 0.9, this.stress)); m.userData.edge = q.userData.edges; m.userData.noShadow = true; m.frustumCulled = false; grp.add(m);
+      const m = new Mesh(q.userData.bevel, edgeLight(0.6, 0.9, this.stress)); m.userData.edge = q.userData.edges; m.userData.noShadow = true; m.frustumCulled = false; grp.add(m);
     }
     mat.polygonOffset = true; mat.polygonOffsetFactor = 1; mat.polygonOffsetUnits = 1;
     this.floor.group.visible = false; // it bends out of its place, so nothing stands under it to catch a shadow or cut it off
@@ -430,7 +430,7 @@ export class Viewer {
     this.hull = this.corners(); const b = this.box = new Box3().setFromPoints([...this.hull.values()].flat());
     if (b.isEmpty()) b.set(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
     this.mid = b.getCenter(new Vector3()); this.ext = b.getSize(new Vector3()); this.size = Math.max(this.ext.x, this.ext.y, this.ext.z) || 1;
-    NEAR.uMidW.value.copy(this.mid); NEAR.uInv.value = 1.05 / this.size;
+    NEAR.uMidW.value.copy(this.mid); NEAR.uInv.value = 1.2 / this.size;
     this.floor.place(this.mid, b.min.z, Math.max(this.ext.x, this.ext.y, this.size * 0.5)); this.dirtyShadow = true;
   }
   /** the outermost points of each part in a few dozen directions: enough to frame it closely and to keep labels off it */
