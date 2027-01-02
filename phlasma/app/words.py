@@ -832,7 +832,7 @@ def dress(v, root):
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [], unit) or f.get("weak")
         if yielded and bad:
-            f["bends"] = f"It bends for good the first time it is tightened, with {yielded['short']}."
+            f["bends"] = f"It bends for good the first time it is tightened: {yielded['short']}."
         if bad:
             f["reason"] = f["bends"] if yielded else f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}: no, it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
