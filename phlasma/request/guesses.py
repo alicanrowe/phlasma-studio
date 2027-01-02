@@ -7,12 +7,14 @@ the change is the sum of |ln(new/guess)| over the guesses, and a guess goes back
     moved(spec, new)              the spec with them, and a line in `assumed` for each
 
 No random numbers; the same request ends at the same part."""
+import itertools
 import math
 import re
 
 from . import schema as S
 
 FACTORS = (0.9, 1.11, 0.75, 1.33, 0.55, 1.8, 0.35, 2.8, 0.2, 5.0)          # a guess is tried from near to far. MY CHOICE
+PAIRS = ((1.8, 1.33), (1.33, 1.33), (1.8, 1.8), (0.75, 1.33), (0.55, 1.8), (2.8, 1.8))          # MY CHOICE
 CALLS, BACK = 90, 4          # coarse designs judged at most; halvings on the way back. MY CHOICE
 SURE = 4          # designs that go to the final check at most. MY CHOICE
 GRID = 0.05          # mm (or degrees)
@@ -102,6 +104,14 @@ def mend(names, start, score, late=lambda: False, sure=lambda p: True):
             if any(t[0] == 0 for t in tried):
                 break
         v, _, p = min(tried, key=lambda t: (t[0], t[1]), default=(math.inf, 0, at))
+        if not v < best * (1 - 1e-6) and not (math.isinf(best) and v < best) and len(names) > 1:          # a larger bend runs into the holes: two that have to move together
+            for f, g in PAIRS:
+                for a, b in itertools.permutations(names, 2):
+                    p2 = {**at, a: grid(at[a] * f), b: grid(at[b] * g)}
+                    tried.append((ask(p2), off(p2), p2))
+                if any(t[0] == 0 for t in tried):
+                    break
+            v, _, p = min(tried, key=lambda t: (t[0], t[1]))
         if not v < best * (1 - 1e-6) and not (math.isinf(best) and v < best):
             return None
         at, best = p, v

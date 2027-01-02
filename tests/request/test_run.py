@@ -361,7 +361,7 @@ def test_the_mesh_of_a_gear_is_closed(tmp_path):
 @pytest.mark.parametrize("text, key, open_", [
     ("a 10 mm steel bar", "A36", True), ("Steel, powder coated after", "A36", True), ("aluminium link", "6061_T6", True), ("Steel or brass.", "A36", True), ("mild steel tab", "A36", True),
     ("S355 or similar steel", "S355", False), ("1045 steel bar", "A36", False), ("EN8 steel", "A36", False), ("steel grade 50", "A36", False), ("spring steel", "A36", False), ("6061 aluminium", "6061_T6", False),
-    ("galvanised steel", "galvanised_CS", False), ("aluminium 6082", "6061_T6", False), ("stainless", "304_annealed", False), ("something strong", "A36", False)])
+    ("galvanised steel", "galvanised_CS", False), ("aluminium 6082", "6082_T6", False), ("stainless", "304_annealed", False), ("something strong", "A36", False)])
 def test_the_grade_is_ours_only_when_the_request_names_none(text, key, open_):
     assert bool(R.open_grades({"text": text, "material": key, "loads": [{}]})) is open_
     assert R.open_grades({"text": text, "material": key, "loads": []}) == []

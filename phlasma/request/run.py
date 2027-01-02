@@ -1186,6 +1186,8 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
             continue
         if held:                                                  # the one meant to be roomier does not pass: the one that did is the answer
             break
+        waived = {r["name"] for r in rec["rows"] if r.get("warning")}          # a rule the request's own sizes break is waived while the part holds its load; no search can give it more margin, so it is no reason here
+        bad = [r for r in bad if r["name"] not in waived] or bad
         if rec.get("unjudged"):                                   # its first judgement: what the final judge found is what there is to report
             t.seen[t.key(rec["params"])] = {**rec, **fin, "unjudged": False}
         t.barred.add(t.key(rec["params"]))
@@ -1244,7 +1246,7 @@ QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of 
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
 
-LOADED = re.compile(r"strength \(|deflection|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
+LOADED = re.compile(r"strength \(|deflection|buckling|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
 STRONG = re.compile(r"strength \(|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|screw strength)$")          # the ones that say something breaks or bends for good
 ROOM = 1.25              # how many times over the limit "more room" means: a quarter more than the least that will do, which is also where the app stops calling a check close. MY CHOICE
 ENOUGH = 1.1             # who has this much already is not offered more. OUR CHOICE

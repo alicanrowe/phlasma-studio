@@ -67,5 +67,9 @@ def tap_drill(name):
         if len(hit) == 1:
             size, kind, tpi, dr = hit[0]
             return _out(f"{size}-{tpi} {kind}", dr * 25.4, _inch(size) * 25.4, 25.4 / tpi)
+        size = m[1] if "/" in m[1] else None
+        if not hit and size and m[2] and 8 <= int(m[2]) <= 40 and 0.15 < _inch(size) <= 2 and 0.5 < _inch(size) * int(m[2]) and m[3] is None:          # a special: 5/8-27 on a microphone stand, 3/8-32 on a pot
+            tpi = int(m[2])
+            return _out(f"{size}-{tpi} UNS", (_inch(size) - 0.75 * 1.299 / tpi) * 25.4, _inch(size) * 25.4, 25.4 / tpi)          # 75 % thread: the formula of the drill chart named above
         raise ValueError(f"thread {name!r}: give an inch thread as size-threads per inch, such as #8-32 or 1/4-20 UNC")
     raise ValueError(f"thread {name!r} is not understood (M5, M10x1.25, #8-32, 1/4-20 UNC, 1/8 NPT, G 1/4)")
