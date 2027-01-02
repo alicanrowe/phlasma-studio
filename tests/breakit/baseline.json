@@ -5651,6 +5651,483 @@
   "detail": "RuntimeError: ValueError('Height must be nonzero!')",
   "commit": "0cdca5f"
  },
+ "kern4/arc-with-points-that-disagree": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: sketch s is no_solution (dof None, culprit fix#5, free None)",
+  "commit": "f91a69d"
+ },
+ "kern4/arcs-that-cannot-touch": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: sketch s is no_solution (dof None, culprit radius#8, free None)",
+  "commit": "f91a69d"
+ },
+ "kern4/bead-over-the-bend": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/bead-too-deep-for-its-radii": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/broken-file-3-digits": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['mesh']",
+  "commit": "f91a69d"
+ },
+ "kern4/broken-file-ledge": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "called ok: ['a BSPLINE at [51.94, 18.49, 5.63]', 'a BSPLINE at [51.94, 31.51, -5.63]']",
+  "commit": "f91a69d"
+ },
+ "kern4/broken-file-ledge-r7": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "called ok: ['a BSPLINE at [50.62, 20.54, 5.59]', 'a BSPLINE at [50.62, 29.46, -5.59]']",
+  "commit": "f91a69d"
+ },
+ "kern4/broken-file-r7": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "called ok: ['1 bodies, valid False', 'a PLANE at [42.22, 25.0, 12.0]']",
+  "commit": "f91a69d"
+ },
+ "kern4/cone-point-on-a-face": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']the history ends with 2 separate bodies",
+  "commit": "f91a69d"
+ },
+ "kern4/ellipse-end-off-the-curve": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: feature s: unknown key ['ellipse_arcs', 'ellipses']: sketch does not know them; it knows ['arcs', 'circles', 'constraints', 'lines', 'offset', 'plane', 'points']",
+  "commit": "f91a69d"
+ },
+ "kern4/fixed-twice-with-two-sizes": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: sketch s is no_solution (dof None, culprit length#6, free None)",
+  "commit": "f91a69d"
+ },
+ "kern4/good-arc-first-clockwise": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']SketchError: lines do not form a chain",
+  "commit": "f91a69d"
+ },
+ "kern4/good-arc-with-every-point-fixed": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: sketch s is over_constrained (dof 0, culprit None, free [])",
+  "commit": "f91a69d"
+ },
+ "kern4/good-arcs-that-touch": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: sketch s is over_constrained (dof 0, culprit None, free [])",
+  "commit": "f91a69d"
+ },
+ "kern4/good-arm-on-its-ring": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']the history ends with 2 separate bodies",
+  "commit": "f91a69d"
+ },
+ "kern4/good-bead": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/good-bead-past-60-degrees-down": {
+  "area": "fold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/good-chamfer-all-over": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "f91a69d"
+ },
+ "kern4/good-closed-hem": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: bend h: needs line, angle, r, dir (up or down) and optionally line_at (centre, start, end); got ['dir', 'hem', 'id', 'line']",
+  "commit": "f91a69d"
+ },
+ "kern4/good-ellipse": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature s: unknown key ['ellipses']: sketch does not know it; it knows ['arcs', 'circles', 'constraints', 'lines', 'offset', 'plane', 'points']",
+  "commit": "f91a69d"
+ },
+ "kern4/good-floor-round-beside-a-touching-boss": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature ff: fillet r=2.5 failed (Failed creating a fillet with radius of 2.5, try a smaller value or use max_fill)",
+  "commit": "f91a69d"
+ },
+ "kern4/good-fold-carried-on": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature sheet: unknown type 'fold'",
+  "commit": "f91a69d"
+ },
+ "kern4/good-gusset": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/good-gusset-at-120": {
+  "area": "fold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/good-half-ellipse-turned": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature s: unknown key ['ellipse_arcs', 'ellipses']: sketch does not know them; it knows ['arcs', 'circles', 'constraints', 'lines', 'offset', 'plane', 'points']",
+  "commit": "f91a69d"
+ },
+ "kern4/good-half-round-everywhere-on-the-lever": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']ExtError: fillet_rest 0.5: no edge of 48 can take it",
+  "commit": "f91a69d"
+ },
+ "kern4/good-half-round-on-a-lug-plate": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "f91a69d"
+ },
+ "kern4/good-hem-carried-on": {
+  "area": "fold",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature sheet: unknown type 'fold'",
+  "commit": "f91a69d"
+ },
+ "kern4/good-intersect": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature d: mode must be 'add' or 'cut', got 'intersect'",
+  "commit": "f91a69d"
+ },
+ "kern4/good-intersect-two-outlines": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature side: mode must be 'add' or 'cut', got 'intersect'",
+  "commit": "f91a69d"
+ },
+ "kern4/good-lever-3-digits": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['mesh']None",
+  "commit": "f91a69d"
+ },
+ "kern4/good-louvre": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/good-outline-from-the-middle": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']SketchError: lines do not form a chain",
+  "commit": "f91a69d"
+ },
+ "kern4/good-r1-all-over": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "f91a69d"
+ },
+ "kern4/good-ring-on-a-slot-3-digits": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['mesh']None",
+  "commit": "f91a69d"
+ },
+ "kern4/good-ring-on-a-slot-turned": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['mesh']None",
+  "commit": "f91a69d"
+ },
+ "kern4/good-step-of-0.3": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "f91a69d"
+ },
+ "kern4/good-the-kernel-dies": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: the process died with -11: ",
+  "commit": "f91a69d"
+ },
+ "kern4/good-wall-touching-a-boss": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']the history ends without a valid solid",
+  "commit": "f91a69d"
+ },
+ "kern4/good-wall-touching-a-boss-small": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']the history ends without a valid solid",
+  "commit": "f91a69d"
+ },
+ "kern4/gusset-off-the-end": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/gusset-with-no-hollow": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/hem-onto-a-bend": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: bend h: needs line, angle, r, dir (up or down) and optionally line_at (centre, start, end); got ['dir', 'hem', 'id', 'line']",
+  "commit": "f91a69d"
+ },
+ "kern4/hole-touching-the-edge": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['mesh']None",
+  "commit": "f91a69d"
+ },
+ "kern4/holes-that-touch": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['mesh']None",
+  "commit": "f91a69d"
+ },
+ "kern4/intersect-that-misses": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: feature d: mode must be 'add' or 'cut', got 'intersect'",
+  "commit": "f91a69d"
+ },
+ "kern4/intersect-that-takes-nothing": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: feature d: mode must be 'add' or 'cut', got 'intersect'",
+  "commit": "f91a69d"
+ },
+ "kern4/louvre-that-does-not-open": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "fold: unknown keys ['formed'], missing keys []; lengths are mm",
+  "commit": "f91a69d"
+ },
+ "kern4/outline-with-a-gap": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']SketchError: chain is open",
+  "commit": "f91a69d"
+ },
+ "kern4/rest-of-no-room": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 7: 10 of 24 edges cannot take it, in the middle at [23.0, 0.0, 32.0], [26.0, 0.0, 26.0], [43.0, 0.0, 20.0], [20.0, 20.0, 20.0], [23.0, 40.0, 32.0], [26.0, 40.0, 26.0],",
+  "commit": "f91a69d"
+ },
+ "kern4/round-as-big-as-the-corner": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']FeatureError: feature ff: fillet r=5.5 failed (Failed creating a fillet with radius of 5.5 on 8 of 10 edges (error: [0] at (53.)",
+  "commit": "f91a69d"
+ },
+ "kern4/round-wider-than-the-web": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 4: 7 of 26 edges cannot take it, in the middle at [26.0, 0.0, 28.0], [45.0, 0.0, 20.0], [27.172, 0.0, 21.172], [26.0, 20.0, 32.0], [26.0, 40.0, 28.0], [45.0, 40.0, 20.",
+  "commit": "f91a69d"
+ },
+ "kern4/two-blocks-on-one-edge": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']the history ends with 2 separate bodies",
+  "commit": "f91a69d"
+ },
  "model3/draft-closes-up": {
   "area": "feature_tree",
   "truth": "bad",
