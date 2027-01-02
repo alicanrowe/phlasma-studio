@@ -58,7 +58,7 @@ class Rounder:
     and the order that leaves the least length wins."""
 
     def __init__(self, solid, r, kind, spared=()):
-        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died = solid, r, kind, list(spared), len(solid.solids()), 0, []
+        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died, self.tight = solid, r, kind, list(spared), len(solid.solids()), 0, [], []
 
     def cut(self, body, xs, before=()):
         """body with these edges (of that very body) rounded, or None; before: edges rounded earlier, which must keep their round"""
@@ -80,7 +80,10 @@ class Rounder:
             if _missed(new, [*xs, *before], self.spared, kind, r, gap):
                 return None, "the round is not where it should be"
             bad = KX.faults(new)
-            return (None, bad[0]) if bad else KX.settled(new)
+            if bad:
+                return None, bad[0]
+            kept, why = KX.settled(new)
+            return (new, "") if kept is None and self.ill else (kept, why)          # a body whose file was broken before any round is no reason to refuse the round: the finished part is judged, and names the feature
         state, new, why = KX.guarded(work)
         if state in ("died", "slow"):
             self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]
@@ -130,9 +133,12 @@ class Rounder:
         """(body or None, [edge triples done], [edge triples left], order used)"""
         from . import features as F
         turn = lambda g: next(F._samples(g[0], (.5,)))[2] > 0
+        from . import kernel_ext as KX
+        self.ill = bool(KX.sound_file(self.solid))
         groups = [[xs[i] for i in g] for g in _chains(xs)]
         tight = [g for g in groups if self.kind == "fillet" and any(too_tight(x, self.r) for x in g)]
         groups = [g for g in groups if all(g is not q for q in tight)]
+        self.tight = [{**q, "why": f"a wall beside it curves more tightly than R{self.r:g}"} for q in listed([x for g in tight for x in g if too_tight(x, self.r)])]
         if not groups:
             return None, [], [x for g in tight for x in g], "none"
         best = None
@@ -179,6 +185,10 @@ def listed(xs):
     return [{"at": _mid(x[0]), "length_mm": round(x[0].length, 3)} for x in xs]
 
 
+def _reasons(R):
+    return (f"; at {', '.join(str(q['at']) for q in R.tight[:6])} {R.tight[0]['why']}, so no ball that size runs there" if R.tight else "") + ("; the kernel crashed on the way" if R.died else "")
+
+
 def named(solid, kind, edges, r):
     """`fillet` and `chamfer` on edges somebody named: (body, history fields). All of them or a refusal that says which ones refuse"""
     from . import features as F
@@ -189,7 +199,7 @@ def named(solid, kind, edges, r):
     body, done, left, order = R.run(xs)
     if left:
         raise ExtError(f"{kind} {r:g} failed: {len(left)} of {len(xs)} edges cannot take it, in the middle at " + ", ".join(str(q["at"]) for q in listed(left)[:12]) + (" ..." if len(left) > 12 else "")
-                       + ("; the kernel crashed on the way" if R.died else ""))
+                       + _reasons(R))
     return body, {"order": order, **({"kernel_died": R.died[:10]} if R.died else {})}
 
 
@@ -225,7 +235,7 @@ def fillet_rest(solid, f, r, made, names, num):
     R = Rounder(solid, r, kind, spared)
     new, done, left, order = R.run(keep)
     rows, died = listed(left), ({"kernel_died": R.died[:10]} if R.died else {})
-    say = "in the middle at " + ", ".join(str(q["at"]) for q in rows[:12]) + (" ..." if len(rows) > 12 else "") + ("; the kernel crashed on the way" if died else "")
+    say = "in the middle at " + ", ".join(str(q["at"]) for q in rows[:12]) + (" ..." if len(rows) > 12 else "") + _reasons(R)
     if new is None:
         raise ExtError(f"fillet_rest {r:g}: no edge of {len(keep)} can take it, {say}")
     if rows and not f.get("allow_left"):

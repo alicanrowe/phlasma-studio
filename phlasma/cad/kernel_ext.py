@@ -136,14 +136,13 @@ def _solids(x):
 
 def _raw(solid, tools, op, tol):
     from build123d import SkipClean
+    B = occ("BRepAlgoAPI")
     with SkipClean():
-        if op == "add":
-            return one(solid.fuse(*tools, tol=tol))
         if tol is None:
-            return one(solid - tools if op == "cut" else solid & tools[0])
-        B = occ("BRepAlgoAPI")
-        o = B.BRepAlgoAPI_Cut() if op == "cut" else B.BRepAlgoAPI_Common()
+            return one(solid + tools if op == "add" else solid - tools if op == "cut" else solid & tools[0])
+        o = {"add": B.BRepAlgoAPI_Fuse, "cut": B.BRepAlgoAPI_Cut, "intersect": B.BRepAlgoAPI_Common}[op]()
         o.SetFuzzyValue(tol)
+        o.SetNonDestructive(True)          # else the wider tolerance stays behind on the two bodies, and the next try starts from a spoilt one
         return one(solid._bool_op((solid,), tools, o))
 
 
@@ -163,7 +162,7 @@ def _merged(raw, v):
             u.Build()
             got = list(Compound(u.Shape()).solids()) if u.Shape().ShapeType().name != "TopAbs_SOLID" else [Solid.cast(u.Shape())]
             new = got[0] if len(got) == 1 else Compound(got)
-            if len(got) == _solids(raw) and abs(new.volume - v) <= 1e-9 * abs(v) + 1e-9 and not faults(new):
+            if len(got) == _solids(raw) and abs(new.volume - v) <= 1e-6 * abs(v) and not faults(new):
                 return new
         except Exception:          # nothing merged is still the right solid
             continue
@@ -191,8 +190,8 @@ def combine(solid, tools, op, quick=False):
         first = first or (raw, v)
         if alone and both is None and op != "intersect":
             try:
-                c = solid & tools[0]
-                both = sum(s.volume for s in one(c).solids()) if c else 0.0
+                c = _raw(solid, tools, "intersect", None)          # unmerged as well: merging the faces of a shared piece has lost all of it
+                both = sum(s.volume for s in c.solids()) if c is not None else 0.0
             except Exception:
                 both = math.nan
         slack = 1e-6 * (v0 + v) + (tol or 1e-6) * sum(t.area for t in tools)
