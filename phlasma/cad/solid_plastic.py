@@ -15,7 +15,10 @@ the work of the load pattern, f . u, is prescribed and the load factor comes out
 of the mesh (lower-bound theorem). A run that stops converging before a plateau keeps its last converged factor and is marked unsolved.
 
 A limit load on a mesh converges from ABOVE (unsafe side): plastic_check solves at least two meshes and moves each value to the unsafe side by the change between them.
-Units mm, N, MPa. Loads all grow together from zero. Small strains and displacements: the shape does not change, so buckling is screened separately."""
+Units mm, N, MPa. Loads all grow together from zero.
+
+Shape changes: that collapse load belongs to the unchanged shape. Axial load makes bending grow, so when linear buckling is within 10 x the collapse load the part is solved again
+with equilibrium on the deformed shape (SecondOrder) and an initial bow in the shape of the buckling mode; the lowest answer counts. Strains stay small there too."""
 import json
 import math
 import os
@@ -50,7 +53,8 @@ CHUNK = 3000
 ORDER = 5                   # quadrature order (15 points, all weights positive)
 VOLUMETRIC = ("linear", "mean", "full")
 
-DEFAULT_COLLAPSE = 1.5      # MY CHOICE, labelled as a default in the row: not a standard
+DEFAULT_COLLAPSE = 1.75     # MY CHOICE, labelled as a default in the row: a little above the two rules read, AISC 360-16 (1.67 on yielding) and EN 13445-3 Annex B
+#                             (1.5 in all on a limit load, and yield cut by sqrt(3) / 2 when von Mises is used: 1.73); sources in docs/benchmarks/solid_plastic.md
 MAX_STRAIN = 0.05           # MY CHOICE: small-strain theory is not used above 5 % plastic strain
 MAX_DISPLACEMENT = 0.1      # MY CHOICE: of the part size
 MAX_MESH_CHANGE = 0.05      # brief: 5 % between the last two meshes
@@ -59,6 +63,16 @@ MAX_MESHES, MAX_ADAPT_DOFS = 4, 90000
 MIN_MORE_TETS, HOT_RATIO = 1.5, 0.85
 MAX_HELD = 0.5              # MY CHOICE: a spec that holds more than half of the surface, or puts more than half of a load on a support, has tested the support, not the part
 TINY_STRAIN = 1e-9
+NEAR = 10.0                 # elastic buckling below 10 x the collapse load of the unchanged shape: the collapse load is solved on the bent shape
+SHAPE_LOSS = 1.5            # above that: 1 / (1 / collapse + 1.5 / buckling). Against beam-columns integrated on the bent shape 1.06 to 1.40 is needed (Merchant-Rankine has 1)
+NEAR_SERVICE = 50.0         # strain and set limits: second-order state when buckling is below 50 x the service load and yield is near
+IMPERFECTION = 1 / 500      # of the part size, in the shape of the lowest buckling mode: the erection tolerance of AISC 360-16 (commentary C2.2 and App. 1); a bow of 1/1000 is usual there
+STRAIN_SETTLED = 0.2        # MY CHOICE: a plastic strain that still changes by more than 20 % between the last two meshes is not judged
+STRAIN_SHIFT = 3            # and a settled one is raised by 3 x its change: with meshes 1.3 to 1.5 x finer, what is left of a first-order error is 2 to 3.3 x the last change
+HIGH_YIELD = 2500.0         # MY CHOICE: MPa, about the strongest maraging steels
+CORNER_IDLE = 0.2           # MY CHOICE: a sharp inside corner stressed below 20 % of yield is left out
+RESOLVE = 0.004             # MY CHOICE: the second-order load is raised until steps of 0.4 % fail
+MAX_CLIMB = 80
 MAX_TETS = 80000            # MY CHOICE: about 2 GB for the strain matrices
 
 
@@ -146,11 +160,14 @@ class NotDefinite(RuntimeError):
 class _Factor:
     """multifrontal factorisation of [[A, B'], [B, -C]] with A and C positive definite (A alone: plain Cholesky), in nested-dissection order. Such a
     quasi-definite matrix has a factor L D L' with D = +-1 for EVERY ordering (Vanderbei 1995), so no pivoting is needed. Each block holds its
-    displacements first, then its pressures. Same scheme as solid_buckling._Cholesky, with a sign."""
+    displacements first, then its pressures. Same scheme as solid_buckling._Cholesky, with a sign. any_sign: a front whose pivots have the wrong sign is
+    split by its eigenvalues instead, and `stable` then says whether the whole matrix has as many negative pivots as pressures, which is the case exactly
+    when A + B' inv(C) B is positive definite (Sylvester's law of inertia): a single front can be indefinite in a stable part."""
 
-    def __init__(self, A, sizes, children):
+    def __init__(self, A, sizes, children, any_sign=False):
         """A: csr with sorted indices; sizes: (displacements, pressures) per block; children: blocks whose update goes into this one"""
         self.n, self.parts = A.shape[0], []
+        negative = 0
         local, update, s = np.zeros(self.n, dtype=np.int64), {}, 0
         for k, ((nu, npr), below) in enumerate(zip(sizes, children)):
             size = int(nu + npr)
@@ -176,7 +193,19 @@ class _Factor:
                 b = at + part
                 L, info = dpotrf(sign * F[at:b, at:b], lower=1, clean=1)
                 if info != 0:
-                    raise NotDefinite(f"pivot {s + at + info} of {self.n} has the wrong sign")
+                    if not any_sign:
+                        raise NotDefinite(f"pivot {s + at + info} of {self.n} has the wrong sign")
+                    val, Q = np.linalg.eigh(F[at:size, at:size], UPLO="L")  # all that is left of this front at once
+                    if not np.abs(val).min() > 1e-14 * np.abs(val).max():
+                        raise NotDefinite("the matrix is singular")
+                    sign, root = np.sign(val), np.sqrt(np.abs(val))
+                    negative += int((val < 0).sum())
+                    L21 = F[size:, at:size] @ Q / root * sign
+                    if size < m:
+                        F[size:, size:] -= np.tril((L21 * sign) @ L21.T)
+                    self.parts.append((s + at, e, rest, Q.T / root[:, None], L21, sign))
+                    break
+                negative += part if sign < 0 else 0
                 L21 = dtrsm(sign, L, F[b:, at:b], side=1, lower=1, trans_a=1) if b < m else np.zeros((0, part))
                 if b < m:
                     F[b:, b:] = dsyrk(-sign, L21, beta=1.0, c=F[b:, b:], lower=1)
@@ -184,18 +213,19 @@ class _Factor:
                 at = b
             update[k] = (rest, F[size:, size:])
             s = e
+        self.stable = negative == sum(int(q[1]) for q in sizes)
 
     def solve(self, b):
         x = np.array(b, float)
         for s, e, rest, L, L21, sign in self.parts:
-            x[s:e] = dtrtrs(L, x[s:e], lower=1)[0]
+            x[s:e] = dtrtrs(L, x[s:e], lower=1)[0] if np.ndim(sign) == 0 else L @ x[s:e]
             if len(rest):
                 x[rest] -= L21 @ x[s:e]
         for s, e, rest, L, L21, sign in reversed(self.parts):
             y = sign * x[s:e]
             if len(rest):
                 y -= x[rest] @ L21
-            x[s:e] = dtrtrs(L, y, lower=1, trans=1)[0]
+            x[s:e] = dtrtrs(L, y, lower=1, trans=1)[0] if np.ndim(sign) == 0 else L.T @ y
         return x
 
 
@@ -236,7 +266,7 @@ class _Linear:
             tM = sp.csr_matrix((tags[K.nnz + G.nnz:], M.indices, M.indptr), shape=M.shape)
             tag = sp.bmat([[tK, tG.T], [tG, tM]], format="csr")
             self.Gq = G[:, self.q].tocsr()
-            self.GqT = self.Gq.T.tocsr()
+            self.GqT, self.Gq_nnz = self.Gq.T.tocsr(), G.nnz
         else:
             self.const = np.zeros(0)
             tag = sp.csr_matrix((np.arange(1, K.nnz + 1, dtype=float), K.indices, K.indptr), shape=K.shape)
@@ -263,6 +293,48 @@ class _Linear:
         take, ind, ptr = self.only_u
         self.K, self.fresh = K, False
         self.A = sp.csr_matrix((K.data[take], ind, ptr), shape=(len(self.q),) * 2)
+
+    def set_volume(self, G):
+        """a new displacement-to-volume matrix with the same pattern (it changes when the shape does)"""
+        M = self.const[self.Gq_nnz:]
+        self.const = np.concatenate([G.data, M])
+        self.Gq = G[:, self.q].tocsr()
+        self.GqT = self.Gq.T.tocsr()
+
+    def stable(self):
+        """factorise the matrix as it is; True when the displacement equation is positive definite (small movements about this state need work)"""
+        take, ind, ptr = self.full
+        try:
+            L = _Factor(sp.csr_matrix((np.concatenate([self.K.data, self.const])[take], ind, ptr), shape=(len(ptr) - 1,) * 2), self.sizes, self.children, True)
+        except NotDefinite:
+            return False
+        self.factorisations += 1
+        if L.stable:
+            self.L, self.fresh = L, True
+        return L.stable
+
+    def rough(self, r, rtol):
+        """a Newton direction: exact where the matrix is definite, otherwise from a matrix with some elastic stiffness mixed in"""
+        b = r[self.q]
+        out = np.zeros(len(r))
+        if self.L is not None:
+            x, ok = self._cg(b, rtol, PCG_ITERS)
+            if ok:
+                out[self.q] = x
+                return out
+        if not self.fresh and not self.stable():
+            K = self.K
+            for mix in (1e-3, 1e-2, 0.1, 0.5, 1.0):
+                self.K = K if mix == 0 else sp.csr_matrix(((1 - mix) * K.data + mix * self.K0.data, K.indices, K.indptr), shape=K.shape)
+                ok = self.stable()
+                self.K = K
+                if ok:
+                    self.fresh = False
+                    out[self.q] = self._back(b)
+                    return out
+            raise PlasticError("no stiffness left")
+        out[self.q] = self._cg(b, rtol, MAX_CG)[0]
+        return out
 
     def _factor(self):
         take, ind, ptr = self.full
@@ -661,6 +733,189 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), material=None, mesh=None, 
     return M
 
 
+# ---------------------------------------------------------------- second order: equilibrium of the bent shape
+class SecondOrder(PlasticModel):
+    """the same material and element with the equilibrium written on the deformed shape: Green-Lagrange strain of the full displacement, second Piola-Kirchhoff
+    stress, pressures that turn with the face. Strains stay small (the stress update is the small-strain one), turns and displacements may be large.
+    `start(shape)`: a stress-free initial displacement, the imperfection. Load control: a load factor counts only when equilibrium was reached along a path
+    of STABLE states (tangent matrix positive definite), so what is reported is a load the meshed part does carry."""
+
+    def __init__(self, mesh, material):
+        self.pushed = []
+        super().__init__(mesh, material)
+
+    def load(self, select=None, force=None, pressure=None):
+        fv = super().load(select, force=force, pressure=pressure)
+        if pressure is not None:
+            self.pushed.append((self.facets(select), float(pressure)))
+        return fv
+
+    def start(self, shape=None):
+        u = super().start()
+        if not self.lin.direct:
+            raise PlasticError("the part is too large for the second-order solution: use a larger maxh_mm")
+        B, ne = self.B, len(self.w)
+        g = np.empty((ne, self.w.shape[1], 10, 3))  # shape function gradients, read back from the shear rows of B
+        g[..., 1], g[..., 0], g[..., 2] = B[:, :, 3, 0::3], B[:, :, 3, 1::3], B[:, :, 4, 1::3]
+        self.g, self.B = g, None
+        self.u0 = np.zeros(self.basis.N) if shape is None else np.array(shape, float)
+        self.E0 = self._strain_of(self.u0)
+        from skfem import ElementTetP2, FacetBasis
+        self.faces, dead = [], self.f.copy()
+        for fac, p in self.pushed:
+            b = FacetBasis(self.mesh, ElementTetP2(), facets=fac, intorder=4)
+            phi = np.stack([np.broadcast_to(np.asarray(b.basis[i][0]), b.dx.shape) for i in range(10)])
+            gr = np.stack([np.broadcast_to(np.asarray(b.basis[i][0].grad), (3, *b.dx.shape)) for i in range(10)])
+            self.faces.append((p, self.mesh.f2t[0, fac], phi.transpose(1, 2, 0), gr.transpose(2, 3, 0, 1), np.asarray(b.normals).transpose(1, 2, 0), np.asarray(b.dx)))
+            dead -= self._traction(fac, lambda w, p=p: -p * w.n)
+        self.dead = dead
+        return u
+
+    def _gradient(self, U, c=slice(None), g=None, nodes=None):
+        return np.einsum("eai,eqaJ->eqiJ", U.reshape(-1, 3)[self.nodes[c] if nodes is None else nodes], self.g[c] if g is None else g, optimize=True)
+
+    def _strain_of(self, U):
+        """Green-Lagrange strain, its volume part projected like that of the small-strain element"""
+        out = np.empty((*self.w.shape, 6))
+        for a in range(0, len(out), CHUNK):
+            c = slice(a, a + CHUNK)
+            H = self._gradient(U, c)
+            C = H + H.transpose(0, 1, 3, 2) + np.einsum("eqiJ,eqiK->eqJK", H, H)
+            for J in range(3):
+                out[c, :, J] = 0.5 * C[..., J, J]
+            out[c, :, 3], out[c, :, 4], out[c, :, 5] = C[..., 0, 1], C[..., 1, 2], C[..., 2, 0]
+        tr = out[..., :3].sum(-1)
+        th = self.volume[2].solve(np.bincount(self.t4.ravel(), ((tr * self.w) @ self.N).ravel(), self.mesh.nvertices))[self.t4] @ self.N.T
+        out[..., :3] += (th - tr)[..., None] / 3
+        return out
+
+    def _pressures(self, U, tangent):
+        """nodal forces of the pressures at factor 1 on the deformed faces, and (elements, symmetric part of their stiffness)"""
+        f, Ks = np.zeros(self.basis.N), []
+        eps = np.zeros((3, 3, 3))
+        eps[0, 1, 2] = eps[1, 2, 0] = eps[2, 0, 1] = 1
+        eps[0, 2, 1] = eps[2, 1, 0] = eps[1, 0, 2] = -1
+        for p, el, phi, gr, n, dx in self.faces:
+            F = self._gradient(U, g=gr, nodes=self.nodes[el]) + np.eye(3)
+            Z = np.einsum("ijk,JKL,fqkL,fqJ->fqijK", eps, eps, F, n, optimize=True)  # derivative of cof(F) n by F
+            cn = 0.5 * np.einsum("fqijK,fqjK->fqi", Z, F)
+            fe = -p * np.einsum("fqa,fqi,fq->fai", phi, cn, dx)
+            f += np.bincount(self.dofs[el].ravel(), fe.ravel(), self.basis.N)
+            if tangent:
+                k = -p * np.einsum("fqa,fqijK,fqbK,fq->faibj", phi, Z, gr, dx, optimize=True).reshape(len(el), 30, 30)
+                Ks.append((el, 0.5 * (k + k.transpose(0, 2, 1))))
+        return f, Ks
+
+    def balance(self, u, lam, old, tangent=False):
+        """(residual, State); tangent: also hand the Newton matrix to the linear solver"""
+        U = self.u0 + u
+        stress, ep, p, data = self.mat.update(self._strain_of(U) - self.E0, old.ep, old.p)
+        ne = len(self.w)
+        fe = np.empty((ne, 30))
+        if tangent:
+            Ke, Ge = np.empty((ne, 30, 30)), np.empty((ne, 4, 30))
+        for a in range(0, ne, CHUNK):
+            c = slice(a, a + CHUNK)
+            g, w, s = self.g[c], self.w[c], stress[c]
+            m, nq = w.shape
+            F = self._gradient(U, c) + np.eye(3)
+            S = s[..., [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(m, nq, 3, 3)
+            gS = np.einsum("eqaJ,eqJK,eq->eqaK", g, S, w, optimize=True)
+            fe[c] = np.einsum("eqaK,eqiK->eai", gS, F, optimize=True).reshape(m, 30)
+            if tangent:
+                B = np.empty((m, nq, 6, 30))
+                for i in range(3):
+                    for J in range(3):
+                        B[:, :, J, i::3] = F[:, :, i, J, None] * g[..., J]
+                    for k, (J, K) in enumerate(((0, 1), (1, 2), (2, 0))):
+                        B[:, :, 3 + k, i::3] = F[:, :, i, J, None] * g[..., K] + F[:, :, i, K, None] * g[..., J]
+                tr = B[:, :, :3].sum(2)
+                Ge[c] = np.einsum("qa,eqk,eq->eak", self.N, tr, w, optimize=True)
+                B[:, :, :3] -= tr[:, :, None] / 3
+                D = self.mat.tangent(tuple(d[c] for d in data)) * w[..., None, None]
+                Kc = np.matmul(B.reshape(m, -1, 30).transpose(0, 2, 1), np.matmul(D, B).reshape(m, -1, 30))
+                kg = np.matmul(gS.transpose(0, 2, 1, 3).reshape(m, 10, -1), g.transpose(0, 2, 1, 3).reshape(m, 10, -1).transpose(0, 2, 1))
+                for i in range(3):
+                    Kc[:, i::3, i::3] += kg
+                Ke[c] = Kc
+        fp, Kp = self._pressures(U, tangent) if self.faces else (0.0, ())
+        self.pull = self.dead + fp
+        r = lam * self.pull - np.bincount(self.dofs.ravel(), fe.ravel(), self.basis.N)
+        self.support = -r.copy()
+        r[self.D] = 0.0
+        if tangent:
+            for el, k in Kp:
+                np.subtract.at(Ke, el, lam * k)
+            nv = self.mesh.nvertices
+            self.lin.set_volume(sp.coo_matrix((Ge.ravel(), (np.repeat(self.t4, 30, axis=1).ravel(), np.tile(self.dofs, (1, 4)).ravel())), shape=(nv, self.basis.N)).tocsr())
+            self.lin.set(self._matrix(Ke))
+        return r, State(u, ep, p, lam, stress)
+
+    def settle(self, old, lam, guess):
+        """Newton at a fixed load factor; raises PlasticError"""
+        u, best = np.array(guess), math.inf
+        u[self.D] = 0.0
+        ref = max(lam, 0.1 * self.ref) * self.fnorm
+        for it in range(14):
+            r, new = self.balance(u, lam, old, True)
+            self.iterations += 1
+            err = float(np.linalg.norm(r)) / ref
+            if err < 10 * TOL:
+                return new
+            if not err < 1e3 * min(best, 1.0) or (it > 5 and err > max(0.5 * best, 1e-3)):
+                break
+            best = min(best, err)
+            d = self.lin.rough(r, min(1e-2, max(1e-7, 0.03 * err)))
+            s = 1.0
+            for _ in range(4):  # shorter steps only when the full one makes things much worse
+                if np.linalg.norm(self.balance(u + s * d, lam, old)[0]) < max(2 * err, 1e-3) * ref or err > 1:
+                    break
+                s *= 0.5
+            u = u + s * d
+        raise PlasticError("none was found")
+
+    def climb(self, cap, first, marks=(), log=None):
+        """raise the load to `cap` through stable states. Returns dict(factor reached, end "cap" | "limit", why, states, curve [(factor, largest displacement)])"""
+        cur, v, states, lam = self.virgin(), self.u_el, {}, 0.0
+        r, _ = self.balance(cur.u, 0.0, cur, True)
+        if self.lin.stable():
+            v = self.lin.rough(np.where(np.isin(np.arange(len(r)), self.D), 0, self.pull), 1e-6)
+        self.ref = cap
+        step, curve, why, tries = min(first, cap), [(0.0, 0.0)], None, 0
+        stops = sorted({m for m in marks if m < cap} | {cap})
+        while lam < cap and tries < MAX_CLIMB:
+            tries += 1
+            to = next(m for m in stops if m > lam)
+            aim = to if lam + 1.02 * step >= to else lam + step
+            n0 = self.iterations
+            try:
+                new = self.settle(cur, aim, cur.u + (aim - lam) * v)
+                if not self.lin.stable():
+                    raise PlasticError("the next one is unstable: the part would move on by itself")
+                pull = np.array(self.pull)
+                pull[self.D] = 0.0
+                w = self.lin.rough(pull, 1e-5)
+                gone, most = np.linalg.norm(new.u - cur.u), (aim - lam) * max(np.linalg.norm(v), np.linalg.norm(w))
+                if gone > 1.3 * most:  # stable states next to each other are no further apart than that; further off it has snapped through to another shape
+                    raise PlasticError("the next one is another shape, which the part would jump to")
+            except PlasticError as e:
+                why = str(e)
+                step = 0.4 * (aim - lam)
+                if step < RESOLVE * max(lam, 0.05 * cap):
+                    break
+                continue
+            step = max(step, aim - lam)
+            cur, v, lam = new, w, aim
+            if lam in marks:
+                states[lam] = cur
+            curve.append((lam, float(np.abs(cur.u).max())))
+            used = self.iterations - n0
+            if log:
+                log("solid_plastic_second_order_step", factor=round(lam, 5), displacement=round(curve[-1][1], 5), newton=used)
+            step *= 1.5 if used <= 5 else 1.0 if used <= 8 else 0.6
+        return {"factor": lam, "end": "cap" if lam >= cap else "limit", "why": None if lam >= cap else why, "states": states, "curve": curve, "last": cur}
+
+
 # ---------------------------------------------------------------- one mesh of a check
 def element_size(vol):
     """edge of the regular tetrahedron of the same volume"""
@@ -876,8 +1131,8 @@ def plastic_check(spec, base):
 
     spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material (materials.py, with its yield stress) or E_mpa + nu + yield_mpa, fixes, loads
     (force or pressure; they are the SERVICE loads and grow together), and the requirements:
-      min_collapse_factor    the part must carry at least this many times the service load before it gives way (>= 1; judged at 1.5, labelled as a default, when absent)
-      max_plastic_strain     largest equivalent plastic strain at the service load (at most 0.05, the limit of small-strain theory)
+      min_collapse_factor    the part must carry at least this many times the service load before it gives way (>= 1; judged at 1.75, labelled as a default, when absent)
+      max_plastic_strain     largest equivalent plastic strain at the service load (at most 0.05, the limit of small-strain theory); refused when it has not settled or at a sharp inside corner
       max_permanent_set_mm   largest displacement left after the service load is taken off again
       repeated: true         taking the load off must not yield the part the other way, so that putting it on and off again adds no plastic strain
     Hardening is used only when given: hardening_mpa (d stress / d plastic strain), stress_strain [[plastic strain, true stress], ...] and/or kinematic_mpa, all with
@@ -924,9 +1179,9 @@ def _check(spec, base, log=None):
             r.setdefault("maxh_mm", h)
             runs.append(r)
             if len(runs) > 1:
-                j = _judge(runs, bar)
+                j = _judge(runs, bar, lim_p)
                 raw_ok = r["collapse_factor"] >= bar and r["service"] and (lim_p is None or r["service"]["max_plastic_strain"] <= lim_p) and (lim_u is None or r["service"]["permanent_set_mm"] <= lim_u)
-                j_ok = j["collapse"] >= bar and (lim_p is None or j["strain"] <= lim_p) and (lim_u is None or j["set"] <= lim_u)
+                j_ok = j["collapse"] >= bar and (lim_p is None or (j["strain"] <= lim_p and j["strain_settled"])) and (lim_u is None or j["set"] <= lim_u)
                 if len(runs) >= MAX_MESHES or r["dofs"] > MAX_ADAPT_DOFS or (j["change"] <= tol and (j_ok or not raw_ok)):
                     break
             h = h2 if len(runs) == 1 else h / 1.3
@@ -948,8 +1203,10 @@ def _check(spec, base, log=None):
         row = _row(f"The part must carry at least {bar:g} x the service load: NOT SOLVED ({fail}).", "Does it hold without giving way?", False, None, bar, ">=", "x load", assumes)
         res["row_names"] = ["collapse"]
         return {"name": name, "pass": False, "rows": [row], "result": res}, M
-    fine, j = runs[-1], _judge(runs, bar)
+    fine, j = runs[-1], _judge(runs, bar, lim_p)
     res["judged"] = j
+    sv = fine["service"]
+    bend = _bent(spec, first, mesh, mat, j, runs, bar, symmetry, res, sv is not None and (lim_p is not None or lim_u is not None or repeated), lim_p, log)
     rows, names = [], []
 
     def add(key, *a):
@@ -966,10 +1223,18 @@ def _check(spec, base, log=None):
     first_text = (f"The part must carry at least {bar:g} x the service load (total {np.linalg.norm(force):.4g} N) before it gives way: {how}; {j['collapse']:.4g} x after taking off the change "
                   f"between the meshes. First yield at {fine['first_yield_factor']:.3g} x." + (" UNSOLVED: this is not evidence of collapse, but the part is not shown to hold." if unsolved else ""))
     add("collapse", first_text + f" Based on {mtext}.", "Does it hold without giving way?", ok, j["collapse"], bar, ">=", "x load", assumes)
-    sv = fine["service"]
     if sv is not None and sv["max_plastic_strain"] and lim_p is None and lim_u is None:  # nobody asked, so say it
-        rows[0]["text"] += (f" At the service load itself {100 * sv['yielded_volume']:.2g} % of the volume has yielded (plastic strain up to {100 * j['strain']:.2g} %) and {j['set']:.2g} mm of bend stays; "
+        rows[0]["text"] += (f" At the service load itself {100 * sv['yielded_volume']:.2g} % of the volume has yielded (plastic strain up to {100 * j['strain_once']:.2g} %) and {j['set']:.2g} mm of bend stays; "
                             "the spec sets no limit on either.")
+    warn = res["warnings"]
+    if sv is not None and sv["max_von_mises_mpa"] < 0.005 * mat.sy:
+        warn.append(f"the service load gives only {sv['max_von_mises_mpa']:.2g} MPa, next to nothing: check that forces are in N and pressures in MPa")
+    elif fine["first_yield_factor"] > max(bar, 1.0):
+        warn.append(f"nothing yields at the required {bar:g} x the load (first yield at {fine['first_yield_factor']:.3g} x), so this check adds nothing to an elastic one; if yielding was expected, check the units of the loads")
+    if mat.sy > HIGH_YIELD and not spec.get("material"):
+        warn.append(f"a yield stress of {mat.sy:g} MPa is above nearly every metal, and the spec names no material: check the number and its unit (MPa)")
+    for w in warn:
+        rows[0]["text"] += f" {'NOTE' if w.startswith('nothing yields') else 'WARNING'}: {w}."
     planes = SC.guide_planes(M.mesh, M.basis, M.fixed)
     labels = ", ".join(q["label"] for q in planes)
     if symmetry and not planes:
@@ -985,32 +1250,37 @@ def _check(spec, base, log=None):
             "two-sided guide).", "Is a support that holds in one direction only real?", False, len(planes), 0, "<=", "faces", "flat faces within 10 degrees of square to x, y or z")
     none = f"the service load is not reached: the part gives way at {lam:.3g} x"
     if lim_p is not None:
-        v = None if sv is None else j["strain"]
-        add("plastic_strain", f"Plastic strain at the service load must be at most {100 * lim_p:.4g} %: " + (none if sv is None else f"it is {100 * v:.3g} % ({100 * sv['max_plastic_strain']:.3g} % on the finest "
-            f"mesh, plus the change between the meshes); {100 * sv['yielded_volume']:.3g} % of the volume has yielded") + ".", "Is it stretched too far anywhere?", v is not None and v <= lim_p, v, lim_p, "<=",
-            "strain", assumes + "; largest value in any element, taken out to its corners; at a sharp inside corner or the rim of a support it grows with every finer mesh")
+        v = None if sv is None or not math.isfinite(j["strain"]) else j["strain"]
+        why = []
+        if v is not None and not j["strain_settled"]:
+            why.append(f"NOT SETTLED: it was {100 * j['strain_before']:.3g} % on the mesh before, and a strain that changes by more than {100 * STRAIN_SETTLED:g} % is not judged (usual at the rim of a support and at sharp corners)")
+        if bend["corner"]:
+            why.append(f"REFUSED: the part has a sharp inside corner at ({', '.join(f'{c:.4g}' for c in bend['corner']['at'])}) stressed to {bend['corner']['stress']:.3g} MPa beside it. Strain there has no limit, it grows with every "
+                       "finer mesh: model the real fillet, or ask for a collapse factor only")
+        add("plastic_strain", f"Plastic strain at the service load must be at most {100 * lim_p:.4g} %: " + (none if sv is None else "the bent shape does not reach the service load" if v is None else
+            f"it is {100 * v:.3g} % ({100 * sv['max_plastic_strain']:.3g} % on the finest mesh, plus {STRAIN_SHIFT} x the change between the meshes" + bend["said"] + f"); {100 * sv['yielded_volume']:.3g} % of the volume has yielded")
+            + "." + "".join(f" {q}." for q in why), "Is it stretched too far anywhere?", v is not None and v <= lim_p and not why, v, lim_p, "<=",
+            "strain", assumes + "; largest value in any element, taken out to its corners")
     if lim_u is not None:
-        v = None if sv is None else j["set"]
-        add("permanent_set", f"After the service load is taken off, no point may stay displaced by more than {lim_u:.4g} mm: " + (none if sv is None else f"the most is {v:.3g} mm ({sv['permanent_set_mm']:.3g} mm on the "
-            f"finest mesh, plus the change between the meshes), with up to {sv['residual_von_mises_mpa']:.3g} MPa locked in") + ".", "Does it spring back to its shape?", v is not None and v <= lim_u, v, lim_u, "<=", "mm",
+        v = None if sv is None or not math.isfinite(j["set"]) else j["set"]
+        add("permanent_set", f"After the service load is taken off, no point may stay displaced by more than {lim_u:.4g} mm: " + (none if sv is None else "the bent shape does not reach the service load" if v is None else f"the most is {v:.3g} mm ({sv['permanent_set_mm']:.3g} mm on the "
+            f"finest mesh, plus the change between the meshes{bend['said']}), with up to {sv['residual_von_mises_mpa']:.3g} MPa locked in") + ".", "Does it spring back to its shape?", v is not None and v <= lim_u, v, lim_u, "<=", "mm",
             assumes)
     if repeated:
-        v = None if sv is None else j["reverse"]
+        v = None if sv is None or not math.isfinite(j["reverse"]) else j["reverse"]
         lim = 1e-6
-        add("repeated", "Taking the service load off must not yield the part the other way (then putting it on and off again adds no plastic strain): " + (none if sv is None else
+        add("repeated", "Taking the service load off must not yield the part the other way (then putting it on and off again adds no plastic strain): " + (none if sv is None else "the bent shape does not reach the service load" if v is None else
             (f"plastic strain in unloading is {v:.3g}" if v > lim else "unloading is elastic")) + ".", "Is it safe to load it again and again, fatigue apart?", v is not None and v <= lim, v, lim, "<=", "strain",
             assumes.replace(", once", "") + "; load between zero and the service value only; if unloading is elastic, so is every later cycle; fatigue is not checked")
     if sv is not None:
-        total = j["strain"] + sv["max_von_mises_mpa"] / mat.E
+        total = min(j["strain_once"], 1e3) + sv["max_von_mises_mpa"] / mat.E
         if total > MAX_STRAIN:
             add("small_strain", f"Strain at the service load must stay below {100 * MAX_STRAIN:g} % for this small-strain method to mean anything: it is {100 * total:.3g} %.",
                 "Is it deformed too much for this kind of check?", False, total, MAX_STRAIN, "<=", "strain", assumes)
-        d = sv["max_displacement_mm"] / M.scale
+        d = max(sv["max_displacement_mm"], bend["displacement"]) / M.scale
         if d > MAX_DISPLACEMENT:
             add("small_displacement", f"Displacement at the service load must stay below {100 * MAX_DISPLACEMENT:g} % of the part size for this method to mean anything: it is {100 * d:.3g} %.",
                 "Does it bend too far for this kind of check?", False, d, MAX_DISPLACEMENT, "<=", "of the part size", assumes)
-        if sv["max_von_mises_mpa"] < 0.005 * mat.sy:
-            res["warnings"].append(f"the service load gives only {sv['max_von_mises_mpa']:.2g} MPa: check that forces are in N and pressures in MPa")
     fac = M.bfacets
     held = np.zeros(M.basis.N // 3, int)
     for d in M.fixed:
@@ -1025,7 +1295,8 @@ def _check(spec, base, log=None):
     if direct > MAX_HELD:
         add("load_reaches_part", f"At most {100 * MAX_HELD:g} % of a load may act on held faces: {100 * direct:.3g} % of one does, and goes into the support without loading the part.", "Does the load go through the part?",
             False, direct, MAX_HELD, "<=", "of the load", "forces at nodes held in the direction of the force")
-    _buckling_row(add, spec, first, mat, j, runs, bar, symmetry, res, assumes)
+    add("buckling", f"Load factor allowing for buckling and for the shape the part bends into must be at least {bar:g}: {bend['text']}", "Could it buckle or fold before it is overloaded?",
+        bend["value"] is not None and bend["value"] >= bar, bend["value"], bar, ">=", "x load", bend["note"] + assumes)
     add("mesh_convergence", f"Refining the mesh from {runs[-2]['tets']} to {fine['tets']} elements must change the load curve by at most {100 * tol:g} %: {100 * j['change']:.2g} %."
         + SC.loosened(100 * tol, 100 * MAX_MESH_CHANGE, "mesh-change"), "Is the mesh fine enough to trust the number?", j["change"] <= tol, 100 * j["change"], 100 * tol, "<=", "%",
         "collapse factors when both meshes reach collapse, otherwise the load at equal displacement; the finest mesh is judged")
@@ -1036,45 +1307,161 @@ def _check(spec, base, log=None):
     return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows, "result": res}, M
 
 
-def _judge(runs, bar):
+def _settled(a, b, limit):
+    """whether a plastic strain can be judged from its values on the last two meshes: it changes little, or both are next to nothing beside the limit"""
+    return abs(b - a) <= STRAIN_SETTLED * b or (limit is not None and max(a, b) <= 0.01 * limit)
+
+
+def _judge(runs, bar, lim_p=None):
     """values of the last mesh moved to the unsafe side by the change from the mesh before it"""
     a, b = runs[-2:]
     change = _curve_change(a, b)
-    out = {"change": change, "collapse": b["collapse_factor"] * max(0.0, 1 - change), "strain": math.inf, "set": math.inf, "reverse": math.inf}
+    out = {"change": change, "collapse": b["collapse_factor"] * max(0.0, 1 - change), "strain": math.inf, "strain_once": math.inf, "set": math.inf, "reverse": math.inf,
+           "strain_settled": False, "strain_before": None}
     if b["service"]:
-        for k, key in (("strain", "max_plastic_strain"), ("set", "permanent_set_mm"), ("reverse", "reverse_plastic_strain")):
-            v = b["service"][key]
-            out[k] = v + (abs(v - a["service"][key]) if a["service"] else v)
+        before = a["service"] or {"max_plastic_strain": 0.0, "permanent_set_mm": 0.0, "reverse_plastic_strain": 0.0}
+        for k, key, times in (("strain", "max_plastic_strain", STRAIN_SHIFT), ("strain_once", "max_plastic_strain", 1), ("set", "permanent_set_mm", 1), ("reverse", "reverse_plastic_strain", 1)):
+            out[k] = b["service"][key] + times * abs(b["service"][key] - before[key])
+        out["strain_before"] = before["max_plastic_strain"]
+        out["strain_settled"] = bool(_settled(before["max_plastic_strain"], b["service"]["max_plastic_strain"], lim_p))
     return out
 
 
-def _buckling_row(add, spec, mesh, mat, j, runs, bar, symmetry, res, assumes):
-    """plastic collapse in an unchanged shape says nothing about a slim part in compression, which buckles first: linear buckling on the first mesh, combined with the collapse
-    load by the AISC 360 column curve (solid_buckling.column_curve)"""
+def second_order(mesh, mat, fixes, loads, cap, shape=None, marks=(), log=None):
+    """climb() on one mesh, with the plastic strain, displacement and permanent set at load factor 1 when that is a mark. Returns (model, dict)."""
+    M = SecondOrder(mesh, mat)
+    for fx in fixes:
+        M.fix(**fx)
+    for ld in loads:
+        M.load(**ld)
+    M.start(shape)
+    r = M.climb(cap, 0.25 * cap, marks, log)
+    out = {"tets": int(len(M.nodes)), "factor": r["factor"], "end": r["end"], "why": r["why"], "curve": r["curve"], "newton_steps": M.iterations, "service": None}
+    s1 = r["states"].get(1.0)
+    if s1 is not None:
+        sv = {"max_plastic_strain": float(M.strain_max(s1).max()), "max_displacement_mm": float(np.linalg.norm(s1.u.reshape(-1, 3), axis=1).max()), "permanent_set_mm": 0.0, "reverse_plastic_strain": 0.0}
+        if s1.p.any():
+            now, todo = s1, [0.5, 0.0]
+            while todo:
+                try:
+                    now = M.settle(now, todo[0], now.u * (todo[0] / now.lam))
+                    todo.pop(0)
+                except PlasticError:
+                    if len(todo) > 8:
+                        raise
+                    todo.insert(0, 0.5 * (now.lam + todo[0]))
+            sv["permanent_set_mm"] = float(np.linalg.norm(now.u.reshape(-1, 3), axis=1).max())
+            sv["reverse_plastic_strain"] = float(M.corner_max(now.p - s1.p).max())
+        out["service"] = sv
+    return M, out
+
+
+def _sharp_corner(B, sy):
+    """the most stressed element at a sharp inside corner of the buckling model, or None: {"at", "stress"}; elastic stress at the service load, cut off at yield"""
+    pairs, _ = B._corner_edges()
+    if not len(pairs):
+        return None
+    sharp = np.zeros(B.mesh.nvertices, bool)
+    sharp[pairs] = True
+    touch = np.nonzero(sharp[B.mesh.t[:4]].sum(0) >= 2)[0]  # elements with an edge in the corner
+    if not len(touch):
+        return None
+    vm = B.von_mises(B.sig[False] + B.sig[True])[touch].max(1)
+    k = int(vm.argmax())
+    if vm[k] < CORNER_IDLE * sy:
+        return None
+    t = B.mesh.t[:4, touch[k]]
+    return {"at": B.mesh.p[:, t[sharp[t]]].mean(1).tolist(), "stress": min(float(vm[k]), sy)}
+
+
+def _bent(spec, first, last, mat, j, runs, bar, symmetry, res, limits, lim_p, log=None):
+    """what an unchanged shape leaves out. Linear buckling on the first mesh gives the elastic factor and a mode. Three things then bound the load factor, and the lowest is judged:
+    the AISC 360 column curve; with buckling NEAR the collapse load, the second-order collapse load of the part with an imperfection in the shape of that mode, on the first and the last mesh;
+    with buckling further off, 1 / (1 / collapse + SHAPE_LOSS / buckling). Strain and set at the service load are raised to their second-order values (in j) when `limits` are asked for."""
     from . import solid_buckling as SB
-    note = ("linear buckling of the perfect shape on the first mesh (solid_buckling.py) combined with the collapse load by the AISC 360 column curve; a screen, not a buckling check: thin curved shells need "
-            "solid_buckling with a knock-down of their own. ")
-    plain = "Could it buckle before it is overloaded?"
+    note = ("linear buckling of the perfect shape on the first mesh (solid_buckling.py); column curve of AISC 360; thin curved shells need solid_buckling with a knock-down of their own. ")
+    out = {"text": "", "note": note, "value": None, "corner": None, "said": "", "displacement": 0.0}
+    fixes, loads = spec["fixes"], spec["loads"]
     try:
-        _, r = SB.run(mesh=mesh, fixes=spec["fixes"], loads=spec["loads"], E=mat.E, nu=mat.nu, modes=1, sy=mat.sy, symmetry=symmetry, reverse=False)
+        B, r = SB.run(mesh=first, fixes=fixes, loads=loads, E=mat.E, nu=mat.nu, modes=1, sy=mat.sy, symmetry=symmetry, reverse=False)
     except (SB.BucklingError, ValueError) as e:
-        add("buckling", f"Load factor allowing for buckling must be at least {bar:g}: NOT SOLVED ({e}).", plain, False, None, bar, ">=", "x load", note)
-        return
+        out["text"] = f"NOT SOLVED ({e})."
+        out["corner"] = {"at": [math.nan] * 3, "stress": math.nan} if lim_p is not None else None
+        return out
+    if lim_p is not None:
+        out["corner"] = _sharp_corner(B, mat.sy)
     lam = r["factors"][0] if r["factors"] else None
     shell = r.get("thin_curved")
     if lam is not None and shell:  # small dents matter in a thin curved wall
         kd = SB.cylinder_knockdown(min(shell["radius_over_thickness"], 1499.0), 1.0)
         lam *= kd
-        note += f"The wall is thin and curved (radius / thickness about {shell['radius_over_thickness']:.3g}), so the elastic factor was multiplied by {kd:.2g} (NASA SP-8007). "
+        out["note"] += f"The wall is thin and curved (radius / thickness about {shell['radius_over_thickness']:.3g}), so the elastic factor was multiplied by {kd:.2g} (NASA SP-8007). "
     res["buckling_factor"] = lam
     squash = j["collapse"]
-    if lam is not None and SB.column_curve(squash, lam) < bar <= squash and runs[-1]["end"] == "cap":  # the run was stopped early: the true collapse load may be higher and the curve with it
-        _, more = solve_mesh(mesh, mat, spec["fixes"], spec["loads"], 2.3 * lam)
+    if lam is None:
+        out["value"] = res["judged"]["with_buckling"] = squash
+        out["text"] = f"no buckling under this load, so it stays {squash:.3g}."
+        return out
+    if SB.column_curve(squash, lam) < bar <= squash and runs[-1]["end"] == "cap":  # the run was stopped early: the true collapse load may be higher and the curve with it
+        _, more = solve_mesh(first, mat, fixes, loads, 2.3 * lam)
         squash = max(squash, more["collapse_factor"] * max(0.0, 1 - j["change"]))
-    v = squash if lam is None else SB.column_curve(squash, lam)
-    res["judged"]["with_buckling"] = v
-    add("buckling", f"Load factor allowing for buckling must be at least {bar:g}: " + (f"no buckling under this load, so it stays {v:.3g}." if lam is None else f"elastic buckling at {lam:.3g} x and collapse at {squash:.3g} x "
-        f"(or more) give {v:.3g}."), plain, v >= bar, v, bar, ">=", "x load", note + assumes)
+    column, simple = SB.column_curve(squash, lam), 1 / (1 / squash + SHAPE_LOSS / lam) if squash > 0 else 0.0
+    sv = runs[-1]["service"]
+    at_service = bool(limits and sv and lam < NEAR_SERVICE and runs[-1]["first_yield_factor"] * (1 - SHAPE_LOSS / lam) <= 1)
+    wanted = column >= bar and (lam < NEAR * squash or simple < bar)
+    text = f"elastic buckling at {lam:.3g} x and collapse of the unchanged shape at {squash:.3g} x (or more) give {column:.3g} by the column curve"
+    if not (wanted or at_service):
+        v = min(column, simple) if lam >= NEAR * squash else column
+        out["value"] = res["judged"]["with_buckling"] = v
+        out["text"] = text + (f"; buckling is far off, and 1 / (1 / collapse + {SHAPE_LOSS:g} / buckling) gives {simple:.3g}." if lam >= NEAR * squash else ".")
+        return out
+    if r["supports_judged"] != "as modelled":
+        why = f"the lowest mode is {r['supports_judged']}, which the cut model cannot bend into: model the whole part"
+        seconds = []
+    else:
+        seconds, why = [], None
+        try:
+            for m in (first, last):
+                if m is last:
+                    B, _ = SB.run(mesh=m, fixes=fixes, loads=loads, E=mat.E, nu=mat.nu, modes=1, sy=mat.sy, symmetry=symmetry, reverse=False)
+                mode = B.modes[0] * (-1.0 if float(B.modes[0] @ B.f) < 0 else 1.0) * IMPERFECTION * B.scale  # towards where the load bends the part anyway
+                M2, q = second_order(m, mat, fixes, loads, CAP * bar if wanted else 1.0, mode, (1.0,), log)
+                seconds.append(q)
+                if q["factor"] < 0.97 * bar and wanted:  # finer meshes only get softer
+                    break
+        except (PlasticError, SB.BucklingError) as e:
+            why = str(e)
+    res["second_order"] = seconds
+    if why:
+        out["text"] = text + f". The bent shape has to be solved here (buckling is within {NEAR:g} x collapse, or yield is near a limit): NOT SOLVED ({why})."
+        out["value"] = None
+        j.update(strain=math.inf, set=math.inf, reverse=math.inf) if limits else None
+        return out
+    a, b = seconds[0], seconds[-1]
+    change = abs(b["factor"] - a["factor"]) / max(b["factor"], 1e-300)
+    bent = b["factor"] * max(0.0, 1 - change)
+    res["judged"]["second_order"] = bent
+    v = min(column, bent) if wanted else min(column, simple)
+    out["value"] = res["judged"]["with_buckling"] = v
+    if wanted:
+        out["text"] = (text + f". Solved again on the shape the part bends into, with a first bow of {IMPERFECTION * B.scale:.3g} mm: " + (f"still stable at {b['factor']:.4g} x, where the run was stopped (a LOWER BOUND)" if b["end"] == "cap"
+                       else f"no stable equilibrium was found above {b['factor']:.4g} x ({b['why']})") + f"; " + (f"{bent:.4g} x after taking off the change between the meshes" if len(seconds) > 1 else "already too low on the first mesh, which is the stiffer one") + f". The lower one counts: {v:.3g}.")
+    else:
+        out["text"] = text + "."
+    if b["service"] and a["service"]:
+        sa, sb = a["service"], b["service"]
+        out["displacement"] = sb["max_displacement_mm"]
+        if limits:
+            x, y = sa["max_plastic_strain"], sb["max_plastic_strain"]
+            out["said"] = ", or the value on the bent shape where that is larger"
+            if not _settled(x, y, lim_p) and y + STRAIN_SHIFT * abs(y - x) > j["strain"]:
+                j["strain_settled"], j["strain_before"] = False, x
+            j["strain"] = max(j["strain"], y + STRAIN_SHIFT * abs(y - x))
+            for k, key in (("set", "permanent_set_mm"), ("reverse", "reverse_plastic_strain")):
+                j[k] = max(j[k], sb[key] + abs(sb[key] - sa[key]))
+    elif limits:
+        j.update(strain=math.inf, set=math.inf, reverse=math.inf)
+    return out
 
 
 def solid_plastic(job, out, log, **opts):

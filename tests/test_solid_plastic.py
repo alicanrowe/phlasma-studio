@@ -11,6 +11,8 @@ Published targets, all read on 1 Jan 2027 on the pages named (the NAFEMS report 
    limit pressure 0.2609 in theory, 0.2594 in that paper (8.6): L. L. Yaw, https://arxiv.org/pdf/2312.01559
 5. Rectangular beam in bending, rotation 0.01200, 0.01469, 0.02078 at M / M_yield = 1, 1.1666, 1.3333, limit 1.5: Ansys VM24 (Timoshenko),
    https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/ans_vm/Hlp_V_VM24.html
+6. Second order (equilibrium of the bent shape): cantilever with axial and side load, AISC 360-16 commentary Fig. C-C2.3, benchmark problem Case 2, values without shear:
+   base moment 336, 469, 598, 848 kip-in and tip deflection 0.901, 1.33, 1.75, 2.56 in at 0, 100, 150, 200 kips, https://enme.umd.edu/~ccfu/ref/a360-16-spec-and-commentary.pdf
 Closed form: residual stress of the tube after unloading, from eqs. (2.1)-(2.5) and the elastic unloading of Trojnacki and Krasinski, J. Theor. Appl. Mech. 52 (2014) 731,
    https://yadda.icm.edu.pl/baztech/element/bwmeta1.element.baztech-01f925fd-bf0a-404b-96d7-3b6308142434/c/DL_trojnacki-krasinski.pdf"""
 import json
@@ -273,6 +275,84 @@ def test_beam_moment_rotation():
     assert np.allclose(m[:3], [1, 1.1666, 1.3333], rtol=5e-3) and 1.47 < m[3] < 1.5, m  # at ten times the yield rotation; the limit itself needs infinite rotation
 
 
+# ---------------------------------------------------------------- second order
+def cantilever(P, H, sy, h=30.0):
+    """20 x 10 x 300 standing bar, root held flat but free to widen, axial load P and side load H at the top"""
+    M = SP.SecondOrder(SC.mesh_curved(bd.Box(20, 10, 300, align=MIN3), h), SP.Material(205e3, 0.3, sy))
+    M.fix(plane("z", 0), "z")
+    M.fix({"box": [[0, 0, 0], [0, 10, 0]]}, "x", "points")
+    M.fix({"box": [[0, 0, 0], [20, 0, 0]]}, "y", "points")
+    M.load(plane("z", 300), force=[0, H, -P])
+    M.start()
+    return M
+
+
+AISC = ((0, 336, 0.901), (100, 469, 1.33), (150, 598, 1.75), (200, 848, 2.56))  # kips, kip-in, in
+
+
+def aisc_case2(h=30.0):
+    """(moment, deflection) over their values without axial load, ours and published, at the same P L^2 / E I (W14x48: L 336 in, E 29000 ksi, I 484 in4, as the 0.901 in confirm)"""
+    EI, out, d0 = 205e3 * 20 * 10 ** 3 / 12, [], None
+    for kips, moment, tip in AISC:
+        P = kips * 336.0 ** 2 / (29000 * 484) * EI / 300 ** 2
+        r = cantilever(P, 2.0, 9000.0, h).climb(1.0, 0.5)
+        assert r["end"] == "cap"
+        d = np.abs(r["last"].u.reshape(-1, 3)[:, 1]).max()
+        d0 = d0 or d
+        out.append((1 + P * d / 600, d / d0, moment / 336, tip / 0.901))
+    return np.array(out)
+
+
+def test_aisc_beam_column_benchmark():
+    v = aisc_case2()
+    assert np.allclose(v[:, 0], v[:, 2], rtol=0.005) and np.allclose(v[:, 1], v[:, 3], rtol=0.005), v  # AISC asks for 3 % and 5 %
+
+
+def test_second_order_collapse_of_a_beam_column():
+    """loads at which a separate beam integration (elastic-plastic rectangle, equilibrium on the bent shape) collapses at 1.0; the unchanged shape carries 1.5 times as much"""
+    r = cantilever(3593.6, 237.25, 250.0, 15.0).climb(1.5, 0.4)
+    assert r["end"] == "limit" and 0.97 < r["factor"] < 1.02, r["factor"]
+
+
+def test_follower_pressure_and_tangent():
+    """quarter ring under outside pressure buckles at 3 E I / R^3 when the pressure turns with the surface, at 4 E I / R^3 when it does not; and the Newton matrix is the derivative of the residual"""
+    def cyl(r):
+        return bd.Cylinder(r, 3, align=MINZ)
+    M = SP.SecondOrder(SC.mesh_curved((cyl(51) - cyl(49)) & bd.Box(99, 99, 3, align=MIN3), 6), SP.Material(2e5, 0.0, 2000.0))
+    for a in "xyz":
+        M.fix(plane(a, 0), a)
+    M.load(lambda x, y, z: np.hypot(x, y) > 50.98, pressure=3 * 2e5 * (8 / 12) / 50 ** 3 * 50 / 51)
+    M.start()
+    f = M.climb(2.0, 0.3)["factor"]
+    assert 0.98 < f < 1.05, f
+    M.mat.s = np.array([1e9])
+    rng = np.random.default_rng(0)
+    u, d = rng.normal(size=(2, M.basis.N))
+    u[M.D], d[M.D] = 0, 0
+    old, e, q = M.virgin(), 1e-6, M.lin.q
+    M.balance(1e-3 * u, 0.5, old, True)
+    K = M.lin._times(d[q])
+    fd = (M.balance(1e-3 * u - e * d, 0.5, old)[0] - M.balance(1e-3 * u + e * d, 0.5, old)[0])[q] / (2 * e)
+    assert np.linalg.norm(K - fd) < 1e-5 * np.linalg.norm(fd)
+
+
+def test_snap_through_is_not_jumped_over():
+    """shallow clamped two-bar arch: beyond its snap load (93.9 N for the symmetric shape, separate shallow-arch solution) there is a stable upside-down shape, which must not count"""
+    with bd.BuildPart() as bp:
+        with bd.BuildSketch(bd.Plane.XZ):
+            with bd.BuildLine():
+                bd.Polyline((-100, 0), (0, 6), (100, 0), (100, 1), (0, 7), (-100, 1), close=True)
+            bd.make_face()
+        bd.extrude(amount=10)
+    M = SP.SecondOrder(SC.mesh_curved(bp.part, 12), SP.Material(205e3, 0.3, 900.0))
+    for x in (-100, 100):
+        M.fix(plane("x", x))
+    M.load({"box": [[-15, -20, 5], [15, 20, 8]]}, force=[0, 0, -93.9])
+    M.start()
+    r = M.climb(4.0, 0.3)
+    assert r["end"] == "limit" and r["factor"] < 1.15, r["factor"]
+
+
 # ---------------------------------------------------------------- the check
 @pytest.fixture(scope="module")
 def parts(tmp_path_factory):
@@ -350,6 +430,23 @@ def test_ordinary_bracket_passes_at_default_settings(parts):
 
 
 # ---------------------------------------------------------------- ways past the check
+def test_strain_and_set_come_from_the_bent_shape(parts):
+    """axial 4130 N and side 178 N on a 20 x 10 x 300 cantilever: the unchanged shape stays elastic at the service load, the bent one yields"""
+    bd.export_step(bd.Box(20, 10, 300, align=MIN3), os.path.join(parts, "post.step"))
+    s = spec(geometry="post.step", maxh_mm=30, E_mpa=205e3, fixes=[at("z", 0)], loads=[{"select": plane("z", 300), "force": [0, 182, -4210]}], min_collapse_factor=1.0, max_plastic_strain=0.02, max_permanent_set_mm=5)
+    r = SP.plastic_check(s, parts)
+    c, two = rows_of(r), r["result"]["second_order"]
+    assert r["result"]["runs"][-1]["service"]["max_plastic_strain"] == 0 and two[-1]["service"]["max_plastic_strain"] > 1e-5
+    assert c["plastic_strain"]["value"] >= two[-1]["service"]["max_plastic_strain"] and c["permanent_set"]["value"] >= two[-1]["service"]["permanent_set_mm"] > 0 and "bent shape" in c["plastic_strain"]["text"]
+
+
+def test_warnings_are_in_the_rows(parts):
+    r = SP.plastic_check(spec(loads=[pull(60, 12.5)]), parts)  # 12.5 kN typed as 12.5
+    assert "check that forces are in N" in r["rows"][0]["text"]
+    r = SP.plastic_check(spec(yield_mpa=2600), parts)
+    assert "above nearly every metal" in r["rows"][0]["text"] and "nothing yields at the required" in r["rows"][0]["text"]
+
+
 def test_slim_strut_is_not_passed_on_strength(parts):
     """collapse at 47 x, Euler buckling at 1.2 x"""
     r = SP.plastic_check(spec(geometry="strut.step", fixes=[at("z", 0)], loads=[{"select": plane("z", 300), "force": [0, 0, -math.pi ** 2 * 7e4 * 108 / (4 * 300 ** 2) / 1.2]}]), parts)
@@ -390,7 +487,7 @@ def test_rubber_is_outside_the_method(parts):
 
 def test_no_requirement_fails(parts):
     r = SP.plastic_check(spec(min_collapse_factor=None), parts)
-    assert not r["pass"] and not rows_of(r)["requirement_given"]["pass"] and "default, not a standard" in r["rows"][0]["assumes"]
+    assert not r["pass"] and not rows_of(r)["requirement_given"]["pass"] and r["rows"][0]["limit"] == 1.75 and "default, not a standard" in r["rows"][0]["assumes"]
 
 
 @pytest.mark.parametrize("change", [
@@ -472,5 +569,7 @@ if __name__ == "__main__":  # the numbers of docs/benchmarks/solid_plastic.md
     show("plate mean", 0.2609, lambda h: plate(h, "mean"), 3, 0.8)
     for n in (1, 2, 3):
         print("beam", n, beam(n))
+    for h in (60, 30, 15):
+        print("AISC case 2", h, aisc_case2(h).round(4).tolist())
     for h in (3, 1.2, 0.8):
         print("residual", h, residual(tube(4, 10, 1, h, 1000, 10), 9.29, 4, 10, 10, 1)[:3])
