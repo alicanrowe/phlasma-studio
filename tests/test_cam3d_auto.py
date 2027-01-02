@@ -283,8 +283,10 @@ def test_flat_cutters_go_round_the_walls_where_a_ball_left_strips(tmp_path):
     print(r["rounds"], [[(o["op"], o["tool"]) for o in s["ops"]] for s in r["job"]["setups"]])
 
 
-def test_raw_block_past_the_end_is_cut_off_last(tmp_path):
-    """a little handle: holes into its feet ask for the side, its rounded far corners for the top. What stood below the part outside its outline was nobody's"""
+@pytest.mark.parametrize("inside_round", [0, 2])
+def test_raw_block_past_the_end_is_cut_off_last(tmp_path, inside_round):
+    """a little handle: holes into its feet ask for the side, its rounded far corners for the top. What stood below the part outside its outline was nobody's.
+    With a round where the wall runs into the floor, flat cutters left a 0.09 mm ridge beside it, however often they came back: a ball has to go there"""
     from build123d import Axis, Box, BuildPart, Cylinder, Locations, Mode, export_step, fillet
     with BuildPart() as b:
         Box(14, 30, 7)
@@ -292,6 +294,8 @@ def test_raw_block_past_the_end_is_cut_off_last(tmp_path):
             Box(9, 20, 7, mode=Mode.SUBTRACT)
         up = b.edges().filter_by(Axis.Z)
         fillet(up.filter_by(lambda e: e.center().X > 6.9), 3)
+        if inside_round:
+            fillet(up.filter_by(lambda e: 1 < e.center().X < 2), inside_round)
         with Locations(*[(-5, y, 0) for y in (-12.5, 12.5)]):
             Cylinder(1.0, 4.1, rotation=(0, 90, 0), mode=Mode.SUBTRACT)
     export_step(b.part, str(tmp_path / "p.step"))

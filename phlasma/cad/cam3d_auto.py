@@ -1036,6 +1036,21 @@ def _flutes(P, checks, tried):
     return new
 
 
+def _ball_for(P, view, up, c, grow=0.3):
+    """where a face runs into an inside round a flat cutter leaves steps, however often it comes back. -> the largest ball that fits the sloping surface next to the place (most of it: its ends may lie at a wall), or None where nothing slopes"""
+    import trimesh
+    lo, hi = (np.array(v, float) for v in (c["box"][:3], c["box"][3:]))
+    g = np.stack(np.meshgrid(*(np.linspace(a - grow, b + grow, 6) for a, b in zip(lo, hi))), -1).reshape(-1, 3)
+    q, _, f = trimesh.proximity.closest_point(P.mesh, g)
+    n = P.mesh.face_normals[f]
+    lean = np.abs(n @ np.array(up, float))
+    k = (lean > 0.02) & (lean < 0.98) & np.all((q > lo - grow) & (q < hi + grow), 1)
+    if not k.any():
+        return None
+    q, n = view.points(q[k], n[k])
+    return next((y for y in sorted(_mills(P.crib), key=lambda y: (-y["d"], -y["flute_len"])) if y["kind"] == "ball" and np.mean(view.over(q, n, _tool(y)) <= 5e-3) > 0.7), None)
+
+
 def _repair(P, todo, tried, again=False):
     """add the pass, tool or setup that each leftover asks for. -> something new was added. again: this is not the first repair, so a strip that runs on into a corner also gets a cutter that fits all of it"""
     new, by = False, {}
@@ -1047,6 +1062,15 @@ def _repair(P, todo, tried, again=False):
     if past and _up(low) < s["floor_mm"] - 1e-6:
         s["floor_mm"], new = _up(low), True
         todo = [c for c in todo if not any(c is q for q in past)]
+    if again:                                                        # the last setup does not get at it: the one that does goes on to the bottom of the block too
+        for i in {c["setup"] for c in todo if c["setup"] is not None and c["setup"] < len(P.setups) - 1}:
+            s = P.setups[i]
+            p = S3.on_part(S3.orient(s["up"]), P.mesh)
+            z0, low = (float(p.to_setup(v)[:, 2].min()) for v in (P.mesh.vertices, S3.corners(block_of(P.stock, P.mesh))))
+            past = [c for c in todo if c["setup"] == i and float(p.to_setup(np.array(c["at"]))[2]) < z0 - 2 * P.opts["lim"]]
+            if past and _up(low) < s["floor_mm"] - 1e-6:
+                s["floor_mm"], new = _up(low), True
+                todo = [c for c in todo if not any(c is q for q in past)]
     for c in todo:
         if c["setup"] is None:
             k = next((i for i, v in enumerate(P.cover["views"]) if v.up @ c["up"] > 1 - 1e-9), None)
@@ -1083,6 +1107,8 @@ def _repair(P, todo, tried, again=False):
                     y = next((y for y in sorted(_mills(P.crib), key=lambda y: (-y["d"], y["kind"] != "flat", -y["flute_len"])) if y["d"] <= 2 * wide + 1e-6 and view.over(q, n, _tool(y))[0] <= 1e-3), None)
                     if y is not None:
                         by.setdefault((u, y["name"]), []).append(c)
+                if again and x["kind"] == "flat" and (y := _ball_for(P, view, P.setups[u]["up"], c)) is not None:
+                    by.setdefault((u, y["name"]), []).append(c)
                 break
     for (i, name), cs in by.items():
         t = P.by_name[name]
