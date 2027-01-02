@@ -940,7 +940,7 @@ def _ring_fillets(M):
     return M._rings
 
 
-def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
+def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False, straight=None):
     from . import fem as F
     t0 = time.time()
     h = F.mesh_size(M.volume, M.area, target[0])
@@ -1007,7 +1007,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                     n, mine = W[iid]["n"], [x for x in rc if x[0][0] == iid]
                     side = sum(x[1] - n * (x[1] @ n) for x in mine) / len(mine)
                     rc = [(x[0], n * (x[1] @ n) + side, *x[2:]) if x[0][0] == iid else x for x in rc]
-            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free, _buckles(f, M, mat, u, ci)))
+            solved.setdefault(c, []).append((u, ap, rc, _drift(f, u, ci, cases[c], ap), open_, free, (straight or {}).get(c) or _buckles(f, M, mat, u, ci)))
     Z, nsharp = _zones(M, W, found, fixed, [l for ls in cases.values() for l in ls], M.volume * 2 / M.area)
     inz = lambda p: np.any([z(p) for z in Z], axis=0) if Z else np.zeros(len(p), bool)
     out = inz(f.p)
@@ -1073,6 +1073,11 @@ SLENDER = 20.0           # a part that could only buckle at this many times its 
 BUCKLE_MIN = 2.0         # the least buckling factor, when the request asks for less than that against yield: a real bar is never quite straight, and the linear factor knows nothing of it. MY CHOICE
 
 
+def _straight(res):
+    """{case: its buckling answer} where a mesh has already found the part nowhere near buckling: the next one need not work it out again. The factor moves by a few percent between meshes, and on a fine mesh of wood this takes longer than all the rest"""
+    return {c: r["buckling"] for c, r in res.items() if r["buckling"][1] and r["buckling"][0] >= SLENDER}
+
+
 def _buckles(f, M, mat, u, case):
     """(factor on the load at which the part buckles, was it worked out). First a floor that costs nothing: the largest stress anywhere against Euler's for a strut as thin as the part's thinnest wall,
     as long as the part's diagonal and free at one end, pi^2 E / 12 (t / 2 L)^2. Only when that is under SLENDER is the eigenvalue solved"""
@@ -1080,7 +1085,8 @@ def _buckles(f, M, mat, u, case):
     t = min([float(size.min())] + ([float(M._mw[0])] if getattr(M, "_mw", None) and M._mw[0] else []))
     most, E = float(f.von_mises(u)[0].max()), mat["E"]
     if f.wood:                                               # its soft way, and the stress itself, not the pull across the grain it is worth
-        most, E = float(F._vm(f.sig).max()), min(f.wood[0]["EL"], f.wood[0]["ET"])
+        from .fem import _vm
+        most, E = float(_vm(f.sig).max()), min(f.wood[0]["EL"], f.wood[0]["ET"])
     floor = math.pi ** 2 * E / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(most, 1e-9)
     if floor >= SLENDER:
         return (min(floor, 1e6), False)
@@ -1464,13 +1470,13 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
 
 
 def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level, detail, spec):
-    runs = []
+    runs, rough = [], None
     for target in MESH[level]:
-        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]) if runs else ()))
+        res, info, sec = _fea(src, M, W, found, mat, cases, fixed, target, *((runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"], _straight(runs[-1][0])) if runs else ()))
         runs.append((res, info, sec))
     if level == "final" and runs[-1][1]["tets"] <= MORE_MAX and all(mat["sy"] / max(r["von_mises_mpa"], 1e-9) >= sf and not (lim.get("max_deflection_mm") or math.inf) < r["deflection_mm"] for r in runs[-1][0].values()) \
             and max(abs(runs[-1][0][c]["von_mises_mpa"] / max(runs[-2][0][c]["von_mises_mpa"], 1e-12) - 1) for c in cases) > CONV_STRESS:
-        runs.append(_fea(src, M, W, found, mat, cases, fixed, MORE, runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"]))
+        runs.append(_fea(src, M, W, found, mat, cases, fixed, MORE, runs[-1][1]["local_sizes_x"] ** 2, runs[-1][1]["cg_stalled"], _straight(runs[-1][0])))
         runs = runs[-2:]
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k not in ("reactions", "also")} for c, r in res.items()},
@@ -1493,6 +1499,9 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         if lim.get("max_deflection_mm"):
             rows.append(row(f"deflection ({c})", r["deflection_mm"], lim["max_deflection_mm"], "<=", "mm", "stated", f"FEA: largest movement of any point, give at the supports included", held, "Is it stiff enough?"))
         q = [x[0][c]["buckling"] for x in runs if x[0][c]["buckling"][0] >= 0]
+        if not q:                                            # too many elements for the factor this needs: the quick mesh of the search answers it, to a few percent
+            rough = rough or _fea(src, M, W, found, mat, cases, fixed, MESH["coarse"][-1])[0]
+            q = [x for x in [rough[c]["buckling"]] if x[0] >= 0]
         if not q:
             raise ValueError("the part is too large for the buckling check")
         k, done = min(q)

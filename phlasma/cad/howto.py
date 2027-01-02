@@ -37,7 +37,7 @@ VENDOR = "SendCutSend's published limits, read December 2026"
 # group -> surface speed of a carbide mill and of an HSS drill in ft/min, chip load against aluminium's in the same table, share of this planner's depth per pass (OURS: no source gives one for these tools)
 CUT = {"aluminium": (600, 250, 1.0, 1.0, UPENN), "plastic": (600, 250, 1.0, 1.0, UPENN + "; the drill speed is aluminium's, ours"), "brass": (300, 250, 1.0, 1.0, UPENN), "mild steel": (250, 100, 1.0, 0.5, UPENN),
        "bronze": (250, 100, 1.0, 0.5, UFL), "medium steel": (150, 60, 1.0, 0.5, UFL), "stainless steel": (200, 20, 0.5, 0.5, UPENN), "titanium": (150, 20, 0.5, 0.5, UPENN)}
-GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
+GROUP = {"6061_T6": "aluminium", "6082_T6": "aluminium", "6063_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
          "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic",
          "acrylic_cast": "plastic", "birch_ply": "wood", **{k: "wood" for k in ("white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine")}}
 SHOP = {"6061_T6": "6061", "5052_H32": "5052", "304_annealed": "304", "A36": "A36"}          # material key -> name in buildable_rules.json
@@ -252,7 +252,7 @@ def by_laser(p, out, solid):
     if p["material"] not in P3_MM and GROUP.get(p["material"]) in (None, "plastic", "wood"):
         return {"ok": False, "why": [f"There are no laser rules here for {plain(p['material'])}."]}
     if p["material"] not in P3_MM and t > THICKEST:
-        return {"ok": False, "why": [f"{_mm(t)} mm is thicker than this looks for a laser or a waterjet."]}
+        return {"ok": False, "why": [f"{_mm(t)} mm is thicker than any sheet of it on the cutting service's list, which ends at {_mm(thickest(p['material']))} mm." if t > thickest(p["material"]) else f"{_mm(t)} mm is thicker than this looks for a laser or a waterjet."]}
     src = os.path.join(out, "outline.dxf")
     blank.file(solid, ax, src, p["material"])
     if p["material"] in P3_MM:

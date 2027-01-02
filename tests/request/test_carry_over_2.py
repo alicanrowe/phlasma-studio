@@ -38,6 +38,19 @@ def test_buckling_agrees_with_euler_and_a_pulled_bar_has_none(b, t, h):
     assert strut(b, t, h, 100.0) == math.inf
 
 
+def test_a_wooden_strut_buckles_by_its_stiffness_along_the_grain():
+    """steel's stiffness, or one stiffness for every direction, would be several times out. Shear takes a little off Euler's figure: P = Pe / (1 + 1.2 Pe / (G A))"""
+    from phlasma.request.matdb import MATERIALS
+    m, b, t, h = MATERIALS["white_oak"], 40, 12, 300
+    s = Box(b, t, h, align=LOW)
+    f = F.Fem(F.mesh_part(s, F.mesh_size(b * t * h, 2 * (b * t + (b + t) * h), 2000), 1.0, 0.35, []))
+    f.wood = (m["grain"], (0.0, 0.0, 1.0))
+    f.support(f.flat(np.array([0, 0, -1.0]), 0.0), 1e7, ("x", 0))
+    u = f.solve(m["E"], 0.33, [f.wrench(f.flat(np.array([0, 0, 1.0]), h), (0, 0, -100.0))])
+    pe = math.pi ** 2 * m["grain"]["EL"] * b * t ** 3 / 12 / (4 * h * h)
+    assert f.buckle(u[0]) == pytest.approx(pe / (1 + 1.2 * pe / (m["grain"]["GLT"] * b * t)) / 100, rel=0.03)
+
+
 def rod(d, kg):
     raw = {"schema": "phlasma.request/1", "name": "leg", "material": "6061_T6", "process": None, "dims": {"d": {"value": d, "quote": f"{d} mm diameter"}, "L": {"value": 700, "quote": "700 mm long"}},
            "solid": [{"id": "rod", "type": "cylinder", "base": [0, 0, 0], "axis": "+z", "d": "d", "length": "L", "quote": "round rod"}],
