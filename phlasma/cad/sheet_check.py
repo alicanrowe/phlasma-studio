@@ -173,7 +173,7 @@ def _printed(text, d):
 def missing(shape, said, fs=None):
     """[{"what": in plain words, "at": point, "need": [(axis, place)]}] for every face the sheet doesn't fix. said: from `read`, or the same from a plan"""
     fs = fs or faces(shape)
-    K = Known(said["sizes"])
+    K, wide = Known(said["sizes"]), set()          # wide: the round faces whose diameter stands on the sheet as a size
     on = lambda p, a, c: float(np.linalg.norm(np.cross(np.asarray(p) - c, a))) < NEAR          # is p on the line through c along a?
     cross = lambda n: [k for k in range(3) if k != _along(n)]
     every = lambda key, f: [q for q in said[key] if abs(abs(float(np.dot(q["axis"][:3], f["n"]))) - 1) < 1e-4 and any(on(p[:3], f["n"], f["p"]) for p in q["at"])]
@@ -186,7 +186,7 @@ def missing(shape, said, fs=None):
                 if f["kind"] in ("CYLINDER", "CONE") and _along(f["n"]) not in (None, s["axis"]) and abs(f["p"][s["axis"]] - c) < NEAR and (any(abs(q - r) < NEAR for q in ([f["r"]] if "r" in f else [w[1] for w in f["rims"]])) or "M" in s["text"] or "Tr" in s["text"]):
                     o = next(k for k in cross(f["n"]) if k != s["axis"])
                     K.tie(o, [f["p"][o] - r, f["p"][o], f["p"][o] + r])
-                    f["dia"] = True
+                    wide.add(id(f))
     for c in said["rings"]:
         for h in said["holes"]:
             if "equally spaced" in h["text"]:
@@ -196,6 +196,7 @@ def missing(shape, said, fs=None):
                         for j in range(3):
                             if j != k:
                                 K.tie(j, [c[j], p[j]])
+    said["known"] = K
     done = [False] * len(fs)
 
     def points(f):
@@ -236,9 +237,9 @@ def missing(shape, said, fs=None):
                 return said["free"]
             if any(re.search(rf"through|{NUM} deep|boss", h["text"]) and _printed(h["text"], 2 * f["r"]) for h in every("holes", f)):
                 return all(K.has(j, f["p"][j]) for j in cross(f["n"]))
-            r = bool(f.get("dia")) or any(abs(float(x) - f["r"]) < NEAR for a in every("arcs", f) for x in re.findall(rf"R({NUM})", a["text"]))
+            r = id(f) in wide or any(abs(float(x) - f["r"]) < NEAR for a in every("arcs", f) for x in re.findall(rf"R({NUM})", a["text"]))
             got = sum(K.has(j, f["p"][j]) for j in cross(f["n"])) if r or f["turn"] < 6.2 else 0
-            if r and f.get("dia"):
+            if id(f) in wide:
                 return got == 2
             return got + touch(f) + (0 if f["turn"] > 6.2 else min(points(f), 2)) >= (2 if r else 3)
         if kind == "CONE":

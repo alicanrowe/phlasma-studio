@@ -53,7 +53,7 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None):
+def stock(shape, material, thickness=None, rho=None):
     """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is turned, else a block"""
     from .drawing import holes
     from .materials import MATERIALS
@@ -61,7 +61,7 @@ def stock(shape, material, thickness=None):
     hs = holes(shape)
     bb = shape.bounding_box()
     ext = [bb.size.X, bb.size.Y, bb.size.Z]
-    rho = MATERIALS[material]["rho"] if material in MATERIALS else DENSITY.get(str(material))
+    rho = rho if rho else MATERIALS[material]["rho"] if material in MATERIALS else DENSITY.get(str(material))
     kg = lambda mm3: round(mm3 * 1e-9 * rho, 3) if rho else None
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))

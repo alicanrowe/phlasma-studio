@@ -674,7 +674,8 @@ def _hole_words(group, places, spec, tapped):
             return f"{n}{_thread(tapped)} tapped{both}\n{drill}, {how}"
         return f"{n}{_thread(tapped)} tapped, {how}{both}" + (f"\n{drill}" if drill else "")
     lo, hi = (spec or {}).get("size_tol", [0.0, 0.0])
-    tol = f" +{size(hi)}/{'-' + size(-lo) if lo < 0 else '0'}" if lo or hi else ""
+    fine = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")          # a fit is given to a thousandth
+    tol = f" +{fine(hi)}/{'-' + fine(-lo) if lo < 0 else '0'}" if lo or hi else ""
     text = f"{n}\u00d8{size(h['d'])}{tol}{sep}{how}{both}"
     steps = h["steps"][1:]
     if len(steps) == 1 and steps[0][2]:
@@ -1250,7 +1251,7 @@ def _complete(views, shape, fs, notes, arcs, bevels):
     while True:
         said = _said_so_far(views, notes, arcs, bevels)
         gone = SC.missing(shape, said, fs)
-        K = SC.Known(said["sizes"])
+        K = said["known"]
         for g in sorted(gone, key=lambda g: g["kind"] != "PLANE" or len(g["need"]) != 1):          # the flat faces first: a slope runs into them
             got = None
             for k, c in g["need"]:
@@ -1313,7 +1314,8 @@ def _give(views, fs, K, g, k, c):
             if ax != k or not square(v.V):
                 continue
             a, b, j = ref * sg, c * sg, 0 if way == "h" else 1
-            seen = lambda q, lines: any(abs(p[j] - q) < 0.02 for pl in lines for p in pl)
+            middles = [float(h["p"][k]) * sg for h in fs if h["kind"] == "CYLINDER" and h["turn"] > 6.2 and abs(h["n"][k]) < 1e-4]          # a centre line can be measured from
+            seen = lambda q, lines: any(abs(p[j] - q) < 0.02 for pl in lines for p in pl) or any(abs(q - w) < 0.02 for w in middles)
             if not (seen(b, v.vis) or seen(b, v.hid)) or not (seen(a, v.vis) or seen(a, v.hid)):
                 continue
             edge = "n" not in f or abs(float(np.dot(f["n"], v.V["d"]))) < 1e-4 if f["kind"] == "PLANE" else abs(float(np.dot(f["n"], v.V["d"]))) > 0.999
@@ -1324,6 +1326,8 @@ def _give(views, fs, K, g, k, c):
     if best is None:
         return None
     (hid, *_), v, way, a, b = best
+    if any(d["way"] == way and abs(d["a"] - min(a, b)) < 0.02 and abs(d["b"] - max(a, b)) < 0.02 for d in v.dims):
+        return None
     v.join(way, a, b)
     v.add(way, a, b, size(abs(b - a)))
     return int(bool(hid))
@@ -1332,6 +1336,8 @@ def _give(views, fs, K, g, k, c):
 def _from(fs, K, f, k, c):
     """the place along axis k that c is measured from: for a flat face the other side of the metal it bounds, for the tip of a slope the face its other end runs into, else the nearer end of the part"""
     base = K.base(k)
+    firm = [float(h["p"][k]) for h in fs if h["kind"] == "PLANE" and abs(h["n"][k]) > 0.9999 or h["kind"] in ("CYLINDER", "CONE") and abs(h["n"][k]) < 1e-4]          # flat faces and centre lines; nobody measures from the side of a round
+    base = [q for q in base if any(abs(q - w) < 0.02 for w in firm)] or base
     far = [q for q in (min(base, default=None), max(base, default=None)) if q is not None and abs(q - c) > 0.02]
     if not far:
         return None
@@ -1340,6 +1346,9 @@ def _from(fs, K, f, k, c):
         over = [q for h in fs if h["kind"] == "PLANE" and h["n"][k] * sg < -0.9999 and (q := float(h["p"][k])) * sg < c * sg - 0.02 and K.has(k, q) and _facing(f, h, k)]
         if over:
             return max(over, key=lambda q: q * sg)
+        ends = [float(q[k]) for h in fs for q in h["pts"]]
+        if ends and not any(K.has(k, q) for q in (min(ends), max(ends))) and abs(c - min(ends)) < 0.02 and max(ends) - c > 0.02 and not any(abs(q[0] - min(ends)) < 0.02 and abs(q[-1] - max(ends)) < 0.02 for q in K.g[k]):
+            return max(ends)          # the whole width first, when nothing says it yet
     elif f["kind"] == "PLANE":
         other = max((float(p[k]) for p in f["pts"]), key=lambda q: abs(q - c))
         side = [q for q in far if (q - c) * (other - c) > 0]
@@ -1486,7 +1495,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
                     at = next((q for q in spots if q[1] > y0 + 2 and not pg.hits(box(*q, label, SMALL, "middle"), 1.2)), None)
                     ok = ok and at is not None
                     pg.text(*(at or spots[0]), label, SMALL, "middle", grey=0.35)
-                _block(pg, title, meta, s, paper, info, bool(gdt), fast)
+                _block(pg, title, meta, s, paper, info, bool((gdt or {}).get("datums")), fast)
                 ok = ok and pg.low <= H - EDGE
                 if last is None or ok:
                     last = (pg, facts, s, ok, paper)
