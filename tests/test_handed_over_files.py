@@ -239,6 +239,28 @@ def test_a_pair_of_gears_has_the_play_its_sheet_states(m, a, b):
     assert all(width(str(v), 3.0) < 29 for v in said.values())          # the table's second column on the sheet
 
 
+def test_a_gears_cutting_file_has_true_arcs_for_the_bore(tmp_path):
+    """a polygon for a bore has flats the shop must ream out; the bulge arcs must lie on the circle itself and close on the key seat"""
+    ezdxf = pytest.importorskip("ezdxf")
+    import math
+    from ezdxf.math import bulge_to_arc
+    from phlasma.cad import buildable as B, deliver as DL, spur_gear as SG
+    for d, k in ((10.0, {"b": 3, "t2": 1.4}), (40.0, {"b": 12, "t2": 3.3})):
+        w = {"shaft_mm": d, "key": k}
+        path = DL.cut_file(str(tmp_path / f"{d:g}" / "profile.dxf"), [([(-60, -60), (60, -60), (60, 60), (-60, 60)], "CUT_OUTER"), (SG.bore_cut(w), "CUT_INNER")])
+        e = ezdxf.readfile(path).modelspace().query('LWPOLYLINE[layer=="CUT_INNER"]')[0]
+        v = list(e.get_points("xyb"))
+        arcs = [bulge_to_arc(v[i][:2], v[(i + 1) % len(v)][:2], v[i][2]) for i in range(len(v)) if v[i][2]]
+        assert len(v) <= 8 and len(arcs) == 4
+        for c, a0, a1, r in arcs:
+            assert r == pytest.approx(d / 2, abs=1e-6) and tuple(c) == pytest.approx((0, 0), abs=1e-6)
+        seat = k["b"]
+        below = d / 2 - math.sqrt(d * d / 4 - seat * seat / 4)
+        half = math.asin(seat / d)
+        want = math.pi * d * d / 4 + seat * (k["t2"] + below) - (d * d / 4) * (half - math.sin(half) * math.cos(half))
+        assert B.dxf_outline(path).interiors and 14400 - B.dxf_outline(path).area == pytest.approx(want, rel=2e-3)
+
+
 def test_folders_in_the_export_are_numbered_without_a_gap():
     from phlasma.app import handover as H
     assert list(H.folders(g for g in ["more", "buy", "send", "proof", "send"]).values()) == ["1 Send to a shop", "2 Buy", "3 Keep with it", "More formats"]

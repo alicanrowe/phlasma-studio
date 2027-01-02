@@ -191,13 +191,14 @@ def _write_step(shape, path, name):
 
 
 def cut_file(path, loops):
-    """closed outlines at full size, in mm, as one DXF. loops: [(points, layer)]; holes on CUT_INNER, so a machine can cut them first"""
+    """closed outlines at full size, in mm, as one DXF. loops: [(points, layer)]; holes on CUT_INNER, so a machine can cut them first.
+    A point of three numbers carries the bulge of the edge after it, for a true arc"""
     import ezdxf
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
     doc.layers.add("CUT_INNER", color=5), doc.layers.add("CUT_OUTER", color=1)
     for pts, layer in sorted(loops, key=lambda q: q[1]):
-        doc.modelspace().add_lwpolyline([tuple(map(float, p)) for p in pts], close=True, dxfattribs={"layer": layer})
+        doc.modelspace().add_lwpolyline([(*map(float, p), 0.0)[:3] for p in pts], format="xyb", close=True, dxfattribs={"layer": layer})
     os.makedirs(os.path.dirname(path), exist_ok=True)
     doc.saveas(path)
     return path
