@@ -129,6 +129,11 @@ def stated(job, F, rows):
         raise BadJob("read_sheet: 'edges' is a list")
     for n, d in enumerate(given or []):
         i, row, t, bad = _one(d, n, F, set(E) | {R["id"] for R in rows})
+        heads = [s["tip"] for s in F["leaders"].values()] + [h["tip"] for h in F.get("trace", {}).get("heads", [])]
+        for q in t:                                # an arrow given by hand is the one the tracer found beside it; part_check looks for the edge there
+            h = min(heads, key=lambda h: np.hypot(*(h - q)), default=None)
+            found = h is not None and np.hypot(*(h - q)) < TIP
+            row.setdefault("tips", []).append([*(round(float(c), 1) for c in (h if found else q)), bool(found)])
         E[i] = row
         tips += t
         wrong += [f"{i}: {b}" for b in bad]

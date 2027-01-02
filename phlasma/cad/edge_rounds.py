@@ -14,7 +14,10 @@ strip of even width between two faces it makes the same turn with.
   scope    over the WHOLE part: no sharp edge of that side left that is neither the rim of a stated chamfer nor exempted, and no round of that side with a size nobody stated
   radii    no round on the part, of either side, with a size nobody stated
 `rounds_no_callout_covers` lists the rounds on the part that the sheet does not explain. They fail only under a scope: elsewhere a drawing may leave a size to be scaled.
-Not seen: whether a counted place is the one the arrow points at (give "at"), and rounds of changing radius, which are listed under `free_form`."""
+Where the arrow points is only looked at when part_check is given "overlay" (the views laid over): then every counted callout has to stand under its own arrowhead, in `tips` of found.json. A head that
+was found and stands on another size, or on a sharp edge, fails; a place given by hand that does not fit is listed under `arrows_followed`, and the run is then not fully checked. So is an edge let off by
+"edge_exempt" from a scope the sheet prints (`edges_let_off`). Without "overlay", give "at".
+Not seen: rounds of changing radius, which are listed under `free_form`."""
 import math
 
 import numpy as np
@@ -281,11 +284,63 @@ def _exempt(given, ids):
         k = kind[0]
         if k in ("hole", "radius") and not (isinstance(x[k], (int, float)) and not isinstance(x[k], bool) and x[k] > 0):
             raise BadJob(f"{what}: {k} is a size in mm")
-        out.append({"kind": k, "where": _points(x[k], what) if k in ("at", "face") else float(x[k]), "why": str(x["why"]).strip(), "for": x.get("for"), "edges": {}, "rounds": set()})
+        out.append({"kind": k, "where": _points(x[k], what) if k in ("at", "face") else float(x[k]), "why": str(x["why"]).strip(), "for": x.get("for"), "edges": {}, "rounds": set(), "of": set()})
     return out
 
 
-def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
+def _nearest(S, near, v, p, everything, good):
+    """the arrow stops short of its line, or its place was read off by eye: is the round nearest to it, within 12 px, of that size, and no other sharp edge nearer?"""
+    if near.on_the_cut(v, p, 3.5):
+        return False
+    g = near(v, p, everything, 12.0)
+    if not g or g[0][1] not in good:
+        return False
+    if S.rounds.get(g[0][1], {}).get("r", 0.0) * v.k > 12:          # an edge that was not rounded would stand 5 px off or more
+        return True
+    own = {hash(e["edge"]) for e in S.sharp if set(e["faces"]) & {f for _, f in g if f in good}}
+    return not any(d < g[0][0] for d, e in near(v, p, [e["edge"] for e in S.sharp if hash(e["edge"]) not in own], g[0][0]))
+
+
+def under_arrows(S, C, places, under, done):
+    """(what is wrong, what is open, {callout: faces}): does each counted callout stand where its arrow points? places: {callout: faces or edges of that size}; under: (views, sheet_evidence.Under)"""
+    from .sheet_evidence import AT
+    wrong, open_, views, near = [], [], *under
+    everything = [f for f, q in S.rounds.items() if not q["full"]]
+    for i, q in C.items():
+        if "count" not in q or not q.get("tips"):
+            continue
+        what, hit = f"{i} ({q.get('text') or q['drawn']})", 0
+        for x, y, exact in q["tips"]:
+            p = np.array([x, y], float)
+            L = sorted((v for v in views if v.holds(p, 12)), key=lambda v: (v.box[2] - v.box[0]) * (v.box[3] - v.box[1]))
+            if not L:
+                open_.append(f"{what}: its arrow at [{x:g}, {y:g}] lies in no view that was laid over")
+                continue
+            reach = AT[0 if exact else 1]
+            if any(near(v, p, places[i], reach) for v in L):
+                hit += 1
+                continue
+            if any(_nearest(S, near, v, p, everything, places[i]) for v in L):
+                hit += 1
+                continue
+            wide = lambda v: reach + min(25.0, 0.42 * float(q["value"]) * v.k)          # a corner that was not rounded, or otherwise, stands this far from the arc the arrow touches
+            g, v = next(((g, v) for v in L for g in [near(v, p, everything, wide(v))] if g), (None, None))
+            if g:
+                found = f"stands R{S.rounds[g[0][1]]['r']:.3f}, at {R3(S.on(g[0][1]))}"
+            else:
+                g, v = next(((g, v) for v in L for g in [near(v, p, [e["edge"] for e in S.sharp], wide(v))] if g), (None, None))
+                found = f"the edge is sharp, at {R3(S.on(g[0][1]))}" if g else None
+                if not g and (c := next((c for v in L for c in [near.on_the_cut(v, p, reach)] if c), None)):
+                    found = f"the cut runs over faces without a round, at {R3(S.on(min(c, key=c.get)))}"
+            # a place given by hand that no arrowhead was found at may be a few px off: that is no proof against the part
+            (wrong if exact and found and not (g and g[0][1] in places[i]) else open_).append(f"{what}: under its arrow at [{x:g}, {y:g}] " + (found if found else f"no edge or round of the part stands within {reach:g} px")
+                                                                                              + ("" if exact else ". If that is not the arrow's tip, give the tip"))
+        if hit and i in done:
+            done[i]["under_its_arrows"] = hit
+    return wrong, open_
+
+
+def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None, under=None):
     """one check row. sheet: read_sheet's report; m: part_check.measure(shape); claimed: faces other requirements measured"""
     from .stated_dims import printed
     C, open_, bad = sheet.get("edges"), list(sheet.get("edges_open") or []), []
@@ -307,7 +362,7 @@ def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
     strip = {f for q in cham.values() for f in q}
     read = [(r["read"] / (2 if r["kind"] == "diameter" else 1)) for r in sheet["readings"].values() if r["kind"] in ("radius", "diameter")]
     known = {f for f, q in rounds.items() if q["full"] or f in claimed or any(abs(q["r"] - r) <= 0.02 for r in read) or any(fits(q["r"], i) for i, c in C.items() if c["kind"] == "round")}
-    done, seen = {}, []
+    done, seen, sized = {}, [], {}
 
     # ---- counted places
     for i, q in C.items():
@@ -319,6 +374,7 @@ def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
         good = [f for f, r in rounds.items() if fits(r["r"], i)] if q["kind"] == "round" else list(cham[i])
         groups = S.places(good) if q["kind"] == "round" else S.strips(good)
         what = f"{i} ({q.get('text') or q['drawn']})"
+        sized[i] = [*good, *(S.arcs(lambda r: fits(r, i))[0] if q["kind"] == "round" else [])]
         if q["kind"] == "round" and not good:          # a radius in a plan view may belong to a drawn line, such as the rim of a round along a curved wall, and no face has it
             good, groups = S.arcs(lambda r: fits(r, i))
             if good:
@@ -378,6 +434,7 @@ def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
                 if z["for"] in (None, i) and _caught(S, z, g, m):
                     for x in g:
                         z["edges"][x["edge"]] = x["length"]
+                    z["of"].add(i)
                     break
             else:
                 kept.append(g)
@@ -397,6 +454,12 @@ def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
             open_.append(f"{what}: rounds of a size no callout states: " + "; ".join(_sizes(S, other)) + ". The wrong radius, or a callout (or 'drawn' one) missing from the list")
         if not made and not xs and not any(z["edges"] for z in X):
             open_.append(f"{what}: not one place on the part has it, and no edge is left that could")
+    if under:
+        w, o = under_arrows(S, C, sized, under, done)
+        open_ += w
+        arrows = o
+        spared = [f"{i} ({C[i]['text']}): {len(z['edges'])} sharp edges, {sum(z['edges'].values()):.1f} mm, at {z['kind']} {[R3(p) for p in z['where'][:3]] if isinstance(z['where'], list) else z['where']}, were let off because {z['why']!r}. The sheet asks for it there, and only the job says otherwise"
+                  for z in X for i in sorted(z["of"]) if C[i].get("text")]
     idle = [n + 1 for n, z in enumerate(X) if not z["edges"] and not z["rounds"]]
     if idle:
         open_.append(f"edge_exempt {idle}: catches no sharp edge (or round) that a scope asks for; take it out, or give the right place")
@@ -405,7 +468,8 @@ def against_edges(shape, sheet, m, claimed=(), places=None, exempt=None):
     seen += [f"exempted: {z['edges']} edges, {z['length_mm']} mm" + (f", {z['rounds']} rounds" if "rounds" in z else "") + f": {z['why']}" for z in exempted]
     seen += [f"{i}: {q['text']!r} is not something a model shows" for i, q in C.items() if q["kind"] == "break"]
     more = {i: d["places"] for i, d in done.items() if d.get("asked") and d["places"] > d["asked"] and "scope" not in d and not any(c.get("scope") and c["kind"] == C[i]["kind"] and abs(size[j][0] - size[i][0]) < 1e-9 for j, c in C.items() if j in size)}
-    return {"pass": not open_, "callouts": len(C), "placed": done, "open": open_, **({"sharp": bad[:60], "sharp_runs": len(bad)} if bad else {}), "exempted": exempted, "rounds_no_callout_covers": _sizes(S, {f for f, q in rounds.items() if q["joins"]} - known),
+    told = {f for i, q in C.items() if q["kind"] == "round" and q.get("text") and i not in more for f in rounds if fits(rounds[f]["r"], i) and ("scope" in q or f in sized.get(i, ()))}
+    return {"pass": not open_, **({"_told": told, "_arrows": arrows, "_spared": spared, "_groups": {i: [f for f in G if isinstance(f, int)] for i, G in sized.items() if i not in more}} if under else {}), "callouts": len(C), "placed": done, "open": open_, **({"sharp": bad[:60], "sharp_runs": len(bad)} if bad else {}), "exempted": exempted, "rounds_no_callout_covers": _sizes(S, {f for f, q in rounds.items() if q["joins"]} - known),
             **({"more_places_than_asked": more} if more else {}), **({"free_form": {"faces": len(S.free), "at": [R3(S._inner(f)) for f in S.free[:12]]}} if S.free else {}), **({"not_checked": "; ".join(seen)} if seen else {})}
 
 

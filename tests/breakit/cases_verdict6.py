@@ -204,7 +204,7 @@ def verdict(*a, **k):
 WIDE = ((20, 31, 12), (40, 31, 12), 60, "20.0", V_TOP)          # the window's width, printed
 DEEP = ((68, 23, 12), (68, 23, 7), 25, "5.0", V_SEC)
 VOL = lambda p: [{"type": "volume", "value_mm3": p.volume}]
-WINDOW = {"openings": [{"id": "window", "at": [round(c) for c in px(V_ISO, (32, 21, 0))], "text": "seen through in the picture"}]}
+WINDOW = {"openings": [{"id": "window", "at": [round(c) for c in px(V_ISO, (24, 29, 0))], "text": "seen through in the picture"}]}
 
 
 # ------------------------------------------------------------------------------------------------ the bracket (held out)

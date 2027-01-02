@@ -255,7 +255,7 @@ def measure(shape):
 
 
 # ------------------------------------------------------------------------------------------------ requirements
-KEYS = {"bbox": {"size_mm", "min_mm", "max_mm", "any_order"}, "volume": {"value_mm3", "tol_pct"}, "bodies": {"count"},
+KEYS = {"bbox": {"size_mm", "min_mm", "max_mm", "any_order"}, "volume": {"value_mm3", "tol_pct", "printed"}, "bodies": {"count"},
         "holes": {"d_mm", "count", "at", "axis", "through", "depth_mm", "opens", "side"}, "bosses": {"d_mm", "count", "at", "axis", "length_mm"},
         "slots": {"width_mm", "length_mm", "count", "at", "axis", "through", "depth_mm"}, "radius": {"r_mm", "kind", "count"}, "plane": {"normal", "offset_mm"},
         "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "dimension": {"value", "kind", "of", "every", "along", "reads"}, "symmetry": {"plane", "offset_mm"}}
@@ -504,7 +504,7 @@ def _same(f, g):
         else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
 
 
-def check(shape, requirements, known=None, sheet=None, left_out=None, edge_places=None, edge_exempt=None):
+def check(shape, requirements, known=None, sheet=None, left_out=None, edge_places=None, edge_exempt=None, overlay=None, explained=None):
     """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
     known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
     if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
@@ -513,7 +513,7 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
     for i, q in enumerate(requirements):
         q = _inch(q)
         q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
-        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed", "edge_callouts_placed"):
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed", "edge_callouts_placed", "sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place"):
             raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
         ids.add(q["id"])
         qs.append(q)
@@ -539,12 +539,44 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
         claimed |= {n for f in feats for n in f["faces"] + f.get("dress", [])}
         note = got.pop("not_checked", None) if isinstance(got, dict) else None
         checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got, **({"not_checked": note} if note else {})}
+    told, views, must = set(), {}, []
     if sheet is not None:
+        from . import sheet_evidence as EV
         from .stated_dims import against_sheet
-        checks["sheet_dimensions_listed"] = against_sheet(sheet, [q for q in qs if q.get("type") == "dimension" and "value" in q], left_out or {})
-        from .edge_rounds import against_edges
+        asked = [q for q in qs if q.get("type") == "dimension" and "value" in q]
+        checks["sheet_dimensions_listed"] = against_sheet(sheet, asked, left_out or {})
+        from .edge_rounds import Skin, against_edges
         with open(sheet) as fh:
-            checks["edge_callouts_placed"] = against_edges(shape, json.load(fh), m, claimed, edge_places, edge_exempt)
+            found_ = json.load(fh)
+        under, at, sizes = None, None, {}
+        if overlay is not None:
+            views, stale, sizes = overlay
+            S, rays = Skin(shape, {i for k in ("holes", "bosses") for f in m[k] for i in f["faces"]}), EV.Rays(shape)
+            looks = [EV.Look(v["placing"], rays) for v in views.values() if v.get("image_sha256") in (None, found_.get("image_sha256"))]
+            under = (looks, EV.Under(S, shape))
+            unseen = EV.unseen_views(found_, views)
+            off = {n: v for n, v in views.items() if not all(c["pass"] for c in v["checks"].values())}
+            wrong = stale + [f"{v['name']}: {w}" for n, v in off.items() for c in ("views_found", "scale_holds") for w in [v["checks"][c]["wrong"].get(v["name"])] if w]
+            wrong += [f"{v['name']}: {x}" for v in off.values() for x in v["checks"]["part_is_as_drawn"]["first"].get(v["name"], [])]
+            checks["views_laid_over"] = {"pass": not wrong, "views": sorted(views), "wrong": wrong, **({"not_checked": [f"views of the sheet nobody laid the part over: {', '.join(unseen)}"]} if unseen else {})}
+            left, said = EV.leftovers(views, explained or [])
+            checks["as_drawn_in_every_place"] = {"pass": True, **({"explained": said} if said else {}), **({"not_checked": left} if left else {})}
+            checks["openings_are_open"] = EV.look_through(found_, looks)
+            at = lambda r: EV.round_at(S, under, r, m)
+        checks["edge_callouts_placed"] = e = against_edges(shape, found_, m, claimed, edge_places, edge_exempt, under)
+        if under:
+            told = e.pop("_told", set())
+            arrows, groups = e.pop("_arrows", []), e.pop("_groups", {})
+            checks["arrows_followed"] = {"pass": True, **({"not_checked": arrows} if arrows else {})}
+            if spared := e.pop("_spared", []):
+                checks["edges_let_off"] = {"pass": True, "not_checked": spared}
+        rows = {}
+        for q in asked:
+            for i in [q["reads"]] if isinstance(q.get("reads"), str) else q.get("reads") or []:
+                rows.setdefault(i, []).append(checks[q["id"]]["pass"])
+        if left_out:
+            checks["sizes_put_aside"] = EV.put_aside(left_out, found_, rows, sizes, at, {i for i, d in (e.get("placed") or {}).items() if d.get("under_its_arrows", -1) == len((found_.get("edges") or {})[i].get("tips", []))})
+        must = ["sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place"]
     elif edge_places or edge_exempt:
         raise BadJob("edge_places and edge_exempt speak of the callouts of a sheet: give 'sheet' too")
     extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
@@ -556,12 +588,18 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
     if "bbox" in kinds:
         lo, hi = m["bbox"]
         claimed |= {p["face"] for p in m["planes"] for a in range(3) if abs(abs(p["n"][a]) - 1) < 1e-6 and abs(p["c"][a] - (hi if p["n"][a] > 0 else lo)[a]) < 1e-3}
+    sure = "volume" in kinds and (not views or any(q.get("printed") is True for q in qs if q.get("type") == "volume"))          # with the sheet laid over, a volume counts only when the sheet prints it
+    claimed |= told
+    claimed |= EV.same_place(S, claimed) if views else set()
     loose = m["faces"] - len(claimed)
-    checks["coverage"] = {"pass": loose == 0 or "volume" in kinds or known is not None, "faces": m["faces"], "faces_no_requirement_explains": loose,
-                          "why": None if loose == 0 else "an edit: compared with the input by unchanged_elsewhere" if known is not None else "bounded only by the stated volume" if "volume" in kinds else
+    checks["coverage"] = {"pass": loose == 0 or sure or known is not None, "faces": m["faces"], "faces_no_requirement_explains": loose,
+                          "why": None if loose == 0 else "an edit: compared with the input by unchanged_elsewhere" if known is not None else "bounded only by the stated volume" if sure else
                           "these faces could be anything: state the volume, or the planes, radii and slots they belong to"}
+    if views and not checks["coverage"]["pass"]:
+        checks["coverage"] = EV.cover(S, m, [i for i in range(m["faces"]) if i not in claimed], views, rays, groups)
+        must.append("coverage")
     lo, hi = m["bbox"]
-    return {"checks": checks, "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
+    return {"checks": checks, "must_check": must, "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
                                            **{k: [_say(f) for f in m[k]] for k in ("holes", "bosses", "slots")},
                                            "radii_mm": sorted({(round(f["r_mm"], 4), f["kind"]) for f in m["radii"]})}}
 
@@ -572,6 +610,8 @@ def check_file(path, requirements, out, name="part_check.json", **more):
     f = os.path.join(out, name)
     with open(f, "w") as fh:
         json.dump(r, fh, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x))
+    for k in r["must_check"]:
+        r["checks"].get(k, {}).setdefault("must", True)
     return r["checks"], f, r["measured"]
 
 
@@ -588,9 +628,9 @@ def step_path(job, verb):
 def part_check(job, out, log, **opts):
     """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
     an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
-    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "reconciled", "edge_places", "edge_exempt"))
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "reconciled", "edge_places", "edge_exempt", "overlay", "explained"))
     if odd:
-        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, reconciled, edge_places, edge_exempt")
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, reconciled, edge_places, edge_exempt, overlay, explained")
     f = job.get("sheet")
     f = f if f is None or os.path.isabs(str(f)) else os.path.join(job.get("_dir", "."), str(f))
     reqs, extra = job.get("requirements"), {}
@@ -598,7 +638,15 @@ def part_check(job, out, log, **opts):
         from .stated_dims import from_reconciled
         more, extra = from_reconciled(os.path.join(job.get("_dir", "."), str(job["reconciled"])), job.get("left_out") or {})
         reqs = list(reqs or []) + more
-    checks, rep, measured = check_file(step_path(job, "part_check"), reqs, out, sheet=f, left_out=job.get("left_out"), edge_places=job.get("edge_places"), edge_exempt=job.get("edge_exempt"))
+    step, over = step_path(job, "part_check"), None
+    if job.get("overlay"):
+        if f is None:
+            raise BadJob("part_check: 'overlay' needs 'sheet' too: the found.json that holds the sheet's views and arrows")
+        from .sheet_evidence import reports
+        o = job["overlay"] if isinstance(job["overlay"], list) else [job["overlay"]]
+        over = reports([os.path.join(job.get("_dir", "."), str(p)) for p in o], step)
+    checks, rep, measured = check_file(step, reqs, out, sheet=f, left_out=job.get("left_out"), edge_places=job.get("edge_places"), edge_exempt=job.get("edge_exempt"), overlay=over, explained=job.get("explained"))
     checks.update(extra)
+    must = [k for k, c in checks.items() if c.pop("must", None)]
     log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
-    return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}
+    return {"outputs": {"report": rep}, "checks": checks, "must_check": must, "metrics": measured}

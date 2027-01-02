@@ -8,6 +8,9 @@ up or agree within rounding; this is the one way to catch a wrong last digit acr
 "edges": [...], "general_notes": [...]: every radius and chamfer callout with how far it reaches, and every note in the margins and the title block. Formats: edge_notes.py. Until both are there, `edge callouts`
 stands under not_checked and part_check will not pass the part.
 
+"openings": [{"id": "window", "at": [x, y], "text": "THRU"}, ...]: a place on the sheet where one looks right through the part, called THRU or seen open in a pictorial view ("text" or "drawn" says which).
+part_check then looks along that view through the part there: metal in the way fails.
+
 A dimension is {"id", "value", "kind", and where it is}:
   kind       length | diameter | radius | angle
   value      as printed, best as a string: "36.20" says it is given to 0.01. mm (or whatever the sheet uses) or degrees
@@ -25,12 +28,13 @@ Needs scikit-image (BSD); PDF input needs pypdfium2 (Apache-2.0 / BSD)."""
 import json
 import math
 import os
+import re
 
 import numpy as np
 
 from phlasma.core.jobs import BadJob
 
-KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "edges", "general_notes", "name", "note"}
+KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "edges", "general_notes", "openings", "name", "note"}
 DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note"}
 KINDS = ("length", "diameter", "radius", "angle")
 SNAP = 8.0
@@ -243,8 +247,9 @@ def found(ink, job):
         if np.hypot(*(tail - h["tip"])) > 2.2 * h["len"] and (tail - h["tip"]) @ h["dir"] < 0:
             ld.append({"tip": h["tip"], "tail": tail, "view": where(h["tip"]), "head_px": h["len"]})
     ld.sort(key=lambda s: (round(s["tip"][1] / 20), s["tip"][0]))
+    spare = {}
     if job.get("views"):
-        views = {}
+        auto, views = views, {}
         for k, b in job["views"].items():
             if not (isinstance(b, list) and len(b) == 4 and b[0] < b[2] and b[1] < b[3]):
                 raise BadJob(f"view {k}: a box is [x0, y0, x1, y1] in px")
@@ -253,7 +258,11 @@ def found(ink, job):
             s["view"] = view_of(views, s["mid"])
         for s in ld:
             s["view"] = view_of(views, s["tip"])
-    return {"size": [W, H], "frame": box, "views": views, "trace": r, "spans": {f"s{i + 1}": s for i, s in enumerate(sp)}, "leaders": {f"h{i + 1}": s for i, s in enumerate(ld)}}
+        # a part of the sheet that looks like a view and that the job's own list leaves out
+        over = lambda a, b: max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        size = lambda a: (a[2] - a[0]) * (a[3] - a[1])
+        spare = {k: v["box"] for k, v in auto.items() if v["kind"] == "drawing" and not any(over(v["box"], w["box"]) > 0.3 * min(size(v["box"]), size(w["box"])) for w in views.values())}
+    return {"spare": spare, "size": [W, H], "frame": box, "views": views, "trace": r, "spans": {f"s{i + 1}": s for i, s in enumerate(sp)}, "leaders": {f"h{i + 1}": s for i, s in enumerate(ld)}}
 
 
 def view_of(views, p, slack=12):
@@ -376,7 +385,7 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
             d = {**d, "at": list(F["leaders"][d["leader"]]["tip"])}
         if sp is not None:
             used.add(d["span"])
-            R.update(a=sp["from"], b=sp["to"], hold=["arrow tip"] * 2, lines=sp["touches"], deg=sp["deg"], place=sp["mid"])
+            R.update(a=sp["from"], b=sp["to"], hold=["arrow tip"] * 2, lines=sp["touches"], deg=sp["deg"], place=sp["mid"], **({"vertex": sp["centre"]} if sp["kind"] == "angle" else {}))
         elif "from" in d and "to" in d:
             ends = [point(d[k], f"dimension {i} {k}") for k in ("from", "to")]
             if np.hypot(*(ends[1] - ends[0])) < 2:
@@ -390,6 +399,7 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
                     R["deg"] = s["deg"]
             if "vertex" in d:
                 v = snap(point(d["vertex"], f"dimension {i} vertex"), F, tab)[0]
+                R["vertex"] = v
                 x = [math.atan2(*(p - v)[::-1]) for p in (a, b)]
                 R["deg"] = abs(math.degrees((x[1] - x[0] + math.pi) % (2 * math.pi) - math.pi))
                 R["arm"] = min(np.hypot(*(a - v)), np.hypot(*(b - v)))
@@ -415,7 +425,9 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
     checks = {"readings_on_something_drawn": {"pass": not empty, "nothing_there": sorted(set(empty))}}
     not_checked, readings, scales = [], {}, {}
     for R in rows:
-        readings[R["id"]] = {"read": R["value"], "kind": R["kind"], "view": R["view"]}
+        v = R.get("vertex")
+        readings[R["id"]] = {"read": R["value"], "kind": R["kind"], "view": R["view"], "half": min(R["half"], 0.1 if R["kind"] == "angle" else 0.05), **({"nts": True} if R["nts"] else {}),
+                             **{k: [round(float(c), 2) for c in q] for k, q in (("a", R.get("a")), ("b", R.get("b")), ("at", R.get("at")), ("vertex", v)) if q is not None}}
 
     # one scale per view. Only lengths and diameters or radii drawn between two arrows say anything about it
     views = {}
@@ -662,12 +674,25 @@ def _plain(F, scales):
     unit = lambda v, px: {"scaled": round(px / scales[v]["px_per_unit"], 2)} if v in scales else {}
     at = lambda p: view_of(F["views"], p)
     T = F["trace"]
-    return {"size_px": F["size"], "frame_px": F["frame"], "views": F["views"], "scales": scales,
+    return {"size_px": F["size"], "frame_px": F["frame"], "views": F["views"], "views_not_named": {k: b for k, b in F["spare"].items() if k not in F["said"]}, "scales": scales,
             "spans": {k: {"kind": s["kind"], "view": s["view"], "from": P(s["from"]), "to": P(s["to"]), **({"px": round(s["px"], 2), **unit(s["view"], s["px"])} if s["kind"] == "length" else {"deg": round(s["deg"], 2), "vertex": P(s["centre"])})} for k, s in F["spans"].items()},
             "leaders": {k: {"view": s["view"], "tip": P(s["tip"]), "tail": P(s["tail"])} for k, s in F["leaders"].items()},
             "circles": [{"view": at(q["c"] + q["r"] * np.array([math.cos(math.radians(q["a0"] + q["sweep"] / 2)), math.sin(math.radians(q["a0"] + q["sweep"] / 2))])), "centre": P(q["c"]), "r_px": round(q["r"], 2), "doubt_px": round(q["sd"], 2), "from_deg": round(q["a0"]), "sweep_deg": round(q["sweep"]),
                          **({"scaled_r": round(q["r"] / scales[at(q["c"])]["px_per_unit"], 2)} if at(q["c"]) in scales else {})} for q in sorted(T["arcs"], key=lambda q: -q["r"] * q["cover"]) if q["r"] * math.radians(q["cover"]) > 25],
             "lines": [{"view": at((l["a"] + l["b"]) / 2), "from": P(l["a"]), "to": P(l["b"])} for l in sorted(T["lines"], key=lambda l: -np.hypot(*(l["b"] - l["a"]))) if np.hypot(*(l["b"] - l["a"])) > 20]}
+
+
+def openings(job, views):
+    """{id: {"at", "view", "text" | "drawn"}}"""
+    g, out = job.get("openings") or [], {}
+    for n, q in enumerate(g if isinstance(g, list) else [None]):
+        if not isinstance(q, dict) or set(q) - {"id", "at", "text", "drawn"} or not str(q.get("text") or q.get("drawn") or "").strip() or "at" not in q:
+            raise BadJob("openings is a list of {'id', 'at': [x, y], 'text' (as printed, such as THRU) or 'drawn' (where it is seen open)}")
+        i, p = str(q.get("id", f"o{n + 1}")), point(q["at"], f"opening {q.get('id', n + 1)}")
+        if i in out:
+            raise BadJob(f"opening {i}: this id is used twice")
+        out[i] = {"at": [float(c) for c in p], "view": view_of(views, p), **{k: str(q[k]) for k in ("text", "drawn") if k in q}}
+    return out
 
 
 def read_sheet(job, out, log, **opts):
@@ -687,6 +712,7 @@ def read_sheet(job, out, log, **opts):
     except ImportError:
         raise BadJob("read_sheet needs scikit-image: pip install scikit-image")
     from PIL import Image, ImageDraw
+    from .sheet_evidence import sha
     ink = ink_of(load(p, int(job.get("page", 1)), float(job.get("dpi", 300))))
     F = found(ink, job)
     H, W = ink.shape
@@ -695,7 +721,8 @@ def read_sheet(job, out, log, **opts):
         raise BadJob("read_sheet: 'dimensions' is a list and 'ignore' an object {span: why}")
     ignore = {k.strip(): w for ks, w in ignore.items() for k in str(ks).split(",")}
     job = {**job, "ignore": ignore}
-    gone = sorted(set(ignore) - set(F["spans"]) - set(F["leaders"]))
+    F["said"] = {k for k in set(ignore) & set(F["spare"]) if re.search(r"title|table|notes?\b|logo|text|parts list|block|stamp|frame", str(ignore[k]), re.I)}
+    gone = sorted(set(ignore) - set(F["spans"]) - set(F["leaders"]) - set(F["spare"]))
     if gone or any(not str(w).strip() for w in ignore.values()):
         raise BadJob(f"read_sheet: ignore names spans or leaders that do not exist: {gone}" if gone else "read_sheet: every ignored span or leader needs a reason")
     checks = {"sheet_found": {"pass": bool(F["views"]), "views": len(F["views"])}}
@@ -719,6 +746,9 @@ def read_sheet(job, out, log, **opts):
     edges, edges_open, clash = stated(job, F, rows)
     if edges is not None:
         checks["edge_callouts_agree"] = {"pass": not clash, "callouts": len(edges), "wrong": clash}
+    spare = {k: b for k, b in F["spare"].items() if k not in F["said"]}
+    if spare:
+        not_checked.append({"check": "views", "why": f"these parts of the sheet look like views and are not among the 'views' you named: {spare}. Name them, or put them in 'ignore' as a title block, table or notes"})
     if edges_open:
         not_checked.append({"check": "edge callouts", "why": "; ".join(edges_open)})
     if job.get("measure"):
@@ -767,7 +797,7 @@ def read_sheet(job, out, log, **opts):
     outputs["overview"] = os.path.join(out, "overview.png")
     o.save(outputs["overview"])
     left = checks["spans_read"]["not_read"] if "spans_read" in checks else {k: {"view": s["view"]} for k, s in F["spans"].items()}
-    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, **res}
+    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, "openings": openings(job, F["views"]), "image_sha256": sha(p), **res}
     outputs["found"] = os.path.join(out, "found.json")
     with open(outputs["found"], "w") as fh:
         json.dump(rep, fh, indent=1)

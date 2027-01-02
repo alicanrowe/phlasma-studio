@@ -8,6 +8,7 @@ job: {"step": "part.step", "image": "sheet.png", "views": {"front": {...}, "A-A"
              Or "anchors": two such pairs and no scale. Or the scale alone: the view is then searched for inside its box, which needs most of it to be right
   cut        [x, y, z] optional: a section. Everything between you and the plane through this point, square to the direction, is taken away
   within     [x, y, r] px, optional: only inside this circle (a detail view)
+"sheet": "found.json" optional: read_sheet's report. Then every printed length, angle and radius of it is also measured on the part, between the edges that stand where its arrows stand: `readings`.
 "limit_mm": {"front": 4} or one number: how much unexplained length a view may have. Without it: 1.5 % of the length of the part's edges in that view, at least 3 mm.
 
 What is compared. The part is projected with hidden edges found by the kernel, the placing is fitted to the ink (shift, and scale within 1 %), and the same lines are drawn on an empty page, so that two
@@ -16,6 +17,7 @@ lines that melt into one on the sheet melt in the comparison too. Then
   beside      edges whose line stands off by more than 0.8 px over their length: `off_mm` says which way and how far. This is how a rib 1 mm too narrow shows
   no_edge     drawn lines and arcs inside or joined to the view that no edge of the part explains, after dimensions, extension lines, hatching (in sections), dashed lines and text are taken out
 Each row has a place in mm (the coordinate along the view direction is null), a place in px, and a length. `compare.png` shows them: part green, not_drawn and beside red, no_edge blue.
+The report is what part_check wants as "overlay": it holds the STEP's sha256, every view's placing, and which faces of the part this drawing vouches for (sheet_evidence.py).
 What this does not say: nothing about hidden (dashed) lines, sizes smaller than about half a pixel, or depth along the view. A view the sheet has and the job does not is not looked at."""
 import json
 import math
@@ -27,7 +29,7 @@ from phlasma.core.jobs import BadJob
 from ._occ import occ
 
 VIEW = {"box", "direction", "up", "scale", "anchor", "anchors", "cut", "within", "limit_mm"}
-KEYS = {"step", "image", "page", "dpi", "views", "limit_mm", "name", "note"}
+KEYS = {"step", "image", "page", "dpi", "views", "limit_mm", "name", "note", "sheet"}
 REACH, OFF, RUN = 3.0, 0.8, 6.0          # px: how far a line may be to count as the edge's own, how far beside is beside, the shortest run worth naming
 
 
@@ -307,6 +309,46 @@ def annotation(S, t, explained, cut, place):
     return why, joined
 
 
+def lettering(ink):
+    """where printed numbers stand: rows, level or upright, of three or more separate marks of one height, close together, at least two of them slimmer than high. A row of holes is none: a circle is as
+    wide as high. True also for a diameter sign or letter beside such a row"""
+    from scipy import ndimage as nd
+    from .sheet_trace import drawn
+    lab, n = nd.label(drawn(ink), np.ones((3, 3)))
+    out = np.zeros(ink.shape, bool)
+    for turn in (0, 1):
+        B = []
+        for q in nd.find_objects(lab):
+            (a, b), (c, d) = ((q[i].start, q[i].stop) for i in ((1, 0) if turn else (0, 1)))
+            if 9 <= b - a <= 60 and d - c <= 1.6 * (b - a):
+                B.append((c, d, a, b))
+        B.sort()
+        up = list(range(len(B)))
+
+        def root(i):
+            while up[i] != i:
+                i = up[i]
+            return i
+        for i, p in enumerate(B):
+            for j in range(i + 1, len(B)):
+                q, h = B[j], p[3] - p[2]
+                if q[0] - p[1] > 1.1 * h:
+                    if q[0] - p[0] > 4 * h:
+                        break
+                    continue
+                if 0.62 < (q[3] - q[2]) / h < 1.6 and abs(q[3] + q[2] - p[3] - p[2]) < 0.35 * h and q[0] - p[1] > -0.2 * h:
+                    up[root(j)] = root(i)
+        G = {}
+        for i, p in enumerate(B):
+            G.setdefault(root(i), []).append(p)
+        for g in G.values():
+            if len(g) >= 3 and sum(d - c < 0.8 * (b - a) for c, d, a, b in g) >= 2:
+                for c, d, a, b in g:
+                    w = (slice(c, d), slice(a, b)) if turn else (slice(a, b), slice(c, d))
+                    out[w] = True
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ one view
 def compare(ink, shape, v, name):
     d, x, y = frame(v["direction"], v["up"], name)
@@ -402,6 +444,7 @@ def compare(ink, shape, v, name):
             near = near[own_id[near] != i]
             c.append(bool(len(near)) and bool(((np.abs(D[near] @ n[j]) > 0.9) & (np.abs((Q[near] - q[j]) @ n[j]) > 0.5)).any()))
         return np.array(c)[np.searchsorted(sub, np.arange(len(q))).clip(0, len(sub) - 1)]
+    tight = [crowded(i, q, n) for i, (c, q, n, f, L) in enumerate(rows)]
     finds = []
     step = lambda q: np.hypot(*np.diff(q, axis=0).T).sum() / max(1, len(q) - 1)
     for i, (c, q, n, f, L) in enumerate(rows):
@@ -419,7 +462,7 @@ def compare(ink, shape, v, name):
             sm = np.convolve(np.where(gone, 0, f), np.ones(m := min(len(f), max(3, int(8 / h)))) / m, "same")
             bad = np.abs(sm) > OFF
             if bad.any():
-                bad &= ~(crowded(i, q, n) & (np.abs(sm) < 2.0))
+                bad &= ~(tight[i] & (np.abs(sm) < 2.0))
             for s, e in runs(bad & ~gone, int(3 / h) + 1):
                 z = f[s:e + 1][np.isfinite(f[s:e + 1])]
                 if (e - s) * h >= 1.5 * RUN and len(z) and abs(np.median(z)) > OFF and np.median(np.abs(z - np.median(z))) < 0.5:
@@ -427,6 +470,7 @@ def compare(ink, shape, v, name):
     # the sheet's strokes, one by one
     PAD = 90                       # traced a little further out, so that arrows and lines that only pass through are seen for what they are
     X0, Y0 = max(0, x0 - PAD), max(0, y0 - PAD)
+    told = lettering(ink[y0:y1, x0:x1])
     S, t = strokes(ink[Y0:min(H, y1 + PAD), X0:min(Wd, x1 + PAD)], np.array([X0 - x0, Y0 - y0], float))
     Hq = np.concatenate(groups["hidden"]) if groups["hidden"] else None
     hid = cKDTree(Hq) if Hq is not None else None
@@ -476,6 +520,11 @@ def compare(ink, shape, v, name):
     for s in S:
         kx = s["key"]
         bad = free[kx] & (s["peak"] > 0.05)
+        q = np.round(s["q"]).astype(int)
+        on = told[q[:, 1].clip(0, told.shape[0] - 1), q[:, 0].clip(0, told.shape[1] - 1)] & inside(s["q"], 0.0)
+        if (bad & on).any():
+            dropped["text or a mark"] = dropped.get("text or a mark", 0) + int((bad & on).sum())
+            bad &= ~on
         L = bad.sum()
         if L < RUN or explained[kx] > 0.93:
             continue
@@ -537,7 +586,7 @@ def compare(ink, shape, v, name):
     out.sort(key=lambda r: -r["length_mm"])
     hidden = sum(len(q) for q in groups["hidden"])
     return {"rows": out, "origin_px": (o + off).tolist(), "scale": k, "given": given, "fit_px": float(np.median(np.abs(good))) if len(good) else None, "found": float(len(good) / max(1, sum(len(r[3]) for r in rows if r[0] == "sharp"))),
-            "edges_mm": tot / k, "set_aside_px": dropped, "smooth_skipped": bool(skip_smooth), "hidden": hidden > 0, "box": [x0, y0, x1, y1], "lines": [q + off for _, q in edges],
+            "edges_mm": tot / k, "set_aside_px": dropped, "smooth_skipped": bool(skip_smooth), "hidden": hidden > 0, "_part": E, "_shown": (Q + off, D, np.concatenate([r[3] for r in rows]), np.where(np.concatenate(tight), 2.0, OFF), np.concatenate([np.full(len(r[1]), not (r[0] == "smooth" and skip_smooth)) for r in rows])), "box": [x0, y0, x1, y1], "lines": [q + off for _, q in edges],
             "maybe": [{"at_px": [int(round(c)) for c in p + off], "length_mm": round(l / k, 2)} for p, l in sorted(maybe, key=lambda m: -m[1])]}
 
 
@@ -557,6 +606,34 @@ def picture(ink, R, f):
             d.line(P(q, (0, 0)), fill=c, width=3)
         d.text(((r["at_px"][0] - x0) * m + 6, (r["at_px"][1] - y0) * m + 6), str(i + 1), fill=c, font=_font(16))
     im.save(f)
+
+
+def _full(shape):
+    """numbers of the faces that are whole bores and shafts"""
+    from .part_check import measure
+    m = measure(shape)
+    return {i for k in ("holes", "bosses") for f in m[k] for i in f["faces"]}
+
+
+def measured(sheet, L, E, S):
+    """{reading: {"verdict", "measured", "why"}} for the printed lengths and angles whose arrows belong to this view"""
+    from . import sheet_evidence as EV
+    b = L.box
+    out, seen = {}, [q for q in E["sharp"] + E["smooth"] if len(q) > 1]
+    G = occ("GeomAbs").GeomAbs_SurfaceType
+    axes = {tuple(np.round([c @ L.x, c @ L.y], 6)) for s in S.surf for q in [s.Cylinder() if s.GetType() == G.GeomAbs_Cylinder else s.Cone() if s.GetType() == G.GeomAbs_Cone else None] if q is not None
+            for c in [np.array([q.Axis().Location().X(), q.Axis().Location().Y(), q.Axis().Location().Z()])] if abs(EV.V(q.Axis().Direction()) @ L.d) > 0.999999}
+    axes = [np.array(a) for a in axes]
+    for i, r in sheet["readings"].items():
+        w = sheet["views"].get(r.get("view"), {}).get("box")
+        if "a" not in r or not w or r.get("nts") or r["kind"] == "angle" and "vertex" not in r:
+            continue
+        c = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        if not (w[0] <= c[0] <= w[2] and w[1] <= c[1] <= w[3]):
+            continue
+        v, m, why = EV.angle(r, L, seen, axes) if r["kind"] == "angle" else EV.length(r, L, seen, E["hidden"], axes)
+        out[i] = {"verdict": v, "printed": r["read"], "measured": m, **({"why": why} if why else {})}
+    return out
 
 
 def overlay_sheet(job, out, log, **opts):
@@ -586,7 +663,20 @@ def overlay_sheet(job, out, log, **opts):
     except ImportError:
         raise BadJob("overlay_sheet needs scikit-image: pip install scikit-image")
     ink = ink_of(load(p, int(job.get("page", 1)), float(job.get("dpi", 300))))
-    shape = read_step(step_path(job, "overlay_sheet"))
+    step = step_path(job, "overlay_sheet")
+    shape = read_step(step)
+    from . import sheet_evidence as EV
+    from .edge_rounds import Skin
+    S, rays, sheet, sizes = Skin(shape, _full(shape)), EV.Rays(shape), None, {}
+    edges = EV.border(S)
+    if job.get("sheet"):
+        q = job["sheet"] if os.path.isabs(str(job["sheet"])) else os.path.join(job.get("_dir", "."), str(job["sheet"]))
+        try:
+            with open(q) as fh:
+                sheet = json.load(fh)
+            sheet["readings"], sheet["views"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise BadJob(f"overlay_sheet: 'sheet' is the found.json of read_sheet; cannot use {q}")
     res, outputs, over, lost, drift = {}, {}, {}, {}, {}
     not_checked = [{"check": "hidden edges", "why": "dashed lines are set aside: nothing here compares what lies behind, or the depth along a view"}]
     for n, v in views.items():
@@ -604,7 +694,13 @@ def overlay_sheet(job, out, log, **opts):
         if abs(R["scale"] / R["given"] - 1) > 0.005:
             drift[n] = f"fits best at {R['scale']:.4f} px per mm, the job says {R['given']:.4f}: {100 * (R['scale'] / R['given'] - 1):+.1f} %. A part of the wrong size, or a wrong scale"
         res[n] = {"px_per_mm": round(R["scale"], 4), "given_px_per_mm": round(R["given"], 4), "origin_px": [round(c, 1) for c in R["origin_px"]], "typical_distance_px": None if R["fit_px"] is None else round(R["fit_px"], 3),
-                  "edges_mm": round(R["edges_mm"], 1), **total, "limit_mm": round(lim, 2), "finds": [{a: b for a, b in r.items() if a[0] != "_"} for r in R["rows"]], "set_aside_px": R["set_aside_px"], "doubtful": R["maybe"]}
+                  "edges_mm": round(R["edges_mm"], 1), **total, "limit_mm": round(lim, 2), "finds": [{a: b for a, b in r.items() if a[0] != "_"} for r in R["rows"]], "set_aside_px": R["set_aside_px"], "doubtful": R["maybe"],
+                  "placing": {"direction": list(map(float, v["direction"])), "up": list(map(float, v["up"])), "cut": v.get("cut"), "within": v.get("within"), "box": R["box"], "origin_px": R["origin_px"], "px_per_mm": R["scale"]}}
+        L = EV.Look(res[n]["placing"], rays)
+        res[n]["faces"] = EV.faces(shape, S, v, L, R["_shown"], edges) if n not in lost else {}
+        if sheet and n not in lost and sheet.get("image_sha256") in (None, EV.sha(p)):
+            for i, r in measured(sheet, L, R["_part"], S).items():
+                sizes.setdefault(i, []).append({"view": n, **r})
         if R["maybe"]:
             not_checked.append({"check": f"{n}: {len(R['maybe'])} drawn stretches in line with a dimension's line", "why": "an extension line, or an edge the part lacks with its extension line on it: look at "
                                 + ", ".join(str(m["at_px"]) for m in R["maybe"][:8])})
@@ -616,7 +712,7 @@ def overlay_sheet(job, out, log, **opts):
               "part_is_as_drawn": {"pass": not over, "over_limit": over, "first": {n: [r["say"] + f" at {r['at_mm']}, {r['length_mm']:g} mm" for r in res[n]["finds"][:6]] for n in over}}}
     rep = os.path.join(out, "overlay_sheet.json")
     with open(rep, "w") as fh:
-        json.dump({"checks": checks, "views": res, "not_checked": not_checked}, fh, indent=1)
+        json.dump({"checks": checks, "step_sha256": EV.sha(step), "image_sha256": EV.sha(p), "views": res, "readings": sizes, "not_checked": not_checked}, fh, indent=1)
     outputs["report"] = rep
     log("overlay_sheet", "info", views=len(views), over_limit=sorted(over))
-    return {"outputs": outputs, "checks": checks, "not_checked": not_checked, "metrics": {n: {a: b for a, b in r.items() if a not in ("finds",)} | {"finds": len(r["finds"])} for n, r in res.items()}}
+    return {"outputs": outputs, "checks": checks, "not_checked": not_checked, "metrics": {n: {a: b for a, b in r.items() if a not in ("finds", "faces", "placing")} | {"finds": len(r["finds"])} for n, r in res.items()}}
