@@ -16,11 +16,12 @@ import re
 from ..core.jobs import BadJob
 from ..request.matdb import MATERIALS
 from ..request import timber
+from .looks import MORE
 from ..request.units import G0, SCREWS
 
 METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6": "7075-T6 aluminium", "6082_T6": "6082-T6 aluminium", "6063_T6": "6063-T6 aluminium", "304_annealed": "304 stainless", "304L_annealed": "304L stainless", "316L_annealed": "316L stainless", "316_annealed": "316 stainless", "1018_cold_drawn": "1018 steel, cold drawn", "A36": "A36 steel",
          "A1008_CS": "cold-rolled sheet steel", "4140_annealed": "4140 steel, annealed", "brass_C360": "C360 brass", "Ti_6Al_4V": "Ti-6Al-4V titanium", "S235": "S235 steel", "S355": "S355 steel", "C45": "C45 steel", "galvanised_CS": "galvanised sheet steel",
-         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "POM_C": "POM-C acetal", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine"}
+         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "POM_C": "POM-C acetal", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine", **{k: v[0] for k, v in MORE.items()}}
 PROCESS = {"cnc": "machined", "laser": "laser cut", "sheet": "bent from sheet", "fdm": "3D printed"}
 FORM = r"(?:(?:(?:made|cut|bent|folded|saw|cut it|make it|bend it|sawn|milled|machined) )*(?:from|out of|of|use|using|as) (?:a |an |one |some |piece of )*)"          # "cut it from", before the form of metal a part starts from
 SAWN = {"cnc": "sawn and sanded", "laser": "laser cut"}          # what the same ways of making it are called in solid wood; a laser is offered there only when it was asked for, because these are boards and not thin sheets (MY CHOICE)
