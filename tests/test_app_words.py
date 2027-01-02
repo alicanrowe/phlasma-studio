@@ -377,6 +377,7 @@ def test_a_pull_is_said_in_what_plugs_are_sold_by():
     said = "Each screw is pulled out with about 370 N, so choose plugs for that."
     kg, lb = (units.Units({"load0": u}, [{"key": "load0", "unit": "N"}]) for u in ("kg", "lb"))
     assert "370\u202fN (38 kg)" in W.plugs(said, None)
+    assert "about 38 kg (370\u202fN)" in W.plugs(said, units.Units({}, []), [{"key": "load0", "unit": "kg"}])
     assert "38 kg (370\u202fN)" in units.say(W.plugs(said, kg), kg) and "83 lb (370\u202fN)" in units.say(W.plugs(said, lb), lb)
 
 
@@ -386,6 +387,6 @@ def test_no_number_is_finer_than_the_part():
 
 def test_every_check_can_say_what_goes_wrong():
     from phlasma.app import checks, wrong
-    names = {row[1] for rows in checks.ROWS.values() for row in rows}
-    for n in names | set(W.FRAME):
+    names = {row[1] for rows in checks.ROWS.values() for row in rows} - set(W.OLD.values())          # a run saved under an old name is renamed before it is read
+    for n in {n.format('X', 'tipping') for n in names} | set(W.FRAME):
         assert wrong.wrong(n) != n.replace("'", "\u2019") and "{" not in wrong.wrong(n), n
