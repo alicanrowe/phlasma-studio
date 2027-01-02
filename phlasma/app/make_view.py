@@ -398,7 +398,7 @@ def dims(spec, design, params, box, N, holds):
     D, out, ends, low = anchors.dim, [], {}, under(spec, design, params)
     by = {i["key"]: i for i in N.ins}
     size = hi - lo
-    round_ = by.get("outside_d")
+    unsaid = {i["key"] for i, _ in make_spec._fields(spec) if i.get("open")}          # a size nobody gave can still be fixed by clicking on it
     for k, a in enumerate("xyz"):
         key = next((q for q in (f"size_{a}", "outside_d") if q in by and abs(float(by[q]["value"]) - size[k]) < 0.06), None)
         key = key or next((q for q, i in by.items() if q.startswith("d_") and isinstance(i["value"], (int, float)) and abs(float(i["value"]) - size[k]) < 0.02 and i["label"] in ("Length", "Width", "Height", "Thickness") and q not in {d["input"] for d in out}), None)
@@ -436,7 +436,10 @@ def dims(spec, design, params, box, N, holds):
             r, c = size[0] / 2, (lo + hi) / 2
             a0[:2] = b0[:2] = (c[0] - 0.83 * r, c[1] - 0.56 * r)
             off = (-0.83 * g, -0.56 * g, 0)
-        out.append(D(f"size_{a}", lab, size[k], a0, b0, off, key))
+        out.append(D(f"size_{a}", lab, size[k], a0, b0, off, key, **({"pin": f"size_{a}", "step": 1} if key is None and f"size_{a}" in unsaid else {})))
+    lip = (by.get("lip") or {}).get("value")
+    if isinstance(lip, (int, float)) and 0 < lip < size[2]:          # stands at the far end, up from the loaded face
+        out.append(D("lip", "Lip", lip, (hi[0], hi[1], hi[2] - lip), (hi[0], hi[1], hi[2]), (0.6 * g, 0, 0), "lip"))
     for f in spec.get("interfaces") or []:
         n = N.fs.get(f["id"], (None,))[0]
         try:
@@ -720,6 +723,7 @@ def refused(raw):
     """the request module's refusal, as one person says it to another"""
     s = re.sub(r"^no part family here can do this: ", "", raw)
     if s != raw:          # every family and why it will not do; the reasons repeat, and the family names are for whoever reads the source
+        s = "; ".join(w for w in s.split("; ") if not re.search(r"does not ask for|does not describe|family takes these|no cavity|there is no bore|parallel faces|is an L, not a U|which this shape is not", w)) or s          # a family that was never meant is not the nearest
         why = list(dict.fromkeys(re.sub(r"^[\w ]+: ", "", w).strip() for w in s.split("; ")))
         return "No shape here does this yet." + (f" The nearest one says: {_plainly(min(why, key=len))}" if why and why[0] else "")
     s = re.sub(r"^the request contradicts itself: ", "These can\u2019t both be true: ", s)

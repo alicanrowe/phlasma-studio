@@ -122,6 +122,8 @@ function blank(v) {
 
 // ---- changing a value: nothing runs until the person asks. The shape follows, the old verdict steps aside.
 /** every change that is waiting, as the job takes it */
+/** sizes of a bracket or hook that nobody gave, and that can be named later */
+const OPEN = { lip: 'Lip height', thick: 'Thickness', size_x: 'Depth', size_y: 'Width', size_z: 'Height' };
 const waiting = () => ({ ...sentence.drafts, ...Object.fromEntries(Object.entries(get().pins).map(([k, v]) => [k, v === null ? null : [v, v]])) });
 /** an entry that can't be used is waiting to be put right, and nothing is solved until it is */
 const stuck = () => Object.keys(sentence.wrong).length > 0;
@@ -362,7 +364,7 @@ function draw() {
  
   const was = against && against.verb === now.verb ? Object.fromEntries(against.inputs.map((i) => [i.key, i.value])) : {};
   const check = !live && !cmp && view?.checks?.find((c) => c.id === s.sel), refused = !live && view?.status === 'refused', bad = check?.status === 'fail';
-  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit }; }));
+  const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = view?.dims?.find((q) => q.pin === k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit }; }));
   const cause = view?.failure?.cause?.key, mine = bad ? held.filter((x) => x.key === cause && (check.inputs || []).includes(x.key)) : []; // a held size behind the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
   sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
@@ -446,7 +448,7 @@ const headline = (v) => {
 /** changes are waiting: what they are, and the one button that runs them */
 function notYet(v, n) {
   delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${exact(shown(i, x))}\u2009${unit(shownUnit(i))}`); }),
-    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || k; const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit }; return pair(name, num(shown(of, o?.value ?? d?.value)), x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
+    ...Object.entries(get().pins).map(([k, x]) => { const d = v.dims?.find((q) => q.pin === k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || k; const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit }; return pair(name, num(shown(of, o?.value ?? d?.value)), x === null ? 'unfixed' : `${sized({ ...of, value: x })}, fixed`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));
   if (get().note) panel.append(h('p', { class: 'flag', role: 'status', text: get().note })); first.replaceChildren(); last.replaceChildren(); about.replaceChildren();

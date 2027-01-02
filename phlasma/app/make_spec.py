@@ -365,6 +365,16 @@ def _settle(s, base, ch=()):
             x, was, at = (s.get("size_mm") or {}).get(q, {}).get("eq"), (base.get("size_mm") or {}).get(q, {}).get("eq"), base["interfaces"][n]["at"][k]
             if x and was and x != was and isinstance(at, (int, float)) and abs(abs(at) - (was - min(TIP, was / 4))) < 1e-6:
                 s["interfaces"][n]["at"][k] = math.copysign(round(x - min(TIP, x / 4), 6), at)
+                next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = abs(s["interfaces"][n]["at"][k])
+    for a in base.get("assumed") or []:          # screws nobody gave a spacing stay where the leg on the wall has room for them
+        m = re.fullmatch(r"interfaces\.(\w+)\.dy", str(a.get("key")))
+        n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
+        f = s["interfaces"][n] if n is not None else {}
+        if f.get("normal") == "-x" and f.get("screw") and f.get("dy") and f.get("layout") == "line" and f"i{n}_dy" not in ch and "screw diameters" in str(a.get("why")) and ("size_z" in ch or "process" in ch) and re.search("bracket|hook", str(s.get("name"))):
+            from ..request.frames import corner, spacing
+            up = sum(d["value"] for d in s.get("stated_dims") or [] if d["what"] in LIPS)
+            high = (s.get("size_mm") or {}).get("z", {}).get("eq")
+            f["dy"] = next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = spacing(float(f["screw"][1:]), high and high - up, max(1, f["count"] - 1), corner(s.get("process"), s.get("material"), next((d["value"] for d in s.get("stated_dims") or [] if d["what"] in THICKS), None)))
     wall = next((d["value"] for d in s.get("stated_dims") or [] if d["what"] == "wall_thickness" and d.get("op", "eq") == "eq"), None)
     for d in base.get("derived") or []:
         m = re.fullmatch(r"interfaces\.(\w+)\.(w_mm|l_mm|depth_mm)", d["key"])
@@ -713,6 +723,9 @@ def edit(text, job, units=None):
     if left:
         unread.append(" ".join(left))
     new = {**job, **put}
+    if "thick" in put or any(re.fullmatch(r"dim_\d+", k) and re.search("hickness", by[k]["label"]) for k in put):          # the thickness that was fixed on the picture gives way to the one that is said
+        for k in [k for k in new if re.fullmatch(HOLD + r"t(?:_fixed|_load)?", k)]:
+            new.pop(k)
     for k in put:
         if put[k] == by[k]["default"]:
             new.pop(k, None)

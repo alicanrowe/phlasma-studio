@@ -205,7 +205,7 @@ def _arm(p, spec):
             p.params[e] = 0.0
         end = S(end, K(out, tl))
         full = (spec.get("size_mm") or {}).get(AX[a], {}).get("eq")
-        if full and not mouth:          # the lip's outside is the stated depth; what the load needs lies inside it
+        if full and not mouth and any(d["what"] in LIP for d in spec.get("stated_dims") or []):          # a lip that was asked for: its outside is the stated depth, and what the load needs lies inside it. A shelf bracket gets none of its own accord
             v = S(pa, K(out, full))
             p.never(f"its stated size of {full:g} mm along {AX[a]}: what hangs on it needs more", p._spill(a, 1 if out > 0 else 0, v, end))
             end = v
