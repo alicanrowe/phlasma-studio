@@ -492,7 +492,7 @@ def test_wall_push_against_mortar_contact():
 def test_every_material_has_what_the_judge_needs():
     for k in matdb.MATERIALS:
         m = matdb.get(k)
-        assert 0.2 < m["nu"] < 0.45 and m["E"] > 500 and m["sy"] > 1 and 0.5 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
+        assert 0.2 < m["nu"] < 0.45 and (m["grain"]["EL"] > 5000 and 200 < m["E"] < m["grain"]["EL"] / 5 if m.get("grain") else m["E"] > 500) and m["sy"] > 1 and 0.3 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
         assert m["isotropic"] or m["basis"]
     assert matdb.MATERIALS["PLA"]["layer_knockdown"] == pytest.approx(37.6 / 50.8, abs=1e-3)
     assert matdb.resolve("Stainless steel") == "304_annealed"

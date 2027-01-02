@@ -217,8 +217,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
             across = MIN(across, float(full["max"]))
             p.never(f"its largest size of {full['max']:g} mm along {AX[w]}: what sits on it needs more", S(whi, N(wlo), -float(full["max"])))
     wlo, whi = S(c, K(-0.5, across)), S(c, K(0.5, across))
-    far_a = S(pb, K(qa, S(UP(K(qa, S(_far(A, b, qa, 0.0), N(pb)))), eA)))          # both legs are whole from the outside of the corner
-    far_b = S(pa, K(qb, UP(K(qb, S(_far(B, a, qb, 0.0), N(pa))))))
+    even = lambda k: (lambda x: x) if {"eq", "max"} & set(size.get(AX[k], {})) or (arm and k == a) else UP          # a leg whose length is stated ends there: rounded up, 8 in would already be too long
+    far_a = S(pb, K(qa, S(even(b)(K(qa, S(_far(A, b, qa, 0.0), N(pb)))), eA)))          # both legs are whole from the outside of the corner
+    far_b = S(pa, K(qb, even(a)(K(qb, S(_far(B, a, qb, 0.0), N(pa))))))
     if arm:          # the leg ends where the request says: measured from the fixed face
         v, op = arm
         end = S(pa, K(-sa, v))
