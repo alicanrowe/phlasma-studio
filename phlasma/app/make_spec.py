@@ -22,7 +22,7 @@ METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6"
          "A1008_CS": "cold-rolled sheet steel", "4140_annealed": "4140 steel, annealed", "brass_C360": "C360 brass", "Ti_6Al_4V": "Ti-6Al-4V titanium", "S235": "S235 steel", "S355": "S355 steel", "C45": "C45 steel", "galvanised_CS": "galvanised sheet steel",
          "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine"}
 PROCESS = {"cnc": "machined", "laser": "laser cut", "sheet": "bent from sheet", "fdm": "3D printed"}
-SAWN = {"cnc": "sawn and sanded", "laser": "laser cut"}          # what the same ways of making it are called in solid wood
+SAWN = {"cnc": "sawn and sanded", "laser": "laser cut"}          # what the same ways of making it are called in solid wood; a laser is offered there only when it was asked for, because these are boards and not thin sheets (MY CHOICE)
 GRAINS = (("arm", "along the arm"), ("back", "up the back"), ("width", "across the width"))
 DIRS = {"down": "downward", "up": "upward", "out": "straight out", "in": "straight in", "side": "sideways"}
 SIZES = [f"M{d:g}" for d in SCREWS if 2 <= d <= 24]
@@ -356,7 +356,7 @@ def _fields(spec, like=None):
         ways = [(timber.way(spec, w), t) for w, t in GRAINS] if timber.is_bracket(spec) else [(timber.way(spec, None), "along the length"), (timber.way(spec, "width"), "across the width")]
         ways = list(dict(reversed(ways)).items())[::-1]          # two words for one axis: the first stands
         add(_choice("grain", "Grain", spec.get("grain") or ways[0][0], ways, "Wood is many times stronger along its grain than across it."), at("grain"), "grain")
-    add(_choice("process", "Process", spec.get("process"), list((SAWN if sawn else PROCESS).items()), "How it will be made. It decides which shapes and thicknesses are allowed.", unsaid="any process"), at("process"), "process")
+    add(_choice("process", "Process", spec.get("process"), [(k, w) for k, w in (SAWN if sawn else PROCESS).items() if not sawn or k != "laser" or spec.get("process") == k], "How it will be made. It decides which shapes and thicknesses are allowed.", unsaid="any process"), at("process"), "process")
     lim = spec.get("limits") or {}
     for q, (label, u) in LIMIT.items():
         v = lim.get(q)
@@ -796,6 +796,10 @@ def reading(r, text):
     typed = U.made(text, ins)
     if {U.pick(U.Units(typed, ins), "mm")} == {"in"}:
         spec["grid"] = "in"          # the sizes the search picks fall on sixteenths too, and so do the two that were assumed here
+        thick = [a for a in spec.get("assumed") or [] if spec.get("grain") and a.get("key") in ("size_mm.y", "context.board")]
+        if any(a["key"] == "size_mm.y" for a in thick):          # an assumed board: planed to a whole number of sixteenths
+            for a in thick:
+                a["value"] = spec["size_mm"]["y"]["eq"] = round(a["value"] / 1.5875) * 1.5875
         for a in spec.get("assumed") or []:
             m = re.fullmatch(r"interfaces\.(\w+)\.(dy|at)", str(a.get("key")))
             f = next((f for f in spec["interfaces"] if m and f["id"] == m[1]), None)

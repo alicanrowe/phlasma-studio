@@ -35,7 +35,7 @@ def test_a_stated_thickness_is_the_board_and_the_screws_are_wood_screws():
 def test_the_usual_woods_are_known(word, key):
     s = spec_of(f"{word} shelf bracket 200 mm deep that holds 8 kg")
     assert s["material"] == key and matdb.MATERIALS[key]["sy"] == matdb.MATERIALS[key]["grain"]["tension_across"] and key in timber.SWELL
-    assert s["interfaces"][0]["wood_screw"] and s["size_mm"]["y"]["eq"] in timber.board_list(key)
+    assert s["interfaces"][0]["wood_screw"] and s["size_mm"]["y"]["eq"] in timber.board_list(s)
 
 
 def test_the_grain_can_be_said_and_changed():
@@ -75,3 +75,9 @@ def test_cures_try_our_own_guesses_first_and_less_load_last():
         s2 = copy.deepcopy(s)
         change(s2, tos[0])
         assert s2 != s and (name.startswith("loads") or angle.make(s2))
+
+
+def test_an_assumed_board_reads_as_sixteenths_in_an_inch_request():
+    from phlasma.app import parse
+    job = parse.parse("An ash bracket 9 inches deep that holds 50 lb")["job"]
+    assert job["spec"]["size_mm"]["y"]["eq"] == pytest.approx(21 * 1.5875, abs=1e-6)          # 1 5/16 in, table 6-4

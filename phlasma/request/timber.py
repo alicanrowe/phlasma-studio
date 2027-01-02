@@ -36,8 +36,10 @@ def solid(spec):
     return bool((MATERIALS.get((spec or {}).get("material")) or {}).get("grain"))
 
 
-def board_list(material):
-    return SOFT if "pine" in str(material) else HARD
+def board_list(spec):
+    """thicknesses in mm; the exact sixteenths of an inch where the request is in inches"""
+    row = SOFT if "pine" in str(spec["material"]) else HARD
+    return [round(b / 1.5875) * 1.5875 for b in row] if spec.get("grid") == "in" else list(row)
 
 
 def asked(text):
@@ -124,7 +126,7 @@ def board(spec, ext):
     """(thickness of the planed board a part is cut from, its length along the grain, its width across it), mm. The part lies in the board with its thinnest side across the grain"""
     g = "xyz".index(spec.get("grain") or "xyz"[max(range(3), key=lambda k: ext[k])])
     t, w = sorted(ext[k] for k in range(3) if k != g)
-    return next((b for b in board_list(spec["material"]) if b >= t - 0.2), math.ceil(t)), ext[g], w
+    return next((b for b in board_list(spec) if b >= t - 0.2), math.ceil(t)), ext[g], w
 
 
 def grain_words(spec):
@@ -175,7 +177,7 @@ def moves(spec, n):
             out.append((f"interfaces.{n}.wood_screw", f["wood_screw"], big, put(f"interfaces.{n}.wood_screw", f"{who}.screw", f"context.{f['id']}_screw")))
     t = ((spec.get("size_mm") or {}).get("y") or {}).get("eq")
     if t and is_bracket(spec):
-        up = [b for b in board_list(spec["material"]) if t * 1.1 < b <= 2 * t][:2]
+        up = [b for b in board_list(spec) if t * 1.1 < b <= 2 * t][:2]
         if up:
             out.append(("size_mm.y", t, up, put("size_mm.y", "size_mm.y", "context.board")))
     return out
@@ -253,7 +255,7 @@ def settle(spec, text=None, word=None):
             size["y"] = {"eq": t["value"]}
             assume("context.board", t["value"], WHY["said"])
         elif not t and ("y" not in size or "size_mm.y" in why):
-            lst = board_list(spec["material"])
+            lst = board_list(spec)
             v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0 and _back(spec, b) <= STOCKY * _reach(spec)), lst[-1])
             size["y"] = {"eq": v}
             assume("size_mm.y", v, WHY["board"])
