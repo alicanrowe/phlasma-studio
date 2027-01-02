@@ -31,5 +31,6 @@
  "engineering/yield-in-pa": "solid_fea.py material_props: no plausible range for yield_mpa (Pa taken as MPa) (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/zero-load": "solid_fea.py:313 zero load gives factor of safety infinite and ok; a zero or vanishing total load should be refused (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/zero-pressure": "solid_fea.py:313 zero pressure: same as zero-load (owner: 'Add contact, buckling and vibration simulation')",
- "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to"
+ "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to",
+ "kern5/good-floor-rim-on-a-drum": "good part, refused: {\"at\"} given exactly where the seam of a drum cuts its rim in two. Three edges meet there, two of them halves of one arc and one the seam, which nobody sees. Found held out, so not tuned; a point further along works (tried 2.2 mm). Fix would be in features_ext.named_edges"
 }

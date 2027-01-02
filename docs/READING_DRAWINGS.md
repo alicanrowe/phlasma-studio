@@ -90,6 +90,11 @@ last one comes out 0.1 off and the part misses a stated dimension.
 - Outline made of tangent arcs: place the arc centres and radii from the dimensions, and compute the tangent points. Don't read tangent points off the picture. `string()` in `tools/cadgenbench_read3.py` does this for a list of circles.
 - Start with the body and the biggest cuts, run, look, add a few features at a time. Fillets last, smallest last.
 - If an operation doesn't exist, build everything else and say what is missing. Don't drop the part.
+- Small rounds: "all edges not named otherwise R0.5" is one last feature, `{"id": "rest", "type": "fillet_rest", "r": 0.5, "only": "convex", "allow_left": true}`, with `except` for edges that stay sharp. Then read `left` in
+  `history.json`: every edge it could not do, with its place, length and `why`. An empty list is the goal; if some stay, put them in the report. To redo one, name it by that place: `{"type": "fillet", "r": 0.5, "edges": [{"at": [x, y, z]}]}`.
+- Model tangent walls exactly tangent (compute the touch point to 9 decimals) and don't leave a gap or overlap of 0.05 to help the kernel: the round then ends where it should, and the workaround leaves slivers no round fits.
+- When a round is refused, change the order before giving up: floor rims before the foot of the walls, large rounds before small ones, all R0.5 in one feature at the end. "Curves more tightly than R" is not the kernel: that ball does
+  not fit in that corner, so one of the two radii was read wrong or belongs elsewhere.
 
 ## 6. Check the result against the sheet, not against your job
 
