@@ -424,7 +424,8 @@ class _Checker:
             n = int(f.get("count_min") or 1)
             self.add(f, f"at least {n} holes {words}", None, max(len(hs), pieces), n, ">=", "", note, f"Are there at least {n} holes of {words}?")
         if f.get("through") is not None and hs:
-            k = sum(self.P.through(h) == bool(f["through"]) for h in hs)
+            inner = not f["through"] and re.search(r"\b(into|meets?|joins?|connects?|intersects?|breaks? into|feeds?)\b", str(f.get("quote") or ""), re.I)
+            k = sum(self.P.through(h) == bool(f["through"]) or bool(inner) and self._ends_inside(h) for h in hs)
             self.add(f, "go through" if f["through"] else "stay blind", None, k, min(n, len(hs)), ">=", "", f"{k} of {len(hs)} holes of this size {'are open at both ends' if f['through'] else 'have a floor'}", "Do the holes go through?" if f["through"] else "Do the holes stop inside?")
         if f.get("depth_mm") is not None and hs:
             d = float(f["depth_mm"])
@@ -633,6 +634,29 @@ class _Checker:
         e, pk = min(miss, key=lambda x: x[0], default=(1e3, ()))
         self.add(f, "pocket " + " x ".join(map(_f, want)), None, e, FTOL, "<=", "mm", f"nearest opening with flat walls that face each other: {' x '.join(map(_f, pk)) or 'none'} mm (width, length, depth from rays between its walls)", "Is the pocket the right size?")
 
+    def _sockets(self):
+        """(centre, axis, None) of openings with flats and no round wall, a hex or a square: pairs of facing walls equally far apart whose middles cross in one line"""
+        out, G = [], self.M.gaps()
+        for a, b in itertools.combinations(G, 2):
+            x = np.cross(a["n"], b["n"])
+            if np.linalg.norm(x) < 0.1 or abs(a["w"] - b["w"]) > 0.02:
+                continue
+            x = x / np.linalg.norm(x)
+            c = np.linalg.solve(np.array([a["n"], b["n"], x]), [a["at"] @ a["n"], b["at"] @ b["n"], a["at"] @ x])
+            if any(abs(p[1] @ x) > 1 - 1e-6 and np.linalg.norm(np.cross(p[0] - c, x)) < 0.05 for p in out) or max(np.linalg.norm(np.cross(g["at"] - c, x)) for g in (a, b)) > 0.05:
+                continue
+            out.append((c, x, None))
+        return out
+
+    def _ends_inside(self, h):
+        """a hole that runs into another one and no farther: straight on from one of its ends there is metal again"""
+        for c in h["n"]:
+            a = [c["at"] + c["axis"] * (w + s * 0.05) for w, s in ((c["lo"], -1), (c["hi"], 1))]
+            d, _ = self.M.rays(a, [-c["axis"], c["axis"]])
+            if sum(np.isfinite(d)) == 1:
+                return True
+        return False
+
     def _floors(self):
         """how deep each flat floor lies under the flat face whose opening it fills, with or without a smaller hole in it"""
         from shapely.geometry import Polygon
@@ -702,13 +726,22 @@ class _Checker:
             r = self._screw_hole(scr[1], t) if scr else (float(m[1]) - FTOL, float(m[1]) + FTOL) if m else None
             if r and not scr and m and kind.startswith("bore"):
                 r = (r[0], self._fits(float(m[1])) + FTOL)
-            return [(c["at"], c["axis"], None) for c in (self.P.bores() if kind.startswith("bore") else [c for c in C if c["kind"] == "hole" and c["arc_deg"] >= 330]) if (r is None or r[0] <= c["d"] <= r[1])], []
+            return [(c["at"], c["axis"], None) for c in (self.P.bores() if kind.startswith("bore") else [c for c in C if c["kind"] == "hole" and c["arc_deg"] >= 330]) if (r is None or r[0] <= c["d"] <= r[1])] or (self._sockets() if r is None or kind.startswith("bore") else []), []
         if kind in ("boss", "od", "outer", "round", "shaft", "peg"):
             return [(c["at"], c["axis"], None) for c in self.P.rounds() if m is None or abs(c["d"] - float(m[1])) <= FTOL], []
         if kind in ("edge", "edges", "face", "wall", "side", "base", "bottom", "top", "end", "floor", "back", "front", "foot", "plate", "flange"):
             return [(c["at"], c["axis"], c["d"] / 2) for c in self.P.rounds()] if kind in ("edge", "edges", "side") else [], [p for p in self.M.planes if p["area"] > 0.003 * self.M.area]
         if kind in ("slot", "gap", "notch", "pocket"):
             gs = [g for g in self.M.gaps() if m is None or any(abs(x - float(m[1])) <= FTOL for x in (g["w"], g["a"][1], g["b"][1]))]
+            if re.search(r"\b(floor|bottom|root)\b", t):          # the flat face that closes it, seen from its middle
+                low = []
+                for g in gs:
+                    for e in (s * g[k][0] for k in "ab" for s in (1, -1)):
+                        d, n = self.M.rays([g["at"]], [e])
+                        if np.isfinite(d[0]):
+                            low += [p for p in self.M.planes if p["n"] @ e < -1 + 1e-6 and abs(p["w"] - (g["at"] + d[0] * e) @ p["n"]) < 0.02 and not any(p is q for q in low)]
+                if low:
+                    return [], low
             return [(g["at"], g[k][0], None) for g in gs for k in "ab"], []
         raise Unmeasurable(f"cannot tell what {s!r} is in the part")
 
@@ -804,13 +837,14 @@ class _Checker:
         rng = _range(f)
         if rng is None or not f.get("from") or not f.get("to"):
             raise Unmeasurable("a distance needs mm, from and to")
-        (la, pa), (lb, pb) = self._things(f["from"]), self._things(f["to"])
+        floor = re.search(r"\b(floor|bottom|root) of (the |a |an |its )?(\w+ )?(slot|gap|notch|pocket)\b|\b(slot|gap|notch|pocket) (floor|bottom)\b", str(f.get("quote") or ""), re.I)          # measured to its floor, not to its middle
+        (la, pa), (lb, pb) = (self._things(str(e) + (" floor" if floor and re.match(r"(the )?(slot|gap|notch|pocket)\b", str(e).strip(), re.I) else "")) for e in (f["from"], f["to"]))
         D = []
         for a, b in itertools.product(la, lb):
             if abs(a[1] @ b[1]) > 1 - 1e-6:
                 e = float(np.linalg.norm(np.cross(a[0] - b[0], a[1])))
                 r = a[2] if a[2] is not None else b[2]
-                D.append(e if r is None else abs(r - e))
+                D += [e] if r is None else [abs(r - e), r + e]   # to the near and to the far side of a round edge
             elif a[2] is None and b[2] is None:                 # crossing axes: their shortest distance
                 c = np.cross(a[1], b[1])
                 D.append(abs(float((a[0] - b[0]) @ c / np.linalg.norm(c))))
@@ -898,6 +932,8 @@ class _Checker:
             """a knock "at 25 mm height" is across the part wherever its feet are: level with the held face, and as far up as was said"""
             if way == "along" and L["rows"] and size(L) > 0 and re.search(r"\b(line|row)\b.{0,20}\b(holes?|bolts?|screws?|pins?)\b", str(f.get("quote") or ""), re.I):          # "along the line of the holes" says which line
                 return bool(max(abs(float(L["F"] @ r)) for r in L["rows"]) > math.cos(math.radians(25)) * size(L))
+            if way == "down" and re.search(r"\b(on|per|each|every|under) (\w+ )?(caster|castor|wheel|foot|leg|jack|support)s?\b", str(f.get("quote") or ""), re.I) and self._way(L, "up"):
+                return True                                  # the floor's push on a wheel: the same pair of forces, seen from the held plate
             way_ok = self._way(L, way)
             return way_ok or (way == "across" and arm is not None and L["n"] is not None and size(L) > 0 and want is not None and abs(float(L["F"] @ L["n"])) < math.cos(math.radians(65)) * size(L)
                               and abs(float(L["r"] @ L["n"])) >= float(arm) - FTOL) or way_ok
