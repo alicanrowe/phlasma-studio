@@ -345,12 +345,14 @@ def bar(L=60, b=10, h=10):
 
 
 def test_check_band_default_and_rows(tmp_path):
-    """60 x 10 x 10 cantilever, 100 N: 6 P L / h^3 = 36 MPa. The judged factor lies under the true 6.94 by no more than the 40 % band and 5 %"""
+    """60 x 10 x 10 cantilever, 100 N: 6 P L / h^3 = 36 MPa. The judged factor lies under the true 6.94 by no more than the 40 % band and 5 %, and where it matters by no more than the 10 % of a settled peak and 8 %"""
     load = [{"select": at("x", 60), "force": [0, 0, -100]}]
     r, rows = judge(tmp_path, bar(), loads=load)
     f = rows["factor_of_safety"]
     assert r["pass"] and 250 / 36 / 1.4 / 1.05 < f["value"] < 250 / 36 and f["limit"] == 1.5 and "this tool's default" in f["text"]
-    r, rows = judge(tmp_path, bar(), loads=load, min_factor_of_safety=6)  # true margin 1.16: inside the band
+    r, rows = judge(tmp_path, bar(), loads=load, min_factor_of_safety=5.8)  # true margin 1.2
+    assert r["pass"] and r["result"]["judged"]["settled"] and rows["factor_of_safety"]["value"] > 250 / 36 / 1.1 / 1.08
+    r, rows = judge(tmp_path, bar(), loads=load, min_factor_of_safety=6.6)  # 1.05: inside the band
     assert not r["pass"] and "INSIDE the known error" in rows["factor_of_safety"]["text"]
     for bad in ({"stress_error_band": 0.1}, {"min_factor_of_safety": 0.5}, {"max_mesh_change": 0.5}, {"material_kind": "glass"}, {"refine": 6}, {"fixes": [{"select": at("x", 0), "dof": "x"}]}):
         with pytest.raises(BadJob):
@@ -368,7 +370,7 @@ def test_check_hole_reads_enough(tmp_path):
     reading was 14 % low"""
     q = (bd.Box(18, 6, 1, align=LOW) - bd.Cylinder(0.5, 1, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))).scale(10)
     r, rows = judge(tmp_path, q, maxh_mm=8, yield_mpa=290, min_factor_of_safety=1, fixes=[{"select": at(a, 0), "dofs": a} for a in "xyz"], symmetry=True, loads=[{"select": at("x", 180), "pressure": -100}])
-    assert not rows["factor_of_safety"]["pass"] and r["result"]["runs"][-1]["judged_stress_mpa"] > 0.94 * 301.8 and len(r["result"]["runs"]) == 1  # no finer mesh could turn that into a pass
+    assert not rows["factor_of_safety"]["pass"] and r["result"]["runs"][-1]["judged_stress_mpa"] > 0.94 * 301.8
 
 
 def test_check_pressure_on_part_of_a_face(tmp_path):
@@ -383,7 +385,7 @@ def test_check_brittle_and_triaxial(tmp_path):
     cube, fixes = bar(20, 20, 20), [{"select": at(a, 0), "dofs": a} for a in "xyz"]
     for p, kind, want in ((-200, None, 250 / 200), (-200, "ductile", 2 * 250 / 200)):
         r, rows = judge(tmp_path, cube, fixes=fixes, symmetry=True, loads=[{"select": at(a, 20), "pressure": p} for a in "xyz"], **({"material_kind": kind} if kind else {}))
-        assert rows["factor_of_safety"]["value"] == pytest.approx(want / 1.4, rel=1e-4)
+        assert rows["factor_of_safety"]["value"] == pytest.approx(want / 1.1, rel=1e-4)
     r, rows = judge(tmp_path, bar(), material_kind="brittle", loads=[{"select": at("x", 60), "force": [5000, 0, 0]}])
     assert r["pass"]
 
@@ -423,12 +425,15 @@ def test_check_buckling_of_a_half_model(tmp_path):
 def test_check_stl_and_several_solids(tmp_path):
     load = [{"select": {**at("x", 60), "tol": 1e-3}, "force": [0, 0, -100]}]
     r, _ = judge(tmp_path, bar(), "p.stl", loads=load)
-    assert r["pass"] and r["result"]["judged"]["stress_error_band"] == 0.5
+    assert r["pass"] and r["result"]["judged"]["stress_error_band"] > 0.19
     two = bd.Compound([bar(30), bd.Pos(30, 0, 0) * bar(30)])
-    r, rows = judge(tmp_path, two, loads=load)
+    r, rows = judge(tmp_path, two, loads=load, bonded=True)
     assert r["pass"] and "2 solids of the file are taken as one piece" in rows["factor_of_safety"]["text"]
-    with pytest.raises(BadJob, match="bonded"):
-        judge(tmp_path, two, loads=load, bonded=False)
+    for said in ({}, {"bonded": False}):
+        with pytest.raises(BadJob, match="bonded"):
+            judge(tmp_path, two, loads=load, **said)
+    with pytest.raises(BadJob, match="bonded"):  # two closed shells that share facets
+        judge(tmp_path, two, "two.stl", loads=load)
 
 
 def test_curved_points_on_the_surface():

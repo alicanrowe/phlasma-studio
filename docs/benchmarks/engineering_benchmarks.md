@@ -78,7 +78,7 @@ the check uses (Cook's membrane has flat faces only and is unchanged). These are
 
 | | Cases (bad / good) | False passes before | now | False alarms before | now | Crashes before | now |
 |---|---|---|---|---|---|---|---|
-| dev | 32 (25 / 7) | 17 | 0 | 1 | 0 | 3 | 0 |
+| dev | 32 (25 / 7) | 17 | 0 | 1 | 1, on purpose, see `good-two-solids-glued` | 3 | 0 |
 | held out | 32 (25 / 7) | 15 | 0 | 1 | 0 | 1 | 0 |
 
 Fixed here
@@ -86,7 +86,7 @@ Fixed here
 - The section check read a pushing load as strength to spare and never looked at buckling. It now uses the lower of yield and Euler, about the weakest axis, with a column factor you can set.
 - `verify` dropped what a check had listed as not checked, and accepted an FEA run with no safety factor. The record now carries the first and refuses the second.
 
-All 27 cases left open in `solid_fea` were closed on 1 Jan 2027 by its new check (what it judges: docs/benchmarks/solid_fea.md). They were fixed with all 64 cases in view, **so the held-out half is no longer a blind test of `solid_fea`.**
+`good-two-solids-glued` is open again since 2 Jan 2027, on purpose: a file with several solids is refused until the job says `bonded`: true, and the case does not. All 27 cases left open in `solid_fea` had been closed on 1 Jan 2027 by its new check (what it judges: docs/benchmarks/solid_fea.md). They were fixed with all 64 cases in view, **so the held-out half is no longer a blind test of `solid_fea`.**
 `finer-mesh-reads-lower` is now refused because its job has psi in MPa fields (E 30e6), not for its stress; the same plate in MPa is judged and fails in `tests/test_solid_fea.py`.
 
 Limits of this table: one author wrote the cases and the fixes. The held-out case `topopt-negative-weight` had no dev twin, and knowing it existed shaped the weights check. The dev case `finer-mesh-reads-lower` was added after the other fixes, from the plate

@@ -37,7 +37,7 @@ How to read it
   40 wrong drapes still pass (wrong size or length, swapped labels, inside out, wrong collar height, wrong density, eased or shifted seam), and the run lists them under `not_checked`.
   Since the second pass on 1 Jan 2027 such a run ends `not_fully_checked`, not ok, and 63 garments by an author who had not seen the checks were added: 47 of 51 wrong ones caught at first, 51 now.
   The held-out garment cases were known before the fix and one limit (settled) was set after seeing them, so they are not blind. No numeric check here can say whether a coat looks like the photo.
-- The stress-analysis row's 27 open cases (25 bad parts accepted, two good ones rejected) were closed on 1 Jan 2027 by the new check in `solid_fea`. They were known while fixing, so they are no longer a blind test of it.
+- The stress-analysis row's 27 open cases (25 bad parts accepted, two good ones rejected) were closed on 1 Jan 2027 by the new check in `solid_fea`. They were known while fixing, so they are no longer a blind test of it. One good part, two touching solids, is refused again since 2 Jan: the job has to say `bonded`: true.
 
 ## The nine closed on 1 Jan 2027
 
