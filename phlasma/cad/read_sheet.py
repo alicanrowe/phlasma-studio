@@ -5,6 +5,8 @@ job: {"image": "sheet.png"}                              first run: crops, cards
 Optional: "page" (PDF, from 1), "dpi" (PDF, 300), "views": {"A": [x0, y0, x1, y1], ...} (px; replaces the automatic split), "ignore": {"s12": "why"} (a span that is not a dimension),
 "sums": [{"total": id, "parts": [ids]}, {"equal": [ids]}] (what you know belongs together although no drawn line joins it: lengths in two views that make up a third, a size printed twice. They must add
 up or agree within rounding; this is the one way to catch a wrong last digit across views), "tile_px" (width of the piece of sheet on one crop, 480).
+"edges": [...], "general_notes": [...]: every radius and chamfer callout with how far it reaches, and every note in the margins and the title block. Formats: edge_notes.py. Until both are there, `edge callouts`
+stands under not_checked and part_check will not pass the part.
 
 A dimension is {"id", "value", "kind", and where it is}:
   kind       length | diameter | radius | angle
@@ -28,7 +30,7 @@ import numpy as np
 
 from phlasma.core.jobs import BadJob
 
-KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "name", "note"}
+KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "edges", "general_notes", "name", "note"}
 DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note"}
 KINDS = ("length", "diameter", "radius", "angle")
 SNAP = 8.0
@@ -547,7 +549,7 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
             inner[k] = sorted(set(own[0]) | set(own[1]))
     left = {k: s for k, s in left.items() if k not in inner}
     say = {k: (f"{s['px'] / scales[s['view']]['px_per_unit']:.4g}" if s["kind"] == "length" and s["view"] in scales else f"{s['deg']:.1f} deg" if s["deg"] is not None else "?") for k, s in left.items()}
-    checks["spans_read"] = {"pass": not left, "found": len(F["spans"]), "read": len(used), "ignored": len(ignore), "between_two_readings": inner, "not_read": {k: {"view": left[k]["view"], "measures_about": say[k]} for k in left}}
+    checks["spans_read"] = {"pass": not left, "found": len(F["spans"]), "read": len(used), "ignored": len(set(ignore) & set(F["spans"])), "between_two_readings": inner, "not_read": {k: {"view": left[k]["view"], "measures_about": say[k]} for k in left}}
     for s in scales.values():
         s["px_per_unit"] = round(s["px_per_unit"], 5)
     F["split"] = split_
@@ -691,14 +693,16 @@ def read_sheet(job, out, log, **opts):
     dims, ignore = job.get("dimensions") or [], job.get("ignore") or {}
     if not isinstance(dims, list) or not isinstance(ignore, dict):
         raise BadJob("read_sheet: 'dimensions' is a list and 'ignore' an object {span: why}")
-    gone = sorted(set(ignore) - set(F["spans"]))
+    ignore = {k.strip(): w for ks, w in ignore.items() for k in str(ks).split(",")}
+    job = {**job, "ignore": ignore}
+    gone = sorted(set(ignore) - set(F["spans"]) - set(F["leaders"]))
     if gone or any(not str(w).strip() for w in ignore.values()):
-        raise BadJob(f"read_sheet: ignore names spans that do not exist: {gone}" if gone else "read_sheet: every ignored span needs a reason")
+        raise BadJob(f"read_sheet: ignore names spans or leaders that do not exist: {gone}" if gone else "read_sheet: every ignored span or leader needs a reason")
     checks = {"sheet_found": {"pass": bool(F["views"]), "views": len(F["views"])}}
     not_checked = [{"check": "text", "why": "this verb does not read text: notes, symbols and tolerances are yours to read and are not checked"}]
-    readings, scales, res = {}, {}, {}
+    readings, scales, res, rows = {}, {}, {}, []
     if dims:
-        c, n, readings, scales, _ = check(F, dims, ignore, ink, job.get("views") or {}, job.get("sums") or [])
+        c, n, readings, scales, rows = check(F, dims, ignore, ink, job.get("views") or {}, job.get("sums") or [])
         whole = {}
         for w, c_ in F["split"].items():            # the two halves of a view that was two
             p = whole.setdefault(c_["of"], F["views"].pop(c_["of"], None) or whole.get(c_["of"]))
@@ -711,6 +715,12 @@ def read_sheet(job, out, log, **opts):
         not_checked += n
     else:
         not_checked.insert(0, {"check": "readings", "why": "no dimensions handed in: nothing has been read or checked yet"})
+    from .edge_notes import stated
+    edges, edges_open, clash = stated(job, F, rows)
+    if edges is not None:
+        checks["edge_callouts_agree"] = {"pass": not clash, "callouts": len(edges), "wrong": clash}
+    if edges_open:
+        not_checked.append({"check": "edge callouts", "why": "; ".join(edges_open)})
     if job.get("measure"):
         rows = check(F, [{"value": 1, **m, "id": m.get("id", f"m{i + 1}"), "kind": m.get("kind", "radius" if "at" in m or "leader" in m else "length")} for i, m in enumerate(job["measure"])], {}, ink)[4]
         res["scaled_not_stated"] = scaled(F, job["measure"], scales, rows)
@@ -757,7 +767,7 @@ def read_sheet(job, out, log, **opts):
     outputs["overview"] = os.path.join(out, "overview.png")
     o.save(outputs["overview"])
     left = checks["spans_read"]["not_read"] if "spans_read" in checks else {k: {"view": s["view"]} for k, s in F["spans"].items()}
-    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, **res}
+    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, **res}
     outputs["found"] = os.path.join(out, "found.json")
     with open(outputs["found"], "w") as fh:
         json.dump(rep, fh, indent=1)

@@ -179,10 +179,10 @@ CASES = [
     C("chamfer-one-small", "bad", "dev", "one of the two chamfers is 0.7", lambda: put(chamfered(b=.7), sheet(leaders=[((0, 50), "2X 1 x 45°")]), [CH("c", "1", "2X 1 x 45°", count=2, at=TIP0)])),
     C("exempt-right", "good", "dev", "R0.5 on everything unmarked; the hole's two mouths are drawn sharp and exempted by name",
       lambda: put(holed(), sheet(notes=["UNMARKED EDGES R0.5"]), [E("u", "0.5", "UNMARKED EDGES R0.5", scope="all", note=True)], ["UNMARKED EDGES R0.5"],
-                  extra=[{"type": "holes", "d_mm": 8, "count": 1}], edge_exempt=[{"hole": 8, "why": "mouths of the dia 8 hole: drawn as one line in the front view"}])),
+                  req=rows(at=(20, 25, 6)), extra=[{"type": "holes", "d_mm": 8, "count": 1}], edge_exempt=[{"hole": 8, "why": "mouths of the dia 8 hole: drawn as one line in the front view"}])),
     C("exempt-not-enough", "bad", "dev", "the same with one outside edge sharp too, which the exemption does not name",
       lambda: put(block(.5, low) - cyl(40, 25, -1, 13, 4), sheet(notes=["UNMARKED EDGES R0.5"]), [E("u", "0.5", "UNMARKED EDGES R0.5", scope="all", note=True)], ["UNMARKED EDGES R0.5"],
-                  extra=[{"type": "holes", "d_mm": 8, "count": 1}], edge_exempt=[{"hole": 8, "why": "mouths of the dia 8 hole: drawn as one line in the front view"}])),
+                  req=rows(at=(20, 25, 6)), extra=[{"type": "holes", "d_mm": 8, "count": 1}], edge_exempt=[{"hole": 8, "why": "mouths of the dia 8 hole: drawn as one line in the front view"}])),
     C("none-right", "good", "dev", "a sheet without any radius, chamfer or note, and it says so", lambda: put(box(0, 0, 0, 80, 50, 12), sheet(), [])),
     C("leader-not-read", "bad", "dev", "the sheet has a leader R3; the list of callouts is handed in empty", lambda: put(box(0, 0, 0, 80, 50, 12), sheet(leaders=[((80, 50), "R3")]), [])),
 

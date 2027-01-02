@@ -20,7 +20,8 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
             half its last printed digit. The way to put EVERY dimension of a sheet to the part; features and examples in stated_dims.py
   symmetry  plane "x"|"y"|"z" (the plane normal to that axis, through the middle of the bounding box or at offset_mm)
 "sheet": "found.json" (beside "step"): the report of read_sheet with your readings. Then every reading must be the `reads` of a dimension requirement with the same number, or stand in
-"left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too.
+"left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too. And every radius and chamfer callout of
+the sheet must be on the part in all its places, "all outside edges" over the whole part: `edge_callouts_placed`, with "edge_places" and "edge_exempt". Formats: edge_rounds.py.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
 slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
 bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
@@ -502,7 +503,7 @@ def _same(f, g):
         else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
 
 
-def check(shape, requirements, known=None, sheet=None, left_out=None):
+def check(shape, requirements, known=None, sheet=None, left_out=None, edge_places=None, edge_exempt=None):
     """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
     known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
     if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
@@ -511,7 +512,7 @@ def check(shape, requirements, known=None, sheet=None, left_out=None):
     for i, q in enumerate(requirements):
         q = _inch(q)
         q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
-        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed"):
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed", "edge_callouts_placed"):
             raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
         ids.add(q["id"])
         qs.append(q)
@@ -540,6 +541,11 @@ def check(shape, requirements, known=None, sheet=None, left_out=None):
     if sheet is not None:
         from .stated_dims import against_sheet
         checks["sheet_dimensions_listed"] = against_sheet(sheet, [q for q in qs if q.get("type") == "dimension" and "value" in q], left_out or {})
+        from .edge_rounds import against_edges
+        with open(sheet) as fh:
+            checks["edge_callouts_placed"] = against_edges(shape, json.load(fh), m, claimed, edge_places, edge_exempt)
+    elif edge_places or edge_exempt:
+        raise BadJob("edge_places and edge_exempt speak of the callouts of a sheet: give 'sheet' too")
     extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
              if not set(f["faces"]) & claimed and not any(_same(f, g) for g in (known or {}).get(k, []))]
     if m["bodies"] > 1 and not any(q.get("type") == "bodies" for q in qs):
@@ -581,11 +587,11 @@ def step_path(job, verb):
 def part_check(job, out, log, **opts):
     """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
     an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
-    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out"))
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "edge_places", "edge_exempt"))
     if odd:
-        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out")
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, edge_places, edge_exempt")
     f = job.get("sheet")
     f = f if f is None or os.path.isabs(str(f)) else os.path.join(job.get("_dir", "."), str(f))
-    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out, sheet=f, left_out=job.get("left_out"))
+    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out, sheet=f, left_out=job.get("left_out"), edge_places=job.get("edge_places"), edge_exempt=job.get("edge_exempt"))
     log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
     return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}
