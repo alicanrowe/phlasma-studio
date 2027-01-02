@@ -51,9 +51,18 @@ Read the cards first, then go through **every** crop. The cards miss small arrow
 Repeat until what is left is explained. Then read the last digits once more, by eye. **The check catches a wrong first digit nearly always, a wrong last digit about one time in five**: 0.1 mm is less than a pixel on most sheets.
 Each reading's `resolution` in `found.json` says how big an error has to be before it shows.
 
+Two things help with last digits:
+
+- **Say which numbers belong together.** `"sums": [{"total": "overall", "parts": ["a", "b", "c"]}, {"equal": ["height front", "height side"]}]`. Lengths of one chain are often spread over two views, and no
+  drawn line joins them, so only you know. They then have to add up within rounding, which is far finer than a pixel.
+- **Look at `last digits` in `not_checked`.** It lists readings that measure the same and are printed differently, such as 139.2 and 139.3. They may be two features, or one misread.
+
+A piece of a dimension line between the arrows of two of your readings is not asked for again (`between_two_readings`). Two views at different scales in one box are now separated when a straight line runs between them.
+
 Also by eye, because nothing checks it:
 
-- notes, thread callouts, counts ("4X"), which side a section looks from
+- **notes are dimensions.** "All edges 0.5", "R5 TYP", "4X", "unless noted" each state a size for every place they cover. Write one down as a dimension with a count, and check it in every place, or it is the one left off
+- thread callouts, counts ("4X"), which side a section looks from
 - a dimension that points at nothing. Say so, and don't invent an edge for it
 - lengths written on an isometric or pictorial view. Mark them `"nts": true`, and find the plane they are measured in before using them
 
@@ -66,6 +75,15 @@ One line per feature: what it is, which view shows its outline, which view or se
 - Is every dimension used by some feature? One left over is a feature you missed.
 - Does every feature have position, size and depth? What is missing comes from symmetry, a note, or `measure`, in that order.
 
+**Chains of rounded numbers.** A sheet printed to 0.1 can say 64.2, 13.7 and 87.5 where 73.8 + 13.7 = 87.5 and 9.7 + 64.2 = 73.9. No number is wrong: each was rounded by itself. If you take some as exact, the
+last one comes out 0.1 off and the part misses a stated dimension.
+
+- Before modelling, write each chain down, with what it adds up to. `closes_only_by_rounding` in the report lists the ones drawn on one set of lines.
+- Hold exact: overall sizes, hole diameters and positions, thicknesses, numbers that end in 0 or 5, and values printed in two views.
+- Let the rest move inside their own rounding (9.4 is anything from 9.35 to 9.45) until every printed number in the chain comes out. In that example 73.85 does it: 64.15 to 64.2 on one side, 13.65 to 13.7 on the other.
+- The same goes for a corner worked out from a radius and a wall. 8.3, 9.4 and R12.5 cannot all be exact; 9.37 gives all three.
+- Never scale a radius or arc centre that is printed. Look for it among the numbers first: an oval boss "68.7" and "51.3" is an arc of R68.7 centred 51.3 out, not an ellipse.
+
 ## 5. Model
 
 - Solid parts: `cad feature_tree`. Sheet metal given as a flat pattern with bend lines: `cad fold`. Look in `docs/VERBS.md` for anything else, and in the module's docstring for the job format.
@@ -75,9 +93,48 @@ One line per feature: what it is, which view shows its outline, which view or se
 
 ## 6. Check the result against the sheet, not against your job
 
-- `cad part_check` with every stated dimension as a requirement, in the numbers printed on the sheet.
+Two runs before every delivery. They catch different things: the first sees what was never written down, the second sees what is too small to see.
+
+**a. Lay the part over the sheet.**
+
+```json
+{"step": "part.step", "image": "input.png", "views": {
+  "front": {"box": [340, 460, 770, 1040], "direction": [0, 0, -1], "up": [0, 1, 0], "scale": 3.28, "anchor": [[0, 0, 0], [457, 903]]},
+  "A-A":   {"box": [390, 1020, 1210, 1215], "direction": [0, -1, 0], "up": [0, 0, 1], "scale": 2.63, "anchor": [[0, 0, 0], [799, 1034]], "cut": [0, 0, 0]}}}
+```
+
+`phlasma --out out/over cad overlay_sheet over.json`. Scale is read_sheet's `px_per_unit`; the anchor is any point you can find on both. Do every view, section and detail, for the largest ones first, because a detail at twice
+the scale shows half the error. Then open each `compare_*.png`:
+
+| It says | Do |
+|---|---|
+| `beside`: the sheet draws this edge 0.7 mm further towards ... | the width or position is wrong. Look for the dimension that gives it |
+| `no_edge`: a line here and the part has no edge | a feature you left out. A second line 1 mm inside an edge is a round |
+| `not_drawn` | a feature you made up, or an edge that should have been rounded away |
+| `scale_holds` fails | the part is the wrong size, or the scale is |
+| `not_checked`: in line with a dimension's line | look: an extension line can hide a missing edge |
+
+**A dimension the overlay disagrees with belongs to another feature: find it.** Don't keep the printed number and don't keep the drawn size. If "15.08" read as a rib gives a rib that is drawn 16.5 wide, the 15.08 is not the rib.
+Follow its extension lines to where they start.
+
+What it does not see: errors under about half a pixel (0.1 to 0.5 mm on most sheets), hidden lines, depth along the view. So:
+
+**b. Measure every stated dimension on the STEP.** In `cad part_check`, one row per reading:
+
+```json
+{"step": "part.step", "sheet": "out/read2/found.json", "left_out": {"d9": "thread depth: a STEP does not carry it"}, "requirements": [
+  {"id": "gap", "type": "dimension", "value": "64.2", "of": [{"plane": [9.7, 90, 0]}, {"plane": [73.8, 70, 0]}], "reads": "d3"},
+  {"id": "corner y", "type": "dimension", "value": "8.3", "along": "y", "of": [{"meet": [[-9.4, 20, 4], [-2, 12.3, 4]]}, {"axis": [0, 0, 0]}], "reads": "d4"},
+  {"id": "floor rounds", "type": "dimension", "kind": "radius", "value": "5", "every": [[{"round": [70, 0, 6]}], [{"round": [99, 5, 6]}]], "reads": "d5"}]}
+```
+
+It holds each number to half its last printed digit, so a miss of 0.06 shows. With `sheet`, a reading nobody turned into a row fails, and so does a dimension arrow nobody read. Give "4X" and "TYP" all their places in `every`.
+The features you can name are listed in `phlasma/cad/stated_dims.py`. A radius on a drafted or free-form wall can't be measured there: check it in the overlay and say so.
+
+Also:
+
 - Points just inside and just outside each surface, worked out from the sheet's numbers and not from your model, catch a feature on the wrong side. `tools/cadgenbench_read3.py` has examples.
-- Draw the part from the same directions as the sheet (`cad drawing`) and compare view by view: same outline, same holes, same hidden edges. Mirror images pass most dimension checks, so compare one unsymmetrical feature with the pictorial view.
+- Mirror images pass most dimension checks. Compare one unsymmetrical feature with the pictorial view.
 
 ## 7. Report
 

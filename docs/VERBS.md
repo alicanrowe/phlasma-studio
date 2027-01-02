@@ -38,7 +38,8 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `optimize` | `optimize.py` | `phlasma cad optimize study.json`: given a verify manifest with a failing or thin margin, search a stated set of changes and propose the cheapest that passes. |
 | `optimize2` | `verbs.py` | `phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop", |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
-| `part_check` | `part_check.py` | is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file; |
+| `overlay_sheet` | `overlay_sheet.py` | the finished part laid over its drawing, view by view: edges that are not drawn, edges that stand beside their line (with the offset in mm), drawn lines the part has no edge for, each with its place; |
+| `part_check` | `part_check.py` | is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file; |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
 | `pour_fill` | `verbs.py` | phlasma cad pour_fill: shortest-path (eikonal) Bingham fill of the real mold cavity for each feed plan, with sealed-air and pause checks. Simulation only, nothing poured. |
 | `pour_flow` | `verbs.py` | phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured. |

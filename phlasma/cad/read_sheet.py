@@ -567,7 +567,8 @@ def told(rows, sums, out):
             what = f"{ids[0]} = {by[ids[0]]['value']:g} but {' + '.join(ids[1:])} make {by[ids[0]]['value'] - off:.6g}"
         else:
             v = [by[i]["value"] for i in ids]
-            off, room = max(v) - min(v), sum(sorted(by[i]["half"] for i in ids)[-2:])
+            h = {by[i]["half"] for i in ids}
+            off, room = max(v) - min(v), 0.0 if len(h) == 1 else max(h)          # one size rounded to the same digit twice is the same number twice
             what = f"{', '.join(ids)} were said to be one size and read {sorted(set(v))}"
         if abs(off) > room + 1e-9:
             out["pass"] = False
