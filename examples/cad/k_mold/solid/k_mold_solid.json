@@ -202,7 +202,12 @@
    "skin_mm": 6.28,
    "min_load_factor": 3,
    "max_mesh_change": 0.2,
-   "note": "belly core panel. Radius 289 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t."
+   "note": "belly core panel. Radius 289 mm from the piece's own extent, skin from reports/mold_physics.json. Knock-down NASA SP-8007 for that R/t.",
+   "h_mm": [
+    12,
+    7
+   ],
+   "time_limit_s": 3600
   },
   {
    "kind": "buckling",

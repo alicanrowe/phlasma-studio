@@ -30,7 +30,8 @@ KD5, its mirror place, has 30 % more material and the same load; its mesh is too
 `pip install --no-deps --target DIR pytetwild`, then `PHLASMA_TETWILD=DIR`), which keeps the surface within 0.15 mm.
 
 ## Buckling rows that fail on the mesh, not on the part
-Where thin slivers from the export are left, the lowest "buckling" shape is a wrinkle of a few elements and the check says so. C8 and D4 fail that way with both meshers; the concrete stretches those two, so buckling is not expected.
+Where thin slivers from the export are left, the lowest "buckling" shape is a wrinkle of a few elements and the check says so. KC4, C8 and D4 fail that way, the last two with both meshers; the concrete stretches those two, so buckling is not expected.
+KB3's finer mesh takes 50 minutes to make and then needs more than 15 GB, so that row does not finish here.
 
 ## Why not a plain verify manifest
 A manifest cannot say "the wet face" of an STL (an STL has no face numbers, and no box holds a curved 6 mm skin). `run.py` hands the faces over as functions.
