@@ -7,9 +7,9 @@ import { loadGLB } from './glb.js';
 import { bevels, creases, rims } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, paintOn, smoothAt, smoothStress } from './smooth.js';
-import { boards, isWood } from './wood.js';
+import { isWood } from './wood.js';
 import { bindTrim } from './trim.js';
-import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, bentDepth, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
+import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, bentDepth, company, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
 /** where a part was cut open: at the plane its back half stops on, or along the middle when only the upper front quarter is gone */
 const cutAt = (p, b) => (p.bbox && b.min.y < p.bbox[0][1] + 0.01 ? { ...p, cut: 0, quarter: true } : { ...p, cut: b.min.y });
@@ -284,7 +284,7 @@ export class Viewer {
     if (n !== this.seq) return false;
     if (!geos) return null;
     this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
-    const mat = stressSurface(sim.max_mpa, sim.yield_mpa, isWood(self?.material?.id) ? boards(self.material.id, finishOf(self, boxOf(shape || geos), shape || geos)) : null);
+    const open = sim.cut && !!self?.section_glb, mat = stressSurface(surface(self?.material, false, self ? finishOf(open ? cutAt(self, boxOf(shape || geos)) : self, open && self.bbox ? new Box3(new Vector3(...self.bbox[0]), new Vector3(...self.bbox[1])) : boxOf(shape || geos), shape || geos) : null), sim.max_mpa, sim.yield_mpa, isWood(self?.material?.id));
     for (const g of geos) {
       const c = g.getAttribute('position').count;
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
@@ -307,7 +307,9 @@ export class Viewer {
     this.most = Math.max(1, ...(sim.cases || []).map((c) => c.scale || 1)); this.allowed = null; this.stressScale(this.scale); this.arrows(sim, pose);
     if (parts?.length > 1) { // the rest of the thing, faint, so the part under load is seen in its place. A part that is cut open has its neighbours cut open with it; on one that sags, what stands on it sinks with it
       const rest = parts.filter((p) => p.id !== (sim.part || 'part') && (!sim.cut || p.section_glb)), gs = await Promise.all(rest.map((p) => loadGLB(url(sim.cut ? p.section_glb : p.glb)).catch(() => null))), sinks = sim.sag ? sinking(grp) : null; if (n !== this.seq) return false; const own = this.size;
-      rest.forEach((p, i) => { if (!gs[i]) return; const g = this.add(p.id, sinks ? gs[i].map((q) => sinks(q, p.pose)) : gs[i], new MeshBasicMaterial(), p.pose, { edges: 0 }); if (sinks) g.children.forEach((x) => { x.userData.own = true; }); g.userData.context = true; this.faint(g, ...(sinks ? [0.07, 0.40, this.stress, 0.42] : [0.085, 0.50, null, 0.5])); }); this.move(); this.measure(); this.near_ = this.size; this.size = own; this.floor.group.visible = false;
+      rest.forEach((p, i) => { if (!gs[i]) return; const own_ = sinks ? gs[i].map((q) => sinks(q, p.pose)) : gs[i], open = sim.cut && !!p.section_glb, mat = surface(p.material, false, finishOf(open ? cutAt(p, boxOf(gs[i])) : p, open && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(gs[i]), gs[i])), through = !!sinks || /^shaft/.test(sim.id);
+        const g = this.add(p.id, own_, company(mat, through ? { light: 0.75, see: 0.3, bent: sinks ? this.stress : null } : {}), p.pose, { edges: 0 }); if (sinks) g.children.forEach((x) => { x.userData.own = true; }); g.userData.context = true; // in its own material, in the shade; one that stands in front of what the picture is about is looked through
+        for (const x of g.children.filter(solid)) { x.castShadow = false; if (through) { const d = new Mesh(x.geometry, mask(0.00002, sinks ? this.stress : null)); d.userData.edge = true; d.userData.noShadow = true; d.renderOrder = 2; x.renderOrder = 3; if (sinks) x.frustumCulled = d.frustumCulled = false; g.add(d); } } }); this.move(); this.measure(); this.near_ = this.size; this.size = own; this.floor.group.visible = false;
     }
     return true;
   }

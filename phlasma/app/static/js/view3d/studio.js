@@ -148,7 +148,7 @@ export function surface(m, cloth = false, fin = null) {
           // wide faces: brushed along the sheet. edges: fine lines through the thickness, as a jet of water leaves them
           vec3 run = normalize(cross(uAxis, oN) + 1e-5); vec3 acr = normalize(cross(uAxis, uLay)); sp = end > 0.5 ? vec2(dot(q, uLay), dot(q, acr)) : vec2(ax, dot(q, run)); phDir = end > 0.5 ? uLay : uAxis; fine = end > 0.5 ? 1.0 : 0.8;
           if (uMill > 0.0 && max(abs(oN.x), max(abs(oN.y), abs(oN.z))) > 0.999) { // a face mill: each pass leaves arcs of its own radius, and the next pass laps over it
-            vec3 mu = uLay - oN * dot(uLay, oN); mu = dot(mu, mu) < 0.2 ? acr - oN * dot(acr, oN) : mu; mu = normalize(mu); vec3 mv = cross(oN, mu); float my = dot(q, mv), mw = uMill * 1.5, mp = (fract(my / mw + 0.5) - 0.5) * mw, mx = sqrt(max(uMill * uMill - mp * mp, 0.0)); sp = vec2(atan(mp, mx) * uMill, dot(q, mu) - mx + 7.0 * floor(my / mw + 0.5)); phDir = normalize(mv * mx - mu * mp); fine = 0.7; }
+            vec3 mu = uLay - oN * dot(uLay, oN); mu = dot(mu, mu) < 0.2 ? acr - oN * dot(acr, oN) : mu; mu = normalize(mu); vec3 mv = cross(oN, mu); float my = dot(q, mv), mw = uMill * 1.5, mp = (fract(my / mw + 0.5) - 0.5) * mw, mx = sqrt(max(uMill * uMill - mp * mp, 0.0)); sp = vec2(atan(mp, mx) * uMill, dot(q, mu) - mx + 7.0 * floor(my / mw + 0.5)); phDir = mv; fine = 0.7; }
         #elif PH_MODE == 2
           // rings round the axis, except on flanks that don't face outward (gear teeth, keyways): those are cut along it
           vec3 turnN = fwidth(vObjN); bool flank = end < 0.5 && (abs(dot(oN, rad)) < 0.90 || dot(turnN, turnN) < 1e-9); vec3 hoop = normalize(cross(uAxis, rad) + 1e-5); float turnA = atan(dot(q, uAxis.zxy), dot(q, uAxis.yzx));
@@ -164,6 +164,9 @@ export function surface(m, cloth = false, fin = null) {
           sp *= uGrain; float mark = (ph_n(sp * 9.0) + ph_n(sp * 19.0) - 1.0) * (1.0 - smoothstep(0.02, 0.09, length(fwidth(sp))));
         #else
           sp *= uGrain; float mark = fine > 0.0 ? ph_streak(vec2(sp.x / uGrain * 0.25, sp.y), fine) : 0.0;
+          #if PH_MODE == 2
+            if (fine > 0.0 && !flank && turnA < -2.0) mark = mix(ph_streak(vec2((turnA + 6.2831853) * 0.75, sp.y), fine), mark, smoothstep(-3.1415927, -2.0, turnA)); // the lines run on across the place where the angle starts again
+          #endif
         #endif
         float roughnessFactor = clamp(mix(uRough.y, uRough.x, end) + mark * uRough.z, 0.05, 1.0);
         float bore = PH_MODE == 2 && end < 0.5 ? smoothstep(0.55, 0.85, -dot(oN, rad)) : 0.0; roughnessFactor = mix(roughnessFactor, 0.5, bore); // the inside of a hole sees mostly its own other side, not the lamps`)
@@ -290,28 +293,34 @@ void main(){ vec3 P = position;
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
 
-/** stress painted on the part. The metal keeps its light and its shadow under the colour, so its shape reads; the surface is dull and has no tint of its own, so any colour means stress.
+/** stress painted over the part's own surface (mat): where little happens the metal or the wood is simply there, with its reflections and its grain, and colour comes in over it as the stress rises.
+ *  The colour is laid on after the picture's own exposure, so it is the colour of the scale, and takes its light and shade from the material under it.
  *  uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn, uYield is where the colours turn red: the most this part is allowed */
-export function stressSurface(top, limit, board = null) {
+export function stressSurface(mat, top, limit, pale = false) {
   const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: limit || 1e9 }, uTop: { value: top } };
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.62, specularIntensity: 0.55 }); mat.toneMapped = false; mat.customProgramCacheKey = () => `phlasma-stress-${board ? board.ply : ''}`;
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, board?.u); sh.vertexShader = bendIt(sh.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec3 _bary, _c0, _c1, _c2; attribute float _c3; varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3;${board ? ' varying vec3 vObj, vObjN;' : ''}`), `${board ? 'vObj = position; vObjN = normal; ' : ''}vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vFlat = normalMatrix * normal;`);
+  if (pale) mat.specularIntensity *= 0.7;
+  over(mat, `stress-${pale}`, (sh) => {
+    Object.assign(sh.uniforms, u); sh.vertexShader = bendIt(sh.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec3 _bary, _c0, _c1, _c2; attribute float _c3; varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3;`), 'vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;${RAMP_GLSL}${board ? ` varying vec3 vObj, vObjN; ${board.head}` : ''}`)
-      .replace('#include <color_fragment>', `
-        vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
+      varying vec3 vB; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;${RAMP_GLSL}`)
+      .replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>
+      { vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield); vec3 paint = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), hot); diffuseColor.rgb = vec3(0.78);${board ? `
-        { ${board.body} paint *= clamp(0.12 + 0.88 * dot(wood, vec3(0.2126, 0.7152, 0.0722)) / ${board.ply ? '0.40' : '0.27'}, 0.35, 1.35); } // the grain shows through as light and dark only: the colour still means stress and nothing else` : ''}`)
-      // the light is worked out on plain dull metal and then tinted, so a colour keeps its strength in the light and the shape still shows in the shade
-      .replace('#include <opaque_fragment>', `float lum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)); vec3 fn = normalize(vFlat); float wide = 0.5 + 0.5 * dot(fn, normalize(vec3(-0.45, 0.75, 0.48)));
-        float shade = clamp(0.10 + 0.30 * wide * wide + 1.25 * lum / (0.62 + lum), 0.0, 1.15); outgoingLight = paint * shade;
-        #include <opaque_fragment>`);
-  };
+        float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield), t = vS / uSpan, lum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        ${pale ? 'gl_FragColor.rgb = mix(vec3(lum), gl_FragColor.rgb, 0.62) * 0.66; lum *= 0.9; // wood is nearly the colour of the scale: quieter here, so that gold means stress' : ''}
+        vec3 paint = mix(ramp(max(t, 0.34)), lin(${glsl(PAST)}), hot); float much = max(hot, smoothstep(0.10, 0.52, t)) * 0.93, shade = clamp(0.24 + 1.05 * lum / (0.16 + lum), 0.0, 1.12);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, paint * shade, much); }`);
+  });
   mat.userData.u = u; return mat;
 }
+/** what stands round the part a picture is about, in its own material but in the dark half of the light. see: how much of it is there, for one that is looked through. bent: the load and bending it sinks with */
+export function company(mat, { light = 0.34, see = 1, bent = null } = {}) {
+  over(mat, `company-${!!bent}-${light}`, (sh) => { if (bent) { Object.assign(sh.uniforms, { uLoad: bent.uLoad, uBend: bent.uBend }); sh.vertexShader = bendIt(sh.vertexShader); } sh.fragmentShader = sh.fragmentShader.replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>\n gl_FragColor.rgb *= ${light.toFixed(3)};`); });
+  if (see < 1) { mat.transparent = true; mat.opacity = see; mat.depthWrite = false; } return mat;
+}
+/** one more step in a material's own shader */
+function over(mat, name, f) { const was = mat.onBeforeCompile, key = mat.customProgramCacheKey; mat.onBeforeCompile = (sh, r) => { was?.call(mat, sh, r); f(sh); }; mat.customProgramCacheKey = () => `${key?.call(mat) || ''}|${name}`; }
 const bendIt = (v, more = '') => v.replace('#include <common>', '#include <common>\nattribute vec3 _disp; uniform float uLoad, uBend;').replace('#include <begin_vertex>', `#include <begin_vertex>\ntransformed += _disp * uLoad * uBend; ${more}`);
 /** the shadow of a stressed part, bent as it is drawn */
 export function bentDepth(u) { const m = new MeshDepthMaterial(); m.customProgramCacheKey = () => 'phlasma-bent-depth'; m.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, { uLoad: u.uLoad, uBend: u.uBend }); sh.vertexShader = bendIt(sh.vertexShader); }; return m; }
