@@ -196,6 +196,12 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
             continue
         tree = cKDTree(X[other])
         idx = own[::every] if lay != 0 else own  # outside patches (pockets) are stitched flat all over
+        within = M["piece"].spec.get("glue_in")  # optional: outlines on the piece, mm; held only inside them and free in between (a strap: its sewn end and its button end)
+        if within:
+            at = np.asarray(M["uv"], float) * 1000.0
+            idx = own[np.any([_in_poly(at, np.asarray(q, float)) for q in within], 0)]
+            if not len(idx):
+                raise ValueError(f"{M['name']}: no vertex lies inside glue_in")
         d, j = tree.query(X[idx])
         ok = d < reach
         out += list(zip(idx[ok], other[j[ok]]))

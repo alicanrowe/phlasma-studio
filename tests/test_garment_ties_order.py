@@ -88,3 +88,19 @@ def test_a_strap_held_at_two_points_can_be_longer_than_its_span():
     assert left.any() and (~left).any() and (pid[q[:, 1]] == 0).all()
     assert ((a[:, 0] < 33) | (a[:, 0] > 107)).all()                         # the middle is free
     assert np.abs((b - a)[left]).max() < 8 and np.abs((b - a)[~left] - [-10, 0]).max() < 8
+
+
+def test_a_patch_held_only_inside_outlines_is_free_between_them():
+    pytest.importorskip("warp")
+    from phlasma.garment.drape import glue_pairs
+    box = lambda a, b: [[a, -1], [b, -1], [b, 21], [a, 21]]
+    strap = rect("strap", 20, 100, 20, layer=1, glue_in=[box(19, 27), box(96, 121)], glue_to=["host"])
+    G = pattern.build(dict(patterns=[rect("host", 0, 200, 60), strap], seams=[]), h=0.01, **QUIET)
+    uv = np.vstack([m["uv"] for m in G["meshes"]]) * 1000
+    pid = np.repeat([0, 1], [len(m["uv"]) for m in G["meshes"]]); X = np.c_[uv, 0 * uv[:, 0]] / 1000
+    q = glue_pairs(G, X, pid, lambda *a, **k: None); q = q[pid[q[:, 0]] == 1]; x = uv[pid == 1, 0]
+    assert len(q) == ((x < 27) | (x > 96)).sum() > 5                         # every vertex inside is held, none outside
+    assert ((uv[q[:, 0], 0] < 27) | (uv[q[:, 0], 0] > 96)).all()
+    G["meshes"][1]["piece"].spec["glue_in"] = [box(300, 310)]
+    with pytest.raises(ValueError, match="glue_in"):
+        glue_pairs(G, X, pid, lambda *a, **k: None)
