@@ -444,6 +444,8 @@ class _Free:
         self.x, self.n, own = np.vstack(xs), np.vstack(ns), np.concatenate(own)
         f, g, ed, turn = S.edges
         k = (S.face[f] == c) & (S.face[g] == c) & (turn > 0.3)
+        w = 2 * S.A / np.maximum(np.linalg.norm(S.V[S.F] - S.V[np.roll(S.F, 1, axis=1)], axis=2).max(axis=1), 1e-300)
+        k &= np.radians(turn) > 2 * max(getattr(S, "moved", 0.0), S.grain) * (1 / np.maximum(w[f], 1e-300) + 1 / np.maximum(w[g], 1e-300))  # narrow facets turn because of the clean-up or the rounding of the file
         C = S.V[S.F].mean(axis=1)
         d = _unit(S.V[ed[k, 1]] - S.V[ed[k, 0]])
         gap = C[g[k]] - C[f[k]]
@@ -848,7 +850,8 @@ def from_file(path, sliver, real_flats=False):
         cleaned = (before, len(F), limit)
         _edge_table(F, len(V))
         S = recover(V, F, real_flats)
-    S.put, S.cleaned = _placers(S), cleaned
+    S.moved, S.cleaned = cleaned[2], cleaned
+    S.put = _placers(S)
     S.free = [c for c, k in enumerate(S.kinds) if k[0] == "smooth"]
     S.volume, S.off_mm = _measure(S)
     return S

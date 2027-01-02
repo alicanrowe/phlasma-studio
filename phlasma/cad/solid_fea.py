@@ -884,6 +884,12 @@ def _check(spec, base):
                 if more and n <= MAX_EARN_TETS:
                     local, earning = local + more, True
                     continue
+            if len(runs) > 1 and sy and not yielding and wall is not None and len(cv) and len(runs) < MAX_MESHES and r["dofs"] <= MAX_ADAPT_DOFS and cv.max() > sy / bar:
+                big = (size > 0.5 * wall) & (cv > sy / bar)  # only the larger allowance for big elements at a corner stands in the way
+                n = M.mesh.nelements + 1.5 * float(((size[big] / (0.35 * wall[big])) ** 3).sum())
+                if big.any() and (cv * np.where(size > 0.5 * wall, SC.CORNER_RAISE / SC.CORNER_RAISE_COARSE, 1.0)).max() <= sy / bar and n <= MAX_EARN_TETS:
+                    local, earning = local + [(q, 0.35 * w) for q, w in zip(cx[:, big].T, wall[big])], True
+                    continue
             earning = False
             if len(runs) >= 3 or (len(runs) > 1 and (change <= tol or r["dofs"] > MAX_ADAPT_DOFS)):
                 break

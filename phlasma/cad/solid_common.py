@@ -471,6 +471,8 @@ class CurvedModel(SF.Model):
         """as solid_fea.Model. With `part_facets`, triangles that straddle the edge of the selected area, on the CAD faces it lies on, are loaded as far as it covers them:
         left out, a pressure on the last 30 mm of a bar lost a third of its force on a coarse mesh."""
         fac = self.facets(select)
+        if force is not None and len(fac):
+            self._pulled = [*getattr(self, "_pulled", []), fac]
         if not self.part_facets or self._face_of is None or len(fac) == 0 or (isinstance(select, dict) and "cad_face" in select) or (force is None) == (pressure is None):
             return super().load(select, force=force, pressure=pressure)
         from skfem import FacetBasis, LinearForm
@@ -543,8 +545,27 @@ class CurvedModel(SF.Model):
         at[self._sharp()[1]] = True
         held = np.zeros(self.basis.N, dtype=bool)
         held[self.D] = True
-        t = self.mesh.t[:4]
-        return np.nonzero(at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+        t, P = self.mesh.t[:4], self.mesh.p
+        edges = self._sharp()[1]
+        here = np.ones(t.shape[1], dtype=bool)
+        for fac in getattr(self, "_pulled", []) if len(edges) else []:  # a force spread evenly over the whole end of a bar or tube stands for a joint that the job does not
+            T = self.mesh.facets[:, fac]                                # know: how it bends the walls right at that end is no property of the part (Saint-Venant)
+            n = np.cross((P[:, T[1]] - P[:, T[0]]).T, (P[:, T[2]] - P[:, T[0]]).T)
+            n /= np.linalg.norm(n, axis=1)[:, None]
+            a = n[0] * (1.0 if n[0] @ (P[:, T[0, 0]] - P.mean(axis=1)) > 0 else -1.0)
+            z = a @ P
+            end = float(z[T].max())
+            if np.abs(n @ a).min() < 0.9999 or z.max() > end + 1e-6 * self.scale or np.isin(self.bfacets[(z[self.mesh.facets[:, self.bfacets]] > end - 1e-6 * self.scale).all(axis=0)], fac, invert=True).any():
+                continue
+            d = P[:, edges[:, 1]] - P[:, edges[:, 0]]
+            runs = np.zeros(self.mesh.nvertices, dtype=bool)
+            other = runs.copy()
+            k = np.abs(a @ d) > 0.99 * np.linalg.norm(d, axis=0)
+            runs[edges[k]], other[edges[~k]] = True, True
+            q = P[:, np.unique(T)] - np.outer(a, a @ P[:, np.unique(T)])
+            reach = 0.5 * np.sort(np.ptp(np.linalg.svd(q - q.mean(axis=1, keepdims=True), full_matrices=False)[0].T @ q, axis=1))[1]
+            here &= ~(runs[t].any(axis=0) & ~other[t].any(axis=0) & (z[t].mean(axis=0) > end - reach))
+        return np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
 
     def corner_opening(self, S, judge):
         """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
