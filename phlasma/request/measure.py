@@ -105,7 +105,8 @@ class Measured:
                 a = f.axis_of_rotation
                 e = [x for x in f.edges() if x.geom_type.name == "CIRCLE"]
                 rr = [float(x.radius) for x in e]
-                self.cones.append({"axis": _canon(_v(a.direction)), "at": _v(a.position), "d_max": 2 * max(rr, default=0.0), "d_min": 2 * min(rr, default=0.0) if len(rr) > 1 else 0.0})
+                self.cones.append({"axis": _canon(_v(a.direction)), "at": _v(a.position), "d_max": 2 * max(rr, default=0.0), "d_min": 2 * min(rr, default=0.0) if len(rr) > 1 else 0.0,
+                                   "outside": self._outward(f, _v(a.position), _canon(_v(a.direction)))})
             elif t == G.TORUS:
                 self.tori.append({"r": float(min(f.radii)) if getattr(f, "radii", None) else None, "face": f})
             else:
@@ -158,6 +159,13 @@ class Measured:
         return bool(self.solid.is_inside(tuple(float(x) for x in p), tolerance=1e-6))
 
     # ------------------------------------------------------------ round things
+    @staticmethod
+    def _outward(f, at, axis):
+        """does a round face look away from its axis?"""
+        p = f.position_at(0.5, 0.5)
+        r = _v(p) - at
+        return bool(float(_v(f.normal_at(p)) @ (r - axis * (r @ axis))) > 0)
+
     def _cyl(self, f):
         a = f.axis_of_rotation
         d = _canon(_v(a.direction))

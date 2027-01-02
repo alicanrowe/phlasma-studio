@@ -165,7 +165,9 @@ def test_a_wrong_answer_is_refused(change, word):
 def test_a_process_the_words_name():
     t = "Plate 40 x 30 mm, 3 mm thick, laser cut steel"
     s = {"material": "A36", "dims": {"a": {"value": 40, "quote": "40 x 30"}, "b": {"value": 30, "quote": "40 x 30"}, "t": {"value": 3, "quote": "3 mm thick"}}, "solid": [{"id": "p", "type": "box", "min": [0, 0, 0], "size": ["a", "b", "t"], "quote": "Plate 40 x 30 mm"}]}
-    assert "laser" in L.accept(s, t)["feedback"][0] and L.accept({**s, "process": "laser"}, t)["refused"] is None
+    a = L.accept(s, t)          # left out, it is filled in
+    assert a["refused"] is None and not a["feedback"] and a["spec"]["process"] == "laser"
+    assert "laser" in L.accept({**s, "process": "fdm"}, t)["feedback"][0] and L.accept({**s, "process": "laser"}, t)["refused"] is None
 
 
 # ---------------------------------------------------------------- facts

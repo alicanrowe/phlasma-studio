@@ -126,6 +126,19 @@ def backed(text):
                                                                      r"worktop|desk|table|ground|slab|machine (?:bed|face|table))\b(?! plate)|\b(?:wall|floor|ceiling|bench)[- ]mount\w*", text, re.I) else None
 
 
+def _inch_hole(screw, tapped):
+    """the hole of a screw named in inches: its tapping drill, or the middle of its clearance sizes; None when the name is on no table"""
+    from .factcheck import Unmeasurable, screw_range          # only here: this module is pure data otherwise
+    try:
+        if tapped:
+            return tap_drill(screw)["drill_mm"]
+        m = re.match(r"\s*(#\s?\d+|\d+/\d+|1)\b", screw)
+        lo, hi, _ = screw_range(m[1].replace(" ", "")) if m else (None, None, None)
+        return m and round((lo + hi) / 2, 3)
+    except (ValueError, Unmeasurable):
+        return None
+
+
 def _interface(raw, n):
     key = f"interfaces[{n}]"
     if not isinstance(raw, dict):
@@ -163,6 +176,10 @@ def _interface(raw, n):
         if f["layout"] is None:
             f["layout"] = "points" if pts else "circle" if f["bcd_mm"] else "single" if n_ == 1 else "rect" if f["dx"] and f["dy"] else "line"
         _pick(f["layout"], LAYOUTS, key + ".layout")
+        if f["screw"] is not None and not str(f["screw"]).upper().startswith("M"):          # an inch screw: a plain hole of the size that screw has
+            d = _inch_hole(str(f["screw"]), f["hole"] == "tapped")
+            if d:
+                f.update(screw=None, hole="plain", d_mm=f["d_mm"] or d)
         if f["screw"] is not None:
             m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f["screw"]))
             if not m or float(m[1]) not in SCREWS:
@@ -991,6 +1008,8 @@ def spans(quote, text):
 
 _COUNT = {1: r"\b(?:a|an|one|single|once|1)\b", 2: r"\b(?:two|pair|both|double|twin|twice|each (?:end|side)|either (?:end|side))\b", 3: r"\b(?:three|triple|triangle|triangular)\b", 4: r"\b(?:four|quad|each corner|(?:the |all )?corners)\b"}
 _LENGTHS = (25.4, 10.0, 1000.0, 304.8)
+_METRIC = ("mm", "cm", "m", "millimeter", "millimetre", "millimeters", "millimetres", "centimeter", "centimetre", "centimeters", "centimetres", "meter", "metre", "meters", "metres")
+_POUNDS = ("lb", "lbs", "pound", "pounds", "lbf", "psi", "oz", "ounce", "ounces", "ft-lb", "in-lb", "ft-lbs", "in-lbs")
 _NOUN = r"(?:\W+[\w./-]+){0,3}?\W+(?:hole|bolt|screw|slot|pin|rib|leg|port|magnet|tooth|teeth|spoke|arm|notch|finger|prong|hook|stud|groove|fin|lug|boss|peg|pocket|compartment|foot|feet)"
 
 
@@ -998,6 +1017,9 @@ def readings(text):
     """the numbers of a text with what an outside reader may fairly make of each: {"k", "raw", "a", "b", "vals": {...}, "code": part of a name such as C45, "soft": a number word that need not be a count}"""
     out = quantities(text)
     units = {u for u in _LENGTHS if any(t["k"] == "L" and t.get("n") and _close(t["v"], t["n"] * u) for t in out)}
+    if not any(t["k"] == "L" and t["u"] in _METRIC or t["k"] == "S" for t in out) and any(t["k"] == "U" or t["k"] == "C" and "/" in t["raw"] or t["u"] in _POUNDS or t["k"] == "L" and t["u"] in ("foot", "feet", "ft") for t in out) or any(
+            t["k"] == "C" and re.match(r"\s+in\b", text[t["b"]:]) for t in out):          # "1/4 plate 3 wide 7 long": nobody writes a fraction of a millimetre. "6 in between centers": the unit, or the word
+        units.add(25.4)
     for t in out:
         a, b = t["a"], max(t["b"], t["a"] + 1)
         m = re.match(r"[A-Za-z]+|\d+(?:\.\d+)?(?:[- ]\d+)?(?:/\d+)?", text[a:])
@@ -1010,7 +1032,7 @@ def readings(text):
             if frac:
                 t["vals"].add(v * 25.4)
         elif t["k"] == "L" and t["u"] in ("foot", "feet", "in") and isinstance(n, (int, float)):          # "a 40 x 40 foot": the noun, not the unit
-            t["vals"] |= {n} if t["u"] != "in" else set()
+            t["vals"] |= {n} if t["u"] != "in" or re.match(r"\s+(?:from|between|towards?)\b", text[b:]) and any(x["k"] == "L" and x["u"] == "mm" for x in out) else set()          # "13 in from the tip" in a request in mm
         elif t["k"] == "J":
             t["vals"] |= {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t["raw"])}
         elif t["k"] == "E":
@@ -1032,6 +1054,23 @@ def readings(text):
             re.search(r"[A-Za-z]-?$", left) is not None and not re.search(r"(?:^|[\d\s])[xX]$", left) or right[:1].isalpha() and not re.match(r"[xX](?:\W|\d|$)", right)))
         t["soft"] = t["k"] == "C" and t["raw"].isalpha() and not re.match(_NOUN, text[a + len(t["raw"]):], re.I)
     return out
+
+
+_BAND = re.compile(r"(?:give or take|plus or minus|plus/minus|\+\s?/?\s?-|\u00b1|within)\s*(\d+(?:\.\d+)?)\s*(%|percent|per cent|kg|g\b|grams?|lbs?\b|pounds?|oz\b)?|(\d+(?:\.\d+)?)\s*(%|percent|per cent)\s+(?:either way|up or down|more or less)", re.I)
+
+
+def mass_band(text):
+    """(least, most) grams when the request wants a part to weigh so much with a play either way ("weigh 150 g, give or take 5", "1 kg (3 percent either way is fine)"), or None"""
+    for t in quantities(text):
+        if t["k"] == "K" and isinstance(t["v"], (int, float)) and re.search(r"\bweigh(?:s|ing|t)?\b|\bmass\b", text[max(0, t["a"] - 60):t["a"] + 60], re.I):
+            m = _BAND.search(text, t["b"], t["b"] + 45)
+            if m:
+                n, u = float(m[1] or m[3]), (m[2] or m[4] or "").lower()
+                per = {"%": None, "percent": None, "per cent": None, "kg": 1000.0, "lb": 453.59237, "lbs": 453.59237, "pound": 453.59237, "pounds": 453.59237, "oz": 28.349523125, "": t["v"] / t["n"] if t.get("n") else 1.0}.get(u, 1.0)
+                d = t["v"] * n / 100 if per is None else n * per
+                if 0 < d < 0.5 * t["v"]:
+                    return t["v"] - d, t["v"] + d
+    return None
 
 
 def _say(t):
@@ -1082,7 +1121,7 @@ def fair(v, quote, at, q):
     near = [x for t in mine if t["k"] not in "FKTP" for x in t["vals"]]
     if any(_close(v, x) for t in mine for x in t["vals"]) or any(_close(v, k) and re.search(p, low) for k, p in _COUNT.items()):
         return None, says
-    if _close(v, 90) and re.search(r"\bright[- ]angles?\b|\bperpendicular\b|\bsquare to\b|\bsquarely\b", low):
+    if _close(v, 90) and re.search(r"\bright[- ]angles?\b|\bperpendicular\b|\bsquare to\b|\bsquarely\b|\bquarter[- ]turn\b", low):
         return None, says
     if _raw(v, mine or q):
         return "error", says
@@ -1219,6 +1258,7 @@ def ground(spec, text=None, collect=False):
     outside = bool(s.get("solid") or s.get("dims") or s.get("read_by") or s.get("notes") or any(w.get("quote") for w in s["interfaces"] + s["loads"]))
     q = readings(text) if outside else quantities(text)
     hits = {i: set() for i in range(len(q))}          # text number -> places that use it
+    band = mass_band(text) if outside else None
     loose, bad, items, inter, odd, chosen = [], [], [], s.get("exprs", {}), [], []
     if outside:
         items, bad, odd, chosen = _items(s, text, q)
@@ -1250,7 +1290,7 @@ def ground(spec, text=None, collect=False):
             for i, t in enumerate(q):                              # "1/16 in" worked out as 25.4/16: the value is the text's own number
                 if isinstance(t["v"], (int, float)) and isinstance(d["value"], (int, float)) and _from_text(t, _KIND_OF.get(key, "L"), d["value"]):
                     hits[i].add(path)
-            for n in nums:
+            for n in nums if not (band and key == "max_mass_g" and _close(val, band[1])) else ():
                 if any(_close(n, float(x)) for w in re.findall(r"(\d+)\s*/\s*(\d+)", text) for x in w):          # the two halves of a fraction in the text
                     continue
                 mine = [i for i, t in enumerate(q) if isinstance(t["v"], (int, float)) and (_close(n, t["v"]) or t["k"] == "K" and _close(n, t["v"] / 1000) or _close(n, t.get("n", t["v"])))
@@ -1263,6 +1303,11 @@ def ground(spec, text=None, collect=False):
                     hits[i].add(path)
             found = True
         if found:
+            continue
+        if key == "max_mass_g" and band and _close(v, band[1]):          # the top of the play the request allows
+            for i, t in enumerate(q):
+                if t["k"] == "K" and _close(t["v"], sum(band) / 2):
+                    hits[i].add(path)
             continue
         if key == "screw":
             mine = [i for i, t in enumerate(q) if t["k"] == "S" and t["v"] == v]

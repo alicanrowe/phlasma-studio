@@ -130,6 +130,8 @@ def family(words):
     if str(words) in MATERIALS:
         return [str(words)]
     hit = [(n in GROUPS, -len(n), v) for n, v in keys.items() if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", low.replace("_", " "))]
+    if not hit and re.search(r"(?<![a-z0-9])(?:[5-7]0\d\d|[5-7][1-4]\d\d|20[12]\d)(?![0-9])", low) and not re.search(r"steel|stainless|brass|bronze", low):          # 6082, 6063: a wrought aluminium by its number, with no record of its own; the spec names the record used instead, and why
+        return list(GROUPS["aluminium"])
     if not hit:
         resolve(words)                                           # its KeyError says what is on record
         return [resolve(words)]

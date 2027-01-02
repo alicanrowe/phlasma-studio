@@ -141,11 +141,16 @@ def validate(facts, text, doubts=None):
     if facts.get("schema", SCHEMA) != SCHEMA:
         raise BadJob(f"schema must be {SCHEMA!r}, got {facts['schema']!r}")
     c, q, out = S._Collect(), S.readings(text), {"schema": SCHEMA, "facts": [], "unmeasured": []}
+    left = []
     for n, f in enumerate(S._list(facts, "facts")):
         with c:
             if isinstance(f, dict) and f.get("fact") == "slot" and f.get("quote") and all(f.get(k) is None for k in FACTS["slot"][1][0]) \
                     and not any(t["k"] in "LS" and S._in(t, S.spans(str(f["quote"]), text)) for t in q) and S.spans(str(f["quote"]), text):          # "ten straight fins": slots with no size in the quoted words are listed as not checked
                 out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": "the slots have no stated size to measure"})
+                continue
+            if isinstance(f, dict) and f.get("fact") in FACTS and f["fact"] not in ("load", "limit") and f.get("quote") and any(all(f.get(k) is None for k in g) for g in FACTS[f["fact"]][1]):          # "8 sided pocket" with the size elsewhere: nothing here to measure, and no reason to throw the rest away
+                out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": f"a {f['fact'].replace('_', ' ')} without a size to measure"})
+                left.append((n, f))
                 continue
             g = _fact(f, n, text, q)
             odd = g.pop("_odd", [])
@@ -176,6 +181,9 @@ def validate(facts, text, doubts=None):
     with c:
         v = facts.get("not_one_part")
         out["not_one_part"] = S._words(v, "not_one_part") if v else None
+    if left and not out["facts"]:          # nothing else was stated: then it has to say what is missing
+        with c:
+            _fact(left[0][1], left[0][0], text, q)
     c.done()
     if not out["facts"] and not refusal(out):
         raise BadJob("facts is empty: list what the request states, or say in vague why nothing can be checked")
@@ -262,6 +270,8 @@ def cross(spec, facts):
                 hard.append(f"{say(f)} makes the process {f['name']}; the spec has {spec['process']}")
         elif k == "limit":
             for a, b in (("deflection_mm", "max_deflection_mm"), ("mass_g", "max_mass_g"), ("safety_factor", "min_safety_factor")):
+                if a == "mass_g" and f[a] and (band := S.mass_band(spec.get("text") or "")) and band[0] - 1e-6 <= f[a] <= band[1] + 1e-6 and band[0] - 1e-6 <= (spec["limits"].get(b) or 0) <= band[1] * (1 + 1e-6):
+                    continue                                     # "150 g, give or take 5": either number of it is the same wish
                 if f[a] is not None and (not isinstance(spec["limits"].get(b), (int, float)) or not S._close(spec["limits"][b], f[a])):
                     hard.append(f"{say(f)} sets {a} {f[a]:g}; the spec's limits.{b} is {spec['limits'].get(b)}")
         elif k == "load":

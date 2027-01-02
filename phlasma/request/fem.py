@@ -27,7 +27,7 @@ from .chol import Chol
 DIRECT_MAX = 110000          # unknowns up to which the direct solve is simply taken. MY CHOICE from timings, 2 Jan 2027: a plain L bracket of 79 k, one element through its thickness in places, took the block Cholesky of chol.py 11 s and 1.4 GB, and CG 84 s (375 steps) on the same machine; 47 k in a bulky pillow block 7 s against 11 s, 29 k 4 s against 9 s
 THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
-DIRECT_THIN = 200000         # the same for a part with THIN or more of its nodes on the surface, where CG is at its worst and the factor stays small. MY CHOICE: a folded tray of 1.5 mm sheet, 156 k, took 3.3 s and 2.2 GB in all, and CG never got there
+DIRECT_THIN = 260000         # the same for a part with THIN or more of its nodes on the surface, where CG is at its worst and the factor stays small. MY CHOICE: a folded tray of 1.5 mm sheet, 156 k, took 3.3 s and 2.2 GB in all, and CG never got there
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
 # Seconds, 1 thread, shared machine: CG | SuperLU MMD_AT_PLUS_A | COLAMD. Neither always wins: the bulkier the part, the more a factorisation fills in; the thinner it is, the worse CG converges
 #   dev01 L bracket, no ribs   26 k    2.1 |  2.8 |  6.7        51 k   4.3 | 51 | 27
@@ -328,6 +328,7 @@ class Fem:
                     V.append(G.ravel() * e[c] * e[d])
         n = K.shape[0]
         A = (K + coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(n, n)).tocsr()).tocsc()
+        self.A, self.lu = A, None
         F = np.column_stack(cases)
         C, kp = (np.column_stack([p[0] for p in self.patches]), np.array([p[1] for p in self.patches])) if self.patches else (np.zeros((n, 0)), np.zeros(0))
         nc, m, self.pushes = F.shape[1], len(kp), [np.zeros(len(kp))] * F.shape[1]
@@ -351,6 +352,7 @@ class Fem:
             except np.linalg.LinAlgError:
                 lu, how = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), "SuperLU"
                 X = lu.solve(B)
+            self.lu = lu
             X += lu.solve(B - A @ X)                         # one step of iterative refinement: thin parts on weak springs are badly conditioned
             self.solver = how + (", CG stalled" if self.stalled else "")
             U, XC = [X[:, i] for i in range(nc)], X[:, nc:]
@@ -395,6 +397,84 @@ class Fem:
             self.pushes[i] = np.where(on, kp * w, 0.0)
         self.solver = f"pyamg SA + CG, {steps} steps"
         return U
+
+    def buckle(self, u, case=0, steps=80):
+        """the lowest factor on this load at which the part buckles, from (K + f Kg) x = 0 with Kg of the stress of the displacements u (linear, perfect shape, the load keeps its direction), or inf
+        when nothing in it is pressed enough. The wall patches that push in this case hold; the others don't. A mode that lives in the weak "drift" springs is the part turning on its
+        supports as a whole and not buckling: it is left out. None when the part is too large for the factorisation this needs. Lanczos on K^-1 Kg, the largest 1 / f"""
+        n = self.A.shape[0]
+        if n > (DIRECT_THIN if self.surface_share() > THIN else DIRECT_LAST):
+            return None
+        A, lu = self.A, self.lu
+        on = [(lam, p) for lam, p in zip(self.pushes[case], self.patches) if lam > 0]
+        if on:
+            C = csr_matrix(np.column_stack([math.sqrt(p[1]) * p[0] for _, p in on]))
+            A, lu = (A + C @ C.T).tocsc(), None
+        if lu is None:
+            try:
+                lu = Chol(A, self.X)
+            except np.linalg.LinAlgError:
+                lu = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+        p = self.p[self.conn[:, :4]]
+        J = p[:, 1:] - p[:, :1]
+        V, Gi = np.abs(np.linalg.det(J)) / 6, np.linalg.inv(J)
+        G = np.concatenate([-Gi.sum(2, keepdims=True), Gi], axis=2)              # (ne, c, a)
+        U, k = u[self.conn], np.zeros((len(V), 10, 10))
+        for q in range(4):                                                       # the 4-point rule
+            L = np.full(4, 0.1381966011250105)
+            L[q] = 0.5854101966249685
+            dN = np.zeros((10, 4))
+            for i in range(4):
+                dN[i, i] = 4 * L[i] - 1
+            for e, (a, b) in enumerate(_E):
+                dN[4 + e, a], dN[4 + e, b] = 4 * L[b], 4 * L[a]
+            D = np.einsum("ia,nca->nic", dN, G)
+            g = np.einsum("nid,nic->ndc", U, D)
+            e = (g + g.transpose(0, 2, 1)) / 2
+            s = 2 * self.mu * e + self.lam * np.einsum("ncc->n", e)[:, None, None] * np.eye(3)
+            k += np.einsum("nic,ncd,njd->nij", D, s, D, optimize=True) * (V / 4)[:, None, None]
+        I, Jx = np.broadcast_to(self.conn[:, :, None], k.shape), np.broadcast_to(self.conn[:, None, :], k.shape)
+        S_ = coo_matrix((-k.ravel(), (I.ravel(), Jx.ravel())), shape=(self.nn, self.nn)).tocsr()
+        KG = lambda x: (S_ @ x.reshape(-1, 3)).ravel()
+        x = lu.solve(np.random.default_rng(0).standard_normal((n, 1))).ravel()   # Lanczos in the product x . A y with every step made orthogonal again. It finds the ends of the spectrum first
+        x /= math.sqrt(x @ (A @ x))
+        Q, AQ, al, be, last = [x], [A @ x], [], [], None
+        for j in range(steps):
+            y = lu.solve(KG(Q[-1])[:, None]).ravel()
+            al.append(float(y @ AQ[-1]))
+            for _ in range(2):
+                y -= np.column_stack(Q) @ (np.column_stack(AQ).T @ y)
+            Ay = A @ y
+            be.append(math.sqrt(max(float(y @ Ay), 0.0)))
+            if be[-1] < 1e-12 * max(map(abs, al)):
+                break
+            if j >= 9 and j % 5 == 4:
+                w, Z = np.linalg.eigh(np.diag(al) + np.diag(be[:-1], 1) + np.diag(be[:-1], -1))
+                top = self._firm_modes(w[::-1], Z[:, ::-1], Q, AQ)
+                if last is not None and abs(top - last) < max(2e-3 * top, 2e-3):          # a factor of 500 is as good as none
+                    return 1.0 / top if top > 2e-3 else math.inf
+                last = top
+            Q.append(y / be[-1])
+            AQ.append(Ay / be[-1])
+        w, Z = np.linalg.eigh(np.diag(al) + np.diag(be[:len(al) - 1], 1) + np.diag(be[:len(al) - 1], -1))
+        top = self._firm_modes(w[::-1], Z[:, ::-1], Q, AQ)
+        return 1.0 / top if top > 2e-3 else math.inf
+
+    def _firm_modes(self, w, Z, Q, AQ):
+        """the largest positive 1 / f whose mode does not live in the weak springs, or 0"""
+        for m, z in zip(w, Z.T):
+            if m <= 0:
+                break
+            x = (np.column_stack(Q[:len(z)]) @ z).reshape(-1, 3)                 # x . A x = 1
+            weak = 0.0
+            for r, ks, name in self.springs:
+                if name[0] == "drift":
+                    y = np.einsum("qi,qic->qc", r.N, x[r.nodes])
+                    y = y if r.dir is None else (y @ r.dir)[:, None]
+                    weak += ks * float((r.w * r.s) @ (y ** 2).sum(1))
+            if weak < 0.5:
+                return float(m)
+        return 0.0
 
     def reactions(self, u, case=0):
         """[(name, force on the part, moment about the region's centroid, centroid)] of each support; the walls' pushes of load case number `case` last"""

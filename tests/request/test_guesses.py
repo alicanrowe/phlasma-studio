@@ -128,7 +128,8 @@ def test_a_load_in_the_middle_of_four_bolts_is_across(dx, ok):
     spec = {"interfaces": [{"id": "a", "role": "fixed", "kind": "bolt_pattern", "normal": "+z", "at": [0, 0, 12], "d_mm": 9, "count": 4, "layout": "rect", "dx": dx, "dy": 60.0 if ok else 16.0},
                            {"id": "b", "role": "load", "kind": "bolt_pattern", "normal": "-z", "at": [0, 0, 0], "d_mm": 10, "count": 1, "layout": "single"}], "loads": [{"on": "b", "force_n": [0, 0, 1500]}]}
     fact = {"fact": "load", "force_n": 1500, "direction": "across", "quote": "pushes up with 1.5 kN"}
-    assert all(x["ok"] for x in J.fact_rows(Box(100, 80, 12).solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)) is ok
+    shape = Box(100, 80, 12) if ok else Box(30, 30, 90)          # the post itself: square to a flat plate's face is "across" by the words of the facts prompt, whoever holds it
+    assert all(x["ok"] for x in J.fact_rows(shape.solid(), {"schema": "phlasma.facts/1", "facts": [fact]}, spec)) is ok
 
 
 @pytest.mark.parametrize("text,f,ok", [
