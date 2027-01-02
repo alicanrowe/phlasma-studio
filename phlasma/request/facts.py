@@ -148,6 +148,9 @@ def validate(facts, text, doubts=None):
                     and not any(t["k"] in "LS" and S._in(t, S.spans(str(f["quote"]), text)) for t in q) and S.spans(str(f["quote"]), text):          # "ten straight fins": slots with no size in the quoted words are listed as not checked
                 out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": "the slots have no stated size to measure"})
                 continue
+            if isinstance(f, dict) and f.get("fact") in FACTS and f.get("quote") and f.get("count") == 0 and not isinstance(f.get("count"), bool) and S.spans(str(f["quote"]), text):          # "no holes": nothing to find, and no reason to throw the rest away
+                out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": "says that there are none; no measurement looks for what should be missing"})
+                continue
             if isinstance(f, dict) and f.get("fact") in FACTS and f["fact"] not in ("load", "limit") and f.get("quote") and any(all(f.get(k) is None for k in g) for g in FACTS[f["fact"]][1]):          # "8 sided pocket" with the size elsewhere: nothing here to measure, and no reason to throw the rest away
                 out["unmeasured"].append({"quote": S._words(f["quote"], f"facts[{n}].quote"), "why": f"a {f['fact'].replace('_', ' ')} without a size to measure"})
                 left.append((n, f))
@@ -215,8 +218,13 @@ PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm")
 
 
 def allowed(word):
-    """the records one material word allows; a grade that is not on record allows its whole family"""
+    """the records one material word allows; a grade that is not on record allows none, since another grade is another material"""
     w = word.lower()
+    if matdb.GRADE.search(w):
+        try:
+            return matdb.family(w)
+        except KeyError:
+            return []
     for name in (w, *(["steel"] if re.match(r"s\d{3}|\w+ steel|10\d\d|41\d0", w) else ["aluminium"] if re.match(r"\d{4}$|alumin|alu", w) else ["delrin"] if w == "pom" else ["acrylic"] if re.match("plexi|perspex|pmma", w) else ["cfrp"] if w.startswith("carbon fib") else [])):
         try:
             return matdb.family(name)
@@ -225,8 +233,16 @@ def allowed(word):
     return []
 
 
+# a grade written beside its metal is one name: "aluminium 2024" asks for 2024, and the word aluminium may not let 6061 in
+_AL, _ST = r"(?:[25-8]0\d[1-9]|[5-8]\d[1-9]\d|7050|1[01]50)(?:[- ]?[th]\d+)?", r"(?:s\d{3}\w*|1[0-5][1-9]\d|4[1-3][1-9]\d|8620|en ?\d+\w?)"
+_NOT_SIZE = r"(?! ?(?:mm|cm|m|in|g|kg|n|lbs?|x|pcs|off)\b)"
+GRADED = re.compile(rf"\balumin\w* (?:alloy )?{_AL}\b{_NOT_SIZE}|\b{_AL} (?:alloy )?alumin\w*|\b{_ST} (?:\w+ )?steel\b|\bsteel {_ST}\b{_NOT_SIZE}|\b\d\d-\d(?: ?ph)? (?:stainless|steel)\b|\bstainless (?:steel )?\d\d-\d(?: ?ph)?\b", re.I)
+
+
 def materials(words):
-    return [m[0].lower() for m in METALS.finditer(words)]
+    whole = [(m.start(), m.end(), m[0].lower()) for m in GRADED.finditer(words)]
+    parts = [(m.start(), m.end(), m[0].lower()) for m in METALS.finditer(words)]
+    return [w for _, _, w in sorted(whole + [p for p in parts if not any(a < p[1] and p[0] < b for a, b, _ in whole)])]
 
 
 def same_material(spec, words):
@@ -234,7 +250,7 @@ def same_material(spec, words):
     named, key, free = materials(words), spec.get("material"), str(spec.get("material_name") or "").lower()
     if not named:
         return None
-    return any(key in allowed(w) if key else w in free or w.rstrip("e") in free for w in named)
+    return any(key in allowed(w) if key else w in free or w.rstrip("e") in free or (GRADED.fullmatch(w) and any(re.search(r"\d", t) and t in free for t in w.split())) for w in named)
 
 
 def _match(f, h):

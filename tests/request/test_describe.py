@@ -143,7 +143,7 @@ def test_a_material_without_a_record_is_refused_by_name():
     assert "no material record for 'copper'" in r["refused"] and not r["feedback"]
 
 
-@pytest.mark.parametrize("word, key, ok", [("S355", "S355", True), ("EN8 steel", "C45", True), ("6082", "6061_T6", True), ("stainless steel", "A36", False), ("steel", "304_annealed", False), ("brass or steel", "brass_C360", True), ("POM", "delrin", True), ("carbon fibre", "cfrp_plate", True), ("red", "PLA", None)])
+@pytest.mark.parametrize("word, key, ok", [("S355", "S355", True), ("EN8 steel", "C45", False), ("6082", "6082_T6", True), ("6082", "6061_T6", False), ("stainless steel", "A36", False), ("steel", "304_annealed", False), ("brass or steel", "brass_C360", True), ("POM", "delrin", True), ("carbon fibre", "cfrp_plate", True), ("red", "PLA", None)])
 def test_material_words(word, key, ok):
     assert F.same_material({"material": key}, word) is ok
 

@@ -626,17 +626,22 @@ class _Checker:
         for c in self.M.cyls:
             if c["arc_deg"] < 350:
                 continue
-            lo, hi = None, None          # the walls stand at the two ends of the floor and look at each other
+            lo, hi, rc = None, None, 0.0          # the walls stand at the two ends of the floor and look at each other, a cutter's corner radius out when there is one
+            corner = max((x["r"] for x in self.M.tori if x["r"] and x["r"] < c["length"]), default=0.0)
             for p in self.M.planes:
                 s = float(p["n"] @ c["axis"])
                 if abs(s) > 1 - 1e-6:
-                    lo = p if s > 0 and abs(p["w"] - c["lo"]) < 0.02 else lo
-                    hi = p if s < 0 and abs(-p["w"] - c["hi"]) < 0.02 else hi
+                    near = lambda x: min((abs(x - r), r) for r in (0.0, corner))
+                    a, b = near(c["lo"] - p["w"]), near(-p["w"] - c["hi"])
+                    if s > 0 and a[0] < 0.02 and (lo is None or p["w"] > lo["w"]):
+                        lo, rc = p, max(rc, a[1])
+                    if s < 0 and b[0] < 0.02 and (hi is None or p["w"] > hi["w"]):
+                        hi, rc = p, max(rc, b[1])
             if lo is None or hi is None:
                 continue
             u, v = basis(c["axis"])
-            r, w = c["d"] / 2 + (0.05 if c["kind"] == "boss" else -0.05), c["length"]
-            mid = c["at"] + c["axis"] * ((c["lo"] + c["hi"]) / 2 - float(c["at"] @ c["axis"]))
+            r, w = c["d"] / 2 + (1 if c["kind"] == "boss" else -1) * (0.05 + rc), -hi["w"] - lo["w"] if rc else c["length"]
+            mid = c["at"] + c["axis"] * ((lo["w"] - hi["w"]) / 2 - float(c["at"] @ c["axis"]))
             steps = [(mid + r * (math.cos(t) * u + math.sin(t) * v) + c["axis"] * k) for t in (0.3, 2.4, 4.5) for k in (0, w / 2 + 0.05, -w / 2 - 0.05)]
             if [self.M.inside(x) for x in steps] == [False, True, True] * 3:          # air over the floor, metal beyond both walls
                 out.append({"w": float(w), "at": mid, "n": c["axis"], "area": float(lo["area"]), "a": (u, math.pi * c["d"], 0), "b": (v, math.pi * c["d"], 0)})
@@ -795,7 +800,7 @@ class _Checker:
                 at = [a / np.linalg.norm(a) for a in at if np.linalg.norm(a) > 0.5]
                 turned += [deg(a @ b) for a, b in itertools.combinations(at[:40], 2)] if len(turned) < 5000 else []
         A = turned + [x for a, b in itertools.combinations(ps, 2) for x in (deg(a @ b), 180 - deg(a @ b))]
-        A += [x for h in hs for p in ps for x in (deg(abs(h @ p)), 90 - deg(abs(h @ p)))] + [deg(abs(a @ b)) for a, b in itertools.combinations(hs, 2)]
+        A += [x for h in hs for p in ps for x in (deg(abs(h @ p)), 90 - deg(abs(h @ p)))] + [x for a, b in itertools.combinations(hs, 2) for x in (deg(abs(a @ b)), 180 - deg(abs(a @ b)))]
         for c in self.M.faces:
             if c.geom_type.name == "CONE":
                 from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -811,7 +816,7 @@ class _Checker:
         m = re.search(r"(?:d|dia|diameter|ø)?\s*=?\s*(\d+(?:\.\d+)?)", t) if re.search(r"d\s*=|\d", t) else None
         kind = re.match(r"[a-z]+", re.sub(r"^(the )?((threaded|tapped|clearance) )?", "", t))
         kind = kind[0] if kind else ""
-        scr = re.search(r"\b(m\d+(?:\.\d+)?|#\d+|\d+/\d+)", t)
+        scr = re.search(r"(?<![\w#])(m\d+(?:\.\d+)?|#\d+|\d+/\d+)", t)
         C = self.M.cyls
         if _GROUP.search(t):
             return [(c, a, None) for c, a in self._groups()], []
@@ -932,6 +937,25 @@ class _Checker:
                 out += [h] + [x for p in wide if p["n"] @ e["n"] > 1 - 1e-6 for x in [float(e["w"] - p["w"])] if abs(x - (h - t)) < 0.02]
         return out
 
+    def _legs(self):
+        """lengths of the legs of an angle: from a narrow end face to the line where a wide face of its leg meets a wide face of the other, drawn on past the bend"""
+        A, out = self.M.planes, []
+        big = max((p["area"] for p in A), default=0.0)
+        wide = [p for p in A if p["area"] > 0.15 * big]
+        for e in A:
+            if e["area"] > 0.3 * big:
+                continue
+            for q in wide:
+                if abs(q["n"] @ e["n"]) > 1e-6:
+                    continue
+                for p in wide:
+                    x = np.cross(q["n"], p["n"])
+                    if np.linalg.norm(x) < 0.05 or abs(x @ e["n"]) > 1e-6:
+                        continue
+                    c = np.linalg.solve(np.array([q["n"], p["n"], x / np.linalg.norm(x)]), [q["w"], p["w"], 0.0])
+                    out.append(float(e["w"] - c @ e["n"]))
+        return [d for d in out if d > 1e-3]
+
     def f_distance(self, f):
         rng = _range(f)
         if rng is None or not f.get("from") or not f.get("to"):
@@ -956,6 +980,10 @@ class _Checker:
                     for g, c in itertools.product(self.M.gaps(), self.M.cyls):
                         if c["kind"] == "hole" and 80 <= c["arc_deg"] < 350 and abs(c["d"] - g["w"]) < 0.02 and abs(c["axis"] @ g["n"]) < 1e-6 and abs((c["at"] - g["at"]) @ g["n"]) < 0.02:
                             D += [float(np.linalg.norm(np.cross(a[0] - c["at"], c["axis"]))) for a in L if abs(a[1] @ c["axis"]) > 1 - 1e-6]
+        if re.search(r"\b(start|begin)(s|ing)?\b", str(f.get("quote") or ""), re.I):          # "starting 3 in from one end": to the slot's near wall, not its middle
+            for e, L, Q in ((f["to"], la, pa), (f["from"], lb, pb)):
+                if re.match(r"(the )?(slot|gap|notch|pocket|groove|channel)\b", str(e).strip(), re.I):
+                    D += [abs(float(p["w"] - g["at"] @ p["n"])) - g["w"] / 2 for g in self.M.gaps() for p in Q if abs(g["n"] @ p["n"]) > 1 - 1e-6]
         if re.search(r"\b(lowest|deepest|highest|nearest|closest|furthest|farthest)\b|\b(bottom|end|root|floor|tip)\b", str(f.get("quote") or ""), re.I):          # to the end of a slot, not its middle
             for e, L in ((f["to"], la), (f["from"], lb)):
                 if re.match(r"(the )?(slot|gap|notch|pocket)\b", str(e).strip(), re.I):
@@ -979,6 +1007,9 @@ class _Checker:
         if any(e.startswith("edge") for e in ends) and pa and pb and re.search(r"\bedge\b", str(f.get("quote") or ""), re.I):
             D += self._edge_heights()                        # "thin edge 5 mm" is how high the edge is
             note += ", and the heights of narrow edge faces"
+        if pa and pb and re.search(r"\b(legs?|arms?|wings?|flanges?|sides?)\b", str(f.get("quote") or ""), re.I):
+            D += self._legs()                                    # "each leg 60 long" of a bent strip, whatever the angle: from its end to where the faces of the two legs would meet
+            note += ", and the legs of an angle from end to corner"
         if (pa or pb) and not any(rng[0] <= d <= rng[1] for d in D):          # "15 mm each end", "between the grooves": to small faces too, a shoulder or the wall of a groove
             tiny = [p for p in self.M.planes if 0.25 < p["area"] <= 0.003 * self.M.area]
             D += [abs(float(p["w"] - a[0] @ p["n"])) for a in la + lb if a[2] is None for p in tiny if abs(a[1] @ p["n"]) < 1e-6]

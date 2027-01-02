@@ -917,7 +917,7 @@ def build(job, params=None, fast=False):
                 for i, g in enumerate(groups):
                     now = _body(was - g if cut else was + g)
                     did, was = abs(now.volume - was.volume), now
-                    same = abs(did - per) <= 1e-3 * per
+                    same = abs(did - per) <= (1e-3 if f["type"] == "pattern_linear" else 0.03) * per          # round a curved wall the kernel's volume of one cut differs by up to 2 % from copy to copy; a copy that runs off the body differs by far more
                     if did < 1e-6 and not f.get("allow_overlap") or not f.get("uneven") and not same:
                         why = (f"feature {fid}: copy {i + 2} of {len(groups) + 1} {'removes' if cut else 'adds'} " + ("no material" if did < 1e-6 else f"{did:.3f} mm3") +
                                f" where {f['of']!r} {'removed' if cut else 'added'} {per:.3f}: it misses or runs off the body, or overlaps another copy "

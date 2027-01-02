@@ -561,6 +561,11 @@ class _Given:
         k = int(np.argmax(np.abs(axis)))
         return abs(axis[k]) > 1 - 1e-6 and abs(self.size.get("xyz"[k], -1) - L) < TOL or self._dim(L, r"thick|length|long|depth|deep|height|tall|high")
 
+    def spans(self, L):
+        """True when a length is a sum of two or three of the person's own numbers, one of them perhaps twice: "100 between the shoulders, both ends 6 long" is 112 """
+        v = sorted({round(x, 6) for w, x in self.dims if x > 0})
+        return any(abs(a + k * b - L) < TOL for a in v for b in v if a != b for k in (1, 2)) or any(abs(a + b + c - L) < TOL for a, b, c in itertools.combinations(v, 3))
+
     def wall(self, t):
         return any(abs(v - t) < TOL for v in self.size.values()) or self._dim(t, r"thick|wall|sheet|gauge|plate|shim|^t\b")
 
@@ -626,7 +631,7 @@ def _process(M, mat, process, spec, cand):
         deep = max(holes, key=lambda h: M.drill_depth(h) / h["d"], default=None)
         both = deep is not None and M.drill_depth(deep) < deep["length"]
         out.append(_rule("hole depth", M.drill_depth(deep) / deep["d"] if deep else 0.0, 10.0, "<=", "x d", f"deepest drilling over its diameter; typical limit 10 d, {HUBS}" + ("; open at both ends, so drilled half way from each" if both else ""),
-                         "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and (G.along(deep["length"], deep["axis"]) or G.value(deep["length"], deep["d"] / 2)) else ""))
+                         "Can a normal drill reach?", f"the hole's {deep['d']:g} mm and its {deep['length']:g} mm length were asked for" if deep and G.bore(deep["d"]) and (G.along(deep["length"], deep["axis"]) or G.value(deep["length"], deep["d"] / 2) or both and G.spans(deep["length"])) else ""))
         ic = M.inside_corners()
         roots, teeth = M.tooth_roots(ic)
         ways = M.keyways([c for i, c in enumerate(ic) if i not in roots])

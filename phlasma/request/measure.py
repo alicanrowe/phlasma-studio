@@ -227,13 +227,23 @@ class Measured:
         return sorted(out, key=lambda x: x[0])
 
     def mouth(self, h, n):
-        """offset along n of the outermost end of a hole's whole stepped run (bore plus any counterbore or countersink on the same axis)"""
+        """offset along n of the outermost end of a hole's whole stepped run (bore plus any counterbore or countersink on the same axis). The run ends at open air: the hole in line with it in the other cheek of a fork
+        opens on its own faces"""
         n, run = np.asarray(n, float), []
         for c in self.cyls:
             if c["kind"] == "hole" and abs(c["axis"] @ h["axis"]) > 1 - 1e-6 and np.linalg.norm(c["at"] - h["at"]) < 0.02:
                 s = float(c["axis"] @ n)
-                run.append(max(s * c["lo"], s * c["hi"]))
-        return max(run)
+                run.append((*sorted((s * c["lo"], s * c["hi"])), c["d"], c is h))
+        run.sort(key=lambda x: x[:2])
+        i = next((k for k, x in enumerate(run) if x[3]), 0)
+        top, u = run[i][1], basis(h["axis"])
+        for lo, hi, d, _ in run[i + 1:]:
+            if lo > top + 0.05:                                  # no cylinder between them: the slope of a step, or air
+                p = h["at"] + n * ((lo + top) / 2 - h["at"] @ n)
+                if max(self.rays([p] * 4, [u[0], -u[0], u[1], -u[1]])[0]) > max(d, h["d"]):
+                    break
+            top = max(top, hi)
+        return top
 
     def sunk(self, h):
         """{"csk": largest cone diameter on the hole's axis, "cbore": largest larger coaxial hole diameter}"""
@@ -451,6 +461,10 @@ class Measured:
                         for s in (1, -1):
                             d, _ = self.rays(P, [s * E] * 5)
                             near = d[d < half + w + 1e-3]        # a floor or an end: no farther out than the walls reach, round ends allowed for
+                            if len(near) < 3:                    # a finger notch in the middle of that end: closed when it is closed on both sides of the notch, equally far out
+                                d = np.stack([self.rays([x + k * w * p["n"] for x in P], [s * E] * 5)[0] for k in (0.35, -0.35)])
+                                if (np.sort(d)[:, 2] < half + w + 1e-3).all() and abs(np.median(d[0]) - np.median(d[1])) < 0.02:
+                                    near = d[0]
                             ends.append((float(np.median(near)), 0) if len(near) >= 3 else (half, 1))
                         r[k] = (E, ends[0][0] + ends[1][0], ends[0][1] + ends[1][1])
                     out.append(r)
@@ -505,7 +519,32 @@ class Measured:
         w = self.walls()
         if w and w[0]["t"] <= t[k] + 0.03:                    # a flat pair is exact, a ray is good to the tessellation
             return w[0]["t"], None, len(P)
-        return float(t[k]), P[k].tolist(), len(P)
+        best, at = math.inf, k                                # a curved wall is thinner in its facets than in truth: the thinnest few once more on the surfaces themselves
+        for j in np.argsort(t)[:60]:
+            if t[j] >= best:
+                break
+            x = self._through(P[j], D[j], float(t[j]))
+            if x < best:
+                best, at = x, int(j)
+        if w and w[0]["t"] <= best + 0.03:
+            return w[0]["t"], None, len(P)
+        return float(best), P[at].tolist(), len(P)
+
+    def _through(self, p, d, t):
+        """metal along the line through p (a point within a facet's depth of the surface) in direction d, between the true surfaces nearest to p and to p + t d; t when the line does not meet both"""
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+        if not hasattr(self, "_exact"):
+            self._exact = IntCurvesFace_ShapeIntersector()
+            self._exact.Load(self.solid.wrapped, 1e-6)
+        slack = 0.5
+        self._exact.Perform(gp_Lin(gp_Pnt(*map(float, p)), gp_Dir(*map(float, d))), -slack, t + slack)
+        w = sorted(self._exact.WParameter(i + 1) for i in range(self._exact.NbPnt())) if self._exact.IsDone() else []
+        if len(w) < 2:
+            return t
+        a = min(w, key=abs)
+        b = min((x for x in w if x > a + 1e-4), key=lambda x: abs(x - t), default=None)
+        return t if b is None or abs(a) > 0.3 or abs(b - t) > 0.3 else float(b - a)
 
     # ------------------------------------------------------------ inside corners
     def _edges2(self):

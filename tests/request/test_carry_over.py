@@ -138,8 +138,21 @@ def test_a_fact_without_its_size_does_not_sink_the_rest():
         F.validate({"schema": F.SCHEMA, "facts": [{"fact": "load", "quote": "a load", "direction": "up"}]}, "a load")
 
 
-def test_aluminium_without_its_own_record():
+@pytest.mark.parametrize("text, key, name, ok", [
+    ("bracket in aluminium 6082", "6061_T6", None, False), ("bracket in aluminium 6082", "6082_T6", None, True), ("2024 aluminium arm", "6061_T6", None, False), ("2024 aluminium arm", None, "2024-T3", True),
+    ("S275 steel plate", "A36", None, False), ("S355JR structural steel", "S355", None, True), ("17-4 stainless lever", "304_annealed", None, False), ("aluminium 2050 mm long", "6061_T6", None, True),
+    ("aluminium bracket for an S355 beam", "6061_T6", None, True), ("1000 steel plates", "A36", None, True), ("6061-T6 aluminium", "6061_T6", None, True)])
+def test_the_grade_beside_the_metal_decides(text, key, name, ok):
+    assert F.same_material({"material": key, "material_name": name}, text.lower()) is ok
+
+
+def test_a_grade_is_never_swapped_for_another():
+    """a 6082 bracket came out in 6061 on the sixth unseen set: a grade has its own record or is refused"""
     from phlasma.request import matdb
-    assert "6061_T6" in matdb.family("6082") and "A36" not in matdb.family("6082")
+    assert matdb.family("aluminium 6082-T6") == ["6082_T6"] and matdb.family("6063") == ["6063_T6"]
+    assert {"6061_T6", "6082_T6"} <= set(matdb.family("3 mm aluminium plate")) and "A36" in matdb.family("mild steel")
+    for w in ("2024", "aluminium 2024", "6005 aluminium", "S275 steel", "4130 steel", "17-4 stainless", "spring steel", "hardened steel"):
+        with pytest.raises(KeyError):
+            matdb.family(w)
     with pytest.raises(KeyError):
         matdb.family("unobtainium")

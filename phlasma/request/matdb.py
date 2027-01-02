@@ -42,6 +42,8 @@ MATERIALS = {
     "5052_H32": _m("metal", 70300, 0.33, 193, 228, 2.68, "Aluminum Association typical values as printed in " + _AERO, "same sheet"),
     "7075_T6": _m("metal", 71700, 0.33, 503, 572, 2.81, "Aluminum Association typical values, quickparts.com Aluminum-7075.pdf (yield, E, density); ultimate 572 is the textbook typical value, not re-read and not used by a check",
                   "same sheet", checked="extract"),
+    "6082_T6": _m("metal", 70000, 0.33, 240, 275, 2.70, "6082-T6/T651 plate, BS EN 485-2 minimums: proof 255 MPa from 6 to 12.5 mm, 240 from 12.5 to 150, ultimate 300 / 295 / 275: aalco.co.uk 6082-T6~T651 Plate data sheet (read 2 Jan 2027); the lowest is used. E 70 GPa, 2.70 there as well", "as 6061 (0.33)"),
+    "6063_T6": _m("metal", 69500, 0.33, 160, 195, 2.70, "6063-T6 extrusions, BS EN 755-2 minimums: proof 170 MPa up to 150 mm bar and 10 mm walls, 160 above, ultimate 215 / 195: rightonblackburns.co.uk 6063 T6 Bar Extrusion (read 2 Jan 2027); the lower is used. E 69.5 GPa, 2.70: aalco.co.uk 6063 T6 (extract)", "as 6061 (0.33)"),
     "304_annealed": _cad("304_annealed", 0.29, "MatWeb derived 304 datasheet, scribd.com/document/433137610 (0.29, extract)"),
     "316_annealed": _m("metal", 193000, 0.28, 205, 515, 8.0, "upmet.com 316-316l.pdf (annealed minimum yield 30 ksi = 205 MPa); E 193 GPa AK Steel and MatWeb sheets; ultimate 515 is the usual ASTM A240 minimum, not re-read and not used by a check",
                        "rolledalloys.com 316/316L data sheet (0.28)", checked="extract"),
@@ -74,6 +76,7 @@ MATERIALS = {
     "PETG": _printed(1400, 0.38, 30.0, 47.0, 1.27, "Prusament PETG technical data sheet v1.0 (ISO 527-1 printed specimens, 100 % infill): yield 47 flat, 50 on edge, 30 +- 5 upright; E 1.5 flat, 1.4 GPa upright", MY + ": 0.38, no measured value found for printed PETG"),
     "ABS": _printed(1590, 0.35, 32.0, 41.0, 1.05, "Bambu ABS technical data sheet V2.0: tensile strength 41 flat, 32 +- 2 upright; E is the BENDING modulus upright, 1590 (its tensile modulus, 3800, is not believable for ABS)", "Machinery's Handbook 31st ed., unfilled ABS 0.35 (extract)",
                     basis="break"),
+    "ASA": _printed(1650, 0.35, 31.0, 37.0, 1.05, "Bambu ASA technical data sheets: V3.0 tensile strength 37 +- 3 flat, 31 +- 4 upright (polyalkemi.no, extract; V2.0 says 52 and 35, so the lower is used); V2.0 (additive-x.com, read 2 Jan 2027) density 1.05, E is the BENDING modulus upright, 1650 (tensile 2120)", "as ABS (0.35)", basis="break"),
     "nylon_PA6": _printed(660, 0.39, 13.7, 34.3, 1.12, "Polymaker PolyMide CoPA (PA6/66) technical data sheet V5.5, the WET (moisture conditioned) row: tensile strength 34.3 flat, 13.7 +- 1.2 upright, E 724 / 660. Dry it is 78.0 / 45.8 MPa, but nylon does not stay dry",
                           "nylon 6.6, Callister via amesweb.info/Materials/Poissons_Ratio_of_Polymers.aspx (0.39, extract)", basis="break"),
     # ------------------------------------------------------------ wood
@@ -85,10 +88,10 @@ MATERIALS = {
 
 # everyday names -> key. A bare family name takes the commonest grade; `resolve` says so, so that the caller can list it in `assumed`.
 ALIASES = {
-    "aluminium": "6061_T6", "aluminum": "6061_T6", "6061": "6061_T6", "5052": "5052_H32", "7075": "7075_T6", "stainless": "304_annealed", "stainless steel": "304_annealed", "304": "304_annealed",
+    "aluminium": "6061_T6", "aluminum": "6061_T6", "6061": "6061_T6", "5052": "5052_H32", "6082": "6082_T6", "6063": "6063_T6", "7075": "7075_T6", "stainless": "304_annealed", "stainless steel": "304_annealed", "304": "304_annealed",
     "316": "316_annealed", "316l": "316_annealed", "1018": "1018_cold_drawn", "steel": "A36", "mild steel": "A36", "low carbon steel": "A36", "a36": "A36", "sheet steel": "A1008_CS", "cold rolled steel": "A1008_CS",
     "cold rolled sheet": "A1008_CS", "a1008": "A1008_CS", "4140": "4140_annealed", "brass": "brass_C360", "360 brass": "brass_C360", "c360": "brass_C360", "titanium": "Ti_6Al_4V", "ti-6al-4v": "Ti_6Al_4V",
-    "delrin": "delrin", "acetal": "delrin", "pom": "delrin", "acrylic": "acrylic_cast", "plexiglass": "acrylic_cast", "pmma": "acrylic_cast", "pla": "PLA", "petg": "PETG", "abs": "ABS", "nylon": "nylon_PA6", "pa6": "nylon_PA6",
+    "delrin": "delrin", "acetal": "delrin", "pom": "delrin", "acrylic": "acrylic_cast", "plexiglass": "acrylic_cast", "pmma": "acrylic_cast", "pla": "PLA", "petg": "PETG", "asa": "ASA", "abs": "ABS", "nylon": "nylon_PA6", "pa6": "nylon_PA6",
     "s235": "S235", "s235jr": "S235", "s355": "S355", "s355j2": "S355", "s355jr": "S355", "c45": "C45", "c45e": "C45", "1045": "C45", "galvanised": "galvanised_CS", "galvanized": "galvanised_CS", "galvanised steel": "galvanised_CS",
     "galvanized steel": "galvanised_CS", "galvanised sheet": "galvanised_CS", "galvanized sheet": "galvanised_CS", "galvanised steel sheet": "galvanised_CS", "galvanized steel sheet": "galvanised_CS", "dx51d": "galvanised_CS",
     "bronze": "bronze_C932", "bearing bronze": "bronze_C932", "sae 660": "bronze_C932", "c932": "bronze_C932", "c93200": "bronze_C932", "carbon fibre": "cfrp_plate", "carbon fiber": "cfrp_plate", "carbon fibre plate": "cfrp_plate",
@@ -102,9 +105,9 @@ TOO_WIDE = {"plastic": "say which plastic: printed PLA, PETG, ABS or nylon, or m
             "composite": "say which composite: carbon fibre plate is on record"}
 # a bare family name in a request is met by any of these
 GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235"),
-          "aluminium": ("6061_T6", "5052_H32", "7075_T6"), "stainless": ("304_annealed", "316_annealed")}
+          "aluminium": ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6"), "stainless": ("304_annealed", "316_annealed")}
 GROUPS.update({"stainless steel": GROUPS["stainless"], "aluminum": GROUPS["aluminium"], "aluminium alloy": GROUPS["aluminium"], "aluminum alloy": GROUPS["aluminium"], "alu": GROUPS["aluminium"], "carbon steel": GROUPS["steel"],
-               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "nylon_PA6"), "wood": ("birch_ply", "white_oak")})
+               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "ASA", "nylon_PA6"), "wood": ("birch_ply", "white_oak")})
 PROCESSES = {"composite": ("laser", "cnc"), "metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
 
 
@@ -122,6 +125,10 @@ def resolve(name):
     return key
 
 
+# words that ask for one grade: a family's other grades may not stand in for it when it is not on record
+GRADE = re.compile(r"(?<![a-z0-9.])(?:[1-8]\d{3}|s\d{3}\w*|en ?\d+\w*|\d\d-\d(?: ?ph)?|4[1-4]\d\w?|hardened|spring|tool|maraging|weathering)(?![a-z0-9])")
+
+
 def family(words):
     """every key that would satisfy a request's words ("black ABS", "steel", "6061 aluminium plate"): all of a bare family, one for a grade. KeyError when they name nothing on record"""
     low = " ".join(re.findall(r"[a-z0-9.-]+", str(words).lower()))
@@ -130,12 +137,14 @@ def family(words):
     if str(words) in MATERIALS:
         return [str(words)]
     hit = [(n in GROUPS, -len(n), v) for n, v in keys.items() if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", low.replace("_", " "))]
-    if not hit and re.search(r"(?<![a-z0-9])(?:[5-7]0\d\d|[5-7][1-4]\d\d|20[12]\d)(?![0-9])", low) and not re.search(r"steel|stainless|brass|bronze", low):          # 6082, 6063: a wrought aluminium by its number, with no record of its own; the spec names the record used instead, and why
-        return list(GROUPS["aluminium"])
     if not hit:
         resolve(words)                                           # its KeyError says what is on record
         return [resolve(words)]
-    return list(min(hit)[2])                                     # a grade beats a family, the longer name beats the shorter
+    best = min(hit)
+    odd = GRADE.search(low) if best[0] else None
+    if odd:
+        raise KeyError(f"no material record for the grade {odd[0]!r} in {str(words)!r}, and another grade would be a different material; known: {', '.join(best[2])}")
+    return list(best[2])                                     # a grade beats a family, the longer name beats the shorter
 
 
 def get(name):

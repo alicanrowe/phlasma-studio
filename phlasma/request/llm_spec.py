@@ -349,8 +349,9 @@ def _words(spec, text):
     for t in S.readings(text):
         if t["k"] == "K" and spec["loads"] and not re.search(_ASIDE, low):
             mine = [w["force_n"] for w in spec["loads"] if w.get("force_n") and S._close(math.hypot(*w["force_n"]), t["v"] / 1000 * S.G0)]
-            push = re.search(_PUSH, low)                     # "I put 100 lb on the end of it": a push, whose direction the words or the part give, where the pound is as often a force
-            if mine and not any(v[2] < 0 for v in mine) and not (push and re.search(r"lb|pound|#", t["raw"], re.I)):
+            hung = re.search(r"\bhandle\b|\bcarry(?:ing)?\b|\blifting\b", low) and re.search(r"\bhangs?\b|\bhung\b|\bcarr(?:y|ies|ying)\b|\blift", low)          # the hand holds the part up and the weight hangs on its fixed side: seen from there the grip is pulled up
+            push = hung or re.search(_PUSH, low)                     # "I put 100 lb on the end of it": a push, whose direction the words or the part give, where the pound is as often a force
+            if mine and not any(v[2] < 0 for v in mine) and not (push and (hung or re.search(r"lb|pound|#", t["raw"], re.I))):
                 hard.append(f"{t['raw']!r} is a weight, so its force points down: [0, 0, -F]")
     for n in range(len(spec["loads"])):
         for a in spec["assumed"]:

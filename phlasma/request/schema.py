@@ -503,7 +503,8 @@ def _feature(f, n, vals, earlier):
             if f.get(k) is not None:
                 _words(f[k], f"{key}.{k}")
     c.done()
-    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid, **({} if f.get("quote") or f.get("why") else {"why": NO_WHY})}, num
+    return {**{k: copy.deepcopy(v) for k, v in f.items() if v is not None}, "id": fid, **({} if f.get("quote") or f.get("why") else {"why": NO_WHY}),
+            **({"optional": True} if t in ("fillet", "chamfer") and not f.get("quote") and f.get("optional") is None else {})}, num          # a rounding the reader added on its own may be left off where there is no edge for it; the judge sees the corner as it is
 
 
 def _edges(v, key, earlier):
@@ -1032,7 +1033,7 @@ def readings(text):
             if frac:
                 t["vals"].add(v * 25.4)
         elif t["k"] == "L" and t["u"] in ("foot", "feet", "in") and isinstance(n, (int, float)):          # "a 40 x 40 foot": the noun, not the unit
-            t["vals"] |= {n} if t["u"] != "in" or re.match(r"\s+(?:from|between|towards?)\b", text[b:]) and any(x["k"] == "L" and x["u"] == "mm" for x in out) else set()          # "13 in from the tip" in a request in mm
+            t["vals"] |= {n} if t["u"] != "in" or re.match(r"\s+(?:from|between|towards?|depth|width|height|length|diameter|total|all|each|every|line)\b", text[b:]) and any(x["k"] == "L" and x["u"] == "mm" for x in out) else set()          # "13 in from the tip" in a request in mm
         elif t["k"] == "J":
             t["vals"] |= {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t["raw"])}
         elif t["k"] == "E":
@@ -1062,7 +1063,8 @@ _BAND = re.compile(r"(?:give or take|plus or minus|plus/minus|\+\s?/?\s?-|\u00b1
 def mass_band(text):
     """(least, most) grams when the request wants a part to weigh so much with a play either way ("weigh 150 g, give or take 5", "1 kg (3 percent either way is fine)"), or None"""
     for t in quantities(text):
-        if t["k"] == "K" and isinstance(t["v"], (int, float)) and re.search(r"\bweigh(?:s|ing|t)?\b|\bmass\b", text[max(0, t["a"] - 60):t["a"] + 60], re.I):
+        if t["k"] == "K" and isinstance(t["v"], (int, float)) and (re.search(r"\bweigh(?:s|ing|t)?\b|\bmass\b", near := _BAND.sub(" ", text[max(0, t["a"] - 60):t["a"] + 60]), re.I)
+                                                                       or not re.search(r"\b(?:loads?|hold|holds|holding|carr(?:y|ies)|supports?|hang\w*|lift\w*|push\w*|pull\w*|force|bears?|rated|tak(?:e|es)|on (?:it|top))\b", near, re.I)):
             m = _BAND.search(text, t["b"], t["b"] + 45)
             if m:
                 n, u = float(m[1] or m[3]), (m[2] or m[4] or "").lower()
