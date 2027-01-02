@@ -212,7 +212,7 @@ def recover(V, F, real_flats=False, free=True):
         p, _ = _place(kind, x)
         off = np.linalg.norm(p - x, axis=1).reshape(-1, 3).max(axis=1)
         _, n = _place(kind, C[s])
-        return (off < loose * (grain + FIT * np.minimum(wide[s] ** 2 / (8 * _radius(kind)), _radius(kind)))) & (np.abs(np.einsum("ij,ij->i", n, N[s])) > math.cos(math.radians(0.55 * MAX_STEP)))
+        return (off < loose * (grain + FIT * np.minimum(wide[s] ** 2 / (8 * _radius(kind)), _radius(kind)))) & (np.abs(np.einsum("ij,ij->i", n, N[s])) > math.cos(math.radians(0.9 * MAX_STEP)))
 
     def grow(kind, seed):
         for again in range(3):
@@ -249,6 +249,7 @@ def recover(V, F, real_flats=False, free=True):
         np.maximum.at(bend, f[smooth], turn[smooth])
         np.maximum.at(bend, g[smooth], turn[smooth])
         flat_area = np.bincount(plane_of, A)[plane_of]
+        mid = np.stack([np.bincount(plane_of, A * C[:, i]) for i in range(3)], axis=1)[plane_of] / flat_area[:, None]  # of a strip of a cone lies on its line of symmetry, of half a strip not
         M = np.einsum("fi,fj->fij", N, N)  # do the normals round a facet leave one plane?
         both = connected_components(coo_matrix((np.ones(flat.sum()), (f[flat], g[flat])), shape=(nf, nf)), directed=False)[1]
         T = np.zeros((both.max() + 1, 3, 3))
@@ -276,7 +277,7 @@ def recover(V, F, real_flats=False, free=True):
                 if len(x) < 8:
                     continue
                 best = None
-                for kind in (_ball(x), _turned(x, C[s], N[s], A[s])):
+                for kind in (_ball(x), _turned(x, mid[s], N[s], A[s])):
                     if kind is None or not _radius(kind) < 50 * size:
                         continue
                     for again in range(2):
