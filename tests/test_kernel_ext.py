@@ -160,3 +160,21 @@ def test_too_tight_reads_the_curvature_on_the_side_of_the_ball():
     pad = build({**BOX, "size": [40, 40, 5]}, {"id": "c", "type": "cylinder", "base": [20, 20, 5], "axis": "+z", "d": 10, "length": 10})["solid"]
     foot = [x for x in F.select_edges(pad, {}, {}) if x[0].geom_type.name == "CIRCLE" and abs(x[0].center().Z - 5) < 1e-6]
     assert len(foot) == 1 and not R.too_tight(foot[0], 50)          # outside a boss the ball rolls round it, however large
+
+
+def test_nothing_left_is_put_to_points(monkeypatch):
+    """the kernel has answered "no shared metal" for two bodies that share plenty: a point inside both settles it; a body really cut away stays gone"""
+    from build123d import Box, Pos
+    block, there, away = Box(20, 20, 20), Pos(8, 0, 0) * Box(10, 10, 10), Pos(40, 0, 0) * Box(10, 10, 10)
+    assert not KX.gone(block, there) and KX.gone(block, away)
+    monkeypatch.setattr(KX, "_raw", lambda *a: None)
+    assert not KX.gone(block, there) and KX.gone(block, away)
+
+
+def test_a_body_whose_inside_the_kernel_cannot_tell_is_seen(monkeypatch):
+    """right volume, valid, meshes, and yet every later cut finds nothing in it: a point just behind a face must be inside"""
+    from build123d import Box, Cylinder
+    part = (Box(30, 20, 10) - Cylinder(4, 10)).solids()[0]
+    assert not KX.lost(part)
+    monkeypatch.setattr(KX, "inside", lambda shape, p: False)          # what the kernel answered for a bracket with 146 rounds
+    assert KX.lost(part) and KX.settled(part) == (None, KX.LOST)

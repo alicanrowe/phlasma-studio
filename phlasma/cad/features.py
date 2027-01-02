@@ -1191,8 +1191,7 @@ def build(job, params=None, fast=False):
             fid = hist[i]["id"]
             if any(made.get(h["id"], {}).get("cut") for h in hist[i + 1:]):
                 tool = made[fid]["tools"][0]
-                left = solid & tool
-                if sum(s.volume for s in (left.solids() if left else [])) <= 1e-6 * tool.volume:
+                if KX.gone(solid, tool):
                     ok, err = False, f"feature {fid}: nothing of it is left in the finished part, a later cut took all of it"
                     break
     if ok and uneven:

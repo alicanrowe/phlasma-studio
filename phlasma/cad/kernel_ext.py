@@ -64,7 +64,8 @@ def gate(step, fine=True):
     """(shape read back, faults) of a STEP file: meshed as coarse as the STL and, with fine, about as fine as 1/30000 of its size"""
     from build123d import import_step
     s = import_step(step)
-    return s, faults(s, ((STL_MM, STL_RAD), *([(min(STL_MM / 2, max(.005, s.bounding_box().diagonal * 3e-5)), .1)] if fine else [])))
+    bad = faults(s, ((STL_MM, STL_RAD), *([(min(STL_MM / 2, max(.005, s.bounding_box().diagonal * 3e-5)), .1)] if fine else [])))
+    return s, bad or ([LOST] if lost(s) else [])
 
 
 def written(shape, step, fine=True):
@@ -107,8 +108,31 @@ def written(shape, step, fine=True):
 def settled(shape):
     """(shape that survives being written to STEP and read, or None, the first fault)"""
     with tempfile.TemporaryDirectory() as d:
-        _, bad, s = written(shape, os.path.join(d, "s.step"), False)
-    return (None, bad[0]) if bad else (s, "")
+        back, bad, s = written(shape, os.path.join(d, "s.step"), False)
+    if bad:
+        return None, bad[0]
+    if lost(s):          # the file is sound and the body in memory is not: go on with the file
+        return (back.solids()[0], "") if not lost(back) and len(back.solids()) == 1 and abs(back.volume - s.volume) <= 1e-6 * s.volume else (None, LOST)
+    return s, ""
+
+
+LOST = "the kernel cannot tell the inside of the solid from the outside"
+
+
+def lost(shape):
+    """True when a point 0.001 mm behind one of the largest faces is not inside. A body can pass the kernel's own check, take a mesh and have the right volume, and still be empty to every cut and join after it
+    (seen after 146 small rounds at once)"""
+    for f in sorted(shape.faces(), key=lambda f: -f.area)[:12]:
+        try:
+            c = f.center()
+            if not f.is_inside(c, 1e-6):
+                continue
+            n = f.normal_at(c)
+        except Exception:          # no plain middle on this face: the others say enough
+            continue
+        if not inside(shape, c - n * 1e-3):
+            return True
+    return False
 
 
 def sound_file(shape, fine=False):
@@ -238,6 +262,32 @@ def combine(solid, tools, op, quick=False):
     if first is None:
         raise KernelError("the kernel cannot combine the two bodies")
     return _merged(*first), None          # as it came; whatever is wrong with it is found by the checks that follow
+
+
+def gone(solid, tool, points=600):
+    """True when none of the tool's metal is in the solid. The kernel sometimes answers "nothing" for two bodies that plainly share metal (many small rounds on one of them), so that answer
+    is put to points: one point strictly inside both is proof that something is left"""
+    left = _raw(solid, [tool], "intersect", None)
+    if sum(s.volume for s in (left.solids() if left is not None else [])) > 1e-6 * tool.volume:
+        return False
+    import random
+    from build123d import Vector
+    b, rnd, seen = tool.bounding_box(), random.Random(1), 0
+    for _ in range(40 * points):
+        p = Vector(*(rnd.uniform(getattr(b.min, a), getattr(b.max, a)) for a in "XYZ"))
+        if inside(tool, p):
+            seen += 1
+            if inside(solid, p):
+                return False
+            if seen == points:
+                break
+    return True
+
+
+def inside(shape, p):
+    """p is strictly inside one of the shape's solids"""
+    gp = occ("gp").gp_Pnt(p.X, p.Y, p.Z)
+    return any(occ("BRepClass3d").BRepClass3d_SolidClassifier(s.wrapped, gp, 1e-6).State() == occ("TopAbs").TopAbs_State.TopAbs_IN for s in shape.solids())
 
 
 # ------------------------------------------------------------------------------------------------ a call that may kill the process
