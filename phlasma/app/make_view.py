@@ -392,6 +392,29 @@ def boxes(design, params):
     return out
 
 
+def ribs(design, params):
+    """across each rib at the middle of its free edge: [(one side, the other)], world mm. A rib is a flat plate (a prism along y) between the two legs"""
+    import numpy as np
+    from ..cad.design import _num
+    P, out = {"pi": math.pi}, []
+    for k, v in {**(design.get("params") or {}), **(params or {})}.items():
+        try:
+            P[k] = _num(v, P)
+        except Exception:  # noqa: BLE001 - a name that needs something else
+            continue
+    for f in design.get("features") or []:
+        if f.get("type") == "prism" and f.get("normal") == "y" and str(f.get("id")).startswith(("rib", "gusset")):
+            try:
+                pts = [[_num(x, P) for x in q] for q in f["points"]]
+                y, d = _num(f["from"], P), _num(f["depth"], P)
+            except Exception:  # noqa: BLE001 - a size that is not a number
+                continue
+            a, b = max(zip(pts, pts[1:] + pts[:1]), key=lambda e: math.dist(*e) if abs(e[0][0] - e[1][0]) > 1e-6 and abs(e[0][1] - e[1][1]) > 1e-6 else 0.0)          # the slanting edge
+            x, z = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            out.append((np.array([x, y, z]), np.array([x, y + d, z])))
+    return out
+
+
 def under(spec, design, params):
     """does the part reach out above its screws, so that they are seen only from below?"""
     bs = [b for b in boxes(design, params) if b["size"][0] > 0]
@@ -487,7 +510,7 @@ def dims(spec, design, params, box, N, holds):
                         continue
                     other = np.cross(nn, ax)
                     s = -1.0 if (a - (lo + hi) / 2) @ other < 0 else 1.0
-                    out.append(D(f"{f['id']}_{key}", "Holes apart" if not (f.get("dx") and f.get("dy")) else "Holes apart, along" if f[key] >= f["dy" if key == "dx" else "dx"] and (f["dx"] != f["dy"] or key == "dx") else "Holes apart, across", f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
+                    out.append(D(f"{f['id']}_{key}", "Holes apart" if not (f.get("dx") and f.get("dy")) else "Holes apart, " + make_spec.way(f, key, f[key] >= f["dy" if key == "dx" else "dx"] and (f["dx"] != f["dy"] or key == "dx")), f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
         d = f.get("d_mm")
         if f["kind"] == "bolt_pattern" and holes:
             from ..request.judge import SCREWS
@@ -539,6 +562,10 @@ def dims(spec, design, params, box, N, holds):
                 c = a.copy()
                 c[k] += b["size"][k]
                 out.append(D(i["key"], i["label"].split(",")[0], b["size"][k], a, c, (0, 0, 0.6 * g) if k != 2 else (-0.6 * g, 0, 0), i["key"]))
+    at = ribs(design, params)
+    if at:
+        (a, c), n = at[0], len(at)
+        out.append(D("rib", "Rib" if n == 1 else "Each rib", float(np.linalg.norm(c - a)), a, c, (0.45 * g, 0, -0.45 * g), None))
     room, wall = next((f for f in spec.get("interfaces") or [] if f.get("kind") == "cavity" and str(f.get("normal")) == "+z"), None), next((i for i in N.ins if re.match(r"dim_\d+$", i["key"]) and i["label"].startswith("Wall thickness")), None)
     if room and isinstance(room.get("l_mm"), (int, float)) and "wall" not in {d["id"] for d in out} and not any(wall and d["input"] == wall["key"] for d in out):          # a box's wall, where its rim shows it
         y = float((room.get("at") or [0, 0, 0])[1] or 0.0) - room["l_mm"] / 2
@@ -1054,13 +1081,18 @@ def pictures(root, f, m, spec):
     out = []
     for n, c in sorted(cases.items()):
         case = str(c["case"])
+        peak, sy, row = float(c["peak"]), float(mat["sy"]), next((r for r in m.get("rows") or [] if r["name"] == f"strength ({c['case']})"), None)
+        # the check keeps the worst of every way the part was worked out, and the picture is one of them: where the check found more right beside a screw, the picture shows what it has there up to that figure
+        said = re.search(r"highest von Mises ([\d.]+) MPa", str((row or {}).get("method")))
+        check = float(said[1]) if said else None
+        seen = min(check, max(peak, float(c["vm"].max()))) if check and check > 1.02 * peak and "beside the washer" in row["method"] else peak
         url = f"view/stress{n if len(cases) > 1 else ''}.glb"
-        p, tri, vm, u, out_ = c["p"], c["tri"], np.where(c["out"], np.minimum(c["vm"], float(c["peak"])), c["vm"]), c["u"], c["out"]
+        p, tri, vm, u, out_ = c["p"], c["tri"], np.where(c["out"], np.minimum(c["vm"], seen), c["vm"]), c["u"], c["out"]
         if "s" in c:          # runs made before 2 Jan 2027 kept only the one figure
             p, tri, vm, u, _, made = between(p, tri, vm, u, c["s"])
             for a, b in made[len(out_):]:
                 out_ = np.append(out_, out_[a] | out_[b])
-            vm = np.where(out_, np.minimum(vm, float(c["peak"])), vm)
+            vm = np.where(out_, np.minimum(vm, seen), vm)
         write_glb(os.path.join(root, url), p, tri, vm, u)
         loads, fixed = [], []
         for w in spec.get("loads") or []:
@@ -1077,12 +1109,12 @@ def pictures(root, f, m, spec):
             if i.get("role") == "fixed":
                 at, holes, *_ = _world(i)
                 fixed += [{"at": h.tolist(), "label": "screwed down"} for h in holes] or [{"at": at.tolist(), "label": "held"}]
-        peak, sy = float(c["peak"]), float(mat["sy"])
         way = {"yield": "gives way", "break": "breaks"}.get(mat.get("basis"), "gives way")
-        row = next((r for r in m.get("rows") or [] if r["name"] == f"strength ({case})"), None)
-        note = f"The highest stress is {peak:.3g} MPa. {material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(peak, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
-        out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(peak, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
-                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or peak <= sy else note + " It would stay bent or break.", "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
+        top = check if seen > peak else peak
+        note = f"The highest stress is {top:.3g} MPa. {material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(top, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
+        out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(seen, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "breaks": mat.get("basis") == "break",
+                    **({"governs": {"mpa": round(check, 2), "from": "check", "reason": "This is the check's number: it was worked out more than once, with the part cut into small blocks of different sizes, and the check keeps the highest it found beside a screw."}} if check and check > 1.02 * seen else {}), "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
+                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or top <= sy else note + " It would stay bent or break.", "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
     return out
 
 

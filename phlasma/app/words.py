@@ -652,6 +652,17 @@ def once(note, compare):
     return re.sub(r"^[^.]*(?:\.\d[^.]*)*?(?:hand calculation|formula)(?: gives|:)(?:[^.]|\.\d)*\.(?:\s+|$)", "", note, count=1)
 
 
+def as_asked(s, v):
+    """a load of a requested part, said on its arrow in the unit it was asked in: 20 kg, and not the 196 N it comes to. Changes `s`"""
+    for i in v.get("inputs") or []:
+        u = i.get("show_unit") or i.get("unit")
+        if v.get("verb") == "make" and re.match(r"load\d*$", i.get("key") or "") and u in ("kg", "lb") and isinstance(i.get("value"), (int, float)):
+            n = i["value"] * {"kg": units.G0, "N": 1.0}.get(i["unit"], 0.0)
+            for q in s.get("loads") or []:
+                if q.get("kind") is None and n and abs(math.hypot(*q["vec"]) - n) < 0.005 * n:
+                    q["label"] = f"{num(n / (units.G0 if u == 'kg' else units.LBF), 3)} {u}"
+
+
 def stress(s, unit):
     """a simulation's own words in the person's units, with curly apostrophes. Changes `s`, which was just read from disk"""
     def say(x):
@@ -772,6 +783,7 @@ def dress(v, root):
             for l in q.get("loads") or []:
                 l["label"] = units.say(l.get("label"), unit)
     for q in v.get("sims") or []:
+        as_asked(q, v)
         stress(q, unit)
     rank(v.get("checks") or [])
     i = runs.info(v["id"]) if v.get("id") else None
