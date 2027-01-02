@@ -33,6 +33,12 @@ def folder(root):
     return next((d for d in (os.path.join(root, "howto"), os.path.join(root, "out", "howto")) if _obj(os.path.join(d, "howto.json")).get("result")), None)
 
 
+def files(root):
+    """[(name, path from the run's folder)] of what was worked out, to go into the folder with everything"""
+    d = folder(root)
+    return [(f["name"], f["path"]) for f in dress(_obj(os.path.join(d, "howto.json")), d, root)["files"]] if d else []
+
+
 def offered(rid, root):
     """only for a part made from one piece that passed every check and has a solid"""
     i = runs.info(rid)

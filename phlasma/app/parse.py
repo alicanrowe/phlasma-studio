@@ -306,13 +306,9 @@ def _say(v, unit):
 
 def _question(inp, got=None, unit=None):
     """`unit`: the unit a garment's sizes are said in (words.length_unit), or the run's units.Units"""
-    to = U.pick(unit, inp.get("unit"), inp.get("key")) if unit and inp["type"] == "number" else None
-    if to and to != inp["unit"]:
-        f = U.SCALE[inp["unit"]][to]
-        inp, got = {**inp, "unit": to, "min": float(f"{inp['min'] / f:.2g}") if inp["min"] / f < 1 else round(inp["min"] / f, 1), "max": float(f"{inp['max'] / f:.2g}") if inp["max"] / f < 1 else round(inp["max"] / f, 1)}, round(got / f, 2)
     if inp["type"] == "choice":
         return f"{inp['label']}: I don't have {got}. Should it be " + " or ".join(c["label"] for c in inp["choices"]) + "?"
-    return f"{inp['label']} can be {_say(inp['min'], '')} to {_say(inp['max'], inp['unit'])}, and the text says {_say(got, inp['unit'])}. What should it be?"
+    return f"{inp['label']} can be {U.span(inp, unit)}, and the text says {U.told(got, inp['unit'], unit, inp.get('key'))}. What should it be?"
 
 
 def _derive(t, verb, qs, got, notes):
@@ -616,7 +612,7 @@ def edit(text, verb, job, units=None):
     said = words.joined(words.texts(diff)) + "." if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
     if metal:
         unread = [u for u in unread if u not in metal]
-    why = metal if metal and not said and not missing else kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."
+    why = metal if metal and not said and not missing else kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now, unit) + "."
     return {"edit": True, "verb": verb, "module": CATALOG[verb]["module"], "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": " ".join(x for x in (metal if said else "", kept[kept.rfind("The ") :] if said and kept else "", _unread_say(unread)) if x), "refused": why,
             "units": typed, "offers": offers(verb, job, units) if why and why == kept else []}
 
@@ -820,7 +816,8 @@ def value(verb, key, text, unit=None, given=None):
     return {"value": int(v) if v == int(v) else v, "error": None}
 
 
-def _like(verb, now):
+def _like(verb, now, unit=None):
+    """a change that would be read, in round numbers of the units this part is shown in"""
     i = next(i for i in CATALOG[verb]["inputs"] if i["required"])
     from .words import value_of
-    return f"\u201c{i['label'].split(',')[0].lower()} {value_of(i, min(i['max'], now[i['key']] + 10 * i['step']), 'cm' if CATALOG[verb]['module'] == 'garment' else None)}\u201d"
+    return f"\u201c{i['label'].split(',')[0].lower()} {value_of(i, U.round_to(now[i['key']] * 1.1, i, U.pick(unit, i['unit'], i['key'])), unit)}\u201d"

@@ -223,6 +223,8 @@ def _check(c, job, unit, verb=None, asked=None):
             a = num(v, 2)
         if u == "x" and v < 1 and num(v, 2) != b:
             a = num(v, 2)
+        if u == "in":          # one way to write a size on a page: a fraction wherever it falls on one
+            a, b = units.inches(v) or a, units.inches(lim) or b
         most = c["op"][0] == "<"
         c["value_text"], c["limit_text"] = with_unit(a, u), f"{'at most' if most else 'at least'} {with_unit(b, u.split(' ')[0] if u.startswith('%') else u)}"
         if c["kind"] == "match" and c["name"] in MATCH:
@@ -315,7 +317,12 @@ def closest(checks, verb=None, job=None):
     if r >= 2:
         every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
-    return {"id": c["id"], "text": f"{c['name']}, but with almost nothing to spare: {c['short']}." if r < TIGHT else f"Closest to its limit: {low(c['name'])}, {c['short']}.", "tight": r < TIGHT, "more": more(verb, job or {}, c) if r < MORE else None}
+    return {"id": c["id"], "text": f"{c['name']}, but with almost nothing to spare: {c['short']}." if r < TIGHT else f"Closest to its limit: {about_(c['name'])}, {c['short']}.", "tight": r < TIGHT, "more": more(verb, job or {}, c) if r < MORE else None}
+
+
+def about_(name):
+    """a check's name where a thing is meant: "holds the load" says nothing without the part that does it"""
+    return f"how well it {low(name)}" if name.startswith("Holds") else f"that it {low(name)}" if name.startswith("Doesn\u2019t") else low(name)
 
 
 def group(c):
@@ -360,7 +367,7 @@ def _clamp(job, m, say):
 
 
 def _frame(job, m, say):
-    held = [f"{h['label'].lower()} fixed at {exact(h['value'])} mm" for h in held_sizes(job)]
+    held = [f"{h['label'].lower()} fixed at {h['value']:.6g} mm" for h in held_sizes(job)]
     return f"No frame here takes {say('force_n')} with a {say('throat_mm')} throat{' and the ' + joined(held) if held else ''}.", ["force_n", "throat_mm", "hand_torque_nm", "frame_material"], None
 
 
@@ -433,19 +440,12 @@ def refusal(verb, job, error, inputs, unit=None):
         guessed = [q["label"].lower() for q in clash[:2] if q["assumed"] and spec[q["key"]].get("required")]
         if reason and guessed:
             reason += f" The {joined(guessed)} {'was' if len(guessed) == 1 else 'were'} assumed, not asked for."
+        reason = units.say(reason, unit)
         return {**({"reason": reason} if reason else {}), "clash": clash, "chart": chart}
     return {}
 
 
 # ---------------------------------------------------------------- versions
-def _odd(i, v, unit):
-    """a round number that the unit typed since would turn into a long one (80 mm is 3.14961 in): it is said as it was"""
-    if not isinstance(unit, units.Units) or not isinstance(v, (int, float)):
-        return False
-    figures = lambda x: len(re.sub(r"\D", "", exact(x)).strip("0"))
-    return figures(units.shown(v, i.get("unit"), unit.of(i["key"], i.get("unit")))[0]) > max(3, figures(v))
-
-
 def changes(verb, old, new, unit=None):
     """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
@@ -456,11 +456,11 @@ def changes(verb, old, new, unit=None):
             x = value_of(i, b if a is None else a, unit)
             out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
         elif a != b and (verb == "make" or a is not None and b is not None):
-            x, y = value_of(i, a, None if _odd(i, a, unit) else unit), value_of(i, b, unit)
+            x, y = value_of(i, a, unit), value_of(i, b, unit)
             if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
                 u = with_unit("", units.shown(1, i["unit"], units.pick(unit, i["unit"], k))[1])
                 x = x[:-len(u)] if u and x.endswith(u) and y.endswith(u) else x
-            out.append({"key": k, "label": i["label"], "from": value_of(i, a, None if _odd(i, a, unit) else unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
+            out.append({"key": k, "label": i["label"], "from": value_of(i, a, unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
     was, now = ({h["key"]: h["value"] for h in held_sizes(j)} for j in (old, new))
     names = {h["key"]: h["label"] for j in (old, new) for h in held_sizes(j)}
     mm = lambda v: size(v, unit)
@@ -494,7 +494,7 @@ def summary(verb, job, unit=None):
     """a part in one line, by the first three things asked for: "opening 80 mm, throat 60 mm, clamp force 2000 N\""""
     if verb == "make":
         from .make_spec import summary as made
-        return made(job)
+        return made(job, unit)
     spec = [i for i in catalog.inputs(verb, job) if i["required"]][:3]
     return ", ".join(f"{i['label'].lower().split(',')[0]} {value_of(i, job.get(i['key'], i['default']), unit)}" for i in spec)
 
@@ -591,10 +591,10 @@ def shopping(out):
     return handover.shopping(out)
 
 
-def to_do(root):
+def to_do(root, unit=None):
     """(what is still to be done by hand, what is still to be bought), as the generator wrote them"""
     out = os.path.join(root, "out")
-    return [str(t) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], handover.to_buy(out)
+    return [units.work(str(t), unit) for t in _read(os.path.join(out, "todo.json"), []) or [] if t], handover.to_buy(out, unit)
 
 
 def files(v):
@@ -678,7 +678,7 @@ def can(first=None):
 # ---------------------------------------------------------------- all of it, on one view
 def _say_checks(v, job, unit):
     for c in v.get("checks") or []:
-        _check(c, job, unit, v.get("verb"), {i["key"] for i in v.get("inputs") or [] if i.get("source") in ("stated", "set")} if v.get("inputs") else None)
+        _check(c, job, unit.about(c.get("inputs") or [], v.get("inputs") or []) if isinstance(unit, units.Units) else unit, v.get("verb"), {i["key"] for i in v.get("inputs") or [] if i.get("source") in ("stated", "set")} if v.get("inputs") else None)
     now = {x["key"]: x for x in catalog.inputs(v.get("verb"), job)} if v.get("verb") != "make" else {}          # a made part's inputs were written with its own words
     for i in v.get("inputs") or []:          # plain labels, units and hints reach runs saved before they changed
         i.update({k: x for k, x in now.get(i["key"], {}).items() if k in ("label", "hint", "zero", "min", "max", "step", "choices")})
@@ -726,7 +726,7 @@ def dress(v, root):
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
         v["headline"] = headline(bad, n)
     for q in v.get("notes") or []:
-        q["items"] = [units.say(MESHED.sub(_meshed, x), unit) for x in q["items"]]
+        q["items"] = [units.work(x, unit, up=True) if q.get("id") == "stock" else units.say(MESHED.sub(_meshed, x), unit) for x in q["items"]]
     thread_sizes(v)
     if v.get("checks"):
         r = v.get("record") or {}
@@ -735,12 +735,16 @@ def dress(v, root):
         if r:
             r.update(limits=v["uncovered"], skipped=[])
     if v["status"] not in ("failed", "refused", "error"):
-        v["todo"], v["shopping"] = to_do(root)
+        v["todo"], v["shopping"] = to_do(root, unit)
     if any(s.get("kind") == "chart" and s.get("drawn") != charts.DRAWN for s in v.get("sims") or []):          # saved before charts were drawn against what's needed
         new = charts.build(verb, job, os.path.join(root, "nearest" if v.get("nearest") else "out"))
         if new:          # what is drawn now, in the charts' old place: a run may have other charts than it was saved with
             at = next(i for i, s in enumerate(v["sims"]) if s.get("kind") == "chart")
             v["sims"] = [*v["sims"][:at], *new, *(s for s in v["sims"][at:] if s.get("kind") != "chart")]
+    for r in v.get("results") or []:
+        u = units.pick(unit, r.get("unit")) if isinstance(unit, units.Units) and isinstance(r.get("value"), (int, float)) else None
+        if u:
+            r["show_unit"] = u
     for s in v.get("sims") or []:
         if s.get("kind") == "chart":
             charts.lay(units.chart(s, unit))
@@ -765,7 +769,7 @@ def dress(v, root):
             have = {s["id"] for s in v.get("sims") or []}
             f["chart"] = f["chart"] if f["chart"] in have else None
     if isinstance(unit, units.Units):
-        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v, "context_note"), *((c, "reason") for c in v.get("checks") or [])]:
+        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v.get("roomier") or {}, "text"), (v, "context_note"), *((i, k) for i in v.get("inputs") or [] for k in ("why", "hint")), *((d, "text") for d in v.get("dims") or []), *((c, k) for c in v.get("checks") or [] for k in ("method", "assumes") if "=" not in str(c.get(k))), *((c, "reason") for c in v.get("checks") or [])]:
             if o.get(k):
                 o[k] = units.say(o[k], unit)
         for q in v.get("sims") or []:
@@ -782,4 +786,9 @@ def dress(v, root):
     if old.get("verb") == verb and old.get("checks") and v.get("checks"):
         _say_checks(old, _obj(os.path.join(p, "app.json")).get("job") or {}, unit)
         v["changed"] = {"from": v["parent"], "title": f"Compared with version {i['from_version']}" if i and i.get("from_version") else "Compared with the one before", **compare(v, old, unit)}
+        was = {c["name"]: c for c in old["checks"]}
+        for c in v["checks"]:          # what it was, said in the units this version is said in
+            b = was.get(c["name"])
+            if b:
+                c["was"] = {k: b.get(k) for k in ("short", "actual_text", "kind", "yes_no", "status")}
     return v

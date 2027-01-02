@@ -2,7 +2,7 @@
 // Nothing here starts a run by itself. A moved number is staged and the shape follows it; Enter or Solve runs the lot.
 import { api } from './api.js';
 import { h, say } from './dom.js';
-import { before, exact, inches, measure, num, scaleOf, shown, shownUnit, sized, stepOf, unit, withUnit } from './format.js';
+import { before, ends, exact, inches, inWriting, measure, scaleOf, shown, shownUnit, sized, stepOf, unit, withUnit } from './format.js';
 import { compose, choiceLabel, feel, inWords, means, offWord, unitText } from './templates.js';
 
 const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
@@ -21,7 +21,7 @@ const fromWords = (t) => { const n = inWords.indexOf(String(t).trim().toLowerCas
 /** what a typed entry comes to: {v} when it can be used, else {msg}. `more` is a number that is only too small so far, and `reads` says what a sum or another unit came to */
 export function judge(i, text) {
   if (i.count) text = fromWords(text);
-  const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = exact(shown(i, i.value ?? i.default ?? i.min)), range = `${i.label} can be ${num(shown(i, i.min))} to ${withUnit(shown(i, i.max), u)}.`;
+  const k = scaleOf(i), m = measure(text, i.unit, k), u = shownUnit(i), like = inWriting(i, i.value ?? i.default ?? i.min), range = `${i.label} can be ${ends(i).join(' to ')}.`;
   if (m.empty) return { empty: true, msg: `Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.` };
   if (m.bad) return { msg: `I can’t read “${String(text).trim()}” as ${i.label.toLowerCase()}. Type a number${unit(u) ? ` of ${unit(u)}` : ''}, like ${like}.`, more: /[+\-*/(,.]$|\d [a-z]+$|\d\s*[a-z]$/i.test(String(text).trim()) };
   if (i.free && !(m.value > 0)) return { msg: 'It has to be more than zero.', more: m.value === 0 };
@@ -197,7 +197,7 @@ export class Sentence {
     if (i.type !== 'choice') {
       this.slide = h('input', { type: 'range', min: i.min, max: i.max, step: scaleOf(i) === 1 ? i.step || 1 : 'any', 'aria-label': `${i.label} slider` });
       this.slide.addEventListener('input', () => { b.typing = false; this.draft(k, snap(Number(this.slide.value), stepOf(this.by.get(k)))); });
-      kids.push(this.slide, h('p', { class: 'peek-ends' }, h('span', { text: num(shown(i, i.min)) }), h('span', { text: withUnit(shown(i, i.max), shownUnit(i)) })));
+      kids.push(this.slide, h('p', { class: 'peek-ends' }, ends(i).map((text) => h('span', { text }))));
     }
     kids.push(this.err);
     if (this.auto) kids.push(h('p', { class: 'peek-go', text: 'Enter solves it. Esc puts it back.' }));

@@ -1237,7 +1237,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
     if cases and (p := pull(M, W, found, fixed, cases)):
         detail["pull"] = p
     base = (f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the grain" if mat["family"] == "wood" else "")
-            + "); steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the judge's default for this material"))
+            + "); steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the usual one for this material"))
     worst = min((r["margin"] for r in gate), default=1.0)
     if cases:
         skip = None

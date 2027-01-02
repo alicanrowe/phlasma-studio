@@ -197,5 +197,5 @@ def uncovered(verb, skipped=()):
     """what a proof doesn't cover, as sentences"""
     first = ["Everything here is worked out on a computer. " + ("Nobody has sewn this pattern or worn it, so make a trial in cheap cloth first." if verb in ("vest", "skirt") else "Nobody has built this part and put a load on it, so test yours before you rely on it.")]
     if verb not in ("vest", "skirt"):
-        first.append("The strengths used are typical published values. The metal you buy can be weaker.")
+        first.append("The strengths used are typical published values. The material you buy can be weaker.")
     return first + COVERS.get(verb, []) + [SKIPPED[s] for s in skipped if s in SKIPPED]

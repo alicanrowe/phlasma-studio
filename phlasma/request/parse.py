@@ -995,7 +995,7 @@ def _material(p, spec):
     spec["material"] = key
     if re.search("galvani|zinc", ms[0]["word"].lower()):
         p.assume("context.finish", ms[0]["word"], "zinc coating is recorded only, no rule uses it")
-    if not re.search(r"\d", ms[0]["word"]) and ms[0]["word"].lower() != key.lower():
+    if not re.search(r"\d", ms[0]["word"]) and re.sub(r"[\s-]+", "_", ms[0]["word"].strip().lower()) != key.lower():
         p.assume("material", key, f"{ms[0]['word']!r} is taken as {key}, the commonest grade (matdb.py)")
 
 

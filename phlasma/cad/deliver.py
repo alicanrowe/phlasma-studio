@@ -116,7 +116,7 @@ def lists(out, buy, todo):
 
 
 def weight(kg):
-    return f"{1000 * kg:.0f} g" if kg < 1 else f"{kg:.2g} kg" if kg < 10 else f"{kg:.0f} kg"
+    return f"{1000 * kg:.0f} g" if kg < 1 else f"{kg:.3g} kg" if kg < 1000 else f"{kg:.0f} kg"
 
 
 # ---------------------------------------------------------------- STEP

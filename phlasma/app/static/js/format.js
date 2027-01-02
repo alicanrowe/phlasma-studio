@@ -48,7 +48,7 @@ export function measure(text, base, k = 1) {
 }
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
-export const withUnit = (v, u) => { const w = unit(u), n = num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
+export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
 /** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
 const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
@@ -61,18 +61,26 @@ export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
 /** a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places */
 const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, Math.abs(x) / 10) ? Math.round(x * 64) / 64 : Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3)));
 /** one step of an input, a neat one in the unit it is shown in */
-export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
+export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; if (i.show_unit === 'in') for (const q of [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 5]) if (q * k >= st * 0.75) return q * k; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
 export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : tidy(v / scaleOf(i)));
 /** the unit the sizes of a part are read in, for one that has no value of its own yet */
 export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
 /** the same as text: inches the way a tape reads them */
 export const inWriting = (i, v) => (typeof v === 'number' && i?.unit === 'mm' && i.show_unit === 'in' ? inches(shown(i, v)) : exact(shown(i, v)));
-/** an older value said beside a new one: in the new unit, unless that turns a round number into a long one (80 mm is 3.14961 in) */
-export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : inWriting(i, v); };
+/** an older value said beside a new one: in the unit of the new one, so the two can be compared */
+export const before = (i, v) => inWriting(i, v);
+/** the two ends of an input's range, as someone would say them in the unit it is shown in, rounded inwards: 10 to 300 mm is 1/2 to 11 3/4 in (units.py ends) */
+export function ends(i) {
+  const f = scaleOf(i), u = shownUnit(i); if (f === 1) return [num(i.min), withUnit(i.max, u)];
+  const near = (v, up) => { const x = v / f, a = Math.abs(x); if (!x) return 0; const p = 10 ** Math.floor(Math.log10(a)), st = i.unit === 'mm' && u === 'in' ? (a < 0.5 ? 1 / 16 : a < 2 ? 1 / 8 : a < 12 ? 1 / 4 : a < 100 ? 1 : 5) : p * (a / p < 5 ? 0.1 : 0.5); return Number(((up ? Math.ceil(x / st - 1e-6) : Math.floor(x / st + 1e-6)) * st).toPrecision(10)) || x; };
+  const lo = near(i.min, true); return [u === 'in' ? inches(lo) : num(lo), withUnit(near(i.max, false), u)];
+}
+/** a size a little larger than this one, on the grid of the unit it is read in */
+export const larger = (v, d) => { const g = d?.show_unit === 'in' ? 25.4 / 16 : 0.5; return Number((Math.ceil((v * 1.1) / g - 1e-9) * g).toPrecision(10)); };
 /** a size with its unit, in the person's unit when it has one */
 export const sized = (d) => (d.show_unit === 'in' && d.unit === 'mm' ? `${inches(shown(d, d.value))}${THIN}in` : d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
 /** inches as a tape reads them, when they fall on a sixteenth: 37.25 is "37 1/4". near: to the nearest eighth whatever they are, for what is measured off a pattern */
-export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && (Math.abs(v * 16 - n) > 0.02 || (!n && v))) return exact(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
+export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && (Math.abs(v * 16 - n) > 0.02 || (!n && v))) return num(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
 
 export function seconds(t) {
   const n = Math.round(t);

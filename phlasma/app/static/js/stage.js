@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, withUnit } from './format.js';
+import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, sized, withUnit } from './format.js';
 import { partName, ratio } from './plain.js';
 import { Dims, crosses, cuts } from './view3d/dims.js';
 import { Color, MeshStandardMaterial } from '/vendor/three.module.js';
@@ -195,7 +195,7 @@ export class Stage {
   motion(view) {
     const jaws = view.verb === 'clamp' && view.inputs?.find((i) => i.key === 'opening_mm')?.value;
     const rows = view.joints.filter((j) => !j.ratio_of).map((j) => {
-      const u = j.kind === 'revolute' ? '°' : 'mm', say = (v) => withUnit(Math.round((jaws ? jaws + v : v) * 10) / 10 || 0, u), out = h('output', { text: say(j.value) }), name = jaws ? 'Gap in the jaws' : partName(j.name);
+      const gap = jaws && view.inputs.find((i) => i.key === 'opening_mm'), say = (v) => { const x = Math.round((jaws ? jaws + v : v) * 10) / 10 || 0; return j.kind === 'revolute' ? withUnit(x, '°') : sized({ unit: 'mm', value: x, show_unit: gap ? gap.show_unit : lengthIn(view) }); }, out = h('output', { text: say(j.value) }), name = jaws ? 'Gap in the jaws' : partName(j.name);
       const r = h('input', { type: 'range', min: j.min, max: j.max, step: (j.max - j.min) / 400, value: j.value, 'aria-label': name });
       const set = (v, told) => { r.value = v; r.style.setProperty('--at', `${(100 * (v - j.min)) / (j.max - j.min || 1)}%`); out.textContent = say(Number(v)); if (!told) this.v.setJoint(j.id, Number(v)); };
       r.addEventListener('input', () => { this.pause(); set(Number(r.value)); }); set(j.value);
@@ -246,7 +246,7 @@ export class Stage {
     // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
     const scale = (x) => {
       kind = x; this.v.stressScale(x); const y = this.v.yieldAt, top = this.v.scaleTop * (x === 'part' ? k : 1), mark = (p, text, cls = '') => h('span', { class: cls, style: { left: `${p * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
-      key.textContent = x === 'part' ? 'Stress in this part' : 'Stress, up to where it stays bent'; bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), x === 'yield' && y ? mark(y, withUnit(Y, 'MPa'), 'mid') : mark(1, withUnit(top, 'MPa'), 'end'));
+      key.textContent = x === 'part' ? 'Stress in this part' : 'Stress, up to where it would bend for good'; bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), x === 'yield' && y ? mark(y, withUnit(Y, 'MPa'), 'mid') : mark(1, withUnit(top, 'MPa'), 'end'));
       sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour by what it can take' : 'Colour by this part’s own range';
     };
     const pick = cases && h('div', { class: 'picker', role: 'group', 'aria-label': 'Load' }, cases.map((q) => h('button', { type: 'button', onclick: () => this.setCase(q), text: regroup(q.label), 'aria-pressed': 'false' })));

@@ -97,7 +97,7 @@ def _mm3(v):
 
 def _mm(v):
     from .words import exact
-    return f"{exact(round(v, 2))} mm"
+    return f"{exact(math.floor(v * 100 + 0.5 + 1e-7) / 100)} mm"          # a half goes up: 9.525 is 9.53 here as on the drawing and in the steps
 
 
 def _off(r, ask="where it was asked"):
@@ -209,7 +209,7 @@ def _face(r, N, iid, rest, yes):
         zone = fits.bore(f.get("fit"), got) if got else None          # the same limits as the drawing prints (request/workshop.py callouts)
         fit += f": {zone[0]}, {_mm3(zone[1])} to {_mm3(zone[2])} mm on the drawing" if zone else " H7" if f.get("fit") == "H7" else ""
         within = f", within {_mm(r['limit'])}"
-        return {"name": f"{B} is the right size" if B == "Hole" else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"),
+        return {"name": f"{B} is the right size" if "hole" in B.lower() else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"),
                 "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"asked {_mm(want)}{fit or within}"},
                 "say": say + (f" The drawing gives the shop the limits: class {zone[0]} of ISO 286." if zone else " The drawing carries no limits for a hole this large: agree the fit with the shop." if fit else "")}
     if rest == "bore length":
@@ -819,6 +819,7 @@ def notes(m, job):
     out = []
     edited = set().union(*[set(i["paths"]) for i, _ in make_spec._fields(job["spec"]) if i["key"] in make_spec.edits(job)]) if isinstance(job.get("spec"), dict) else set()
     seen, took = set(), []
+    taken.about(job.get("spec") or {})
     for x in m.get("assumed") or []:
         key, line = str(x.get("key") or ""), taken.say(x)
         if key in edited or not line or line in seen or line.split(":")[0] in ("Material", "How it\u2019s made") and any(t.split(":")[0] == line.split(":")[0] for t in took):
@@ -981,13 +982,13 @@ def _put(w, by, spec):
     return put if put and all(k in by for k in put) else {}
 
 
-def cures(root, job):
+def cures(root, job, unit=None):
     """single changes that were seen to pass while the run looked for them: [{text, set, change}], and a note. A smaller safety margin is never offered"""
     from .words import value_of
     m = _obj(os.path.join(root, "out", "make.json"))
     by, out, note = {i["key"]: i for i in make_spec.inputs(job)}, [], ""
     d = m.get("diagnosis") or {}
-    say = lambda i, now, to: f"{i['label']} from {value_of(i, now)} to {value_of(i, to)}"
+    say = lambda i, now, to: f"{i['label']} from {value_of(i, now, unit)} to {value_of(i, to, unit)}"
     for w in d.get("would_pass_with") or []:
         k = "material" if w["change"] == "material" else f"limit_{w['change']}"
         if w["change"] == "min_safety_factor":
@@ -995,7 +996,7 @@ def cures(root, job):
         elif w["change"] == "envelope":
             put = {f"size_{a}_max": s["max"] for a, s in (w.get("to") or {}).items() if f"size_{a}_max" in by and isinstance(s.get("max"), (int, float))}
             if put:
-                out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v)}" for q, v in put.items()]), "set": put, "change": 0.3, "result": "verified", "says": "Run in full: a design this size passes every check."})
+                out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v, unit)}" for q, v in put.items()]), "set": put, "change": 0.3, "result": "verified", "says": "Run in full: a design this size passes every check."})
         elif (put := _put(w, by, m["spec"])):
             first = next(iter(put))
             said = [say(by[q], by[q]["value"], v) for q, v in put.items() if not (q.endswith("_reach") and len(put) > 1)]

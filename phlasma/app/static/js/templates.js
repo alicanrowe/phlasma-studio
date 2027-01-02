@@ -1,6 +1,6 @@
 // How each kind of part is said. {key} is a live quantity; `main` holds what the part must do, `tail` the finer points.
 // Anything the catalog lists that a template leaves out is added at the end, so a new input is never hidden.
-import { exact, num, scaleOf, shown, shownUnit, unit } from './format.js';
+import { inWriting, num, scaleOf, shown, shownUnit, unit } from './format.js';
 
 const T = {
   clamp: { main: 'A C-clamp that opens {opening_mm}, reaches {throat_mm} deep and squeezes with {force_n} {~force_n}', tail: 'Tightened by hand with {hand_torque_nm} {~hand_torque_nm}, built to hold {n_frame} the load, and cut from {frame_material}' },
@@ -85,7 +85,7 @@ export function choiceLabel(input, v) {
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
   const say = (t) => { if (t.text) return t.text; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
-    const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || (i.count && inWords[i.value]) || [exact(shown(i, i.value)), unitText(i)].filter(Boolean).join(' '); };
+    const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || (i.count && inWords[i.value]) || [inWriting(i, i.value), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('').replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
 }
 
