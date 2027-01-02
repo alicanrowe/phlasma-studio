@@ -162,10 +162,10 @@ def _why(spec):
     return {str(a["key"]): a for a in spec.get("assumed") or [] if isinstance(a, dict)}
 
 
-def _fields(spec):
+def _fields(spec, like=None):
     """[(input, put(spec, value))] of a spec, in the order of the sentence. `path`s name the assumption an input goes by"""
     out, fs, size = [], spec.get("interfaces") or [], spec.get("size_mm") or {}
-    derived = {d["key"] for d in spec.get("derived") or []}
+    derived = {d["key"] for d in (like or spec).get("derived") or []}          # `like`: the request itself, for an edited part, so that a load asked for in kg stays in kg
     fixed = next((f for f in fs if f.get("role") == "fixed"), None)
     described, text = bool(spec.get("solid")), str(spec.get("text") or "").lower()
 
@@ -428,7 +428,7 @@ def inputs(job):
     except BadJob:
         now = None
     why, ch, out = _why(base), edits(job), []
-    live = {i["key"]: i for i, _ in _fields(now)} if now else {}
+    live = {i["key"]: i for i, _ in _fields(now, base)} if now else {}
     for i, _ in _fields(base):
         k, first = i["key"], i["value"]
         v = ch.get(k, live.get(k, i)["value"])          # a spacing that follows its screw shows what it came to

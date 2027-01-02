@@ -285,3 +285,17 @@ def test_a_reader_that_answers_nonsense_or_not_at_all_is_a_plain_refusal(monkeyp
     assert r["verb"] is None and r["refused"].startswith("A language model read this too")
     monkeypatch.setenv(reader.ENV, "/nowhere/at-all")
     assert reader.ENV in reader.read(TEXT)["refused"]
+
+
+@pytest.mark.parametrize("said, unit, value", [("40 kg", "kg", 40), ("88 lb", "kg", None), ("400 N", "N", 400), ("0.4 kN", "N", 400)])
+def test_a_load_keeps_its_number_and_unit_when_something_else_is_changed(said, unit, value):
+    """a fix that changed only the material showed 40 kg as 392.266 kg (2 Jan 2027)"""
+    from phlasma.app import make_spec, parse
+    job = parse.parse(f"An L bracket 200 mm deep that holds {said}, three M5 screws, in steel")["job"]
+    load = lambda j: next(i for i in make_spec.inputs(j) if i["key"] == "load0")          # noqa: E731
+    was = load(job)
+    assert was["unit"] == unit and was["source"] == "stated" and (value is None or was["value"] == value)
+    for ch in ({"material": "6061_T6"}, {"size_x": 180}, {"material": "birch_ply", "size_x": 210}):
+        now = load({**job, **ch})
+        assert (now["value"], now["unit"], now["source"]) == (was["value"], unit, "stated"), ch
+    assert load({**job, "load0": was["value"] / 2})["value"] == was["value"] / 2
