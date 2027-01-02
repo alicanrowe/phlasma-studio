@@ -1,11 +1,12 @@
-"""Feature types features.py hands on: shell, draft and face names (skin_ext), sweep and the smooth loft (sweep_ext), fillet_rest (rounds_ext), pattern_group and mirror (groups_ext).
+"""Feature types features.py hands on: shell, draft and face names (skin_ext), sweep and the smooth loft (sweep_ext), fillet_rest (rounds_ext), pattern_group and mirror (groups_ext), fold (fold.py and
+formed.py: a folded sheet as the body the rest goes on with).
 Each of those modules states its format. Here only the job's fields are read and the right one called."""
 from . import groups_ext, rounds_ext, skin_ext, sweep_ext
 from .features_ext import ExtError, chain
 
 KEYS = {"shell": {"t", "open", "walls"}, "draft": {"faces", "deg", "neutral", "pull"}, "sweep": {"sketch", "outer", "circle", "path", "corner", "mode"},
         "fillet_rest": {"r", "kind", "only", "except", "allow_left"}, "pattern_group": {"of", "count", "step", "axis", "at", "angle_deg", "uneven"}, "mirror": {"of", "plane", "at"},
-        "loft": {"sections", "mode", "smooth", "tangent", "pull"}}
+        "fold": {"t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed"}, "loft": {"sections", "mode", "smooth", "tangent", "pull"}}
 TYPES = set(KEYS) - {"loft"}
 
 
@@ -92,6 +93,11 @@ def run(f, a, solid, sk, made, names, snaps):
         else:
             a.fail("path is {'sketch', 'along': [lines and arcs]} or {'points': [[x, y, z] or [x, y, z, bend radius], ...]}")
         return ("tool", *sweep_ext.swept(_outline(s, f, "sweep"), pl, way, f.get("corner")))
+    if t == "fold":
+        from . import fold
+        words = {"id", "type", "dir", "bend", "line_at", "hem", "note"}
+        val = lambda k, v: v if k in words or isinstance(v, bool) else {q: val(q, w) for q, w in v.items()} if isinstance(v, dict) else [val(k, w) for w in v] if isinstance(v, (list, tuple)) else a._row([v], f"fold {k}", 1)[0]
+        return ("tool", *fold.body({k: val(k, f[k]) for k in KEYS["fold"] if k in f}))
     if solid is None:
         a.fail(f"no body to {t}")
     num = lambda v: a._row([v], t, 1)[0]

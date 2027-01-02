@@ -11,7 +11,9 @@ beyond it is carried round rigidly.
 
 Refused, with the reason: a line that does not cut the sheet in two (it would tear), bends that overlap or cross, two bends joining the same two pieces, and a K-factor or a radius that cannot be.
 Checked on the result: one valid body, the volume against areas taken from the flat pattern, no piece passing through another, and the blank found again by unfold.py from the folded solid alone.
-Not here: formed features (louvres, beads, gussets), tapered (conical) bends, springback, and whether a brake can reach the bend. The K-factor is the drawing's or yours, not a maker's."""
+A bend may say "hem": "closed" instead of angle and r: the edge is folded flat on itself (180 degrees, no inside radius), two layers that touch and are one body. "formed": [beads, louvres, gussets] are
+pressed in afterwards: formed.py has their fields. In feature_tree {"type": "fold", ...the same fields} is a body like any other, so holes, rounds and the rest can follow.
+Not here: open and teardrop hems, tapered (conical) bends, springback, and whether a brake can reach the bend. The K-factor is the drawing's or yours, not a maker's."""
 import json
 import math
 import os
@@ -21,8 +23,8 @@ import numpy as np
 from phlasma.core.jobs import BadJob
 from ._occ import occ
 
-KEYS = {"name", "t", "k", "outline", "holes", "cutouts", "bends", "fixed", "requirements", "units", "note"}
-BEND = {"id", "line", "angle", "r", "dir", "line_at", "note"}
+KEYS = {"name", "t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed", "requirements", "units", "note"}
+BEND = {"id", "line", "angle", "r", "dir", "line_at", "hem", "note"}
 
 
 class FoldError(ValueError):
@@ -361,7 +363,27 @@ def fold(job):
     if len(parts) > 1 and not hit:
         s = s.fuse(*[p for _, p in parts[1:]], glue=False)
         s = s.clean()
-    return {"solid": s, "volume_by_hand": want, "bends": rows, "collisions": hit, "plan": P}
+    plain, pressed = s, []
+    if job.get("formed") and not hit:
+        from .formed import press
+        s, gain, pressed = press(s.solids()[0], job["formed"], P, M, _put, _local, volume, FoldError)
+        want += gain
+    return {"solid": s, "volume_by_hand": want, "bends": rows, "formed": pressed, "collisions": hit, "plan": P, "plain": plain, "hems": [] if hit else _hems(s, P, M)}
+
+
+def _hems(s, P, M):
+    """each closed hem measured: a line square through the middle of its flap passes 2 t of metal and no gap"""
+    from build123d import Edge
+    out, t = [], P["t"]
+    for q in P["bends"]:
+        if "hem" in q["b"]:
+            j = q["c"] if q["sg"] > 0 else q["a"]
+            c = P["flats"][j].center()
+            a, b = ((M[j] @ np.array([c.X, c.Y, z, 1.0]))[:3] for z in (-1.5 * t, 2.5 * t))
+            hit = Edge.make_line(tuple(a), tuple(b)) & s
+            L = [e.length for e in hit.edges()] if hit else []
+            out.append({"id": q["b"]["id"], "metal_mm": round(sum(L), 5), "want_mm": 2 * t, "pass": len(L) >= 1 and abs(sum(L) - 2 * t) < 1e-4})
+    return out
 
 
 def _checked(job):
@@ -377,18 +399,40 @@ def _checked(job):
     bends = []
     for i, b in enumerate(job["bends"]):
         b = {"id": f"b{i + 1}", **b}
+        if "hem" in b:
+            if b["hem"] != "closed" or {"angle", "r"} & set(b):
+                raise BadJob(f"fold: bend {b['id']}: a hem is 'closed', and has no angle and no r of its own")
+            b.update(angle=180, r=0)
         if set(b) - BEND or {"line", "angle", "r", "dir"} - set(b) or b["dir"] not in ("up", "down") or b.get("line_at", "centre") not in ("centre", "start", "end"):
             raise BadJob(f"fold: bend {b['id']}: needs line, angle, r, dir (up or down) and optionally line_at (centre, start, end); got {sorted(b)}")
         if not 0 < float(b["angle"]) <= 270 or float(b["r"]) < 0 or b["id"] in ids:
             raise BadJob(f"fold: bend {b['id']}: angle over 0 and up to 270 degrees, radius not negative, ids not repeated")
         ids.add(b["id"])
         bends.append(b)
-    return {**job, "bends": bends}
+    from .formed import checked
+
+    def fail(why):
+        raise BadJob(f"fold: {why}")
+    return {**job, "bends": bends, **({"formed": checked(job["formed"], bends, fail)} if job.get("formed") else {})}
+
+
+def body(job):
+    """(solid, volume by hand) for feature_tree, every check of `fold` that needs no file already made"""
+    r = fold(_checked(job))
+    s = r["solid"]
+    if r["collisions"]:
+        raise FoldError("; ".join(r["collisions"][:5]))
+    v = sum(volume(x) for x in s.solids())
+    thin = [h for h in r["hems"] if not h["pass"]]
+    if len(s.solids()) != 1 or not s.is_valid or abs(v - r["volume_by_hand"]) > 1e-5 * v or thin:
+        raise FoldError(f"fold: {len(s.solids())} bodies, {v:.6g} mm3 where the flat pattern gives {r['volume_by_hand']:.6g}" + (f"; hems that do not lie flat: {thin}" if thin else ""))
+    return s.solids()[0], r["volume_by_hand"]
 
 
 def verb(job, out, log, **opts):
     """fold a flat pattern (outline with arcs, holes, bend lines with angle, inside radius, up or down, K-factor) into the finished sheet metal solid; refuses a bend that would tear, overlap or cross another.
-    job: {"t", "k", "outline", "holes", "cutouts", "bends", "fixed", "requirements"}; the format is in fold.py. Writes STEP and fold.json."""
+    Closed hems, and beads, louvres and gussets pressed in (`formed`, see formed.py), each against its own closed form; as a feature of feature_tree the folded body can be worked on.
+    job: {"t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed", "requirements"}; the format is in fold.py. Writes STEP and fold.json."""
     from build123d import export_step
     j = _checked(job)
     try:
@@ -406,7 +450,19 @@ def verb(job, out, log, **opts):
         checks["volume"] = {"pass": abs(v - want) <= 1e-5 * want, "measured_mm3": round(v, 4), "from_the_blank_mm3": round(want, 4)}
         outputs["step"] = os.path.join(out, f"{job.get('name', 'folded')}.step")
         export_step(s.solids()[0] if n == 1 else s, outputs["step"])
-        checks["unfolds_to_the_blank"] = _unfolds(outputs["step"], r["plan"], j)
+        if r["hems"]:          # two layers that touch are one wall to unfold.py, so a hem is measured instead
+            checks["hems_lie_flat"] = {"pass": all(h["pass"] for h in r["hems"]), "hems": r["hems"]}
+        else:
+            bare = outputs["step"]
+            if r["formed"]:          # nor can it roll out a bead: the same folded sheet before anything was pressed in
+                bare = os.path.join(out, "before_pressing.step")
+                export_step(r["plain"].solids()[0], bare)
+            checks["unfolds_to_the_blank"] = _unfolds(bare, r["plan"], j)
+        if r["formed"]:
+            checks["formed_by_hand"] = {"pass": True, "rows": r["formed"]}          # each was compared with its closed form on the way; one that differs stops the fold
+        from .kernel_ext import gate
+        bad = gate(outputs["step"])[1]
+        checks["solid"] = {"pass": not bad, "faults": bad[:10]}
         if "requirements" in job:
             from .part_check import check_file
             rows, outputs["part_check"], _ = check_file(outputs["step"], job["requirements"], out)
