@@ -303,7 +303,7 @@ def steps(spec, cand, q, got, sc):
         elif cut and q["way"]["way"] == "mill":
             L.append(f"{'Bore' if big else 'Drill'} {n} {_mm(d)} mm across, {how}." + (f" {wide(d, through)}" if big else ""))
         elif cut and proc in ("cnc", "laser"):
-            L.append(f"If you saw the outline by hand, {'make' if big else 'drill'} {n} {_mm(d)} mm across, {how}." + (f" {wide(d, through)}" if big else ""))
+            L.append(f"If you saw the outline by hand, {'make' if big else 'drill'} {f'the {_mm(d)} mm hole' if len(g) == 1 else f'{n} {_mm(d)} mm across'}, {how}." + (f" {wide(d, through)}" if big else ""))
         if sunk and proc != "fdm":
             L.append(f"Countersink {'it' if len(g) == 1 else 'them'} to {_mm(sunk[0])} mm across at {sunk[1]:.0f}\u00b0, so the screw heads sit flush.")
         for (dd, deep, end), k in Counter((a, round(b, 2), c) for a, b, c in g[0]["steps"][1:]).items():

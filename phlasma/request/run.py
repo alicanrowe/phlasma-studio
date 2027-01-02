@@ -2273,6 +2273,8 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc.update(status="failed", reason=f"the design passed the final judge but its files could not be written and checked: {type(e).__name__}: {e}")
         return
     doc["files"], doc["rows"], doc["way"] = files, fin["rows"] + extra["rows"], extra.get("way")
+    if doc["way"]:          # what was assumed about how it is made follows the way that was found for the shape
+        doc["assumed"] = [{**a, "value": doc["way"]["process"]} if isinstance(a, dict) and a.get("key") == "process" else a for a in doc["assumed"]]
     doc["warnings"] += [str(r["warning"]) for r in extra["rows"] if r.get("warning")]
     bad = [r for r in doc["rows"] if not r["ok"]]
     if bad or not extra["record_ok"]:

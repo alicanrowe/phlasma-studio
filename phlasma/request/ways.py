@@ -105,6 +105,6 @@ def choose(solid, spec, q, got):
             return out("laser", "laser", cut, [f"No price list that was read has {_mm(t)} mm {name} for a laser. Ask a shop before you order, or ask for a thinner sheet."], {"name": "Laser or waterjet at a shop that stocks it", "source": ""})
     if sheet:
         t, later = sheet["t"], _after(q, sheet) if q.get("plate") or BL.drilled(sheet, key) else ""
-        why = [] if asked and q["process"] == "cnc" or carried(key, t) else [f"{_mm(t)} mm is thicker than the lasers read here cut in this metal, or not on their lists. A waterjet can cut the outline too: ask a shop."] if _metal(key) else []
+        why = [] if asked and q["process"] == "cnc" or carried(key, t) else [f"No laser service read here lists {_mm(t)} mm of this metal. A waterjet can cut the outline too: ask a shop."] if _metal(key) else []
         return out("mill", "cnc", f"Saw it from {_mm(q['sold'] or t)} mm {name}{' plate' if _metal(key) else ''} and mill the outline{later}.", why, mill, also="cnc3")
     return out("mill", "cnc", f"Mill it from {'a block of ' if got.get('shape') == 'block' else ''}{name}.", machine=mill, also="cnc3")
