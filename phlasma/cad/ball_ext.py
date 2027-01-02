@@ -31,6 +31,14 @@ class _Cut(NoRoll):
     """a closed run was cut at a bad place: the next one is tried"""
 
 
+class _Break(NoRoll):
+    """a wall stops at a corner of the run and another begins there: two runs, each with an end there"""
+
+    def __init__(self, say, corner):
+        super().__init__(say)
+        self.corner = corner
+
+
 def _xyz(p):
     return np.array([p.X(), p.Y(), p.Z()])
 
@@ -135,7 +143,7 @@ class _Key:
         return self.h
 
     def __eq__(self, o):
-        return o is not None and self.s.IsSame(o.s)
+        return isinstance(o, _Key) and self.s.IsSame(o.s)
 
 
 # ------------------------------------------------------------------------------------------------ the solid as a net of faces, edges and corners
@@ -229,8 +237,9 @@ def _settle(A, B, h, p, t, x):
 
 
 class _Roll:
-    def __init__(self, solid, edges, r, cut=.5):
+    def __init__(self, solid, edges, r, cut=.5, breaks=()):
         from . import features as F
+        self.breaks = {_Key(v) for v in breaks}
         self.net, self.r, self.split = _Net(solid), r, cut
         self.order(edges)
         xs = {self.net.key(x[0].wrapped): x for x in F._edge_sides(solid)}
@@ -250,7 +259,7 @@ class _Roll:
     def order(self, edges):
         net = self.net
         left = [net.as_edge(e.wrapped) for e in edges]
-        ends = lambda e: [net.key(v) if v is not None else None for v in net.ends(e)]
+        ends = lambda e: [(k if (k := net.key(v)) not in self.breaks else object()) if v is not None else None for v in net.ends(e)]
         run = [(left.pop(0), True)]
         while left:
             tail, head = ends(run[-1][0])[run[-1][1]], ends(run[0][0])[not run[0][1]]
@@ -269,7 +278,7 @@ class _Roll:
         self.corners = at()
         if None in self.corners:
             raise NoRoll("the edge has no corner")
-        self.round = net.key(self.corners[0]) == net.key(self.corners[-1])
+        self.round = net.key(self.corners[0]) == net.key(self.corners[-1]) and net.key(self.corners[0]) not in self.breaks
         if self.round:          # once round, from the middle of the longest edge to the middle of the same edge: it stands at both ends of the run
             i = max(range(len(run)), key=lambda k: occ("GCPnts").GCPnts_AbscissaPoint.Length_s(_Curve(run[k][0]).c))
             self.chain = run[i:] + run[:i] + [run[i]]
@@ -333,7 +342,9 @@ class _Roll:
 
     def uv(self, i, edge, t, away=None):
         """(u, v) in face i of the point of edge at its parameter t; on a seam, of its two places the one further from `away`"""
-        at = [occ("BRepAdaptor").BRepAdaptor_Curve2d(e, self.net.faces[i]).Value(float(t)) for j, e in self.net.of_edge[self.net.key(edge)] if j == i]
+        at = [occ("BRepAdaptor").BRepAdaptor_Curve2d(e, self.net.faces[i]).Value(float(t)) for j, e in self.net.of_edge.get(self.net.key(edge), ()) if j == i]
+        if not at:          # a line of _Roll.meet, which is in no face yet
+            at = [occ("ShapeAnalysis").ShapeAnalysis_Surface(occ("BRep").BRep_Tool.Surface_s(self.net.faces[i])).ValueOfUV(_pnt(_Curve(edge).at(float(t))[0]), 1e-7)]
         at = [(q.X(), q.Y()) for q in at]
         return at[0] if away is None else max(at, key=lambda q: math.dist(q, away))
 
@@ -353,7 +364,7 @@ class _Roll:
     def between(self, i, j, corner):
         ks = [k for k in self.net.at_corner[self.net.key(corner)] if {q for q, _ in self.net.of_edge[k]} == {i, j}]
         if len(ks) != 1 or not self.smooth(self.net.as_edge(ks[0]), corner, i, j):
-            raise NoRoll(f"a wall breaks off in the middle of the edge at {self.where(corner)}")
+            raise _Break(f"a wall breaks off in the middle of the edge at {self.where(corner)}", corner)
         return self.net.as_edge(ks[0]), corner
 
     def where(self, corner):
@@ -383,7 +394,92 @@ class _Roll:
                 break
         if len(walls) < 3:
             raise NoRoll(f"the edge stops in the middle of a surface at {self.where(v)}")
-        return {"how": "face", "faces": walls[1:-1], "K": edges, "past": past}
+        bare = [False, False]
+        for k in (0, 1) if len(walls) > 3 else ():          # a face further on that only touches this wall, in this corner: the round goes no further than there
+            n = self.at_corner(walls[-k], v)
+            for j in range(1, len(walls) - 2) if k else range(len(walls) - 2, 1, -1):
+                m = self.at_corner(walls[j], v)
+                if n @ m > 0 and float(np.linalg.norm(np.cross(n, m))) < SMOOTH and not self.same(walls[j], walls[-k], v):
+                    walls, edges = (walls[:j + 1] + [walls[-1]], edges[:j] + [None]) if k else ([walls[0]] + walls[j:], [None] + edges[j:])
+                    bare[k] = True
+                    break
+        ends = [self.meet(walls[-2 if k else 1], (a, b)[k], v, which, k) if past[k] or bare[k] else None for k in (0, 1)]
+        edges = [z or m for z, m in zip((edges[0], edges[-1]), ends)][:1] + edges[1:-1] + [edges[-1] or ends[1]]
+        if edges[0] is None or edges[-1] is None:
+            raise NoRoll(f"a wall breaks off at the end of the edge at {self.where(v)}")
+        return {"how": "face", "faces": walls[1:-1], "K": edges, "past": past, "bare": bare, "meet": ends}
+
+    def at_corner(self, i, v):
+        """the normal of face i in its corner v"""
+        e = next(k for k in self.net.at_corner[self.net.key(v)] if any(j == i for j, _ in self.net.of_edge[k]))
+        return self.normal(i, self.net.as_edge(e), v)
+
+    def same(self, i, j, v):
+        """are faces i and j two parts of one surface, near their corner v"""
+        W, p = (self.w(i), self.w(j)), _xyz(occ("BRep").BRep_Tool.Pnt_s(v))
+        uv = [occ("ShapeAnalysis").ShapeAnalysis_Surface(occ("BRep").BRep_Tool.Surface_s(self.net.faces[q])).ValueOfUV(_pnt(p), 1e-7).Coord() for q in (i, j)]
+        _, a, b, *_ = W[0].at(*uv[0])
+        return all(abs(W[1].foot(W[0].at(*W[0].foot(p + .3 * self.r * _unit(d), uv[0])[0])[0], uv[1])[1]) < 1e-7 for d in (a, b, a + b, a - b))
+
+    def meet(self, g, w, v, which, k):
+        """the line in which faces g and w, which share this corner but no edge, meet when g is carried on: from the corner into w, as an edge; None when there is none"""
+        s = self.sigma[0] if which == 0 else self.sigma[-1]
+        p, t, _, _ = self.along(s)
+        G, W = self.w(g), self.w(w)
+        uv = [list(occ("ShapeAnalysis").ShapeAnalysis_Surface(occ("BRep").BRep_Tool.Surface_s(self.net.faces[i])).ValueOfUV(_pnt(p), 1e-7).Coord()) for i in (g, w)]
+        n, m = G.at(*uv[0])[3], W.at(*uv[1])[3]
+        into = _unit(np.cross(m, t)) * (1 if k == 0 else -1)
+        d = np.cross(n, m)
+        h = .05 * self.r
+
+        def on(q, at):
+            """q brought onto both faces"""
+            x, y = list(at[0]), list(at[1])
+            for _ in range(60):
+                q0 = q
+                x, _ = G.foot(q, x)
+                q = G.at(*x)[0]
+                y, _ = W.foot(q, y)
+                q = W.at(*y)[0]
+                if float(np.linalg.norm(q - q0)) < 1e-12:
+                    break
+            return q, [x, y], abs(G.foot(q, x)[1])
+        if float(np.linalg.norm(d)) < SMOOTH:          # they only touch: along the way in which they bend alike
+            way = [into * math.cos(a) + np.cross(m, into) * math.sin(a) for a in np.linspace(-math.pi / 2, math.pi / 2, 73)]
+            off = lambda z: abs(G.foot(p + h * z, uv[0])[1] * (n @ m) - W.foot(p + h * z, uv[1])[1])
+            i = min(range(73), key=lambda q: off(way[q]))
+            a0, step = -math.pi / 2 + i * math.pi / 72, math.pi / 72
+            for _ in range(40):
+                step /= 2
+                a0 = min((a0 - step, a0, a0 + step), key=lambda a: off(into * math.cos(a) + np.cross(m, into) * math.sin(a)))
+            d = into * math.cos(a0) + np.cross(m, into) * math.sin(a0)
+            if off(d) > 1e-7:
+                return None
+            d = into if float(np.linalg.norm(d - into)) < 1e-4 else d
+            P = [p + d * 3 * self.r * q / 12 for q in range(13)]
+            if any(abs(G.foot(q, uv[0])[1]) > 1e-7 or abs(W.foot(q, uv[1])[1]) > 1e-7 for q in P):
+                return None
+        else:
+            d = _unit(d) * (1 if d @ into > 0 else -1)
+            P, at, step = [p], uv, self.r / 4
+            for _ in range(12):
+                q, at, off = on(P[-1] + d * step, at)
+                if off > 1e-8 or float(np.linalg.norm(q - P[-1])) < step / 4:
+                    return None
+                d = _unit(q - P[-1])
+                P.append(q)
+        P = np.array(P)
+        g, a, b = _curve(np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]), P)
+        end = occ("TopoDS").TopoDS_Vertex()
+        B = occ("BRep").BRep_Builder()
+        B.MakeVertex(end, _pnt(P[-1]), 1e-7)
+        T = occ("TopAbs").TopAbs_Orientation
+        e = occ("TopoDS").TopoDS_Edge()
+        B.MakeEdge(e, g, 1e-7)
+        B.Add(e, v.Oriented(T.TopAbs_FORWARD))
+        B.Add(e, end.Oriented(T.TopAbs_REVERSED))
+        B.Range(e, a, b)
+        return e
 
     # ---- the ball at one station
     def ball(self, s, ia, ib, x):
@@ -503,8 +599,10 @@ def _travel(R):
                     n = piece.k[k] - (len(S.walls) - 1) if way > 0 else -piece.k[k]
                     if n < len(past):
                         watch.append((k, "wall", _Crossing(R, piece.walls[k], past[n][0], R.corners[0 if way < 0 else -1]), (past[n][1], q + way)))
-                    else:
+                    elif not fin["bare"][k]:
                         watch.append((k, "end", _Crossing(R, piece.walls[k], fin["K"][-k], R.corners[0 if way < 0 else -1]), None))
+                    if n == 0 and fin["meet"][k] is not None:
+                        watch.append((k, "touch", _Crossing(R, piece.walls[k], fin["meet"][k], R.corners[0 if way < 0 else -1]), None))
             if fin["how"] == "fades" and not watch:
                 _fade(R, piece, s, row, way, stop)
                 break
@@ -513,10 +611,7 @@ def _travel(R):
             s, row, hits = _until(R, piece, s, row, way, stop, watch, fin)
             if hits is None:          # fades out with walls still to come
                 break
-            if hits == "round":
-                break
-            kinds = {h[1] for h in hits}
-            if kinds == {"end"}:
+            if hits in ("round", "end"):
                 break
             nxt_walls, nxt_k = list(piece.walls), list(piece.k)
             for k, _, c, (w, q) in hits:
@@ -597,7 +692,7 @@ def _until(R, piece, s, row, way, stop, watch, fin):
         row2 = R.ball(s2, *piece.walls, _ahead(piece, s2, row, way))
         hits = []
         for j, w in enumerate(watch):
-            if j in done:
+            if w[0] in {watch[i][0] for i in done}:
                 continue
             v2 = w[2].side(row2[0], row2[2 + w[0]])
             if abs(val[j]) < 1e-10 and len(piece.rows) > 1:
@@ -610,8 +705,14 @@ def _until(R, piece, s, row, way, stop, watch, fin):
             else:
                 val[j] = v2
         hits.sort(key=lambda h: h[0] * way)
+        hits = [h for h in hits if watch[h[1]][1] != "touch" or _ahead_of(R, piece, row, way, watch[h[1]], h[0])]
+        for h in [h for h in hits if watch[h[1]][1] == "touch"]:          # of two lines met on one side, the first; of two in one place, the edge that is there already
+            if any(o is not h and watch[o[1]][0] == watch[h[1]][0] and (o[0] - h[0]) * way < TIE for o in hits):
+                hits.remove(h)
+            else:
+                hits = [o for o in hits if o is h or watch[o[1]][0] != watch[h[1]][0]]
         if hits:
-            kind = {j: "end" if watch[j][1] == "end" or _deeper(R, piece, row, way, watch[j], q, fin) else "wall" for q, j in hits}
+            kind = {j: "end" if watch[j][1] in ("end", "touch") or _deeper(R, piece, row, way, watch[j], q, fin) else "wall" for q, j in hits}
             walls, ends = ([h for h in hits if kind[h[1]] == z] for z in ("wall", "end"))
             first = hits[0]
             if kind[first[1]] == "wall" and not done:
@@ -638,15 +739,25 @@ def _until(R, piece, s, row, way, stop, watch, fin):
             over = [k for k, w in enumerate((a[3], b[3])) if w[1] == "wall"]
             if len(over) > 1:
                 raise NoRoll("walls change on both sides while the round runs out")
+            node["touch"] = [(k, w[2].edge, (a, b)[k][2], fin["faces"][-1 if k else 0], piece.walls[k]) for k, w in enumerate((a[3], b[3])) if w[1] == "touch"]
+            for k, *_ in node["touch"]:
+                node["t"][k] = None
             for k in over:
                 w = (a, b)[k][3]
                 node["t"][k] = None
                 node["deeper"] = (k, w[2].edge, (a, b)[k][2], w[3][0], fin["faces"][-1 if k else 0])
             setattr(piece, "lo" if way < 0 else "hi", node)
-            return s, row, [w for w in watch if w[1] == "end"] or [watch[j] for j in done if watch[j][1] == "end"]
+            return s, row, "end"
     if fin["how"] == "round":
         return s, row, "round"
     raise NoRoll("the round never meets the face at its end")
+
+
+def _ahead_of(R, piece, row, way, w, q):
+    """is the line met on this side of the corner it starts from (and not on its own extension backwards)"""
+    z = R.ball(q, *piece.walls, _ahead(piece, q, row, way))
+    w[2].side(z[0], z[2 + w[0]])
+    return w[2].t > w[2].t0 + 1e-9
 
 
 def _deeper(R, piece, row, way, w, q, fin):
@@ -1121,11 +1232,47 @@ class _Maker:
 
 
 def roll(solid, edges, r):
+    """_run, once for every stretch when a wall breaks off in the middle of the run: each then ends where it meets that wall"""
+    breaks, size = [], {"volume": 0.0, "faces": 0}
+    while True:
+        try:
+            if not breaks:
+                return _run(solid, edges, r)
+            break
+        except _Break as e:
+            breaks.append(e.corner)
+    net = _Net(solid)
+    while True:          # the other corners of the run where that happens
+        left, runs = list(edges), []
+        while left:
+            run = [left.pop()]
+            grown = True
+            while grown:
+                free = {net.key(v) for e in run for v in net.ends(net.as_edge(e.wrapped)) if v is not None} - {net.key(v) for v in breaks}
+                near = [e for e in left if any(v is not None and net.key(v) in free for v in net.ends(net.as_edge(e.wrapped)))]
+                run, left, grown = run + near, [e for e in left if not any(e is n for n in near)], bool(near)
+            runs.append(run)
+        more = []
+        for run in runs:
+            try:
+                _Roll(solid, run, float(r), breaks=breaks)
+            except _Break as e:
+                more.append(e.corner)
+        if not more:
+            break
+        breaks += more
+    for run in runs:
+        solid, i = _run(solid, run, r, breaks)
+        size = {k: size[k] + i[k] for k in size}
+    return solid, size
+
+
+def _run(solid, edges, r, breaks=()):
     """(new solid, {"volume": change of volume the ball's path asks for, "faces": how many}); NoRoll says why not"""
     try:
         for cut in CUTS:
             try:
-                return _roll(solid, edges, float(r), cut)
+                return _roll(solid, edges, float(r), cut, breaks)
             except _Cut as e:
                 why = e
         raise why
@@ -1135,9 +1282,9 @@ def roll(solid, edges, r):
         raise NoRoll(f"{type(e).__name__}: {str(e)[:80]}")
 
 
-def _roll(solid, edges, r, cut=.5):
+def _roll(solid, edges, r, cut=.5, breaks=()):
     from build123d import Solid
-    R = _Roll(solid, edges, r, cut)
+    R = _Roll(solid, edges, r, cut, breaks)
     T = occ("TopAbs").TopAbs_Orientation
     FWD, REV = T.TopAbs_FORWARD, T.TopAbs_REVERSED
     pieces = _travel(R)
@@ -1187,6 +1334,11 @@ def _roll(solid, edges, r, cut=.5):
                 use = next(u for f, u in net.of_edge[net.key(e)] if f == past).Orientation() == FWD
                 add.setdefault(past, []).append((up, use, None))
                 add.setdefault(g, []).append((up, not use, None))
+            for k, e, t, g, w in end.get("touch", ()):
+                new = M.part(e, end["corner"], t, ends[-k])
+                use = (k == 1) == (end is q.hi)
+                add.setdefault(w, []).append((new, use, None))
+                add.setdefault(g, []).append((new, not use, None))
             nodes[name(end)] = (ends[0], ends[-1], line)
     for q in pieces:
         S, C, e1, e2, half = _dense(R, q)
