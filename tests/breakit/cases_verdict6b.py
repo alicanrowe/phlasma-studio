@@ -11,10 +11,11 @@ import math
 
 import build123d as bd
 import numpy as np
+from PIL import Image
 
 from tests.breakit import cases_verdict6 as A
 from tests.breakit.cases_draw4 import cyl, box
-from tests.breakit.cases_read3 import Sheet
+from tests.breakit.cases_read3 import SS, Sheet
 from tests.breakit.cases_verdict6 import (B_END, B_R5, B_ROWS, B_SIDE, B_TOP, B_ISO, B_VIEWS, LEN, R63, ROWS, TOP, VIEWS, V_ISO, V_SEC, V_TOP, arc, draw, full, hole4, px, word, within)
 from tests.breakit.harness import Case
 
@@ -154,12 +155,35 @@ def seam(w):
     return lambda s: line(s, V_SEC, (60, 23, 7), (60, 23, 12), w)
 
 
+def shaded(v, light, dark, turn, steps=14):
+    """the picture in box v laid out in grey, as a CAD system shades it: tones between light and dark across it, in bands, and every second face a shade darker; the lines stay"""
+    def ink(s):
+        from scipy.ndimage import binary_fill_holes, label
+        k = SS
+        a = np.array(s.im)
+        x0, y0, x1, y1 = (c * k for c in v["box"])
+        b = a[y0:y1, x0:x1].astype(float)
+        body = binary_fill_holes(b < 128)
+        yy, xx = np.mgrid[0:b.shape[0], 0:b.shape[1]]
+        t = np.cos((xx * math.cos(turn) + yy * math.sin(turn)) / (110 * k))
+        t = np.round((t + 1) / 2 * steps) / steps
+        face = label(b > 128)[0] % 2
+        b = np.where(body, np.minimum(b, light + (dark - light) * t - 14 * face), b)
+        a[y0:y1, x0:x1] = b.astype(a.dtype)
+        s.im.paste(Image.fromarray(a))
+    return ink
+
+
+TONE = shaded(V_ISO, 225, 130, 0.6)
+
+
 # ---- held out
 def bend(w):
     """the line where the bend of the foot runs out into the base, seen from above"""
     return lambda s: line(s, B_TOP, (17, 0, 8), (17, 40, 8), w)
 
 
+B_TONE = shaded(B_ISO, 200, 95, -1.1, 40)
 TWO = [(20, 8, 2.0, -1, 9), (20, 32, 2.0, -1, 9)]
 TWOX = lambda s: bore_note(s, B_TOP, (20, 8, 8), 2.0, "2X Ø4", 2)
 B_HOLES = lambda n: {"id": "small", "type": "holes", "d_mm": 4, "count": n, "through": True}
@@ -203,6 +227,9 @@ CASES = [
     C("ink-groove-missing", "bad", "dev", "a groove 48 x 3 is drawn and the part has none; notes and centre lines all round it", lambda: firm(full(A.plate(), plate_sheet(boxes=[GROOVE], ink=crowd)))),
     C("seam-thin", "good", "dev", "a line from edge to edge of the section at less than half the outline's width: a smooth edge, or nothing", lambda: calm(full(A.plate(), plate_sheet(pen=(3.0, 1.3), ink=seam(1.3))))),
     C("seam-wide", "bad", "dev", "the same line as wide as the outline: a step the part has not", lambda: firm(full(A.plate(), plate_sheet(pen=(3.0, 1.3), ink=seam(3.0))))),
+    # ---- a shaded picture: its tones are no lines. Only the picture is laid over, so nothing else can tell
+    C("tone-right", "good", "dev", "the part under a picture shaded in bands", lambda: calm(full(A.plate(), plate_sheet(ink=TONE), views={"iso": V_ISO}))),
+    C("tone-groove-missing", "bad", "dev", "a groove 48 x 3 in the shaded picture and none on the part", lambda: firm(full(A.plate(), plate_sheet(boxes=[GROOVE], ink=TONE), views={"iso": V_ISO}))),
     # ---- drawn and not printed: a little off is not wrong, plainly elsewhere is
     C("shape-a-little", "good", "dev", "the pocket's floor, not printed, 0.15 mm higher than drawn: one pixel", lambda: calm(full(A.plate(floor=7.15), plate_sheet()))),
     C("shape-plainly", "bad", "dev", "the pocket's floor 1.5 mm lower than drawn: ten pixels", lambda: firm(full(A.plate(floor=5.5), plate_sheet()))),
@@ -223,6 +250,8 @@ CASES = [
     C("ink-cut-missing", "bad", "heldout", "a trough across the base is drawn and not built, the annotation heavier than the outline", lambda: firm(B(A.bracket(), bracket_sheet(pen=(1.2, 2.4), boxes=[CUT], ink=stack)))),
     C("bend-thin", "good", "heldout", "the run-out of a round drawn thin from side to side of the base", lambda: calm(B(A.bracket(), bracket_sheet(pen=(2.8, 1.2), ink=bend(1.2))))),
     C("bend-wide", "bad", "heldout", "the same line in the outline's width, a step that is not there", lambda: firm(B(A.bracket(), bracket_sheet(pen=(2.8, 1.2), ink=bend(2.8))))),
+    C("bracket-tone-right", "good", "heldout", "the bracket under a darker picture, the light from elsewhere, finer bands", lambda: calm(full(A.bracket(), bracket_sheet(ink=B_TONE), B_ROWS, {"iso": B_ISO}, B_R5))),
+    C("bracket-tone-window", "bad", "heldout", "the window 2 mm higher than in that picture", lambda: firm(full(up_window(2.0), bracket_sheet(ink=B_TONE), B_ROWS, {"iso": B_ISO}, B_R5))),
     C("shape-window-a-little", "good", "heldout", "the window, not printed, 0.12 mm higher than drawn", lambda: calm(B(up_window(0.12), bracket_sheet()))),
     C("shape-window-plainly", "bad", "heldout", "the window 2 mm higher than drawn", lambda: firm(B(up_window(2.0), bracket_sheet()))),
     C("count-two", "good", "heldout", "2X dia 4 in the base", lambda: word(B(less(A.bracket(), (), TWO), bracket_sheet(bores=TWO, ink=TWOX), [*B_ROWS, B_HOLES(2), DIA4]))),
