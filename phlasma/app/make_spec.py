@@ -695,7 +695,7 @@ def edit(text, job, units=None, drawn=None):
         typed.update({k: u} if u else {})
     blank = lambda a, b: t[:a] + " " * (b - a) + t[b:]
     t = re.sub(rf"\b({MORE}|{LESS})\s+by\s+(\d[^,;]*?)(?=\s*(?:$|[,;]|\.\s|\b(?:and|then|but)\b))", r"\2 \1", t)          # "deeper by 10 mm" is "10 mm deeper"
-    if any(i["label"] == "Board thickness" for i in ins) and not any("idth" in i["label"] for i in ins):          # seen from the front, a bracket sawn from a board is as wide as the board is thick
+    if (by.get("size_y") or {}).get("label") in ("Board thickness", "Thickness") and not any("idth" in i["label"] for i in ins):          # seen from the front, a bracket sawn from a board is as wide as the board is thick
         t = re.sub(r"\bwider\b", "thicker", re.sub(r"\bnarrower\b", "thinner", t))
     for m in list(re.finditer(rf"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent)\s*({MORE}|{LESS})\b(?:\s+(load|weight|force))?|\b(double|twice|triple|halve|half)\s+(?:the\s+|as\s+|its\s+)?([a-z]+)", t)):          # "10% wider", "twice the load"
         word = m[3] or m[2] or m[5]
