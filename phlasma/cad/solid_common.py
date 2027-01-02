@@ -541,6 +541,8 @@ class CurvedModel(SF.Model):
 
     def _at_corner(self):
         """elements at sharp inside corners away from the supports"""
+        if getattr(self, "_cornered", None) is not None:
+            return self._cornered
         at = np.zeros(self.mesh.nvertices, dtype=bool)
         at[self._sharp()[1]] = True
         held = np.zeros(self.basis.N, dtype=bool)
@@ -565,7 +567,21 @@ class CurvedModel(SF.Model):
             q = P[:, np.unique(T)] - np.outer(a, a @ P[:, np.unique(T)])
             reach = 0.5 * np.sort(np.ptp(np.linalg.svd(q - q.mean(axis=1, keepdims=True), full_matrices=False)[0].T @ q, axis=1))[1]
             here &= ~(runs[t].any(axis=0) & ~other[t].any(axis=0) & (z[t].mean(axis=0) > end - reach))
-        return np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+        zone = self._zones() if len(edges) else None
+        if zone is not None and (zone["good"] & ~zone["corner"]).any():  # a corner line that runs out of a clamp: as everywhere else, nothing is judged in the squeeze beside the clamp,
+            from scipy.spatial import cKDTree                            # the line is judged from twice as far out as a flat face, where that squeeze is gone
+            g = np.nonzero(zone["good"] & ~zone["corner"])[0]
+            near, i = cKDTree(zone["mid"][g]).query(P[:, t].mean(axis=1).T)
+            d = (P[:, edges[:, 1]] - P[:, edges[:, 0]]).T
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            away = zone["away"][g[cKDTree(zone["mid"][g]).query(P[:, edges].mean(axis=2).T)[1]]]
+            runs = np.zeros(self.mesh.nvertices, dtype=bool)
+            other = runs.copy()
+            k = np.abs(np.einsum("ij,ij->i", d, away)) > 0.95
+            runs[edges[k]], other[edges[~k]] = True, True
+            here &= ~(runs[t].any(axis=0) & ~other[t].any(axis=0) & (near < 2 * zone["start"][g[i]] * zone["t"][g[i]]))
+        self._cornered = np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+        return self._cornered
 
     def corner_opening(self, S, judge):
         """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
@@ -877,7 +893,7 @@ class CurvedModel(SF.Model):
         good &= ~bad[e]
         s = (np.arange(5) + 0.5) / 5
         self._zone = {"at": (P[ed[:, 0], None] + s[None, :, None] * (P[ed[:, 1]] - P[ed[:, 0]])[:, None]).reshape(-1, 3), "of": np.repeat(np.arange(len(ed)), 5), "t": t, "good": good,
-                      "cell": cell, "W": W, "lead": lead, "start": start, "more": more, "mid": mid, "corner": np.isin(key, ck)}
+                      "cell": cell, "W": W, "lead": lead, "start": start, "more": more, "mid": mid, "away": away, "corner": np.isin(key, ck)}
         return self._zone
 
     def _edge_index(self, ed):
