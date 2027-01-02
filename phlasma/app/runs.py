@@ -337,6 +337,15 @@ def called(a):
     return f"the {title}"
 
 
+def drawn(rid):
+    """{input key: mm}: the sizes of a made part as they are on its picture, also the ones nobody gave"""
+    r = root_of(rid) if rid else None
+    dims = (_obj(os.path.join(r, "view", "view.json")) if r else {}).get("dims") or []
+    got = {d["id"]: d["value"] for d in dims if re.fullmatch(r"size_[xyz]", str(d.get("id"))) and isinstance(d.get("value"), (int, float))}
+    thick = next((d["value"] for d in dims if d.get("label") == "Thickness" and isinstance(d.get("value"), (int, float))), None)
+    return {**got, **({"thick": thick} if thick else {})}
+
+
 def info(rid):
     root = root_of(rid)
     if not root:

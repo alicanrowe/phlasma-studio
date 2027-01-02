@@ -185,3 +185,21 @@ def test_wood_screws_can_be_countersunk():
     job = parse("An oak shelf bracket, 200 mm deep, that holds 20 kg, two screws")["job"]
     e = edit("countersink the screws", "make", job, None)
     assert e["set"] == {"i0_head": "sunk"} and not e["unread"]
+
+
+@pytest.mark.parametrize("say, want", [("20 mm wider", {"size_y": 60.0}), ("10% wider", {"size_y": 44.0}), ("make it deeper by 20 mm", {"size_x": 120.0}), ("twice the load", {"load0": 400.0}), ("half the load", {"load0": 100.0})])
+def test_a_change_counts_from_what_is_drawn(say, want):
+    """a size the solver chose has no number in the request: "20 mm wider" used to make the bracket 20 mm wide"""
+    from phlasma.app.parse import edit
+    job = parse("An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts")["job"]
+    assert edit(say, "make", job, None, {"size_x": 100.0, "size_y": 40.0, "size_z": 60.0})["set"] == want
+    blind = edit("20 mm wider", "make", job, None)
+    assert not blind["set"] and blind["missing"][0]["key"] == "size_y"
+
+
+def test_a_board_is_made_wider_and_an_unloaded_part_asks_for_a_load():
+    from phlasma.app.parse import edit
+    job = parse("An oak shelf bracket, 200 mm deep, 30 mm thick, that holds 20 kg, two screws")["job"]
+    assert edit("10 mm wider", "make", job, None)["set"] == {"size_y": 40.0}
+    flat = parse("A steel plate 120 by 80 mm, 6 mm thick, with four M6 holes")["job"]
+    assert "holds 200 N" in edit("a bit stronger", "make", flat, None)["refused"]

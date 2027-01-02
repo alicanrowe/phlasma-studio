@@ -281,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not reader.there():
                     raise Problem(400, "No language model is set up here.")
                 return self._send(200, reader.read(text))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a)) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a), runs.drawn(b.get("base")) if a["verb"] == "make" else None) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:

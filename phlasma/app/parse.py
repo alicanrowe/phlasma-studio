@@ -525,7 +525,7 @@ def _new_request(t, verb):
     return bool(other) and bool(re.search(rf"\b(?:an?|another|new)\s+(?:[\w-]+\s+){{0,3}}?(?:{names})\b|^\s*(?:{names})\b", t))
 
 
-def edit(text, verb, job, units=None):
+def edit(text, verb, job, units=None, drawn=None):
     """a follow-up on an open part -> {"edit": True, "verb", "module", "set": {key: value, or null to let go of a held size}, "job": the whole new job, "changes" (words.changes),
     "understood": a sentence, "assumed", "missing", "unread", "refused"}; None when the text asks for another part. Words of comparison count from what the
     part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed. `units`: the run's own
@@ -534,7 +534,7 @@ def edit(text, verb, job, units=None):
     t = _clean(text)
     if verb == "make":
         from . import make_spec
-        return make_spec.edit(text, job, units)
+        return make_spec.edit(text, job, units, drawn)
     if not t.strip() or verb not in CATALOG:
         return None
     called, t = by_label(t, CATALOG[verb]["inputs"], units if units or CATALOG[verb]["module"] != "garment" else words.length_unit(verb, text))

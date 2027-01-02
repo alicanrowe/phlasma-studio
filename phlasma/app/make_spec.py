@@ -674,13 +674,15 @@ def _first_load(t, job):
     return None
 
 
-def edit(text, job, units=None):
-    """a change to a made part -> parse.edit's answer. Only what is named is changed; what isn't understood is given back in `unread`"""
+def edit(text, job, units=None, drawn=None):
+    """a change to a made part -> parse.edit's answer. Only what is named is changed; what isn't understood is given back in `unread`. `drawn` {key: mm}: what the
+    sizes nobody gave came to on the part that is open, so "20 mm wider" has something to count from"""
     from . import parse as P, units as U, words
     from .understand import WOOD, question
     t, ins = P._clean(text), inputs(job)
     have = {i["key"] for i in ins}
     ins += [{"default": None, **i} for i, _ in _fields((job or {}).get("spec") or {}) if i.get("open") and i["key"] not in have]          # sizes that were left open can be named too
+    ins = [{**i, "value": drawn[i["key"]]} if i["value"] is None and i["key"] in (drawn or {}) else i for i in ins]
     by, now = {i["key"]: i for i in ins}, {i["key"]: i["value"] for i in ins}
     own, typed = units if isinstance(units, U.Units) else U.Units(U.made(str((job or {}).get("text") or ""), ins), ins), {}          # a bare number is in the unit that size is shown in
     put, notes, missing, leg = {}, {}, [], False
@@ -692,6 +694,17 @@ def edit(text, job, units=None):
         put[k] = int(round(v)) if by[k].get("number") or by[k]["unit"] == "" and v == round(v) else v
         typed.update({k: u} if u else {})
     blank = lambda a, b: t[:a] + " " * (b - a) + t[b:]
+    t = re.sub(rf"\b({MORE}|{LESS})\s+by\s+(\d[^,;]*?)(?=\s*(?:$|[,;]|\.\s|\b(?:and|then|but)\b))", r"\2 \1", t)          # "deeper by 10 mm" is "10 mm deeper"
+    if any(i["label"] == "Board thickness" for i in ins) and not any("idth" in i["label"] for i in ins):          # seen from the front, a bracket sawn from a board is as wide as the board is thick
+        t = re.sub(r"\bwider\b", "thicker", re.sub(r"\bnarrower\b", "thinner", t))
+    for m in list(re.finditer(rf"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent)\s*({MORE}|{LESS})\b(?:\s+(load|weight|force))?|\b(double|twice|triple|halve|half)\s+(?:the\s+|as\s+|its\s+)?([a-z]+)", t)):          # "10% wider", "twice the load"
+        word = m[3] or m[2] or m[5]
+        lab = next((lab for rx, lab in CUE if re.fullmatch(rx, word)), None)
+        hit = next((i for i in ins if lab and i["type"] == "number" and re.search(lab, i["label"]) and i["key"] not in put and isinstance(i["value"], (int, float))), None)
+        if hit:
+            f = {"double": 2.0, "twice": 2.0, "triple": 3.0}.get(m[4], 0.5) if m[4] else 1 + (-1 if re.fullmatch(LESS, m[2]) else 1) * float(m[1]) / 100
+            put[hit["key"]] = int(round(hit["value"] * f)) if hit.get("number") else round(hit["value"] * f, 4)
+            t = blank(*m.span())
     if re.match(r"\s*(?:another|a new|an?)\s+(?!bit|little|touch|lot)", t) and re.search(r"\b(?:bracket|plate|spacer|holder|box|flange|clamp|spring|gear|washer|hook|block|ring|vest|skirt)\b", t) and len(P._numbers(t)) > 1:
         return None
     # ---- names: a screw, a material, a process, a direction, heads
@@ -776,6 +789,10 @@ def edit(text, job, units=None):
             typed[got["key"]] = u
         if got["key"] == "size_z" and re.search(r"\bleg\b", near) and not step:          # the leg on the wall, and the lip that stands above it
             leg = True
+        if step and not isinstance(now[got["key"]], (int, float)):          # there is nothing to count from
+            missing.append({"key": got["key"], "question": f"{got['label']} was left open, so there is nothing to add to. What should it be in all?"})
+            t = t[:a] + re.sub(r"[a-z0-9.\"]", " ", near) + t[b:]
+            continue
         if step:
             v = (now[got["key"]] or 0) + (-1 if re.search(rf"\b(?:{LESS}|reduce|lower|decrease|shorten|cut)\b", step[0]) else 1) * v
         put[got["key"]] = int(round(v)) if got.get("number") or got["unit"] == "" and v == round(v) else round(v, 4)
@@ -789,6 +806,8 @@ def edit(text, job, units=None):
                ([{"text": "6061-T6 aluminium", "set": {"material": "6061_T6"}}] if str(now.get("material")) in ("A36", "S235", "S355", "1018_cold_drawn", "C45") else [])
         return {"edit": True, "verb": "make", "module": "cad", "set": {}, "job": job, "changes": [], "understood": "", "assumed": [], "missing": [], "units": {}, "unread": [], "unread_say": "", "offers": ways,
                 "refused": "It\u2019s the lightest that was found for its load. To go lighter, ask it to hold less, or make it smaller or from something lighter." if load else "Nothing says what it has to hold, so its sizes are the ones you gave. To go lighter, make it thinner or smaller, or from something lighter."}
+    if not put and not any(re.fullmatch(r"load\d*", i["key"]) for i in ins) and re.search(r"\b(?:stronger|sturdier|loads?)\b", t):
+        return {"edit": True, "verb": "make", "module": "cad", "set": {}, "job": job, "changes": [], "understood": "", "assumed": [], "missing": [], "units": {}, "unread": [], "unread_say": "", "refused": "It has no load yet, so how strong it is isn\u2019t worked out. Say what it holds, like \u201cholds 200 N\u201d."}
     # ---- a comparison without a number
     for m in list(re.finditer(rf"\b(?:(?:a )?(bit|little|much|lot)\s+)?({MORE}|{LESS})\b", t)):
         word = m[2]
