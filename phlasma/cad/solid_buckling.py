@@ -917,11 +917,13 @@ def _check(spec, base, need_yield=True):
         SC.require_bonded(facts["pieces"], bonded, "solid_buckling")
         slivers = f"; the STL has {facts['slivers']} sliver facets (under {facts['sliver_mm']:.2g} mm high), its thinnest facet is {facts['thinnest_mm']:.2g} mm high"
     flats, flat_mesh = SC.flag(spec, "stl_flats_are_real", where="solid_buckling"), False
+    said = ""  # what was changed in an STL
 
     def meshed(h, local=()):
-        nonlocal band, low, flat_mesh
+        nonlocal band, low, flat_mesh, said
         mesh = SC.mesh_curved(geo, h, curvature=h1 / h, local=local, **({"real_flats": True} if flats else {}))
         flat_mesh = flat_mesh or facts is not None and "surface" not in mesh
+        said = SC.stl_note(mesh)
         if spec.get("stress_error_band") is None:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
             band, low = (STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat_mesh else (STRESS_BAND, SC.STRESS_BAND_SETTLED)
         return mesh
@@ -1034,6 +1036,7 @@ def _check(spec, base, need_yield=True):
     lam = fine["factors"][0] if fine["factors"] else None
     lam1 = first["factors"][0] if first["factors"] else None
     res["judged"] = strength_rows(lam, lam1, fine["no_buckling_below"], fine.get("yield_factor"), first.get("yield_factor"), "", "Does it stay straight under the load?")
+    rows[0]["text"] += said
     if guides:  # a wrong answer must leave a trace in the record
         rows[0]["text"] += f" The spec states that face {planes} is a real two-sided guide, not a symmetry plane."
     pairs = [("lowest factor", lam1, lam)]

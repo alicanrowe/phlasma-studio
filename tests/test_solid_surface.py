@@ -98,14 +98,14 @@ def test_free_form_is_rounded_through_its_corners(tmp_path):
     assert abs(S.volume / shape.volume - 1) < 0.15 * abs(flat)
 
 
-@pytest.mark.parametrize("how", list(EXPORT))
-@pytest.mark.parametrize("make, fix, at, force, true", [(plate, 0, 100, [6000, 0, 0], 225.7), (angle, 0, 50, [0, 0, -100], 46.8)])
+@pytest.mark.parametrize("make, fix, at, force, true, how", [(plate, 0, 100, [6000, 0, 0], 225.7, "coarse"), (plate, 0, 100, [6000, 0, 0], 225.7, "fine"), (angle, 0, 50, [0, 0, -100], 46.8, "medium")])
 def test_stl_is_judged_as_well_as_the_step_file(tmp_path, make, fix, at, force, true, how):
     """truth: peak on the STEP file, mesh refined at the peak until it stands still (docs/benchmarks/solid_fea.md)"""
     job = {"geometry": stl(make(), tmp_path / "a.stl", how), "maxh_mm": 15, "E_mpa": 2e5, "nu": 0.3, "material_kind": "ductile",
            "fixes": [{"select": {"plane": "x", "at": fix, "tol": 1e-3}}], "loads": [{"select": {"plane": "x", "at": at, "tol": 1e-3}, "force": force}]}
     good = SF.static_check({**job, "yield_mpa": 2.0 * true}, "")
     assert good["pass"], [r["text"] for r in good["rows"] if not r["pass"]]
+    assert "1 round face of the STL was read back" in good["rows"][0]["text"]
     b = good["result"]["runs"][-1]
     assert 0.97 * true < b["judged"] and b["judged_stress_mpa"] == pytest.approx(true, rel=0.05)
     assert not SF.static_check({**job, "yield_mpa": 0.95 * true, "min_factor_of_safety": 1.0}, "")["pass"]

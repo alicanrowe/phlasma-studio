@@ -783,12 +783,14 @@ def _check(spec, base):
     if facts:  # before the mesher sees it: two shells on top of each other can take all its memory
         SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fea")
 
+    said = ""  # what was changed in an STL
     flat = False  # True once an STL had to be meshed on its flat facets
 
     def solved(h, local=()):
-        nonlocal band, low, flat
+        nonlocal band, low, flat, said
         mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local, flags["stl_flats_are_real"])
         flat = flat or stl and "surface" not in mesh
+        said = SC.stl_note(mesh)
         if "stress_error_band" not in spec:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
             band, low = (SC.STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat else (SC.STRESS_BAND, SC.STRESS_BAND_SETTLED)
         if facts:
@@ -924,6 +926,7 @@ def _check(spec, base):
     alone = sy / max(moved, 1e-12 * sy) if sy else None
     fos = sy / max(b["judged"], 1e-12 * sy) if sy else None
     note = f" The {b['solids']} solids of the file are taken as one piece where they touch (bonded: true)." if b["solids"] > 1 else ""
+    note += said
     if b["wrapped"] > 0.1:
         note += f" At least {100 * b['wrapped']:.0f} % of the part lies inside a support" + (" (the job says deep_support: true)" if flags["deep_support"] else "") + "; nothing is judged in there."
     if b["grown"] > 1.01:

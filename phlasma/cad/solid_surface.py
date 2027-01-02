@@ -501,7 +501,8 @@ class _Free:
 
 
 def _walls(S):
-    """(places, side that a triangle on a round face may have there): where a wall is thin the flat triangles of its two skins must not cut through each other. The thickness is that of the
+    """(places, side that a triangle may have there): where a wall is thin the flat triangles of its two round skins must not cut through each other, and a flat strip needs enough elements
+    along it to wrinkle. The thickness is that of the
     largest ball inside the part that touches the surface there and on the far side (shrinking balls, Ma et al. 2012)"""
     from scipy.spatial import cKDTree
     P = S.V[S.F]
@@ -517,10 +518,10 @@ def _walls(S):
     x, own = np.vstack(xs), np.concatenate(own)
     m, R = S.N[own], np.array([_radius(k) for k in S.kinds])[S.face[own]]
     tree, hit = cKDTree(x), np.full(len(x), -1)
-    todo = np.nonzero(np.isfinite(R) | np.isin(S.face[own], [c for c, k in enumerate(S.kinds) if k[0] == "smooth"]))[0]
-    for c in np.unique(S.face[own[todo]]):
-        if S.kinds[c][0] == "smooth":
-            i = todo[S.face[own[todo]] == c]
+    todo = np.arange(len(x))
+    for c, kind in enumerate(S.kinds):
+        if kind[0] == "smooth":
+            i = np.nonzero(S.face[own] == c)[0]
             R[i] = S.put[c].radius(x[i])
     r = np.minimum(0.45 * R, 0.5 * S.size)  # a thicker wall sets no limit
     for _ in range(25):
@@ -532,10 +533,11 @@ def _walls(S):
         v = x[todo] - x[q]
         r[todo] = (v ** 2).sum(axis=1) / np.maximum(2 * np.einsum("ij,ij->i", v, m[todo]), 1e-300)
         hit[todo] = q
-    k = np.nonzero((hit >= 0) & np.isfinite(R) & (np.einsum("ij,ij->i", m, m[np.maximum(hit, 0)]) < -0.7))[0]
-    return x[k], np.sqrt(8 * R[k] * WALL_SAG * 2 * r[k])
+    k = np.nonzero((hit >= 0) & (np.einsum("ij,ij->i", m, m[np.maximum(hit, 0)]) < -0.7))[0]
+    return x[k], np.minimum(np.sqrt(8 * R[k] * WALL_SAG * 2 * r[k]), WALL_LONG * 2 * r[k])
 
 
+WALL_LONG = 10.0   # MY CHOICE: no side longer than this many wall thicknesses: one long element over a thin strip is too stiff to show its wrinkle
 WALL_SAG = 0.15    # MY CHOICE: a flat triangle on a round face may cut at most this share of the wall thickness
 
 

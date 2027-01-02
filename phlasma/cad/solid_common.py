@@ -183,6 +183,22 @@ def stl_surface(path, real_flats=False):
     return _read[key]
 
 
+def stl_note(mesh):
+    """what was changed in an STL before it was meshed, as a sentence for a row (a mesh from mesh_curved); empty if nothing"""
+    S = mesh.get("surface")
+    if S is None:
+        why = mesh.get("surface_error")
+        return f" The flat facets of the STL are judged as they are, no smooth surface was found behind them ({why})." if why else ""
+    said, (before, after, limit) = "", S.cleaned
+    if limit:
+        said += f" The STL was cleaned of slivers: {before} facets became {after}, the skin moved by at most {limit:.2g} mm."
+    if S.off_mm > 1e-4 * S.size / 10:
+        r = sum(k[0] in ("round", "sphere") for k in S.kinds)
+        said += f" {r} round face{'s' * (r != 1)} of the STL {'was' if r == 1 else 'were'} read back from {'its' if r == 1 else 'their'} facets" + (", and free form was rounded through the corners," if any(k[0] == "smooth" for k in S.kinds) else "") \
+            + f" by at most {S.off_mm:.2g} mm; if the flats are meant, set stl_flats_are_real: true."
+    return said
+
+
 def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
     """mesh of an STL on the surface its facets stand for, or None and the reason"""
     from . import solid_surface as SS
