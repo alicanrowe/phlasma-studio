@@ -1,0 +1,105 @@
+"""The request's own words against the part: what neither reading took up must still be refused or said"""
+import json
+
+import pytest
+
+from phlasma.request import matdb, words as W
+
+
+def kinds(t):
+    return [(w["kind"], w["words"]) for w in W.asks(t)]
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("Black anodised.", "finish"), ("Powder coated red", "finish"), ("Ra 0.8 on the bore", "finish"), ("4140 hardened to 40 HRC", "heat treatment"), ("Bore H7", "fit"), ("press fit for the pin", "fit"), ("Flat within 0.05", "tolerance"),
+    ("bore +/- 0.05", "tolerance"), ("Square to within a tenth of a mm", "tolerance"), ("M6 left hand thread", "thread"), ("Qty 10", "quantity"), ("Two off.", "quantity"), ("one left and one right", "left and right"), ("engrave A1 on top", "marking"),
+    ("food safe", "use"), ("used outdoors in salt water", "use"), ("gets to 120 C in use", "use"), ("it sees a million cycles", "use"), ("weld it on afterwards", "other work"), ("no visible tool marks", "other work"), ("white PLA please", "colour")])
+def test_each_kind_of_wish_is_heard(text, kind):
+    assert kind in [k for k, _ in kinds(text)], kinds(text)
+
+
+@pytest.mark.parametrize("text", ["60 x 40 x 5 plate with four 6.6 holes on 45 x 25", "fits a painted wall, no need to paint it", "galvanised sheet, 2 mm thick", "M6 clearance holes, 20 in from each end", "two holes 30 apart", "bracket with two legs, 8 mm pin"])
+def test_a_plain_shape_has_no_wishes(text):
+    assert kinds(text) == []
+
+
+def test_how_many():
+    assert [W.quantity(t) for t in ("Qty 10.", "Two off.", "a dozen please", "I need a pair.", "x6", "one left and one right", "60 x 40 plate")] == [10, 2, 12, 2, 6, 2, None]
+
+
+@pytest.mark.parametrize("text,key,wrong", [
+    ("7075-T73 plate", "7075_T6", True), ("7075-T651 plate", "7075_T6", False), ("7075 plate", "7075_T6", False), ("6061-O sheet", "6061_T6", True), ("annealed aluminium", "6061_T6", True), ("CZ121 brass", "brass_C360", True), ("C360 brass", "brass_C360", False),
+    ("glass filled nylon", "nylon_PA6", True), ("nylon", "nylon_PA6", False), ("316L flange", "316_annealed", True), ("316L flange", "316L_annealed", False), ("stainless 303 knob", "304_annealed", True), ("stainless, 303 mm long", "304_annealed", False), ("carbon fibre petg", "PETG", True)])
+def test_the_record_is_the_material_the_words_name(text, key, wrong):
+    assert bool(W.material(text, key)) is wrong
+
+
+def test_low_carbon_stainless_is_weaker_and_acetal_is_the_copolymer():
+    assert matdb.MATERIALS["316L_annealed"]["sy"] == 170 < matdb.MATERIALS["316_annealed"]["sy"]
+    assert matdb.resolve("316L") == "316L_annealed" and matdb.resolve("acetal") == "POM_C" and matdb.resolve("delrin") == "delrin"
+    assert set(matdb.family("black acetal")) == {"POM_C", "delrin"}
+
+
+@pytest.mark.parametrize("text,have,wrong", [
+    ("M6x0.75 thread in the end", ["M6"], True), ("M6x0.75 thread in the end", ["M6x0.75"], False), ("M6x1 tapped", ["M6"], False), ("M5 x 20 screws", ["M5"], False), ("tapped M8 fine", ["M8"], True), ("tapped 1/4-28", ["1/4-20"], True), ("tapped 1/4-20", ["1/4-20"], False),
+    ("clearance for an M10x1.5 bolt", [], False)])
+def test_thread_pitch(text, have, wrong):
+    assert bool(W.threads(text, have)) is wrong
+
+
+def test_an_insert_is_no_tapped_hole():
+    t = "M5 heat-set inserts in the corners"
+    assert W.threads(t, ["M5"], [{"quote": t, "thread": "M5"}])
+    assert not W.threads(t, [], [{"quote": t, "d": 6.4}])
+
+
+def test_clearance_classes():
+    got = lambda s, d: W.clearances([s], [(d, 2)])[0]["class"]
+    assert [got("M6", d) for d in (6.4, 6.5, 6.6, 7.0)] == ["fine", "between fine and medium", "medium", "coarse"]
+    assert [got("1/4 in", d) for d in (6.8, 7.2, 7.8)] == ["close", "normal", "loose"]
+    assert got("#10", .225 * 25.4) == "normal"
+    r = W.clearances(["3/8"], [(10.3, 2)])[0]
+    assert r["room_mm"] == 0.775 and "no inch table" in r["say"]
+    assert W.clearances(["M6"], [(12.0, 1)]) == []
+
+
+def test_what_became_of_each_wish():
+    a = {w["words"]: w["state"] for w in W.account("H7 bore, black anodised, food safe. Loose fit on the M6 screws", {"material": "6061_T6"}, held=["H7"], rooms=W.clearances(["M6"], [(6.6, 4)]))}
+    assert a == {"H7": "met", "black anodised": "drawing", "food safe": "open", "Loose fit": "drawing"}
+    assert W.account("galvanised bracket", {"material": "galvanised_CS"})[0]["state"] == "met" if W.asks("galvanised bracket") else True
+
+
+def test_units_and_unread():
+    assert W.units("60 x 40 x 5 plate") and not W.units("60 x 40 x 5 mm plate") and not W.units('3" x 2" plate') and not W.units("plate for M6 screws, 60 x 40")
+    assert W.unread("Shelf bracket, 60 wide. My kids hang on it.", ["Shelf bracket, 60 wide"]) == ["My kids hang on it"]
+
+
+PART = {"schema": "phlasma.request/1", "name": "plate", "material": "6061_T6", "process": "cnc", "dims": {"L": {"value": 60, "quote": "60 x 40 x 8"}, "W": {"value": 40, "quote": "60 x 40 x 8"}, "T": {"value": 8, "quote": "60 x 40 x 8"}, "p": {"value": 40, "quote": "40 apart"}},
+        "solid": [{"id": "plate", "type": "box", "min": [0, 0, 0], "size": ["L", "W", "T"], "quote": "60 x 40 x 8"}, {"id": "h1", "type": "hole_at", "at": ["L/2 - p/2", "W/2", "T"], "axis": "-z", "d": 6.6, "through": True, "quote": "two M6 clearance holes 40 apart", "why": "ISO 273 medium"},
+                  {"id": "h2", "type": "hole_at", "at": ["L/2 + p/2", "W/2", "T"], "axis": "-z", "d": 6.6, "through": True, "quote": "two M6 clearance holes 40 apart", "why": "ISO 273 medium"}], "interfaces": [], "loads": [], "assumed": []}
+FACTS = {"schema": "phlasma.facts/1", "facts": [{"fact": "size", "quote": "60 x 40 x 8", "mm": 60}, {"fact": "size", "quote": "60 x 40 x 8", "mm": 40}, {"fact": "thickness", "quote": "60 x 40 x 8", "mm": 8}, {"fact": "holes", "quote": "two M6 clearance holes", "count": 2, "screw": "M6", "through": True}]}
+TEXT = "6061 plate 60 x 40 x 8 mm with two M6 clearance holes 40 apart. Black anodised, qty 4, food safe."
+
+
+def test_a_finished_part_says_what_was_asked(tmp_path):
+    from phlasma.request import llm_spec as L
+    from phlasma.request.run import make
+    r = L.accept(json.dumps(PART), TEXT, json.dumps(FACTS))
+    assert not r["refused"], r["refused"]
+    make(r["job"], str(tmp_path), lambda *a, **k: None, isolate=False)
+    d = json.loads((tmp_path / "make.json").read_text())
+    assert d["status"] == "verified", d["reason"]
+    assert d["quantity"] == 4 and {w["words"]: w["state"] for w in d["asked"]} == {"Black anodised": "drawing", "qty 4": "drawing", "food safe": "open"}
+    assert [(c["screw"], c["count"], c["class"]) for c in d["clearances"]] == [("M6", 2, "medium")]
+    assert any("food safe" in w for w in d["warnings"]) and {"the request's own words: material", "the request's own words: threads"} <= {x["name"] for x in d["rows"]}
+    sheet = next(tmp_path.glob("*.drawing.svg")).read_text()
+    assert "4 pieces" in sheet and "nodised" in sheet and "medium" in sheet
+    assert "not done" in (tmp_path / "report.md").read_text()
+
+
+def test_a_size_that_nothing_uses_is_sent_back():
+    from phlasma.request import llm_spec as L
+    s = json.loads(json.dumps(PART).replace("L/2 - p/2", "10").replace("L/2 + p/2", "50"))
+    assert "dims.p" in L.accept(json.dumps(s), TEXT, json.dumps(FACTS))["refused"]
+    s = json.loads(json.dumps(PART))
+    assert "another temper" in L.accept(json.dumps(s), TEXT.replace("6061", "6061-T4"), json.dumps(FACTS))["refused"]

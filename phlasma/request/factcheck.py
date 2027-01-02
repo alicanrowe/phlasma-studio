@@ -32,7 +32,9 @@ INCH = {"#2": (.086, (56, 64), .089, .126), "#4": (.112, (40, 48), .116, .156), 
         "#10": (.190, (24, 32), .196, .250), "#12": (.216, (24, 28), .221, None), "1/4": (.25, (20, 28), .257, .311), "5/16": (.3125, (18, 24), .323, None), "3/8": (.375, (16, 24), .386, None),
         "7/16": (.4375, (14, 20), .4531, None), "1/2": (.5, (13, 20), .5305, None), "5/8": (.625, (11, 18), .6562, None), "3/4": (.75, (10, 16), .7812, None), "7/8": (.875, (9, 14), .9062, None),
         "1": (1.0, (8, 12), 1.0312, None)}          # from 1/2 up the close hole is the size and 1/32 in, as shops drill it. MY CHOICE, no table read
-
+# smallest and largest hole of the close, normal and loose class, inch: ASME B18.2.8 as printed by omnicalculator.com/construction/clearance-hole (read 2 Jan 2027; the standard itself was not)
+INCH_ROOM = {"#2": ((.094, .098), (.102, .108), (.116, .126)), "#4": ((.120, .124), (.128, .135), (.144, .156)), "#5": ((.141, .146), (.156, .163), (.172, .184)), "#6": ((.154, .159), (.170, .177), (.185, .197)),
+             "#8": ((.180, .185), (.196, .203), (.213, .225)), "#10": ((.206, .211), (.221, .228), (.238, .250)), "1/4": ((.266, .272), (.281, .290), (.297, .311))}
 
 FLAT = 0.35               # a part is a flat one when its thickness is at most this share of its width. MY CHOICE
 REACH_OVER = 0.10         # MY CHOICE

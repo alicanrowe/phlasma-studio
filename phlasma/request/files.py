@@ -134,15 +134,33 @@ def mesh_files(solid, stl, glb, material):
     return m
 
 
-def write_all(spec, cand, params, fin, out, log):
-    """-> ({kind: path}, {"rows": file check rows, "record_ok", "record_why"})"""
+def _pieces(text):
+    """how many the title block asks for, in the request's own count; a left and a right one are two different parts"""
+    from . import words as W
+    n = W.quantity(text) or 1
+    if any(w["kind"] == "left and right" for w in W.asks(text)):
+        return f"{n // 2 or 1} as drawn, {n // 2 or 1} mirrored"
+    return f"{n} piece{'s' if n != 1 else ''}"
+
+
+def _wishes(text, spec, held, rooms):
+    """what the request asks for that the model does not show, word for word, for whoever makes the part; and the kind of clearance the screw holes have"""
+    from . import words as W
+    out = [w for w in W.account(text, spec, held, rooms) if w["state"] == "drawing" and w["kind"] not in ("quantity", "left and right")]
+    say = f" Asked for, not in the model: {'; '.join(dict.fromkeys(w['says'] if len(w['says']) <= 60 else w['words'] for w in out))}." if out else ""
+    return say + "".join(f" {r['d_mm']:g} mm holes: {r['class']} clearance for {r['screw']}." for r in rooms)
+
+
+def write_all(spec, cand, params, fin, out, log, screws=()):
+    """-> ({kind: path}, {"rows": file check rows, "record_ok", "record_why", "clearances": words.clearances of the plain screw holes, "fits": tolerance classes on the sheet})
+    screws: names of the screws that go through plain holes"""
     from build123d import Solid, export_step, import_step
     from ..cad import deliver as DL, drawing as DW, sheet_check as SC
     from . import workshop as WS
     solid = build(cand, params)
     name = _slug(spec.get("name"))
     p = lambda e: os.path.join(out, name + e)
-    files, rows = {}, []
+    files, rows, rooms, held = {}, [], [], []
     solid.label = name
     vol, size = solid.volume, [float(v) for v in solid.bounding_box().size]
 
@@ -184,18 +202,26 @@ def write_all(spec, cand, params, fin, out, log):
         ok = lambda w: (m := re.fullmatch(r"\s*\u00d8\s?(\d+(?:\.\d+)?)\s*", w)) and any(abs(float(m[1]) - d) < 0.006 for d in rounds) or any(n in w and not re.search(r"\d", w.replace(n, "")) for n in names)
         return {**read, "wrong": [w for w in read["wrong"] if not ok(w)]}
     try:
+        from . import words as W
+        text = spec.get("text") or ""
         made = {**cand, "_at": params}
         q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
         got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
         say = WS.note(spec, q)
+        if any(w["kind"] == "finish" for w in W.asks(text)):          # the note below says which
+            say = say.replace(", no coating", "")
         for t in th:          # a thread the holes themselves can't tell is said in words
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
+        drilled = {t["d"] for t in th if t["d"]}
+        sizes = sorted({round(h["d"], 3) for h in q["stacks"] if not any(abs(h["d"] - d) < 0.02 for d in drilled)})
+        rooms[:] = W.clearances(screws, [(d, sum(round(h["d"], 3) == d for h in q["stacks"])) for d in sizes])
+        held[:] = [str(t["class"]) for t in tol if t.get("class")]
         for t in spec.get("outside_threads") or []:
             say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
-        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}."}
+        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": _pieces(text), "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}." + _wishes(text, spec, held, rooms)}
         draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = right(SC.check(solid, p(".drawing.svg"))), []
@@ -225,7 +251,7 @@ def write_all(spec, cand, params, fin, out, log):
     rec, ok, why = seal_record(spec, cand, params, fin, rows, files, out)
     files["record"] = rec
     log("files", written=sorted(files), record_ok=ok)
-    return files, {"rows": rows, "record_ok": ok, "record_why": why}
+    return files, {"rows": rows, "record_ok": ok, "record_why": why, "clearances": rooms, "fits": held}
 
 
 def _verify_kind(r, src):

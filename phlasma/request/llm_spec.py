@@ -18,6 +18,7 @@ import re
 from ..core.jobs import BadJob
 from . import facts as F
 from . import schema as S
+from . import words as W
 from .guesses import guesses
 from .lexicon import BEARINGS, NEMA
 from .matdb import MATERIALS
@@ -122,7 +123,7 @@ mm, N, N mm, MPa, g, degrees. Convert inches (1 in = 25.4 mm) yourself and do no
 
 TOP-LEVEL KEYS
 schema "{S.SCHEMA}", name (letters, digits, "-"), material, material_name, process, dims, solid, interfaces, loads, size_mm, stated_dims, limits, notes, assumed, derived, missing, unsupported. Leave out what you do not need, but always give interfaces and loads (may be []).
-material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS); list that in assumed: {{"key": "material", "value": "A36", "why": "steel without a grade"}}. A grade that is not in the list: the nearest WEAKER listed grade of the same family, with the reason in assumed. A material with no relative in the list (copper, HDPE): material null and material_name "the words of the request"; the run is then refused for want of data. Of "nylon or PETG" choose one.
+material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS); list that in assumed: {{"key": "material", "value": "A36", "why": "steel without a grade"}}. Acetal or POM without a grade: POM_C. A grade, a temper (7075-T73, annealed aluminium) or a filled plastic (carbon fibre PETG) that is not in the list is another material, never a listed neighbour: material null and material_name "the words of the request"; the run is then refused for want of data. Of "nylon or PETG" choose one.
 process: "cnc", "laser", "sheet" (folded), "fdm" (3D printed), or null when the request does not say.
 
 WAY 1: DESCRIBED SOLID (dims + solid). Use it whenever the request tells the shape: plates, discs, bushings, blocks, boxes, shafts, folded profiles, anything you can picture from the words. This is the usual way.
@@ -323,6 +324,25 @@ def _said(spec):
     return S._plain(" ".join([str(x.get("quote", "")) for x in [*spec.get("dims", {}).values(), *spec.get("solid", []), *spec["interfaces"], *spec["loads"], *spec.get("notes", [])]] + spec["unsupported"] + [m["question"] for m in spec["missing"]]))
 
 
+def bolts_of(spec):
+    return [f for f in spec["interfaces"] if f["kind"] == "bolt_pattern"]
+
+
+def _idle(spec, facts, text):
+    """sizes the reading took from the words and then used nowhere, unless a fact of the second reading has the same words and so is measured on the part"""
+    def bare(o):
+        return {k: bare(v) for k, v in o.items() if k not in ("quote", "why", "note", "id", "of")} if isinstance(o, dict) else [bare(v) for v in o] if isinstance(o, list) else o
+    D = spec.get("dims") or {}
+    use = json.dumps(bare({k: v for k, v in spec.items() if k not in ("dims", "notes", "assumed", "derived", "text", "name")}))
+    live, new = set(), {k for k in D if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", use)}
+    while new - live:
+        live |= new
+        new = {k for k in D for l in live if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", str(D[l].get("expr") or ""))}
+    at = [s for f in (facts or {}).get("facts") or [] for s in S.spans(f["quote"], text)]
+    idle = [k for k, d in D.items() if k not in live and d.get("quote")]
+    return [f"dims.{k} ({D[k]['quote']!r}) is used by nothing in solid, interfaces or limits, so the part would not have it: use it where it belongs" for k in idle if not any(max(a, p) < min(b, q) for a, b in S.spans(D[k]["quote"], text) for p, q in at)]
+
+
 def _words(spec, text):
     """what the words say and the spec does not -> (errors, doubts)"""
     hard, soft, said = [], [], _said(spec)
@@ -332,13 +352,17 @@ def _words(spec, text):
     if fams and not any(F.same_material(spec, w) for w in fams):
         hard.append(f"the request names {' and '.join(dict.fromkeys(fams))}; the spec has the material {spec['material'] or spec.get('material_name') or 'null'}. Use the stated one, or material_name when the list has no such record"
                     + ("" if spec["material"] else ". If that word is about something else, put it in notes"))
+    if spec["material"] == "delrin" and re.search(r"\b(?:acetal|pom)\b", low) and not re.search(r"\bdelrin\b|homopolymer|\bpom-?h\b", low):          # the name covers both kinds, so the weaker is used
+        spec["material"] = "POM_C"
+    hard += W.material(text, spec["material"])
+    hard += W.threads(text, [g["screw"] for g in bolts_of(spec) if g["hole"] == "tapped" and g.get("screw")] + [str(f["thread"]) for f in solid if f.get("thread")] + [str(t.get("thread")) for t in spec.get("outside_threads") or []], [*solid, *spec["interfaces"]])
     flat = re.sub(r"\bturned (?=(?:by |through |at |a )*(?:quarter|half|right angle|square|over|round|sideways|upside|\d+ ?(?:deg|\u00b0)))", "", low)          # "the forks are turned 90 deg to each other" is no lathe
     made = [(m[0], p) for pat, p in F.PROCESS for m in [re.search(pat, flat)] if m and m[0] not in aside]
     if made and spec["process"] is None and len({p for _, p in made}) == 1:          # the word settles it: left out is no wrong answer
         spec["process"] = made[0][1]
     if made and spec["process"] not in [p for _, p in made] and not (spec["process"] == "laser" and any(p == "sheet" for _, p in made)):
         hard.append(f"the request says {made[0][0]!r}, so process is \"{made[0][1]}\", not {json.dumps(spec['process'])}")
-    bolts = [f for f in spec["interfaces"] if f["kind"] == "bolt_pattern"]
+    bolts = bolts_of(spec)
     for word, pat, has in (("tapped", _TAP, any(g["hole"] == "tapped" for g in bolts) or any(f.get("thread") for f in solid)), ("countersunk", _CSK, any(g["countersunk"] for g in bolts) or any(f.get("csk") for f in solid)),
                            ("counterbored", _CBORE, any(g["counterbored"] for g in bolts) or any(f.get("cbore") for f in solid))):
         m = re.search(pat, low)
@@ -381,6 +405,20 @@ def _quoted(raw, text):
             at += S.spans(v["quote"], text)
         left += list(v.values()) if isinstance(v, dict) else v if isinstance(v, list) else []
     return {t["raw"] for t in S.readings(text) if S._in(t, at)}
+
+
+def _quotes(raw):
+    """every stretch of the request a reading has taken up, notes and refusals included"""
+    left = [raw]
+    while left:
+        v = left.pop()
+        if isinstance(v, dict):
+            yield from (v[k] for k in ("quote", "question") if isinstance(v.get(k), str))
+            left += [x for k, x in v.items() if k not in ("text", "assumed")]
+        elif isinstance(v, list):
+            left += v
+        elif isinstance(v, str) and len(v) > 3:
+            yield v
 
 
 def _built(spec):
@@ -429,9 +467,10 @@ def accept(answer, text, facts=None):
         spec = S.validate({**raw, "text": text, "read_by": "language model"}, wrong)
         res["feedback"] = list(wrong)
         if not S.refusal(spec):          # a list of questions or refusals is an answer too; numbers and words count only when something would be built
+            told = {S._near(t, text) for t in S.readings(text) if any(a <= t["a"] and t["b"] <= b for a, b in W.heard(text))}
             g, (hard, soft) = S.ground(spec, text, collect=True), _words(spec, text)
             quoted = _quoted(raw, text) if wrong else []          # the number of a broken element is not a dropped one
-            res["feedback"] += g["problems"] + [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"] if u.split(" (in ")[0] not in quoted] + hard
+            res["feedback"] += g["problems"] + [f"the request has {u}; nothing in the spec uses it. Give it in a dim, a load or a limit with a quote, or in notes" for u in g["unused_numbers"] if u.split(" (in ")[0] not in quoted and u not in told] + hard
             res["doubts"] = g["doubts"] + soft
             have = {a["key"] for a in spec["assumed"]}
             spec["assumed"] += [a for a in g["chosen"] if a["key"] not in have]
@@ -442,6 +481,7 @@ def accept(answer, text, facts=None):
                 res["feedback"] += [] if wrong else hard
                 res["doubts"] += odd + soft + F.unused(res["facts"], text)
             if spec.get("solid") and not wrong:
+                res["feedback"] += _idle(spec, res["facts"], text)
                 hard, soft = _built(spec)
                 if hard and guesses(spec):          # a size nobody asked for may be what is in the way, and those can move
                     hard, soft = [], soft + hard
@@ -468,6 +508,9 @@ def accept(answer, text, facts=None):
     lost = (res["facts"] or {}).get("unmeasured")
     if lost:
         spec["assumed"].append({"key": "context.unmeasured", "value": "; ".join(f"{u['quote']!r} ({u['why']})" for u in lost), "why": "the second reading found this in the request and no measurement holds the part to it: look at it yourself"})
+    left = W.unread(text, [str(q) for r in (spec, res["facts"] or {}) for q in _quotes(r)] + [w["says"] for w in W.asks(text)])
+    if left:
+        spec["assumed"].append({"key": "context.unread", "value": left, "why": "words of the request that neither reading used: see whether the part needs them"})
     if res["doubts"]:
         spec["assumed"].append({"key": "context.doubts", "value": res["doubts"], "why": "seen while checking the reading; none of them proves it wrong"})
     res.update(job={"text": text, "spec": spec, **({"facts": res["facts"]} if res["facts"] else {})}, assumed=spec["assumed"])
