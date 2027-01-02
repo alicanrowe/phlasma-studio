@@ -416,7 +416,7 @@ class Model:
             self._face_of = np.array([key.get(tuple(sorted(m.facets[:, f])), 0) for f in self.bfacets])
         self.fixed = {}
         self.f = np.zeros(self.basis.N)
-        self.loads = []
+        self.loads, self.pushes = [], []  # pushes: (boundary facets, load vector, is it a pressure) of each load
 
     # boundary triangles picked by a selector
     def facets(self, sel):
@@ -479,6 +479,7 @@ class Model:
         else:
             raise ValueError("solid_fea: a load needs force or pressure")
         self.f += fv
+        self.pushes.append((fac, fv, force is None))
         self.loads.append({"faces": int(len(fac)), "area_mm2": self.area(fac), "resultant_n": [float(fv[c::3].sum()) for c in range(3)], "magnitude_n": size})
         return fv
 
@@ -815,6 +816,7 @@ def _check(spec, base):
         if np.abs(np.delete(M.f, D)).sum() < 1e-6 * total:
             raise BadJob("solid_fea: the loads cancel each other node by node, so nothing is loaded")
         M._check_held(D, "fixes")
+        SC.check_mirror(M, spec.get("symmetry"), "solid_fea")
         M.D = D
         return M
     runs, models, fail, h, local, peaks, buckles = [], [], None, h1, [], [], []

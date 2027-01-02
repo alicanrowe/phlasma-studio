@@ -153,6 +153,43 @@ def guide_planes(mesh, basis, fixed):
     return out
 
 
+MIRROR_LOAD = 0.01         # MY CHOICE: a load with less than this share of its size along the normal of a cut counts as lying in it
+
+
+def check_mirror(M, symmetry, where):
+    """A face held only along its normal stands for the other half of the part, which then carries the mirror image of every load: what points along the normal is met by an equal push from
+    the other side, and the plane swallows it. Half a bar with a side load into its cut passed at 10 x where the bar breaks at 0.8 x (2 Jan 2027). M: a model with its fixes and loads;
+    symmetry: what the job says, None = nothing. BadJob where the loads cannot be the half of a symmetric set, or where it takes an answer to know:
+      a force (or weight) on a face that runs on across the cut would have to turn round at the cut: only a real guide can take it;
+      any load along the normal while another support holds the part that way too: a symmetric pinch, or a one-sided push that the cut hides."""
+    if symmetry is False or not M.fixed and not getattr(M, "normal_fixes", ()):
+        return
+    from phlasma.core.jobs import BadJob
+    X = M.basis.doflocs[:, ::3]
+    scale = float(np.ptp(X, axis=1).max())
+    planes = guide_planes(M.mesh, M.basis, M.fixed) if M.fixed else []
+    planes += [{"label": "with normal (" + ", ".join(f"{v:.3g}" for v in n) + ")", "normal": np.asarray(n, float), "point": X[:, k[0]]} for k, n in getattr(M, "normal_fixes", ())]
+    held = np.fromiter(M.fixed, dtype=np.int64)
+    for q in planes:
+        n = np.asarray(q["normal"], float)
+        on = np.abs(n @ X - n @ np.asarray(q["point"], float)) < 1e-5 * scale
+        if isinstance(M.fixed, dict) and any(M.fixed[int(i)] for i in held[on[held // 3] & (np.abs(n[held % 3]) > 0.5)]):
+            continue  # a face that is moved by a given distance is a ram, not a cut
+        other = bool((~on[held // 3] & (np.abs(n[held % 3]) > 0.5)).any()) or any(abs(n @ m) > 0.5 and not on[k].all() for k, m in getattr(M, "normal_fixes", ()))
+        for j, (fac, fv, pressure) in enumerate(M.pushes):
+            F = fv.reshape(-1, 3).sum(axis=0)
+            if abs(F @ n) < MIRROR_LOAD * max(float(np.linalg.norm(F)), 1e-3 * float(np.abs(fv).sum()), 1e-300):
+                continue
+            across = fac is None or bool((on[M.basis.nodal_dofs[0][M.mesh.facets[:, fac]] // 3].sum(axis=0) >= 2).any())
+            what = f"{where}: load {j + 1} has {abs(F @ n):.3g} N along the normal of the face {q['label']}, which is held only that way, as at a symmetry cut. "
+            if across and not pressure:
+                raise BadJob(what + "The load lies on both sides of that cut, and the mirrored half would be pushed the opposite way: the two halves cancel and the plane swallows the load. Model the whole part, or "
+                             "(if a real guide or roller holds that face from both sides) say \"symmetry\": false")
+            if other and not across and symmetry is None:
+                raise BadJob(what + "Another support holds the part that way too, so the job must say what the face is: \"symmetry\": true if the same load pushes the missing half the opposite way (a pinch), "
+                             "\"symmetry\": false if a real guide or roller takes it. If the load pushes one way only, model the whole part")
+
+
 count_solids = SF.count_solids
 
 
@@ -512,6 +549,7 @@ class CurvedModel(SF.Model):
             return w["on"] * sum((t[i] - p * w.n[i]) * v[i] for i in range(3))
         fv = self._traction(fac, lambda w: [t[i] - p * w.n[i] for i in range(3)]) + lf.assemble(fb, on=on)
         self.f += fv
+        self.pushes.append((fac, fv, force is None))
         self.loads.append({"faces": int(len(fac)), "area_mm2": area, "resultant_n": [float(fv[c::3].sum()) for c in range(3)],
                            "magnitude_n": abs(p) * area if force is None else float(np.linalg.norm(t)) * area})
         return fv

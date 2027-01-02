@@ -278,6 +278,7 @@ class BucklingModel(SC.CurvedModel):
             def body(v, w):
                 return g[0] * v[0] + g[1] * v[1] + g[2] * v[2]
             fv = body.assemble(self.basis)
+            self.pushes.append((None, fv, False))
             self.loads.append({"gravity_m_s2": list(map(float, gravity)), "resultant_n": [float(fv[c::3].sum()) for c in range(3)]})
         else:
             if (force is None) == (pressure is None):
@@ -810,8 +811,8 @@ def _settled_peak(models, remesh, h, n, lam, constants, limit, low, band):
     return b, J
 
 
-def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0, bound=None, prove_reverse=False, sy=None, symmetry=False, reverse=True):
-    """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
+def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None, modes=3, density=None, solver="auto", grading=0.3, curved=True, buckling_fixes=(), curvature=1.0, bound=None, prove_reverse=False, sy=None, symmetry=False, reverse=True, mirrored=False):
+    """mesh, fix, load and solve the buckling problem once. mirrored: what the job says of `symmetry`, for solid_common.check_mirror (False: not checked). Returns (BucklingModel, result dict)."""
     if mesh is None:
         mesh = SC.mesh_curved(geometry, maxh, grading, curvature)
     M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"), mesh.get("stl_arcs"), mesh.get("surface"))
@@ -821,6 +822,7 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
         M.fix_buckling(**fx)
     for ld in loads:
         M.load(**ld)
+    SC.check_mirror(M, mirrored, "solid_buckling")
     return M, M.buckle(float(E), float(nu), modes=modes, solver=solver, bound=bound, prove_reverse=prove_reverse, sy=sy, symmetry=symmetry, reverse=reverse)
 
 
@@ -944,7 +946,7 @@ def _check(spec, base, need_yield=True):
             if flat:
                 raise BucklingError(f"cannot be judged: {flat} mesh elements have no volume or a face without area{slivers}. Repair the file")
             M, r = run(None, None, spec["fixes"], spec["loads"], E, nu, mesh=mesh, modes=modes, density=density, solver=spec.get("solver", "auto"),
-                       bound=PROOF_SPAN * bar / kd, prove_reverse=reversible, buckling_fixes=spec.get("buckling_fixes") or (), sy=sy, symmetry=symmetry, reverse=reversible or not need_yield)
+                       bound=PROOF_SPAN * bar / kd, prove_reverse=reversible, buckling_fixes=spec.get("buckling_fixes") or (), sy=sy, symmetry=symmetry, reverse=reversible or not need_yield, mirrored=spec.get("symmetry"))
         except BucklingError as e:
             fail = f"maxh {h:g} mm: {e}"
             break

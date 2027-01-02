@@ -1824,7 +1824,7 @@ class ContactModel:
 # ---------------------------------------------------------------- spec -> model
 SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
              "stress_error_band", "pressure_error_band", "load_steps", "note", "_dir"}
-BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "values_from", "ductile", "bonded", "fixes", "loads"}
+BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "values_from", "ductile", "bonded", "symmetry", "fixes", "loads"}
 PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
              "max_pressure_mpa", "must_stay_closed", "edge_radius_mm", "edge_indentation"}
 AUTO_KEYS = {"edge_radius_mm", "edge_indentation", "clearance_mm", "friction", "may_stay_open", "max_pressure_mpa"}
@@ -2177,6 +2177,7 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
         for ld in d.get("loads") or ():
             ld = dict(ld)
             b.load(ld.pop("select"), **ld)
+        CM.check_mirror(b, d.get("symmetry"), f"solid_contact: body {bn!r}")
     con, search = spec["contacts"], spec.get("search_mm")
     extra = dict(spec.get("auto_contact") or {})
     if isinstance(con, str):
