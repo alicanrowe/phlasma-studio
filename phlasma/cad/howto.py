@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -205,8 +206,23 @@ def _shop(p, dxf, t, out, step=True):
     return bad, [x for x in r["problems"] if x not in bad], r["warnings"]
 
 
+def thicker(material, t):
+    """the next thicker sheet of it on the vendor's list, mm, or None"""
+    from . import buildable as B
+    return min((round(25.4 * s, 2) for s in B.load_rules()["sheet"]["stock_in"].get(SHOP.get(material, material), []) if 25.4 * s > t), default=None)
+
+
+def thickest(material):
+    """the thickest sheet of it the vendor cuts, mm; for a material it does not list, the thickest of any"""
+    from . import buildable as B
+    have = B.load_rules()["sheet"]["stock_in"]
+    return round(25.4 * max(have.get(SHOP.get(material, material)) or [s for v in have.values() for s in v]), 2)
+
+
 def _sheet_cut(p, src, t, out, bent=None, whole=True):
     """`whole`: the file makes every hole, so its area can be held against the solid's"""
+    if t > thickest(p["material"]) + 0.05:
+        return {"ok": False, "why": [f"{_mm(t)} mm is thicker than any sheet of it on the cutting service's list, which ends at {_mm(thickest(p['material']))} mm."]}
     bad, lacks, warn = _shop(p, src, t, out, step=bent is None and whole)
     if bad:
         return {"ok": False, "why": bad}
@@ -216,7 +232,8 @@ def _sheet_cut(p, src, t, out, bent=None, whole=True):
     what = f"{_mm(t)} mm {plain(p['material'])}"
     ass = ["The outline is the finished size. The shop allows for the width of its own cut."]
     if lacks:
-        ass.append(f"SendCutSend does not list {what}. Ask a shop that stocks it.")
+        more = thicker(p["material"], t)
+        ass.append(f"SendCutSend does not list {what}. Ask a shop that stocks it" + (f", or ask for the part again at {_mm(more)} mm, the next thicker sheet it lists." if more else "."))
     return {"ok": True, "result": "bend" if bent else "laser", "headline": f"Laser cut it from {what}" + (", then bend it." if bent else "."), "why": ["Every wall and hole passes the cutting rules."], "machine": {"name": "Metal-cutting laser at a cutting service", "source": VENDOR}, "tools": [],
             "assumes": ass, "stock_checked": not lacks, "warnings": warn, "by_hand": after(p, "laser"), "files": [_file(dst, out, "cut", "DXF cutting file", "The outline at full size, in mm." + (" Bend lines are on their own layer and are not cut." if bent else ""))]}
 
@@ -429,6 +446,8 @@ def _run_auto(job, out, minutes, log):
         err.seek(0)
         said = err.read()
     os.remove(jp)
+    if q.returncode == -9:
+        return None, "killed"
     if q.returncode or not os.path.exists(rp):
         return None, (said.strip().splitlines() or ["no output"])[-1]
     with open(rp) as f:
@@ -514,6 +533,17 @@ def _count(S):
     return w[0] if len(w) == 1 else ", ".join(w[:-1]) + " and " + w[-1]
 
 
+def block(run, volume):
+    """what has to lie on the table before program 1, from cam3d's report of the run: {"size_mm", "waste", "text"} or None"""
+    first = (run.get("setups") or [run])[0]
+    size = [float(x) for x in re.findall(r"[\d.]+", str(first.get("stock", "")).split("mm")[0])]
+    if len(size) != 3 or min(size) <= 0:
+        return None
+    waste = 1 - volume / (size[0] * size[1] * size[2])
+    text = f"Start from a block of {' x '.join(_mm(x) for x in size)} mm. Zero in each program is the middle of the part in x and y, and its finished top in z."
+    return {"size_mm": size, "waste": round(waste, 3), "text": text + (f" {100 * waste:.0f} % of the block becomes chips." if waste > 0.8 else "")}
+
+
 def by_mill(p, out, solid, controller, crib, minutes, log):
     """a 3-axis program; round holes its cutters can't get down are taken out of it and drilled by hand, never called out of reach"""
     from . import blank, howto_setups as HS
@@ -558,7 +588,7 @@ def _mill(p, out, solid, drilled, controller, crib, minutes, log):
         shutil.rmtree(d, ignore_errors=True)
         if err == "time":
             return {"ok": False, "because": "time", "why": [f"The plan was not finished after {minutes:g} minutes."]}
-        return {"ok": False, "because": "planner", "why": ["The planner stopped with an error."], "error": err}
+        return {"ok": False, "because": "planner", "why": ["The planner was stopped from outside, most often because the computer ran out of memory. Close other programs and try again." if err == "killed" else "The planner stopped with an error."], "error": err}
     o = r["outputs"]
     with open(o["auto_report"]) as f:
         rep = json.load(f)
@@ -575,6 +605,8 @@ def _mill(p, out, solid, drilled, controller, crib, minutes, log):
         used = {str(k["tool"]) for s in plan["setups"] for k in s["ops"]}
         names = [n for i, n in rep["tools"].items() if str(i) in used] or list(rep["tools"].values())
         n = len(plan["setups"])
+        with open(o["report"]) as f:
+            blank = block(json.load(f), solid.volume)
         label = {str(i): (n_ if crib else tool_name(n_)) for i, n_ in rep["tools"].items()}
         sets = HS.describe(plan, stl, {t["id"]: label.get(str(t["id"]), f"cutter {t['id']}") for t in plan["tools"]})
         named = []
@@ -585,8 +617,8 @@ def _mill(p, out, solid, drilled, controller, crib, minutes, log):
             named.append((side, to))
         ends = f", then drill {'the hole' if len(drilled) == 1 else f'{len(drilled)} holes'}" if drilled else ""
         return {"ok": True, "result": "cnc3", "headline": f"Mill it on a 3-axis machine, in {n} setup{'s' * (n > 1)}{ends}.", "why": [f"The simulated cut leaves at most {plan['sim']['leftover_limit_mm']:g} mm extra and cuts at most {plan['sim']['gouge_tol_mm']:g} mm too deep."],
-                "machine": {"name": f"3-axis {'router' if wood else 'mill'}, {posts.CONTROLLERS[controller]['name']} code, spindle to {18000 if wood else 24000:,} rpm", "source": "assumed"}, "tools": [{"name": n_ if crib else tool_name(n_), "source": "given" if crib else "assumed"} for n_ in names], "by_hand": HS.drill_lines(drilled) + after(p, "cnc3") + grain(p), "setups": sets, "start": start(p, stock), "warnings": [],
-                "assumes": ["The cutters are your own list." if crib else "The cutters, their lengths and the holder are assumed.", *([] if crib else [f"Speeds are for {group}, from a published chart. Start slower."]),
+                "machine": {"name": f"3-axis {'router' if wood else 'mill'}, {posts.CONTROLLERS[controller]['name']} code, spindle to {18000 if wood else 24000:,} rpm", "source": "assumed"}, "tools": [{"name": n_ if crib else tool_name(n_), "source": "given" if crib else "assumed"} for n_ in names], "by_hand": HS.drill_lines(drilled) + after(p, "cnc3") + grain(p), "setups": sets, "start": start(p, stock), "block": blank, "warnings": [],
+                "assumes": [*([blank["text"]] if blank else []), "The cutters are your own list." if crib else "The cutters, their lengths and the holder are assumed.", *([] if crib else [f"Speeds are for {group}, from a published chart. Start slower."]),
                             "Nothing holds the part in the simulation. Clamps, cutter bending and setting it up again between sides were not checked.", *(["Each pass takes half the depth used for aluminium, our own choice."] if share < 1 else [])],
                 "sources": [] if crib else [f"speeds for {group}: {src}"],
                 "files": [*(_file(v, out, "cut", f"{side}, G-code", f"For a 3-axis mill that reads {posts.CONTROLLERS[controller]['name']} code. Run it in your machine's own simulator first.") for side, v in named),
@@ -597,17 +629,45 @@ def _mill(p, out, solid, drilled, controller, crib, minutes, log):
     if rep["result"] == "impossible" and S:
         return {"ok": False, "because": "unreachable", "spots": S, "why": list(dict.fromkeys(KIND[c["cause"]][1] for c in rep["impossible"] if c["cause"] in KIND))}
     failed = [k for k, c in r["checks"].items() if not c and k not in ("result", "every_feature_has_a_cutter")]
+    home = _back(p["stl"], plan.get("rotate"))
+    for a in [home(a) for a in rep.get("left_by_the_planner") or []][:8]:             # a cutter gets there, the program did not
+        S.append({"kind": "place left uncut", "feature": None, "at": a, "text": f"The simulated cut leaves metal at x {_mm(a[0])}, y {_mm(a[1])}, z {_mm(a[2])} mm.", "needs_d_mm": None, "needs_reach_mm": None})
     return {"ok": False, "because": "planner", "spots": S, "failed_checks": failed, "why": ["A program was tried and failed its simulated cut. That is a limit of this planner, not proof that the part can't be milled."]}
 
 
 # ---------------------------------------------------------------- the answer
 
-def suggest(p, last):
+def turned(solid):
+    """is every face round about one common line, or flat across it? Then a lathe makes it"""
+    from build123d import GeomType
+    line = None
+
+    def off(p):
+        d = p - line.position
+        return (d - line.direction * d.dot(line.direction)).length
+
+    for f in sorted(solid.faces(), key=lambda f: f.geom_type == GeomType.PLANE):
+        if f.geom_type == GeomType.PLANE:
+            if line is None or abs(f.normal_at().dot(line.direction)) < 1 - 1e-6 or any(e.geom_type != GeomType.CIRCLE or off(e.arc_center) > 1e-4 for e in f.edges()):
+                return False
+            continue
+        if f.geom_type not in (GeomType.CYLINDER, GeomType.CONE, GeomType.TORUS):
+            return False
+        a = f.axis_of_rotation
+        if a is None or line is not None and (abs(a.direction.dot(line.direction)) < 1 - 1e-6 or off(a.position) > 1e-4):
+            return False
+        line = line or a
+    return line is not None
+
+
+def suggest(p, last, solid=None):
     """what to do instead of milling it"""
     plastic = p["material"] in ("delrin", "acrylic_cast")
     if GROUP.get(p["material"]) == "wood":
         return ["Ask for the part again in one thickness, with no pocket, so that it can be sawn from a board or a sheet.", "A joiner can make it from the drawing in several pieces, glued together. Each joint then has to be as strong as the wood round it, and that was not checked."]
     out = []
+    if solid is not None and turned(solid):
+        out.append("It is round about one line, so a shop with a lathe can turn it from the STEP file. There is no lathe program here.")
     if any(s["kind"] == "sharp inside corner" for s in last.get("spots") or []):
         out.append("Ask for the part again with rounded inside corners, if nothing square has to fit in them.")
     if not plastic and p["material"] and GROUP.get(p["material"]):
@@ -667,7 +727,7 @@ def howto(job, out, log, **opts):
         if wood:
             head = "It can't be sawn from one board: it has a pocket or a step, and no router program for it was found."
         doc = {"result": "refused", "because": because, "headline": head, "why": r["why"], "machine": None, "tools": [], "assumes": ["The cutter set is assumed. A longer or thinner cutter could change the answer."] if because in ("unreachable", "planner") else [], "by_hand": [], "files": [],
-               "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r)}
+               "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r, solid)}
     if job.get("way"):
         doc["second"] = True                                        # not what was answered first
     doc.update(schema="phlasma.howto/1", tried=tried, label=LABEL, material=p["material"], seconds=round(time.time() - t0, 1))
