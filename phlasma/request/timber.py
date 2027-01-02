@@ -96,12 +96,12 @@ def _pull(spec, f):
 
 
 def _back(spec, wide):
-    """mm, how thick the leg that bends across the grain has to be in a board this thick: bending at the corner by hand, and half as much again for the hole in it (the simulation asked for 1.3 to 1.5 times
-    the hand figure on oak, beech and pine brackets, 2 Jan 2027). Only chooses the board"""
+    """mm, how thick the leg that bends across the grain has to be in a board this thick: bending at the corner by hand, and 1.6 times that for the hole in it (the simulation asked for 1.3 to 1.5 times
+    the hand figure on oak, beech and pine brackets, 2 Jan 2027, and 1.6 on an oak one with the load at its very end). Only chooses the board"""
     from .matdb import MATERIALS
     m = MATERIALS[spec["material"]]
     F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
-    return 1.5 * math.sqrt(6 * F * _reach(spec) / (wide * m["grain"]["tension_across"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
+    return 1.6 * math.sqrt(6 * F * _reach(spec) / (wide * m["grain"]["tension_across"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
 
 
 def screw(spec, f, inch):
