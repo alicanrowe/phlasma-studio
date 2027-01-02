@@ -72,7 +72,7 @@ export const before = (i, v) => inWriting(i, v);
 /** the two ends of an input's range, as someone would say them in the unit it is shown in, rounded inwards: 10 to 300 mm is 1/2 to 11 3/4 in (units.py ends) */
 export function ends(i) {
   const f = scaleOf(i), u = shownUnit(i); if (f === 1) return [num(i.min), withUnit(i.max, u)];
-  const near = (v, up) => { const x = v / f, a = Math.abs(x); if (!x) return 0; const p = 10 ** Math.floor(Math.log10(a)), st = i.unit === 'mm' && u === 'in' ? (a < 0.5 ? 1 / 16 : a < 2 ? 1 / 8 : a < 12 ? 1 / 4 : a < 100 ? 1 : 5) : p * (a / p < 5 ? 0.1 : 0.5); return Number(((up ? Math.ceil(x / st - 1e-6) : Math.floor(x / st + 1e-6)) * st).toPrecision(10)) || x; };
+  const near = (v, up) => { const x = v / f, a = Math.abs(x); if (!x) return 0; if (['mm', 'cm', 'm', 'kN', 'N cm'].includes(u)) return Number(x.toPrecision(10)); const p = 10 ** Math.floor(Math.log10(a)), st = i.unit === 'mm' && u === 'in' ? (a < 0.25 ? 1 / 16 : a < 2 ? 1 / 8 : a < 12 ? 1 / 4 : a < 100 ? 1 : 5) : p * (a / p < 5 ? 0.1 : 0.5); return Number(((up ? Math.ceil(x / st - 1e-6) : Math.floor(x / st + 1e-6)) * st).toPrecision(10)) || x; };
   const lo = near(i.min, true); return [u === 'in' ? inches(lo) : num(lo), withUnit(near(i.max, false), u)];
 }
 /** a size a little larger than this one, on the grid of the unit it is read in */

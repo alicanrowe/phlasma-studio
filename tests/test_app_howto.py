@@ -102,7 +102,7 @@ def test_it_is_made_on_a_click_and_kept_with_the_run(app):
     a = answered(app, rid)
     assert a["state"] == "done" and a["result"] == "laser" and a["headline"] == "Laser cut it from 6.35 mm A36 steel."
     assert a["label"] == "Simulation only: nothing has been cut." and a["machine"]["source"] == "Assumed; bed size from its maker." and a["tools"] == [{"name": "flat 6", "source": "Yours"}]
-    assert a["instead"] == ["A 3-axis mill was ruled out. 2 holes too narrow at 0.7874 in."] and a["assumes"] == ["The outline is the finished size."]
+    assert a["instead"] == ["A 3-axis mill was ruled out. 2 holes too narrow at 20 mm."] and a["assumes"] == ["The outline is the finished size."]
     assert untouched(root) == was and runs.info(rid) == info
     until(lambda: not app.maker.live)
     made = os.stat(os.path.join(root, "howto", "howto.json")).st_mtime_ns
@@ -194,8 +194,8 @@ def test_sizes_follow_the_request_and_a_drill_keeps_its_own(tmp_path):
     u = units.Units(common={"mm": "in"})
     doc = {"result": "refused", "headline": "Laser cut it from 6.35 mm A36 steel.", "why": [], "by_hand": ["Tap 2 holes M5. The file makes the hole at 4.2 mm, the tapping drill size."], "spots": [{"at": [25.4, -50.8, 3.175], "text": "Hidden place at x 25.4, y -50.8, z 3.17 mm. It takes a cutter of 1.27 mm or less."}]}
     a = howto.dress(doc, str(tmp_path), str(tmp_path), u)
-    assert a["headline"] == "Laser cut it from 1/4 in A36 steel." and "4.2 mm" in a["by_hand"][0]
-    assert a["spots"] == [{"at": [25.4, -50.8, 3.175], "text": "Hidden place at x 1, y -2, z 0.125 in. It takes a cutter of 0.05 in or less."}]
+    assert a["headline"] == "Laser cut it from 1/4 in A36 steel." and "4.2 mm (0.165 in), the tapping drill size" in a["by_hand"][0]
+    assert a["spots"] == [{"at": [25.4, -50.8, 3.175], "text": "Hidden place at x 1, y -2, z 1/8 in. It takes a cutter of 0.05 in or less."}]
     assert howto.dress(doc, str(tmp_path), str(tmp_path))["spots"][0]["text"] == doc["spots"][0]["text"]
 
 

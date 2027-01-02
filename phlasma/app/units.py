@@ -233,8 +233,10 @@ def ends(i, as_unit=None):
         x = v / f
         if not x:
             return 0
+        if as_unit in ("mm", "cm", "m", "kN", "N cm"):          # a power of ten away: 760 mm is 76 cm, and already round
+            return float(f"{x:.10g}")
         a = abs(x)
-        step = (1 / 16 if a < 0.5 else 1 / 8 if a < 2 else 1 / 4 if a < 12 else 1 if a < 100 else 5) if as_unit == "in" else 10 ** math.floor(math.log10(a)) * (0.1 if a / 10 ** math.floor(math.log10(a)) < 5 else 0.5)
+        step = (1 / 16 if a < 0.25 else 1 / 8 if a < 2 else 1 / 4 if a < 12 else 1 if a < 100 else 5) if as_unit == "in" else 10 ** math.floor(math.log10(a)) * (0.1 if a / 10 ** math.floor(math.log10(a)) < 5 else 0.5)
         n = math.ceil(x / step - 1e-6) if up else math.floor(x / step + 1e-6)
         return float(f"{n * step:.10g}") or x
     return near(lo, True), near(hi, False)

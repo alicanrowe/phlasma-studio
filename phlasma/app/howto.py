@@ -100,6 +100,16 @@ def _cutter(name, unit):
     return f"{units.length(float(m[1]), 'in')}{name[m.end() - 1:]}" if units.parts(float(m[1]) / 25.4) else f"{name} ({units.length(float(m[1]), 'in')})"
 
 
+def _by_hand(s, unit):
+    """a step after the machine. A tapping drill keeps the size it is sold in, with the inches beside it"""
+    if units.length_of(unit) != "in":
+        return s
+    at = re.search(r"([\d.]+) mm(?=, the tapping drill size)", s)
+    if not at:
+        return units.work(s, unit)
+    return units.work(s[:at.start()], unit) + f"{at[0]} ({units.length(float(at[1]), 'in')})" + s[at.end():]
+
+
 def dress(doc, d, root, unit=None):
     """howto.json as the window shows it: sentences, and files with the path the file route takes"""
     at, files = os.path.relpath(d, root).replace(os.sep, "/"), []
@@ -113,7 +123,7 @@ def dress(doc, d, root, unit=None):
     return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in doc.get("why") or []],
             "instead": [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and t.get("why") != doc.get("why")],
             "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith("assumed") else f"Source: {m['source']}")} if m else None,
-            "tools": [{"name": _cutter(t["name"], unit), "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [units.work(_sentence(x), unit) for x in doc.get("by_hand") or []],          # a drill keeps the size it is sold in
+            "tools": [{"name": _cutter(t["name"], unit), "source": "Yours" if t.get("source") == "given" else "Assumed"} for t in doc.get("tools") or []], "by_hand": [_by_hand(_sentence(x), unit) for x in doc.get("by_hand") or []],          # a drill keeps the size it is sold in
             "assumes": [_say(x, unit) for x in [*(doc.get("assumes") or []), *(w for w in doc.get("warnings") or [] if not str(w).startswith(INSIDE))]], "sources": [_sentence(x) for x in doc.get("sources") or []],
             "files": files, "spots": [{"text": _say(s["text"], unit), "at": s["at"]} for s in doc.get("spots") or [] if s.get("at")], "more_spots": doc.get("more_spots") or 0, "suggest": [_say(x, unit) for x in doc.get("suggest") or []],
             "label": _sentence(doc.get("label") or "simulation only, nothing built"), "seconds": doc.get("seconds"), "again": doc.get("because") == "time"}

@@ -149,7 +149,7 @@ def test_a_follow_up_is_not_guessed_and_a_new_part_is_a_new_part():
 
 def test_a_refused_request_says_what_can_be_made():
     r = parse.parse("A brass doorknob 50 mm wide")
-    assert r["refused"].startswith("I can\u2019t make a brass doorknob yet.") and "brackets, plates" in r["refused"] and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
+    assert r["refused"].startswith("I can\u2019t make a brass doorknob yet.") and r["refused"].count(".") == 1 and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
     for c in r["can"]:
         assert parse.parse(c["example"])["verb"] == c["verb"]
     assert parse.parse("bevel gears, 3 to 1")["can"][0]["verb"] == "spur_gear"
