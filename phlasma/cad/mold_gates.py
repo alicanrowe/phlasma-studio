@@ -662,14 +662,32 @@ def shrink_gate(job, out, flag, hashes=None):
             return flag("shrink_crack", "pot", f"no shrinkage FEA at {rep}: run cad mold_fea")
         with open(p) as f:
             rep = json.load(f)
-    r, want = rep["cases"]["design"], float(q["margin"])
-    margin = float(q["tensile_MPa"]) / r["max_tension_MPa"]
-    out["fe"] = {"max_tension_mpa": r["max_tension_MPa"], "at_mm": r["at_mm"], "margin": round(margin, 2)}
+    want, strength_of = float(q["margin"]), lambda r: float(r["tensile_MPa"] if q.get("ages") else q["tensile_MPa"])      # followed through the hours: the strength of the hour with the smallest margin
+    rows = {}
+    for name in ["design", *q.get("must_pass", ())]:                # the other cases are trials; those named in "must_pass" count like the design
+        r = rep["cases"].get(name)
+        if r is None:
+            flag("shrink_crack", "pot", f"the case {name} must pass and is not in the shrinkage report: run cad mold_fea")
+            continue
+        if bool(q.get("ages")) != ("steps" in r):
+            return flag("shrink_crack", "pot", "the job follows the casting through the hours (ages) and the report does not, or the other way round: run cad mold_fea")
+        rows[name] = strength_of(r) / max(r["max_tension_MPa"], 1e-6)
+    if "design" not in rows:
+        return
+    name = min(rows, key=rows.get)
+    r, margin, strength = rep["cases"][name], rows[name], strength_of(rep["cases"][name])
+    when = f" {r['at_h']:g} h after set ({r['state']} a release)" if q.get("ages") else ""
+    out["fe"] = {"max_tension_mpa": r["max_tension_MPa"], "at_mm": r["at_mm"], "margin": round(margin, 2), **({"at_h": r["at_h"], "tensile_mpa": strength, "case": name} if q.get("ages") else {})}
+    told = rep.get("input")
+    if told is not None:
+        new = [k for k in sorted(set(q) | set(told)) if k not in ("cast", "report", "also", "margin", "must_pass", "_") and json.loads(json.dumps(q.get(k))) != told.get(k)]
+        if new:
+            flag("shrink_crack", "pot", f"the shrinkage FEA was run with another {', '.join(new)} than the job has now")
     old = [n for n, h in rep.get("sha", {}).items() if hashes and hashes.get(n) != h]
     if old:
         flag("shrink_crack", "pot", f"the shrinkage FEA was run on other versions of {', '.join(sorted(old)[:6])}")
     if margin < want:
-        flag("shrink_crack", "pot", f"solved on the mold: {r['max_tension_MPa']} MPa of tension at {r['at_mm']} against {q['tensile_MPa']} MPa, margin {margin:.2f} where {want} is wanted")
+        flag("shrink_crack", "pot", f"solved on the mold: {r['max_tension_MPa']} MPa of tension at {r['at_mm']}{when} against {strength:g} MPa, margin {margin:.2f} where {want} is wanted")
 
 
 def air_gaps(job, parts, cons, flag, bolts=(), in_fea=()):
