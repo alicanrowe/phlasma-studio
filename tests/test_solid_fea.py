@@ -287,3 +287,37 @@ def test_one_mesher_process_serves_many_meshes():
     SF._mesher[0].kill()  # lost between two meshes: a new one is started
     SF._mesher[0].wait()
     assert len(SF.mesh_geometry(RING, 3)["tets"]) and SF._mesher[0].pid != pid
+
+
+def test_a_chance_crash_of_the_mesher_is_tried_once_more(monkeypatch):
+    """Netgen crashes now and then on sound geometry; a second crash, or a kill, is final"""
+    starts, start = [], SF._start_mesher
+
+    def crashes(times, sig):
+        starts.clear()
+        SF._stop_mesher()
+
+        def begin():
+            m = start()
+            starts.append(m[0].pid)
+            if len(starts) <= times:
+                os.kill(m[0].pid, sig)
+                m[0].wait()
+            return m
+        monkeypatch.setattr(SF, "_start_mesher", begin)
+    import signal
+    box = {"box": [[0, 0, 0], [10, 10, 10]]}
+    want = SF.mesh_geometry(box, 5)
+    crashes(1, signal.SIGTERM)
+    with pytest.warns(RuntimeWarning, match="once more"):
+        got = SF.mesh_geometry(box, 5)
+    assert len(set(starts)) == 2 and all(np.array_equal(got[k], want[k]) for k in want)
+    crashes(2, signal.SIGTERM)
+    with pytest.warns(RuntimeWarning, match="once more"), pytest.raises(ValueError, match="crashed on"):
+        SF.mesh_geometry(box, 5)
+    assert len(starts) == 2
+    if hasattr(signal, "SIGKILL"):
+        crashes(1, signal.SIGKILL)
+        with pytest.raises(ValueError, match="memory"):
+            SF.mesh_geometry(box, 5)
+        assert len(starts) == 1

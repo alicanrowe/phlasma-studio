@@ -1,5 +1,10 @@
-"""Garment module: 2D patterns sewn and draped on a mannequin or a hand form. Verbs: drape, glove, and from
+"""Garment module: 2D patterns sewn and draped on a mannequin or a hand form. Verbs: cut_pieces, drape, glove, and from
 body measurements alone: vest, skirt (block.py)."""
+
+
+def _cut_pieces(job, out, log, **o):
+    from .cutready import cut_verb
+    return cut_verb(job, out, log, **o)
 
 
 def _drape(job, out, log, **o):
@@ -22,4 +27,4 @@ def _skirt(job, out, log, **o):
     return skirt(job, out, log, **o)
 
 
-VERBS = {"drape": _drape, "glove": _glove, "vest": _vest, "skirt": _skirt}
+VERBS = {"cut_pieces": _cut_pieces, "drape": _drape, "glove": _glove, "vest": _vest, "skirt": _skirt}
