@@ -9035,6 +9035,285 @@
   "detail": "PHLASMA has no verb 'read_sheet'",
   "commit": "ac3a49e"
  },
+ "round5/all-called-one": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/all-one-sharp": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/all-read-as-one": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "",
+  "commit": "bee9d21"
+ },
+ "round5/all-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/all-too-small": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/blunt-edges": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/blunt-edges-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/chamfer-all": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/chamfer-for-round": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/chamfer-one-small": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/chamfer-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/count-and-text-differ": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/drawn-not-printed": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/drawn-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/exempt-not-enough": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/exempt-nowhere": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/exempt-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/four-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/four-three": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/free-form-round": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/free-form-too-big": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/inside-floor-sharp": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/inside-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/leader-not-read": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/none-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/note-not-mentioned": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/radii-one-off": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/radii-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/shaft-one-end": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/shaft-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
+ "round5/wrong-side": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "read_sheet: unknown keys ['edges', 'general_notes']; known: ['dimensions', 'dpi', 'ignore', 'image', 'measure', 'name', 'note', 'page', 'sums', 'tile_px', 'views']",
+  "commit": "bee9d21"
+ },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
   "truth": "bad",
