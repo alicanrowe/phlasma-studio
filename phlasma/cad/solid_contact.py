@@ -43,11 +43,14 @@ solves such a job and says that nothing was judged. A file with several solids n
 Where a yield strength is known the check always asks for a factor of at least 1 against it; where none is given a row says that strength was not
 judged. The second mesh is made finer everywhere, at curved faces, and where the first one holds most strain energy or stress. A local peak
 (pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
-its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
+its own limit. Force and closed area are never excused; of displacement only a turn or shift of a whole body that nothing drives, and how far a ball or roller sinks in, and
+the row says so. Where the mesh asked for is as fine as the memory and time limits allow, it is judged against a coarser one; a job over them is refused before it is solved. A body folding onto itself is not checked.
 
 Even a settled peak is known to come out low (docs/benchmarks/solid_contact.md), so every peak is also raised by an error band before it meets its
 limit: 20 % for von Mises and 5 % for pressure. At the edge of a contact that presses into a wider part the peak sits in microns, so an edge the mesh
-does not resolve is judged by the closed form for a rounded punch edge; if that does not clear the limit, the edge is meshed finer, or refused with the
+does not resolve is judged by the closed form for a rounded punch edge; where both parts end together there is none. A small contact of a ball or roller (`surface_a` / `surface_b`
+/ `rigid`), no friction, is judged by Hertz's closed form for the force found, plus the mesh's stress around it. At the rim of a clamped face the stress is led back from beside it, as
+solid_fea does. If the edge form does not clear the limit, the edge is meshed finer, or refused with the
 size it needs when no mesh can do it. An edge drawn perfectly sharp has no finite peak: give "edge_radius_mm", or it is refused. With "edge_indentation": "accept" the edge
 peak is not judged; instead the mean pressure, the mean pressure over the outer tenth of the contact width, and the reach of the yielded zone at the
 edge are, and the stress everywhere outside that zone as usual. Not for fatigue, fretting, brittle or hardened parts or sealing faces. When only the error
