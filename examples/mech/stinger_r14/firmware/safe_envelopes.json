@@ -1,4 +1,4 @@
-{"_about": "moves that tools/firmware_sweep.py followed through the private CAD without a clash: [kind, pitch, pitch_to, index n, from XYZ, to XYZ, chambers, least gap mm (a lower bound from 4 up)]. Simulation only.", "cad_sha256": "783462e3472b1b01", "poses_sha256": "41b2b7e8fe05c8b3", "wear_mm": [0.0, 8.7], "moves": [
+{"_about": "moves that tools/firmware_sweep.py followed through the private CAD without a clash: [kind, pitch, pitch_to, index n, from XYZ, to XYZ, chambers, least gap mm (a lower bound from 4 up)]. Simulation only.", "cad_sha256": "a288364c391ac113", "poses_sha256": "c3fa2c9f3287dff9", "wear_mm": [0.0, 8.7], "moves": [
 ["turn", -90.0, 25.0, null, [86.0, 120.0, 410.0], [86.0, 120.0, 410.0], [0], 38.38],
 ["move", -90.0, null, null, [86.0, -118.69, 410.0], [86.0, 122.0, 410.0], [0], 3.0],
 ["move", -90.0, null, null, [86.0, -118.69, 352.75], [86.0, -118.69, 410.0], [0], 0.55],

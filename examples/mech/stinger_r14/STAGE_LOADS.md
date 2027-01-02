@@ -5,8 +5,8 @@ Read from the joined r15 solids in the private CAD repo with `tools/cad_masses.p
 |---|---|---|
 | Drum (laminations, core, cap, flange, tie rods, axle, Geneva wheel and hub, chisels, jaws, guide faces and wedges, plungers, dock screws) | **9.73 kg** (8.85, before the chisels' ferrules, core and 0.12 kg printed cap were counted this way) | CAD; core 3.26, laminations 2.87, wedges 0.61, front flange 0.49, blades 0.45, axle 0.39, cap 0.12 |
 | Drum inertia about its own axis | **0.0251 kg m^2** (0.0227), radius of gyration 50.8 mm | CAD, per part plus parallel axis. The manifest used 108.6 mm until r15, which is the figure about the trunnion: 4x too much inertia |
-| Whole pitching assembly (drum + cradle + Geneva motor 0.46 kg) | **16.03 kg** (16.16), centre of mass 8.2 mm behind the trunnion axis | see `BALANCE.md` |
-| Everything else on the Z nut | **6.32 kg**, so 22.35 kg and 219 N on the nut; no gas spring | CAD; reducer and NEMA 23 1.2 kg each **ASSUMED** |
+| Whole pitching assembly (drum + cradle + Geneva motor 0.46 kg) | **16.07 kg** (16.16), centre of mass 8.2 mm behind the trunnion axis | see `BALANCE.md` |
+| Everything else on the Z nut | **6.37 kg**, so 22.44 kg and 219 N on the nut; no gas spring | CAD; reducer and NEMA 23 1.2 kg each **ASSUMED** |
 | X carriage (everything that moves with stage X) | **11.0 kg** (9.6), of which three Ohishi stones 2.24 | CAD + estimate; bed plate 2.24, back tongue 1.54, bridge beam 1.15, X plate 0.92. Rails are 400 mm since r15 |
 | Y table (everything that moves with Y, includes the X carriage) | **13.42 kg** (11.4) | CAD + estimate; X motor 0.39 kg ASSUMED |
 | Floating bed (on the four springs) | **9.55 kg** dry, about 10.0 with 0.45 kg of water (8.98 wet when the springs were sized) | the BOM spring (free 32 mm, 1.6 N/mm) in the 16 mm gap then holds the bed up with about 4 N, was 5; a spring 1 mm shorter leaves it hanging. Check on the bench |

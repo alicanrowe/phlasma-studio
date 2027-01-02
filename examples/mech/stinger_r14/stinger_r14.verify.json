@@ -8,8 +8,8 @@
    "part": "cradle",
    "world_point": [
     0.0,
-    -161.9,
-    339.21
+    -161.85,
+    339.17
    ],
    "at": {
     "pitch": 25.0,
@@ -18,7 +18,7 @@
    "force": [
     0.0,
     0.0,
-    -157.201
+    -157.593
    ]
   },
   {
@@ -42,8 +42,8 @@
    "part": "zcar",
    "world_point": [
     0.0,
-    -261.7,
-    326.7
+    -262.3,
+    327.0
    ],
    "at": {
     "pitch": 25.0,
@@ -52,7 +52,7 @@
    "force": [
     0.0,
     0.0,
-    -61.978
+    -62.468
    ]
   }
  ],
@@ -73,8 +73,8 @@
      "part": "cradle",
      "world_point": [
       0.0,
-      -161.9,
-      339.21
+      -161.85,
+      339.17
      ],
      "at": {
       "pitch": 25.0,
@@ -83,7 +83,7 @@
      "force": [
       0.0,
       0.0,
-      -157.201
+      -157.593
      ]
     },
     {
@@ -107,8 +107,8 @@
      "part": "zcar",
      "world_point": [
       0.0,
-      -261.7,
-      326.7
+      -262.3,
+      327.0
      ],
      "at": {
       "pitch": 25.0,
@@ -117,7 +117,7 @@
      "force": [
       0.0,
       0.0,
-      -61.978
+      -62.468
      ]
     }
    ],
@@ -154,11 +154,11 @@
     "lumped": [
      {
       "part": "cradle",
-      "mass_kg": 16.03,
+      "mass_kg": 16.07,
       "world_point": [
        0.0,
-       -161.9,
-       339.21
+       -161.85,
+       339.17
       ],
       "at": {
        "pitch": 25.0,
@@ -224,11 +224,11 @@
     "lumped": [
      {
       "part": "cradle",
-      "mass_kg": 16.03,
+      "mass_kg": 16.07,
       "world_point": [
        0.0,
-       -161.9,
-       339.21
+       -161.85,
+       339.17
       ],
       "at": {
        "pitch": 25.0,
@@ -238,11 +238,11 @@
      },
      {
       "part": "zcar",
-      "mass_kg": 6.32,
+      "mass_kg": 6.37,
       "world_point": [
        0.0,
-       -261.7,
-       326.7
+       -262.3,
+       327.0
       ],
       "at": {
        "pitch": 25.0,
@@ -283,8 +283,8 @@
       "part": "cradle",
       "world_point": [
        0.0,
-       -161.9,
-       339.21
+       -161.85,
+       339.17
       ],
       "at": {
        "pitch": 25.0,
@@ -293,15 +293,15 @@
       "force": [
        0.0,
        0.0,
-       -157.201
+       -157.593
       ]
      },
      {
       "part": "zcar",
       "world_point": [
        0.0,
-       -261.7,
-       326.7
+       -262.3,
+       327.0
       ],
       "at": {
        "pitch": 25.0,
@@ -310,11 +310,11 @@
       "force": [
        0.0,
        0.0,
-       -61.978
+       -62.468
       ]
      }
     ],
-    "note": "r15: 22.35 kg on the nut (16.03 pitching + 6.32 yoke, reducer, motor, carriage), no gas spring and no stone push-up credit. 60 mm NEMA 17 at 1.85 A RMS on a TMC5160T Pro: winding 124 C against 130 C. 11 mm/s = printer.cfg max_z_velocity. On the maker's older half-step chart the margin is 1.94x.",
+    "note": "r15: 22.44 kg on the nut (16.07 pitching + 6.37 yoke, reducer, motor, carriage), no gas spring and no stone push-up credit. 60 mm NEMA 17 at 1.85 A RMS on a TMC5160T Pro: winding 124 C against 130 C. 11 mm/s = printer.cfg max_z_velocity. On the maker's older half-step chart the margin is 1.94x.",
     "uncertainty": {
      "mass": [
       0.9,
@@ -552,9 +552,9 @@
     "required_n": 1.5,
     "loads": [
      {
-      "name": "lift and lower the whole 22.35 kg (219.2 N) plus 2.2 N to accelerate it; 1e6 moves is an assumption",
-      "max_n": 221.4,
-      "min_n": -221.4,
+      "name": "lift and lower the whole 22.44 kg (220.1 N) plus 2.2 N to accelerate it; 1e6 moves is an assumption",
+      "max_n": 222.3,
+      "min_n": -222.3,
       "cycles": 1000000.0
      }
     ]
@@ -625,11 +625,11 @@
    },
    {
     "name": "Z guide block static utilisation under the cantilever moment (MGN12H)",
-    "expr": "(22.35 * 9.80665 * 0.2349) / (2 * 0.056) * 2 / 5880.0",
+    "expr": "(22.44 * 9.80665 * 0.2346) / (2 * 0.056) * 2 / 5880.0",
     "limit": 1.0,
     "op": "<=",
     "unit": "",
-    "source": "HIWIN MGN12H (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) C0 5.88 kN. The screw lifts at the nut axis (y = -425.0); the 22.35 kg it carries has its centre of mass at y = -190.1, 234.9 mm in front, a couple of 51.5 N m that the top and bottom blocks of two rails carry as normal force M/(2 s) each, s = 56 mm block spacing. All from the r15 CAD (tools/cad_masses.py). Factor 2 chosen. The 30 N process force acts the other way, so the unloaded carriage is the worst case."
+    "source": "HIWIN MGN12H (catalogue G99TE24-2410, vendor.RAIL_BLOCKS) C0 5.88 kN. The screw lifts at the nut axis (y = -425.0); the 22.44 kg it carries has its centre of mass at y = -190.4, 234.6 mm in front, a couple of 51.6 N m that the top and bottom blocks of two rails carry as normal force M/(2 s) each, s = 56 mm block spacing. All from the r15 CAD (tools/cad_masses.py). Factor 2 chosen. The 30 N process force acts the other way, so the unloaded carriage is the worst case."
    },
    {
     "name": "Y guide block nominal life over a 100 km travel (MGN12H)",
@@ -649,7 +649,7 @@
    },
    {
     "name": "Z guide block nominal life over a 100 km travel (MGN12H)",
-    "expr": "(3720.0 / (22.35 * 9.80665 * 0.2349 / (2 * 0.056))) ** 3 * 50.0 / 100.0",
+    "expr": "(3720.0 / (22.44 * 9.80665 * 0.2346 / (2 * 0.056))) ** 3 * 50.0 / 100.0",
     "limit": 1.0,
     "op": ">=",
     "unit": "x",

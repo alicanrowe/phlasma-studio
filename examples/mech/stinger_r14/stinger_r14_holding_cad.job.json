@@ -1,13 +1,13 @@
 {
  "model": "stinger_r14_motion.py",
- "_doc": "r15, real CAD values (tools/cad_masses.py): everything that rides the pitch axis, with six chisels and the printed PETG cap, is 16.03 kg with its centre of mass at world y -161.90, z 339.21 (trunnion axis y -153.685, z 329.15 at hone). The rest on the Z nut is 6.32 kg; there is no gas spring. The hone force is 30 N at the tip of the 1 in chisel in the hone pose: y 24.0, z 182.29. Printed parts count at 45 percent of solid, the geared Geneva motor 0.46 kg (listing), reducer and NEMA 23 1.2 kg each (ASSUMED). Worm efficiency is still not published for this gearbox. Simulation only.",
+ "_doc": "r15, real CAD values (tools/cad_masses.py): everything that rides the pitch axis, with six chisels and the printed PETG cap, is 16.07 kg with its centre of mass at world y -161.85, z 339.17 (trunnion axis y -153.685, z 329.15 at hone). The rest on the Z nut is 6.37 kg; there is no gas spring. The hone force is 30 N at the tip of the 1 in chisel in the hone pose: y 24.0, z 182.29. Printed parts count at 45 percent of solid, the geared Geneva motor 0.46 kg (listing), reducer and NEMA 23 1.2 kg each (ASSUMED). Worm efficiency is still not published for this gearbox. Simulation only.",
  "loads": [
   {
    "part": "cradle",
    "world_point": [
     0.0,
-    -161.9,
-    339.21
+    -161.85,
+    339.17
    ],
    "at": {
     "pitch": 25.0,
@@ -16,7 +16,7 @@
    "force": [
     0.0,
     0.0,
-    -157.201
+    -157.593
    ]
   },
   {
@@ -40,8 +40,8 @@
    "part": "zcar",
    "world_point": [
     0.0,
-    -261.7,
-    326.7
+    -262.3,
+    327.0
    ],
    "at": {
     "pitch": 25.0,
@@ -50,7 +50,7 @@
    "force": [
     0.0,
     0.0,
-    -61.978
+    -62.468
    ]
   }
  ],

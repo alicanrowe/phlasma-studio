@@ -1,16 +1,16 @@
 # STINGER r15: balance of the pitching assembly and the two drives that carry it (1 Jan 2027)
 Simulation only, nothing weighed. Masses are read from the joined r15 CAD by `tools/cad_masses.py`; `stinger_r14_balance.py` runs the same drive check as `phlasma verify` on `reports/stinger_r14_balance_inputs.json`. Required margin 1.5x.
 
-What changed since r14b: the centre cap had been counted as 1.71 kg of steel but is a printed PETG part of 0.12 kg, 142 mm ahead of the trunnion, so the real assembly is tail-heavy. The six chisels, left out of the 27 Dec mass, are in. The gas spring is gone. The Y motor runs at 1.7 A, because its winding would pass 130 C at 1.8 A. The Z check now carries the yoke, reducer, motor and carriage at their CAD mass (6.32 kg) instead of proxy boxes.
+What changed since r14b: the centre cap had been counted as 1.71 kg of steel but is a printed PETG part of 0.12 kg, 142 mm ahead of the trunnion, so the real assembly is tail-heavy. The six chisels, left out of the 27 Dec mass, are in. The gas spring is gone. The Y motor runs at 1.7 A, because its winding would pass 130 C at 1.8 A. The Z check now carries the yoke, reducer, motor and carriage at their CAD mass (6.37 kg) instead of proxy boxes.
 
 | Case | Pitching mass | Centre of mass y, z | Pitch margin | Z margin |
 |---|---|---|---|---|
 | r14b, 27 Dec plates (chisels left out, steel cap) | 16.16 kg | -154.36, 335.35 | 2.81x | 2.00x |
-| **r15, six chisels, printed PETG cap (the design)** | **16.03 kg** | **-161.90, 339.21** | **2.34x** | **2.02x** |
-| r15, no chisels in the drum, hone force kept | 14.91 kg | -167.19, 342.44 | 2.14x | 2.12x |
-| r15, stainless cap (not chosen) | 17.59 kg | -149.65, 332.94 | 3.25x | 1.89x |
+| **r15, six chisels, printed PETG cap (the design)** | **16.07 kg** | **-161.85, 339.17** | **2.34x** | **2.01x** |
+| r15, no chisels in the drum, hone force kept | 14.95 kg | -167.12, 342.39 | 2.14x | 2.11x |
+| r15, stainless cap (not chosen) | 17.63 kg | -149.63, 332.92 | 3.25x | 1.88x |
 
-All rows use the motors and currents of 1 Jan 2027: pitch 23HS30-2804S at 2.1 A, Z 17HS24-2104S at 1.85 A, and 6.32 kg on the Z nut besides the pitching mass. Before that day's upgrade the design row was 1.67x and 1.53x. Radius of gyration about the trunnion 104.1 mm; gravity moment at the hone pose 1.29 N m, tail down. Pitch 2.34x is for the worm's starting efficiency 0.35; at its running efficiency 0.60 it is 4.01x. Z 2.02x is for nut friction 0.16; at 0.10 it is 2.65x and with a dry nut 1.57x.
+All rows use the motors and currents of 1 Jan 2027: pitch 23HS30-2804S at 2.1 A, Z 17HS24-2104S at 1.85 A, and 6.37 kg on the Z nut besides the pitching mass. Before that day's upgrade the design row was 1.67x and 1.53x. Radius of gyration about the trunnion 104.1 mm; gravity moment at the hone pose 1.29 N m, tail down. Pitch 2.34x is for the worm's starting efficiency 0.35; at its running efficiency 0.60 it is 4.01x. Z 2.01x is for nut friction 0.16; at 0.10 it is 2.65x and with a dry nut 1.57x.
 
 What this means:
 - **Z has room now.** 15 % more mass on the nut leaves 1.76x. Reducer and NEMA 23 are assumed at 1.2 kg each: weigh them anyway.

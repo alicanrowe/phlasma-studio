@@ -1,13 +1,13 @@
 {
  "model": "stinger_r14_motion.py",
- "_doc": "r15: pitch move 15 to 30 degrees at the firmware limits (velocity 15, accel 30 deg/s^2) with the CAD-solid loads of BALANCE.md (16.03 kg at its centre of mass, 30 N hone force at the real tip) as one lumped mass, plus the worm's input shaft. Friction from phlasma/cad/friction.py: 6201-2RS and 6002-2RS at mu 0.0015 (Koyo range 0.0010-0.0015; seal drag not included), worm lead angle 3.5 deg and mu 0.05 ASSUMED (no catalog value found). Simulation only.",
+ "_doc": "r15: pitch move 15 to 30 degrees at the firmware limits (velocity 15, accel 30 deg/s^2) with the CAD-solid loads of BALANCE.md (16.07 kg at its centre of mass, 30 N hone force at the real tip) as one lumped mass, plus the worm's input shaft. Friction from phlasma/cad/friction.py: 6201-2RS and 6002-2RS at mu 0.0015 (Koyo range 0.0010-0.0015; seal drag not included), worm lead angle 3.5 deg and mu 0.05 ASSUMED (no catalog value found). Simulation only.",
  "loads": [
   {
    "part": "cradle",
    "world_point": [
     0.0,
-    -161.9,
-    339.21
+    -161.85,
+    339.17
    ],
    "at": {
     "pitch": 25.0,
@@ -16,7 +16,7 @@
    "force": [
     0.0,
     0.0,
-    -157.201
+    -157.593
    ]
   },
   {
@@ -40,8 +40,8 @@
    "part": "zcar",
    "world_point": [
     0.0,
-    -261.7,
-    326.7
+    -262.3,
+    327.0
    ],
    "at": {
     "pitch": 25.0,
@@ -50,7 +50,7 @@
    "force": [
     0.0,
     0.0,
-    -61.978
+    -62.468
    ]
   }
  ],
@@ -78,11 +78,11 @@
   "lumped": [
    {
     "part": "cradle",
-    "mass_kg": 16.03,
+    "mass_kg": 16.07,
     "world_point": [
      0.0,
-     -161.9,
-     339.21
+     -161.85,
+     339.17
     ],
     "at": {
      "pitch": 25.0,

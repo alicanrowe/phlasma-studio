@@ -40,7 +40,7 @@
      {"select": {"plane": "y", "at": -372.3}}
     ],
     "loads": [
-     {"select": {"plane": "y", "at": -220.7}, "force": [0, -158.475, 0]}
+     {"select": {"plane": "y", "at": -220.7}, "force": [0, -157.593, 0]}
     ],
     "min_load_factor": 3
    }

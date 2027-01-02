@@ -3,9 +3,9 @@ Job `stinger_r14_holding_cad.job.json`, report `reports/stinger_r14_holding_cad.
 
 | Input | r15 value |
 |---|---|
-| Mass on the pitch axis | 16.03 kg: six chisels, printed PETG cap 0.12 kg, steel core 3.26, laminations 2.87, DMT plate 1.91 |
-| Its centre of mass at the hone pose | world y -161.90, z 339.21: 8.2 mm behind and 10.1 mm above the trunnion axis |
-| Rest of the load on the Z nut | 6.32 kg: yoke, reducer and NEMA 23 (1.2 kg each, ASSUMED), carriage plate, load cell, nut block. No gas spring |
+| Mass on the pitch axis | 16.07 kg: six chisels, printed PETG cap 0.12 kg, steel core 3.26, laminations 2.87, DMT plate 1.91 |
+| Its centre of mass at the hone pose | world y -161.85, z 339.17: 8.2 mm behind and 10.1 mm above the trunnion axis |
+| Rest of the load on the Z nut | 6.37 kg: yoke, reducer and NEMA 23 (1.2 kg each, ASSUMED), carriage plate, load cell, nut block. No gas spring |
 | Chisel tip at the hone pose | y 24.0, z 182.29, 177.7 mm in front of the trunnion axis; 30 N up |
 
 Pitch joint at the hone pose: **6.6 N m** (5.3 from the hone force, 1.3 from the weight), worst **7.6 N m** at pitch 15 in the 15 to 30 sweep. Against the 17 N m NMRVS30 rating: **2.2x**. With the acceleration of the move 7.66 N m.

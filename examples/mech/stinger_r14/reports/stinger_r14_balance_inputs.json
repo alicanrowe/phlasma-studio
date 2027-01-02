@@ -29,23 +29,23 @@
  },
  {
   "name": "r15, six chisels, printed PETG cap (the design)",
-  "mass_kg": 16.03,
-  "cg_y": -161.9,
-  "cg_z": 339.21,
+  "mass_kg": 16.07,
+  "cg_y": -161.85,
+  "cg_z": 339.17,
   "rg_mm": 104.1
  },
  {
   "name": "r15, no chisels in the drum",
-  "mass_kg": 14.91,
-  "cg_y": -167.19,
-  "cg_z": 342.44,
+  "mass_kg": 14.95,
+  "cg_y": -167.12,
+  "cg_z": 342.39,
   "rg_mm": 104.4
  },
  {
   "name": "r15, stainless cap (not chosen)",
-  "mass_kg": 17.59,
-  "cg_y": -149.65,
-  "cg_z": 332.94,
+  "mass_kg": 17.63,
+  "cg_y": -149.63,
+  "cg_z": 332.92,
   "rg_mm": 108.1
  }
 ]
