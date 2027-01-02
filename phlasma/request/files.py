@@ -153,6 +153,8 @@ def write_all(spec, cand, params, fin, out, log):
     files["step"] = p(".step")
 
     m = mesh_files(solid, p(".stl"), p(".glb"), spec.get("material"))
+    if not m.is_watertight and len(back.solids()) == 1:           # OpenCascade leaves some fused solids open at every setting, and closes the same solid once it has been through the STEP file checked above
+        m = mesh_files(back.solids()[0], p(".stl"), p(".glb"), spec.get("material"))
     import numpy as np
     from ..cad._occ import STL_STEPS
     loose = 0 if m.is_watertight else max(1, int((np.unique(m.edges_sorted, axis=0, return_counts=True)[1] != 2).sum()))

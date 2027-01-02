@@ -1,4 +1,4 @@
-"""`--howto true` asks phlasma/cad/howto.py how to make a verified part. Nothing it does may change the part's record"""
+"""`phlasma --set howto=true cad make` asks phlasma/cad/howto.py how to make a verified part. Nothing it does may change the part's record"""
 import json
 import sys
 import types

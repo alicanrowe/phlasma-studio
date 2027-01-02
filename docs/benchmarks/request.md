@@ -17,6 +17,7 @@ trust the tool's own rows. The same agent wrote the requests and the scorer. The
 | Set 3, same answers, no longer blind, after fixes to the fact checks | 31481e5 | outside, second answer | 41 of 45 | 15 of 15 | 0 of 41 |
 | **Set 4, blind** | 5e62528 | outside, **first answer** | **32 of 45** (71 %, 95 % interval 57 to 82 %) | 15 of 15 | 0 of 32 |
 | Set 4, one retry on the 13 misses and 2 impossible requests | 5e62528 | outside, second answer from the tool's feedback | 36 of 45 (80 %, interval 66 to 89 %) | 15 of 15 | 0 of 36 |
+| Set 4, first answers again, no longer blind, after fixes to the fact checks | the commit that adds this line | outside, first answer | 41 of 45 | 15 of 15 | 0 of 41 |
 
 Sets 2, 3 and 4 together, blind, first answer: 103 of 135 (76 %, interval 68 to 83 %). Each set was written by a new agent and run on newer code, so the sets are not equally hard.
 
@@ -36,6 +37,10 @@ so k19 needs a new reading. k13 and k15 then fail for other reasons: strength no
 floor (m37), a count of eight holes demanded from each of two patterns of four (m23), the height of a bent lip measured on its flat (m33, and m15, where the FEA also did not converge), a load along the line of holes refused (m16), a height read as the overall
 height (m09, which also had holes too near a bend), pounds and sixteenths of an inch called invented numbers (m12), and a slot without a size (m42). The other three: strength and sag (m21), edge distance (m05), mesh convergence (m06). Retry mended m05, m06, m12 and m42. m21 then
 built, but its STL had open edges, so it was not delivered.
+
+**Fixed afterwards**, so set 4 is used up: a distance to a tapped or D-shaped hole, the depth of a pocket with a pierced floor, two hole patterns of one size, the height of a folded lip, a load along a row of holes, pounds and inch
+fractions in limits, slots without a size (now listed as not checked), a direct solve for thin sheet parts, and an STL made from the STEP when the fused solid does not close. Each new check has a test with the right part beside a wrong one
+that must still fail. Left: m05, m06, m09 and m21. The older sets with the same code and their first answers: set 2 43 of 45, set 3 41 of 45, all 30 bad requests refused, no wrong parts.
 
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
 as clamped in the scorer. Not modelled: fatigue, impact, creep, buckling, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.
