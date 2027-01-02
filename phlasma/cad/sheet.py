@@ -1410,6 +1410,43 @@ def picture(shapes, px=900.0):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
 
 
+def _zone(x):
+    """a tolerance zone in full: 0.005 must not be drawn as 0.01"""
+    return size(x) if abs(round(x, 2) - x) < 1e-9 else f"{x:g}"
+
+
+FACES = ("-x", "+x", "-y", "+y", "-z", "+z")
+
+
+def _sane(g):
+    """refuse a tolerance that cannot mean anything: a face that is not one of the six, a zone of zero or less, limits the wrong way round, a modifier that is none"""
+    from ..core.jobs import BadJob
+
+    def zone(x, what, zero_ok=False):
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not (math.isfinite(x) and (x > 0 or zero_ok and x == 0)):
+            raise BadJob(f"gdt: {what} must be a number above zero, got {x!r}" + ("" if zero_ok else " (a zero position zone needs modifier MMC or LMC)" if "position" in what else ""))
+    for what, face in [*((f"datum {k}", v) for k, v in g.get("datums", {}).items()), *(("a face callout", s.get("face")) for s in g.get("faces", []))]:
+        if face not in FACES:
+            raise BadJob(f"gdt: {what} is on face {face!r}; the faces are {', '.join(FACES)}")
+    for s in g.get("holes", []):
+        odd = sorted(k for k in s if k not in ("d_min", "d_max", "size_tol", "modifier", "position", "datums", "note", "tapped") and not k.startswith("_"))
+        if odd:
+            raise BadJob(f"gdt: a hole callout has {odd}, which nothing reads")
+        mod = s.get("modifier", "RFS")
+        if mod not in ("MMC", "LMC", "RFS"):
+            raise BadJob(f"gdt: modifier {mod!r} is none of MMC, LMC, RFS")
+        zone(s.get("position"), "the position zone", zero_ok=mod != "RFS")
+        st = s.get("size_tol", [0.0, 0.0])
+        if not isinstance(st, (list, tuple)) or len(st) != 2 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in st) or st[0] > st[1]:
+            raise BadJob(f"gdt: size_tol is [lower, upper] with the lower one first, got {st!r}")
+    for s in g.get("faces", []):
+        for k in ("flatness", "parallelism"):
+            if k in s:
+                zone(s[k], f"{k} of face {s['face']}")
+        if "parallelism" in s and "datum" not in s:
+            raise BadJob(f"gdt: parallelism of face {s['face']} needs a datum")
+
+
 def _read_all(g):
     """a tolerance block is drawn whole or refused: a key nothing reads, or a datum the sheet does not show, would leave a tolerance off without a word"""
     from ..core.jobs import BadJob
@@ -1420,6 +1457,7 @@ def _read_all(g):
         for lab in [*spec.get("datums", []), *([spec["datum"]] if "datum" in spec else [])]:
             if lab not in g.get("datums", {}):
                 raise BadJob(f"gdt: a callout refers to datum {lab!r}, which the drawing does not define (it has {sorted(g.get('datums', {}))})")
+    _sane(g)
 
 
 def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, tapped=None, threads=None, rings=None, picture=None):
@@ -1607,7 +1645,7 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
         frames = []
         if spec and spec.get("position") is not None:
             mod = {"MMC": "M", "LMC": "L"}.get(spec.get("modifier"))
-            frames.append(("position", [(f"\u00d8{size(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
+            frames.append(("position", [(f"\u00d8{_zone(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
             facts["gdt"]["frames"].append({"feature": f"{len(g)} holes d={g[0]['d']}", "symbol": "position", "zone": spec["position"], "modifier": spec.get("modifier", "RFS"), "datums": spec.get("datums", []), "size_tol": list(spec.get("size_tol", [0.0, 0.0]))})
         ok &= Note(text, targets, frames, tag=_hole_tag(v, g)).place(pg, area)
     for v, r, at, (words, tag) in [(v, r, [p[:2] for p in at], _arc_note(v, r, at)) for v, q in arcs.values() for r, at in sorted(q.items())]:
@@ -1632,7 +1670,7 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
         if sym not in spec:
             raise BadJob(f"gdt: face {spec['face']}: only flatness and parallelism can be drawn, got {sorted(set(spec) - {'face', 'datum'})}")
         v, spots = _on_edge(views, spec["face"])
-        cells = [(size(spec[sym]), None)] + ([(spec["datum"], None)] if sym == "parallelism" else [])
+        cells = [(_zone(spec[sym]), None)] + ([(spec["datum"], None)] if sym == "parallelism" else [])
         ok &= bool(spots) and Note("", spots, [(sym, cells)]).place(pg, area)
         facts["gdt"]["frames"].append({"feature": f"face {spec['face']}", "symbol": sym, "zone": spec[sym], "datum": spec.get("datum")})
     return ok

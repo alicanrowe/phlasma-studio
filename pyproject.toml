@@ -14,6 +14,7 @@ cad = ["build123d<0.15", "manifold3d", "numba", "fast-simplification"]
 robot = ["build123d<0.15", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
 sign = ["cryptography"]
 garment = ["warp-lang>=1.10", "scikit-image"]
+read = ["scikit-image", "pypdfium2"]                                       # read_sheet: BSD-3-Clause; Apache-2.0 / BSD-3-Clause
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
