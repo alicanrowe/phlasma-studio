@@ -104,7 +104,7 @@ def read(job):
             except (OSError, ValueError):
                 th = []
         fits = [{"d": i.get("d_mm"), "fit": i["fit"]} for i in spec.get("interfaces") or [] if i.get("fit") in ("H7", "press")]
-        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits,
+        return {**p, "material": spec.get("material"), "process": doc.get("process") or spec.get("process") or "cnc", "title": spec.get("name") or "part", "threads": th, "fits": fits, "run": True,
                 "asked": not any(a.get("key") == "process" for a in doc.get("assumed") or [] if isinstance(a, dict))}
     if not isinstance(job.get("step"), str):
         raise BadJob('howto: give "run", a folder of `phlasma cad make`, or "step" and "material"')
@@ -156,7 +156,7 @@ def by_printer(p, out):
 
 
 def grain(p):
-    if p["material"] == "white_oak":                                # matdb: its strength is the one across the grain, the weakest
+    if p["material"] == "white_oak" and p.get("run"):                                # matdb: its strength is the one across the grain, the weakest
         return ["Run the grain along the longest side. The strength check used the weakest direction, across the grain, so the other way holds too."]
     if p["material"] == "birch_ply":
         return ["Cut it from a sheet or glued-up block of plywood with its layers flat on the table."]
