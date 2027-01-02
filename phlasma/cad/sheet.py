@@ -648,7 +648,11 @@ def _stacks(hs, shape):
             steps = {}
             for a, b, h in p:
                 k = round(h["d"], 2)
-                steps[k] = (min(a, steps.get(k, (a, b))[0]), max(b, steps.get(k, (a, b))[1]))
+                was = next((q for q in steps.setdefault(k, []) if a <= q[1] + 0.1 and b >= q[0] - 0.1), None)          # the same width again at the other end is a second recess, not one hole between the two
+                if was:
+                    was[:] = [min(a, was[0]), max(b, was[1])]
+                else:
+                    steps[k].append([a, b])
             h0 = min(p, key=lambda r: r[2]["d"])[2]
             ends = [metal(next(r[2] for r in p if r[i] == e), e, sg) for i, e, sg in ((0, lo, -1), (1, hi, 1))]
             ax = np.array(h0["axis"])
@@ -660,7 +664,7 @@ def _stacks(hs, shape):
                 if float(np.linalg.norm(np.cross(P - at, ax))) < 0.03 and abs(float(c["n"] @ ax)) > 0.9999 and any(abs(r - h["d"] / 2) < 0.02 for _, _, h in p) and min(abs(float(P @ ax) - e) for e in (lo, hi)) < 0.05 and deep > 0.35 * R_ and R_ > r:
                     sunk = (2 * R_, 2 * math.degrees(math.atan2(R_ - r, deep)))
                     lo, hi = min(lo, float(Q @ ax)), max(hi, float(Q @ ax))
-            out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, (a, b) in sorted(steps.items())]})
+            out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, rs in sorted(steps.items()) for a, b in sorted(rs)]})
     return out
 
 
@@ -771,6 +775,8 @@ def _hole_words(group, places, spec, tapped):
     steps = h["steps"][1:]
     if len(steps) == 1 and steps[0][2]:
         return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep"
+    if len(steps) == 2 and steps[0][2] and steps[1][2] and steps[0][0] == steps[1][0] and abs(steps[0][1] - steps[1][1]) < 0.01:
+        return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep, both faces"
     if steps:
         seat = (spec or {}).get("_seat") or (0, "", "")          # a bearing's seat among the steps: its own limits and finish
         text += "\n" + ", ".join(f"\u00d8{size(d)} {seat[1] + ' ' if abs(d - seat[0]) < 0.02 else ''}{'by ' + size(k) + ' deep' if end else 'groove ' + size(k) + ' wide'}" for d, k, end in steps) + (f"\n{seat[2]} in the seat" if seat[2] else "")

@@ -334,3 +334,15 @@ def test_a_cutting_file_says_which_holes_it_leaves_out():
     assert say("If you saw the outline by hand, drill 4 holes 5 mm across, right through.") == ""
     assert say("Drill 1 hole 12 mm across, 5 mm deep.").startswith("One hole isn") and say("Drill 2 holes 5 mm, 6 mm deep, and tap them M6.").startswith("2 holes aren")
     assert say(verb="clamp").startswith("The holes aren")
+
+
+def test_teeth_are_not_sent_to_a_laser_and_files_of_one_kind_have_names():
+    from phlasma.app import handover as H
+    got = {f["name"]: f for f in H.files({"verb": "spur_gear", "title": "Gears", "status": "verified", "parts": [{"id": "gear", "name": "Gear"}], "files": [_file("cut/gear/teeth.dxf"), _file("gear.step"), _file("sealed_record.json")]})}
+    assert got["teeth.dxf"]["group"] == "send" and "hobbed or wire cut" in got["teeth.dxf"]["about"] and "laser" not in got["teeth.dxf"]["about"]
+    assert got["sealed_record.json"]["part"] == "Check data"
+
+
+def test_leather_is_counted_in_hides():
+    from phlasma.garment import block_pattern as BP
+    assert BP.hides(1500, 1230)[0] == "1 whole cowhide" and "150.0 x 180.0 cm" in BP.hides(1500, 1230)[1] and BP.hides(1500, 2000)[0] == "2 whole cowhides"

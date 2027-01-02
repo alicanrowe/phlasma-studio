@@ -2,6 +2,7 @@
 its drawing. Everything is read from the finished solid, the judged interfaces and the request; nothing here is checked, and nothing changes the part."""
 import math
 import re
+from collections import Counter
 
 from ..cad import deliver as DL, fits
 from . import timber
@@ -102,7 +103,7 @@ def stock(solid, spec, q):
         f = q.get("blank")
         if f:
             a, b = timber.tape(spec, f["long"]), timber.tape(spec, f["wide"])
-            return {"shape": "sheet", "say": f"{_mm(t)} mm thick, {_mm(a)} x {_mm(b)} mm before bending", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm sheet, {_mm(a)} x {_mm(b)} mm before bending",
+            return {"shape": "sheet", "say": f"{_mm(t)} mm thick, {_mm(a)} x {_mm(b)} mm before bending", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{round(t, 3):g} mm sheet, {_mm(a)} x {_mm(b)} mm flat",
                     "spare": f"That is the finished flat shape, as on the drawing: ask for a little more if you cut it yourself. It is worked out with a K-factor of {K_FACTOR:g}, our choice, and a bending shop may correct it for its own tools."}
         a, b = math.ceil(sum(sorted(ext)[1:])), math.ceil(sorted(ext)[1])
         return {"shape": "sheet", "say": f"{_mm(t)} mm thick, {a} x {b} mm", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm sheet, bent",
@@ -265,9 +266,9 @@ def steps(spec, cand, q, got, sc):
             L.append(f"If you saw the outline by hand, drill {n} {_mm(d)} mm across, {how}.")
         if sunk and proc != "fdm":
             L.append(f"Countersink {'it' if len(g) == 1 else 'them'} to {_mm(sunk[0])} mm across at {sunk[1]:.0f}\u00b0, so the screw heads sit flush.")
-        for dd, deep, end in g[0]["steps"][1:]:
+        for (dd, deep, end), k in Counter((a, round(b, 2), c) for a, b, c in g[0]["steps"][1:]).items():
             if end and proc != "fdm" and got.get("shape") != "board":
-                L.append(f"Counterbore {'it' if len(g) == 1 else 'them'} to {_mm(dd)} mm, {_mm(deep)} mm deep.")
+                L.append(f"Counterbore {'it' if len(g) == 1 else 'them'} to {_mm(dd)} mm, {_mm(deep)} mm deep{', from both faces' if k == 2 else ''}.")
     for (d, through, t, cut, _), g in taps.items():
         how = "right through" if through else f"{_mm(g[0]['len'])} mm deep"
         if cut and proc != "fdm":
