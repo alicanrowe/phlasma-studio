@@ -23,11 +23,11 @@ export class Howto extends Pane {
   /** a finished version comes on screen, with what is known of how to make it */
   take(v) {
     if (this.id === v.id && this.d.open) return; this.unmark(); if (this.d.open) this.d.close();
-    this.id = v.id; this.v = v; this.set(v.howto || null);
+    this.el.classList.remove('held'); this.id = v.id; this.v = v; this.set(v.howto || null);
   }
   set(a) {
     const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
-    this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
+    if (on(a)) this.el.classList.add('held'); this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
     this.gist.textContent = a.state === 'done' ? regroup(a.headline) : a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
     if (this.d.open) { this.draw(); if (done) this.told.textContent = a.state === 'done' ? regroup(a.headline) : a.why || ''; if (document.activeElement === document.body) this.d.querySelector('.dlg-head button').focus(); }
   }
@@ -65,7 +65,7 @@ export class Howto extends Pane {
   }
   answer(a) {
     const sec = (t, ...kids) => h('section', {}, h('h2', { text: t }), ...kids), list = (l, tag = 'ul') => h(tag, { class: 'todo' }, l.map((x) => h('li', { text: regroup(x) }))), files = a.files.map((f) => ({ ...f, about: regroup(f.about), says: a.label })), { row } = shelf(this.id, a.given ? this.v.files || [] : files, !a.given), rows = (l) => h('ul', { class: 'files' }, l.map(row));
-    const mine = (this.v.files || []).filter((f) => a.given && (['cut', 'print'].includes(f.group) || f.group === 'send' && /\.pdf$/.test(f.path))), own_ = mine.length > 4 ? [] : mine;
+    const mine = (this.v.files || []).filter((f) => a.given && (['cut', 'print'].includes(f.group) || f.group === 'send' && /\.pdf$/.test(f.path))), own_ = mine.length > 4 ? mine.filter((f) => f.group !== 'send').slice(0, 4) : mine;
     const main = files.filter((f) => f.group !== 'more'), more = files.filter((f) => f.group === 'more');
     const at = (q) => files.find((f) => f.group === 'cut' && f.label.startsWith(`${q.name}, `)), own = new Set(a.setups.map(at).filter(Boolean)), loose = main.filter((f) => !own.has(f)), shots = a.setups.map(() => h('div', { class: 'setup-pic' })); if (shots.length) shootSetups(this.v, a.setups, shots);
     const say = (k, x) => h('div', {}, h('dt', { text: k }), h('dd', {}, x)), same = new Map(); for (const t of a.tools) same.set(t.source, [...(same.get(t.source) || []), t.name]);

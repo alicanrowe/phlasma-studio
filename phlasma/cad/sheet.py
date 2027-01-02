@@ -93,10 +93,10 @@ def _in(v):
 
 def _fraction(v):
     """an inch size of a wooden part as a tape reads it, "5 1/2", or "" where there is none to say: a length over an inch to the nearest 1/32, a shorter one only where it is that fraction
-    (within 0.003 in), since a drill of 0.197 in is no 3/16"""
+    (within 0.002 in), since a drill of 0.197 in is no 3/16"""
     i = float(v) / 25.4
     n = math.floor(i * 32 + 0.5)
-    if not n % 32 or abs(n / 32 - i) > (0.003 if i < 1 else 1 / 64 + 1e-9):
+    if not n % 32 or abs(n / 32 - i) > (0.002 if i < 1 else 1 / 64 + 1e-9):
         return ""
     k = math.gcd(n % 32, 32)
     return (f"{n // 32} " if n >= 32 else "") + f"{n % 32 // k}/{32 // k}"
@@ -122,7 +122,7 @@ def both(text):
 
     def one(m):
         v = [float(x) for x in re.split(r" ?[x\u00d7] ?", m[1])]
-        return " x ".join(_in(x) for x in v) + f" in [{m[1]} mm]"
+        return " x ".join(INCH.get() == "wood" and _fraction(x) or _in(x) for x in v) + f" in [{m[1]} mm]"
     return re.sub(r"(?<![A-Za-z0-9_.\[])(\d+(?:\.\d+)?(?: ?[x\u00d7] ?\d+(?:\.\d+)?)*) mm\b(?![\u00b2\u00b3])", one, str(text))
 
 
