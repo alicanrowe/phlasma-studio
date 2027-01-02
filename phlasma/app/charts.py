@@ -132,9 +132,11 @@ def _hand_force(job, screw=None, fix=None):
         return None
     def f(t, d, pitch):
         return C.winds_to(d, pitch, t, opening)
-    mark = None
+    mark, why = None, ""
     if fix:
         s = C.pick_screw(F, fix, fatigue_force_n=F, opening_mm=opening)
+        bare = [n for n, d, _, At in C.ISO_COARSE if d < s["d"] and C.lasts(F, At) and not C.lasts(F, At, 1.5 * C.ROOM)]          # 1.5: what lasts() asks for
+        why = f" An {bare[-1]} would only just last at this force, so the fix takes an {s['name']}." if bare else ""
         mark = (fix, s["f_hand_n"], f"The fix: {fix:g} N m on an {s['name']} gives {s['f_hand_n']:.0f} N")
     xs = _xs(0, max(1.6 * T, 1.15 * min(need, default=T), 1.15 * mark[0] if mark else 0))
     here = max((f(T, d, pitch) or 0.0 for _, d, pitch in rows), default=0.0)
@@ -142,7 +144,7 @@ def _hand_force(job, screw=None, fix=None):
         _same(here, screw["f_hand_n"])
     return chart("hand-force", "Clamp force your hand can make", ("Hand torque", "N m", xs), [(f"{n} screw", [f(t, d, pitch) for t in xs]) for n, d, pitch in rows], ("Clamp force", "N"),
                  ("Force you asked for", F, "above"), (T, here, f"Your {T:g} N m gives {here:.0f} N") if here else None,
-                 "A line stops where the hand could overload that screw or bow it." + ("" if screw else " Screws that would crack from repeated use at this force are left out."), fix=mark)
+                 "A line stops where the hand could overload that screw or bow it." + ("" if screw else " Screws that would crack from repeated use at this force are left out.") + why, fix=mark)
 
 
 def clamp(job, out, s):

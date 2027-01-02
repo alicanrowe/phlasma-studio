@@ -133,7 +133,12 @@ def told(r, N):
     m = re.match(r"make \((.*)\)$", name)
     if m and m[1] in CUT:
         n, ask = CUT[m[1]]
-        return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": "A rule of thumb for this way of making it, measured on the finished model.", "rule": True, "yes_no": m[1] in ("one flat profile", "one thickness")}
+        how, free = "A rule of thumb for this way of making it, measured on the finished model.", False
+        if m[1] == "inside corners":
+            free = (r.get("method") or "").startswith("0 corners")
+            t = re.search(r"radius ([\d.]+) mm, ([\d.]+) mm deep, needs ([\d.]+) mm", r.get("method") or "")
+            how += " No corner on this part is so closed in that only an upright cutter reaches it." if free else f" The tightest is {_mm(float(t[1]))} round and {_mm(float(t[2]))} deep, and a cutter needs {_mm(float(t[3]))} there: a twelfth of the depth." if t else ""
+        return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": how, "rule": True, "yes_no": free or m[1] in ("one flat profile", "one thickness")}
     m = re.match(r"(strength|deflection) \((.*)\)$", name)
     if m:
         many = len({w.get("case", "main") for w in N.spec.get("loads") or []}) > 1
