@@ -243,12 +243,12 @@ def test_thread_comes_from_the_words_of_the_part(tmp_path, monkeypatch):
     assert seen["tapped"] == {2.5: "M3", 2.459: "M3"}
 
 
-def test_a_plate_full_of_holes_has_a_letter_on_every_hole_and_a_table(tmp_path):
+def test_a_plate_full_of_holes_has_a_letter_on_every_row_and_a_table(tmp_path):
     svg = tmp_path / "p.svg"
     r = DR.sheet(rail_plate(), "Base plate", str(svg), tapped={2.5: "M3"})
     _, texts, lines = read(svg)
     shown = [t for t, _ in texts]
-    assert r["clear"] and sum(shown.count(c) for c in "AB") == 34 + 2          # 34 holes, and the two heads in the table
+    assert r["clear"] and sum(shown.count(f"15\u00d7 {c}") for c in "AB") == 2 and sum(shown.count(c) for c in "AB") == 4 + 2          # an even row once, the four other holes each, and the two heads in the table
     assert "15, then 14 \u00d7 20 = 280" in shown and "38, 342" in shown and "115, 195" in shown and "140, 240" in shown          # from the corner marked 0
     for t, q in texts:
         assert not any(touches(a, b, q) for _, p in lines for a, b in zip(p, p[1:])), t
@@ -311,3 +311,81 @@ def test_a_bore_with_a_fit_carries_its_class_and_limits(tmp_path):
         spec = {"interfaces": [{"kind": "bore", "fit": fit, "d_mm": 30.0}]}
         tapped, tol = WS.callouts(spec, s, {"threads": [], "stacks": [{"d": 30.0, "steps": [(30.0, 10, True)]}]})
         assert says in DR.sheet(s, "Plate", str(tmp_path / "p.svg"), gdt={"holes": tol})["sizes"]
+
+
+def test_a_half_goes_up_wherever_a_size_is_printed():
+    from phlasma.app import make_view as MV
+    from phlasma.cad import sheet as S
+    from phlasma.request import workshop as WS
+    assert S.size(22.225) == WS._mm(22.225) == "22.23" and MV._mm(22.225) == "22.23 mm" and S.size(9.524999999999999) == "9.53"
+    assert S._plain(130, 0) == "130" and S.size(-0.001) == "0"
+
+
+def test_a_sheet_in_inches_has_its_millimetres_in_brackets_and_still_reads_back(tmp_path):
+    from phlasma.cad import sheet_check as SC
+    part, path = Box(101.6, 76.2, 6.35) - Pos(20, 10, 0) * Cylinder(4.7625, 10), str(tmp_path / "i.svg")
+    assert DR.sheet(part, "Plate", path, inch=True)["clear"]
+    shown = [t for t, _ in read(path)[1]]
+    assert "4 [101.6]" in shown and "3 [76.2]" in shown and "0.25 [6.35]" in shown and "\u00d80.375 [9.53] through" in shown
+    got = SC.check(part, path)
+    assert not got["missing"] and not got["wrong"]
+    text = open(path, encoding="utf-8").read()
+    open(path, "w", encoding="utf-8").write(text.replace("4 [101.6]", "5 [101.6]"))
+    got = SC.check(part, path)
+    assert got["missing"] or got["wrong"]          # the two units of one size have to agree
+    DR.sheet(part, "Plate", path)
+    assert "101.6" in [t for t, _ in read(path)[1]]          # and the next sheet is in millimetres again
+
+
+def test_short_sizes_in_one_row_stand_apart_and_each_view_has_its_name_under_it(tmp_path):
+    part = Box(200, 120, 8)
+    for x in (-85, 85):
+        for y in (-45, 45):
+            part -= Pos(x, y, 0) * Cylinder(3, 20)
+    assert DR.sheet(part, "Plate", str(tmp_path / "s.svg"))["clear"]
+    at = {t: q for t, q in read(tmp_path / "s.svg")[1]}
+    assert abs(at["170"][0] - at["15"][2]) > 10 and at["Top"][1] > max(at["200"][3], at["170"][3])
+
+
+def test_a_bracket_and_a_plate_say_where_their_holes_are_measured_from(tmp_path):
+    from phlasma.request import workshop as WS
+    plate = Box(100, 80, 10)
+    for x in (-32, 32):
+        for y in (-22, 22):
+            plate -= Pos(x, y, 0) * Cylinder(4.5, 20)
+    stacks = [{"axis": [0, 0, 1], "d": 9.0, "at": [x, y, 0]} for x in (-32, 32) for y in (-22, 22)]
+    q = {"stacks": stacks, "process": "cnc", "flat": {"normal": "z"}, "round": False, "threads": []}
+    mount = {"kind": "bolt_pattern", "role": "fixed", "normal": "-z", "screw": None, "d_mm": 9.0}
+    got = WS.datums(plate, {"material": "A36"}, {"interfaces": {"mount": mount}}, q, [])
+    assert got["datums"] == {"A": "-z", "B": "-x", "C": "-y"} and [h["position"] for h in got["holes"]] == [WS.PLACE]
+    screwed = WS.datums(plate, {"material": "A36"}, {"interfaces": {"mount": {**mount, "screw": "M8"}}}, q, [])
+    assert screwed["holes"][0]["position"] == 0.5          # half the play of an M8 screw in a 9 mm hole
+    assert WS.datums(plate, {"material": "PLA"}, {"interfaces": {"mount": mount}}, {**q, "process": "fdm"}, []) is None
+    assert DR.sheet(plate, "Plate", str(tmp_path / "p.svg"), gdt=got)["clear"]
+    shown = [t for t, _ in read(tmp_path / "p.svg")[1]]
+    assert {"A", "B", "C", "\u00d80.4"} <= set(shown)
+
+
+def test_springs_keys_and_shafts_get_sheets_that_can_be_ordered_from(tmp_path):
+    import json
+
+    from phlasma.cad.verbs import VERBS
+    log = lambda *a, **k: None
+    runs = {"spring": {"force_n": 40, "deflection_mm": 15, "max_od_mm": 20}, "shaft_key": {"shaft_diameter_mm": 25, "torque_nm": 60, "hub_length_mm": 40}}
+    shown = {}
+    for verb, job in runs.items():
+        out = tmp_path / verb
+        out.mkdir()
+        VERBS[verb](job, str(out), log)
+        shown[verb] = " ".join(t for t, _ in read(out / ("spring.svg" if verb == "spring" else "key.svg"))[1])
+        assert json.loads((out / "buy.json").read_text(encoding="utf-8"))
+    for want in ("Wire", "Outside diameter", "Coils that move", "Coils in all", "closed and ground", "Free length", "N/mm", "Shut length", "Music wire"):
+        assert want in shown["spring"], want
+    for want in ("DIN 6885-1", "N9", "JS9", "key steel", "4 mm deep", "3.3 mm deep"):
+        assert want in shown["shaft_key"], want
+
+
+def test_bearing_seats_say_where_they_are_and_how_true():
+    from phlasma.cad import shaft_bearing as SB
+    got = SB.seat_rules({"bearing_data": {"d": 17, "D": 35}}, 120)
+    assert got["shaft"] == (-0.003, 0.005) and got["shaft_form"] == 0.005 and got["housing"] == (0.0, 0.016) and got["line"] == 0.03

@@ -91,6 +91,43 @@ def load_part(job):
     return m.triangles.astype(float), m
 
 
+def _full(o):
+    """every digit of a value, for a key: repr() shortens long arrays and polygons"""
+    if isinstance(o, dict):
+        return {str(k): _full(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_full(v) for v in o]
+    return o.tolist() if hasattr(o, "tolist") else o.wkb_hex if hasattr(o, "wkb_hex") else {type(o).__name__: _full(vars(o))} if hasattr(o, "__dict__") else repr(o)
+
+
+def _again(memo, prog, hf, top, t, **kw):
+    """cam_rough.rough, which gives the same moves for the same input: with `memo` (a dict) the answer of an earlier call is played back. cam3d_auto plans a part several times and mostly changes the later ops"""
+    if memo is None:
+        return rough(prog, hf, top, t, **kw)
+    memo = memo.setdefault("rough", {})
+    import copy
+    import hashlib
+    h = hashlib.sha256(repr(_full([prog.pos, prog.safe_z, prog.clear_z, prog.tool is t, hf.x0, hf.y0, hf.px, hf.z.shape, top, t, sorted((k, v) for k, v in kw.items() if k != "stock")])).encode())
+    h.update(np.ascontiguousarray(hf.z).tobytes())
+    st = kw.get("stock")
+    h.update(b"" if st is None else repr((st.x0, st.y0, st.px)).encode() + np.ascontiguousarray(st.z).tobytes())
+    if getattr(st, "standing", None) is not None:
+        h.update(np.ascontiguousarray(st.standing).tobytes())
+    key = h.digest()
+    if key not in memo:
+        n = len(prog.moves)
+        r = rough(prog, hf, top, t, **kw)
+        while len(memo) >= 24:                                      # the oldest goes first
+            memo.pop(next(iter(memo)))
+        memo[key] = copy.deepcopy(r), prog.moves[n:], prog.pos      # the moves themselves are not copied: nothing changes one once it is made, and there can be a million
+        return r
+    r, moves, pos = memo[key]
+    r = copy.deepcopy(r)
+    prog.tools[t.id], prog.tool, prog.pos = t, t, pos
+    prog.moves.extend(moves)
+    return r
+
+
 def _opts(fn, op, skip):
     """planner options from an op, refusing names the planner does not know"""
     known = set(inspect.signature(fn).parameters) - skip
@@ -255,7 +292,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         on = (hf.z - target.T > lim) & ~minimum_filter(m["stuck"], 3).repeat(3, 0).repeat(3, 1)
         if on.any():
             d = hf.z[on] - target.T[on]
-            on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), d)[0] > lim
+            on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), np.minimum(d, 2 * lim))[0] > lim
         return on
 
     def inside(h):
@@ -292,7 +329,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         if e_seen[0] != len(prog.moves):
             h = np.minimum(S3.Path(HERE, _with_tools(prog, 0, None)[0], tools).height(E), e_raw) if len(E) else np.zeros(0)
             on = np.flatnonzero(h - e_top > 0.94 * lim)             # the points are 0.1 mm apart: between two of them it can be a little more
-            on = on[near(np.column_stack([E[on], h[on]]), h[on] - e_top[on])[0] > 0.94 * lim] if len(on) else on
+            on = on[near(np.column_stack([E[on], h[on]]), np.minimum(h[on] - e_top[on], 2 * lim))[0] > 0.94 * lim] if len(on) else on
             e_seen[:] = len(prog.moves), on, h[on]
         return e_seen[1:]
     replayed()
@@ -355,7 +392,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
 
             def off(k, z):
                 q = np.clip(z, zt[k], 1e6)
-                return near(np.column_stack([P[k], q]), q - zt[k] + 1e-9)[0]
+                return near(np.column_stack([P[k], q]), np.minimum(q - zt[k] + 1e-9, lim + 0.1))[0]       # reach() asks only whether it is under 0.9 lim + 0.05 or less: no search further than that
             C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, lifted)
             if not len(C):
                 idle[t] = len(prog.moves)
@@ -462,7 +499,7 @@ def plan(job, stock=None, pose=None):
             if only is not None:                                    # outside the region the stock itself is the surface to keep off
                 import shapely
                 hf = hf0.like(np.where(shapely.contains_xy(only, *np.meshgrid(hf0.xc, hf0.yc)), hf0.z, np.maximum(hf0.z, top if left is None else left.z)))
-            r = rough(prog, hf, top, t, **{"stock": left, "z_floor": floor, **_opts(rough, op, {"prog", "target", "stock_top", "tool"})})
+            r = _again(job.get("_memo"), prog, hf, top, t, **{"stock": left, "z_floor": floor, **_opts(rough, op, {"prog", "target", "stock_top", "tool"})})
             left = r["stock_after"]
             stats.append({"op": "rough", "tool": t.id, **{k: v for k, v in r.items() if k not in ("stock_after", "machinable")}})
         elif op["op"] == "drill":
@@ -488,7 +525,7 @@ def plan(job, stock=None, pose=None):
                     kr = {**_opts(rough, {q: v for q, v in base.items() if q != "region"}, {"prog", "target", "stock_top", "tool"}), "stepdown": sd, "stock": left, "z_floor": floor}
                     for q in ("stepover", "stepup", "feed", "plunge"):
                         kr.pop(q, None)
-                    r = rough(prog, hf, top, t, **kr)
+                    r = _again(job.get("_memo"), prog, hf, top, t, **kr)
                     left = r["stock_after"]
                     stats.append({"op": "rough", "tool": t.id, "added": f"{blocked:.1f} mm2 were out of reach of the next op", **{q: v for q, v in r.items() if q not in ("stock_after", "machinable")}})
                     prog.rapid(z=prog.safe_z)
@@ -708,21 +745,36 @@ def many_setups(job, cid, out, log):
     mesh = load_part(job)[1]
     block, hold = block_of(job, mesh), float(job.get("hold_min_mm", 0.5))
     outs, checks, done, paths, rows, moves, pl = {}, {}, [], [], [], [], None
+    memo = None if job.get("_memo") is None else job["_memo"].setdefault("setups", {})
+    key = cid + repr(_full({k: v for k, v in base.items() if k != "_memo"}))
     for k, s in enumerate(S):
-        pose = pose_of(s, mesh)
-        try:
-            stock = S3.stock_top(pose, done, block, px)
-        except ValueError as e:
-            raise BadJob(f"cam3d: {e}") from None
-        j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
-        pl = plan(j, stock, pose)
-        pl["under"] = S3.stock_under(pose, done, block, px) if done else None
-        log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
-        x, y, z = pose.origin
-        opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
-        sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
-        done.append((pose, S3.swept(mv, pl["tools"], pl["points"], pose, block, px)))
-        paths.append(S3.Path(pose, mv, pl["tools"], pl["points"]))
+        key = key + repr(_full(s))
+        was = memo.get(k) if memo is not None else None
+        if was and was[0] == key:                                   # this setup and all before it are those of the last try, and so is what they leave
+            _, pose, pl, sim, rules, mv, cut, path, files = was
+            for n, (f, text) in files.items():
+                outs[n] = f
+                with open(f, "w", newline="") as h:
+                    h.write(text)
+            log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
+        else:
+            pose = pose_of(s, mesh)
+            try:
+                stock = S3.stock_top(pose, done, block, px)
+            except ValueError as e:
+                raise BadJob(f"cam3d: {e}") from None
+            j = {**base, **s, "_low": S3.frame(pose, block, px)[4]}
+            pl = plan(j, stock, pose)
+            pl["under"] = S3.stock_under(pose, done, block, px) if done else None
+            log("cam3d_planned", setup=k + 1, moves=len(pl["prog"].moves))
+            x, y, z = pose.origin
+            opt = {"origin": f"X0 Y0 part centre, Z0 part top in this setup = X{x:.3f} Y{y:.3f} Z{z:.3f} of the part", **job.get("post", {})}
+            sim, rules, mv = replay(_post(pl, cid, {**j, "post": opt}, out, outs, f"setup{k + 1}_"), cid, pl, j)
+            cut, path = S3.swept(mv, pl["tools"], pl["points"], pose, block, px), S3.Path(pose, mv, pl["tools"], pl["points"])
+            if memo is not None:
+                memo[k] = key, pose, pl, sim, rules, mv, cut, path, {n: (f, open(f, newline="").read()) for n, f in outs.items() if n.startswith(f"setup{k + 1}_")}
+        done.append((pose, cut))
+        paths.append(path)
         ch = setup_checks(sim, rules)
         last = k == len(S) - 1
         held = S3.holding(mesh, block, done, hold)
@@ -734,7 +786,8 @@ def many_setups(job, cid, out, log):
         moves.append(mv)
         log("cam3d_setup_done", setup=k + 1, ok=all(c["pass"] for c in ch.values()))
     v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"], paths=paths)
-    for k, (pose, _) in enumerate(done):
+    clean = all(c["pass"] for c in checks.values()) and not v["gouge"]["islands"] and not v["leftover"]["islands"]
+    for k, (pose, _) in enumerate(done if clean or job.get("_pictures") != "when it passes" else []):          # cam3d_auto tries several plans: a picture of one it drops took as long as the cut
         outs[f"deviation_{k + 1}_png"] = S3.picture(pose, mesh, block, done, px, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
     checks["gouge"] = {"pass": not v["gouge"]["islands"], "depth_mm": v["gouge"]["depth_mm"]}
     checks["leftover"] = {"pass": not v["leftover"]["islands"], "depth_mm": v["leftover"]["depth_mm"], "islands": v["leftover"]["count"],

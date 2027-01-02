@@ -492,7 +492,7 @@ def test_wall_push_against_mortar_contact():
 def test_every_material_has_what_the_judge_needs():
     for k in matdb.MATERIALS:
         m = matdb.get(k)
-        assert 0.2 < m["nu"] < 0.45 and m["E"] > 500 and m["sy"] > 1 and 0.5 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
+        assert 0.2 < m["nu"] < 0.45 and (m["grain"]["EL"] > 5000 and 200 < m["E"] < m["grain"]["EL"] / 5 if m.get("grain") else m["E"] > 500) and m["sy"] > 1 and 0.3 < m["rho"] < 9 and m["source"] and m["nu_source"] and m["checked"] in ("read", "extract", "cad")
         assert m["isotropic"] or m["basis"]
     assert matdb.MATERIALS["PLA"]["layer_knockdown"] == pytest.approx(37.6 / 50.8, abs=1e-3)
     assert matdb.resolve("Stainless steel") == "304_annealed"
@@ -607,6 +607,8 @@ def test_bracket_pulled_off_a_wall_keeps_its_wall():
     n, t, f = L(None), L(True), L(False)
     assert sag(n) == pytest.approx(sag(t), rel=1e-6) and sag(f) > sag(t)
     assert any(x["n"] == "wall" for x in n["detail"]["fea"]["reactions"]["main"])
+    told = float(rows(n)["b: screw strength"]["method"].split(": ")[1].split(" N pull")[0])          # 1,100 N stood above the checks and 3,173 N in the one about the screws
+    assert told == pytest.approx(n["detail"]["pull"]["each_n"], abs=1)
 
 
 def test_pillow_block_flat_on_a_bench():
@@ -650,3 +652,16 @@ def test_the_pull_on_wall_screws_is_a_moment_balance_about_the_edge_that_presses
     W["l"]["at"] = np.array([100.0, 0, 30])
     q = J.pull(M, W, found, ["m"], {"main": [{"on": "l", "force_n": [300.0, 0, 0]}]})          # pulled straight off, 5 mm above the middle of the screws: nothing presses, so 300 / 2 + 300 * 5 * 15 / (2 * 15^2) = 200
     assert abs(q["each_n"] - 200) < 0.1
+
+
+def test_a_pocket_between_two_gussets_is_judged_from_the_side_a_cutter_comes_from():
+    """38 mm deep with sharp or 3 mm corners passed as ten times the rule, because each corner was looked at without the third wall"""
+    from build123d import Axis, Box, Pos, fillet
+    block = Pos(30, 0, 20) * Box(60, 50, 40) - Pos(33.5, 0, 24) * Box(53, 30, 40) - Pos(60, 0, 20) * Box(20, 30, 60)          # a back, a floor and two sides; open above and in front
+    M = Measured(block)
+    assert M.inside_corners() == []
+    got = M.pocket_corners()
+    assert len(got) == 2 and all(c["r"] == 0 and c["depth"] == pytest.approx(36, abs=0.1) for c in got)
+    up = [e for e in block.edges().filter_by(Axis.Z) if abs(e.center().X - 7) < 0.1 and abs(abs(e.center().Y) - 15) < 0.1]
+    got = Measured(fillet(up, 4)).pocket_corners()
+    assert len(got) == 2 and all(c["r"] == pytest.approx(4) and 36 <= c["depth"] <= 40.1 for c in got)          # judged along the rounded edges, the kindest way in

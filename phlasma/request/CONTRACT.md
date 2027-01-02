@@ -27,6 +27,7 @@ Units: mm, N, N mm, MPa, g, degrees. Axes: Z up, gravity -Z. Right-handed.
      "limits": {"max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm"},   all optional
      "stated_dims": [{"what": "wall_thickness"|"fillet_r"|"plate_thickness"|"arm_length"|..., "value": 6, "of": id|null}],
      "keepouts": [{"min":[x,y,z], "max":[x,y,z], "why": ""}],
+     "grain": "x"|"y"|"z",                     solid wood only: the axis its grain runs along. timber.py fills it in when it is not said
      "assumed": [{"key", "value", "why"}],
      "missing": [{"key", "question"}],          non-empty => the run is refused with the questions
      "unsupported": ["phrase we understood but cannot do", ...]}    non-empty => refused, naming the phrase
@@ -38,7 +39,7 @@ Put the first fixed interface at [0,0,0].
 
 | kind | extra keys |
 |---|---|
-| bolt_pattern | `screw`: "M5" or null, `hole`: "clearance"\|"tapped"\|"plain", `d_mm` (plain only, else null), `count`, `layout`: "single"\|"line"\|"rect"\|"circle"\|"points", `dx`, `dy` (spacing along the face's u and v), `bcd_mm`, `points` [[u,v]...], `countersunk`/`counterbored` bool |
+| bolt_pattern | `screw`: "M5" or null, `hole`: "clearance"\|"tapped"\|"plain", `d_mm` (plain only, else null), `count`, `layout`: "single"\|"line"\|"rect"\|"circle"\|"points", `dx`, `dy` (spacing along the face's u and v), `bcd_mm`, `points` [[u,v]...], `countersunk`/`counterbored` bool, `wood_screw`: "#10"\|"5 mm"... (the names in timber.py; `hole` is then "plain", `screw` null and `d_mm` the shank) |
 | bore | round through hole that holds or passes a shaft, pipe, pin or bearing: `d_mm`, `fit`: "H7"\|"clearance"\|"press"\|"plain", `min_length_mm`. `normal` is the bore axis |
 | boss | male cylinder (peg, spigot): `d_mm`, `length_mm` |
 | pad | flat rectangular or round face: `w_mm`, `h_mm` or `d_mm` (null = free) |

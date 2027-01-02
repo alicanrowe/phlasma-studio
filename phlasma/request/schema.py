@@ -20,6 +20,7 @@ import re
 from ..cad import design as D
 from ..cad.threads import tap_drill
 from ..core.jobs import BadJob
+from .timber import SCREWS as WOOD_SCREWS
 from .units import G0, LB, SCREWS, quantities
 
 SCHEMA = "phlasma.request/1"
@@ -27,7 +28,7 @@ PROCESSES = ("cnc", "laser", "sheet", "fdm")
 ROLES = ("fixed", "load", "mate", "free")
 NORMALS = ("+x", "-x", "+y", "-y", "+z", "-z")
 KINDS = {          # kind -> its extra keys with defaults
-    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False, "backed": None},
+    "bolt_pattern": {"screw": None, "hole": "clearance", "d_mm": None, "count": 1, "layout": None, "dx": None, "dy": None, "bcd_mm": None, "points": None, "countersunk": False, "counterbored": False, "backed": None, "wood_screw": None},
     "bore": {"d_mm": None, "fit": "plain", "min_length_mm": None},
     "boss": {"d_mm": None, "length_mm": None},
     "pad": {"w_mm": None, "h_mm": None, "d_mm": None, "backed": None},
@@ -40,7 +41,7 @@ HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rec
 FEATURES = ("fillet", "chamfer", "rib", "cutout", "corner_radius")
 LIMITS = ("max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm")
 TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived",
-       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid", "outside_threads")
+       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid", "grain", "outside_threads")
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
 
 
@@ -167,6 +168,10 @@ def _interface(raw, n):
             m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f["screw"]))
             if not m or float(m[1]) not in SCREWS:
                 raise BadJob(f"{key}.screw must be an ISO metric size such as \"M5\", got {f['screw']!r}")
+        if f["wood_screw"] is None:
+            del f["wood_screw"]
+        elif f["wood_screw"] not in WOOD_SCREWS or f["hole"] != "plain":
+            raise BadJob(f"{key}.wood_screw is one of {', '.join(WOOD_SCREWS)} in a plain hole, got {f['wood_screw']!r}")
         if f["hole"] == "plain" and not f["d_mm"]:
             raise BadJob(f"{key}: a plain hole needs d_mm")
         if f["hole"] != "plain" and (f["d_mm"] or not f["screw"]):
@@ -341,7 +346,7 @@ def _is_free(expr, dims):
     return False
 
 
-_TEXT = {"id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "quote", "why", "what", "of", "op", "on", "case", "key"}
+_TEXT = {"id", "role", "kind", "normal", "screw", "hole", "layout", "fit", "along", "restraint", "quote", "why", "what", "of", "op", "on", "case", "key", "wood_screw"}
 
 
 def _plug(v, path, dims, vals, got, key=None):
@@ -676,6 +681,9 @@ def validate(spec, problems=None):
         s["material"] = _pick(spec.get("material"), tuple(MATERIALS), "material", null=True)
     with c:
         s["process"] = _pick(spec.get("process"), PROCESSES, "process", null=True)
+    if spec.get("grain"):          # solid wood only: the axis its grain runs along (timber.py)
+        with c:
+            s["grain"] = _pick(spec["grain"], ("x", "y", "z"), "grain")
     if spec.get("material_name"):
         with c:
             s["material_name"] = _words(spec["material_name"], "material_name")
@@ -1233,6 +1241,8 @@ def ground(spec, text=None, collect=False):
         if v == 0 and (key in ("at", "force_n", "moment_nmm", "points", "min", "max") or top == "keepouts"):
             continue
         if path in inter:
+            continue
+        if key == "d_mm" and any(path == f"interfaces.{i['id']}.d_mm" and i.get("wood_screw") and _holds(WOOD_SCREWS[i["wood_screw"]], v) for i in s["interfaces"]):          # the shank of the wood screw that was asked for or assumed
             continue
         der = [d for d in s["derived"] if _under(path, d["key"]) and _holds(d["value"], v)]
         if any(_under(path, a["key"]) and _holds(a["value"], v) for a in s["assumed"]):

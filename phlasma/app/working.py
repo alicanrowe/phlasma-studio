@@ -15,7 +15,7 @@ def _n(s):
 
 SPINE = (rf"A {N} mm2, I {N} mm4, c {N} mm", "The back of the frame is squeezed and bent at the same time. The stress is the force over the metal's area ({0} mm²) plus the bending moment over the section's stiffness, taken at the edge, {2} mm from the middle. The figure is the stress at which the metal stays bent, over that.")
 ARM = (r"cantilever", "The arm is worked out as a beam held at the back of the frame and pushed at the screw. The figure is the stress at which the metal stays bent, over the stress in the arm where it meets the back.")
-BEAM = (rf"span {N} mm, width {N} mm, thickness {N} mm", "The plate is worked out as a beam held at its two edges, {0} mm apart, {1} mm wide and {2} mm thick, with the load in the middle.")
+BEAM = (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The plate is worked out as a beam held at its two edges, {1} mm apart, {2} mm wide and {3} mm thick, with everything it carries, {0} N, in the middle.")
 SHAPES = (r"Worked out on the solid shapes", "Worked out on the 3D model, moved through its whole travel.")
 DRIVE = (r"speed-torque chart", "The torque the move needs (speeding up, the load and friction) against what the motor gives at that speed on its maker's own chart.")
 HEAT = (rf"Copper loss {N} W.*?\+{N} K on {N} C", "The windings give off {0} W. Cooled from its outside in still air at {2} °C, the motor settles {1} °C warmer than the room. The limit is the temperature its insulation is made for.")
@@ -193,9 +193,9 @@ SKIPPED = {"No wall too thin": "How thin each wall is for the way it is made isn
            "Does its job at both ends": "There is no separate check of the job it does at each end of its travel.", "Fits have the right clearance": "The gaps between parts that slide or press together aren't checked."}
 
 
-def uncovered(verb, skipped=()):
+def uncovered(verb, skipped=(), wooden=False):
     """what a proof doesn't cover, as sentences"""
     first = ["Everything here is worked out on a computer. " + ("Nobody has sewn this pattern or worn it, so make a trial in cheap cloth first." if verb in ("vest", "skirt") else "Nobody has built this part and put a load on it, so test yours before you rely on it.")]
     if verb not in ("vest", "skirt"):
-        first.append("The strengths used are typical published values. The metal you buy can be weaker.")
+        first.append("The strengths used are published averages for clear, dry wood. The wood you buy can be weaker, above all near a knot." if wooden else "The strengths used are typical published values. The metal you buy can be weaker.")
     return first + COVERS.get(verb, []) + [SKIPPED[s] for s in skipped if s in SKIPPED]

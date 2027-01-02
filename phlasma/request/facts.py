@@ -201,7 +201,7 @@ def unused(facts, text):
 # words that name a material a part may be made of; matdb.family says which records they allow
 METALS = re.compile(r"\b(?:(?:stainless|mild|galvani[sz]ed|structural|sheet|spring|tool|carbon) )?steel\b|\bstainless\b|\binox\b|\balumin\w*|\balu\b|\b(?:6061|5052|7075|6082|5083|2024|6063)\b|\b[as]36\b|\bs\d{3}\w*|\bc45\b|\b1018\b|\b41[34]0\b|\b304l?\b|\b316l?\b|"
                     r"\bbrass\b|\bbronze\b|\bcopper\b|\btitanium\b|\bti-?6\w*|\bcast iron\b|\bzinc\b|\bmagnesium\b|\bdelrin\b|\bacetal\b|\bpom\b|\bacrylic\b|\bplexi\w*|\bperspex\b|\bpmma\b|\bpla\b|\bpetg\b|\babs\b|\basa\b|\bnylon(?: 6+)?\b|\bpa ?\d\d?\b|"
-                    r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\boak\b", re.I)
+                    r"\bhdpe\b|\bptfe\b|\bteflon\b|\bpeek\b|\bpolycarbonate\b|\btpu\b|\bcarbon fib\w*|\bcfrp\b|\b(?:birch )?ply(?:wood)?\b|\bmdf\b|\b(?:(?:white|red) )?oak\b|\bash\b|\bwalnut\b|\bmaple\b|\bcherry\b|\bbeech\b|\b(?:(?:southern yellow|southern|yellow|white) )?pine\b", re.I)
 # "print" says fdm and so on; a process the request names and the spec changes is a requirement lost
 PROCESS = ((r"\b3-?d[- ]?print\w*|\bprinted\b|\bfdm\b|\bfff\b|\bprint\b", "fdm"), (r"\blaser[- ]?cut\w*|\blaser\b|\bwater-?jet\w*|\bplasma[- ]cut\w*", "laser"), (r"\bfolded\b|\bbent\b|\bsheet[- ]metal\b|\b(?:a|one|two|single|sharp|angle|deg|degrees?|90) bends?\b|\bbend (?:it|radius|line)\b", "sheet"), (r"\bcnc\b|\bmill(?:ed|it|ing)?\b|\bmachined\b|\bturned\b|\blathe\b", "cnc"))
 

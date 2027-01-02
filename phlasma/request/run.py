@@ -656,7 +656,7 @@ class Topology:
         self.why, self.stop_at, self.fast, self.known, self.climbed, self.skipped = None, 0, [], [], False, False
         self.corner = CORNER if "r" in (cand.get("free") or {}) or "r_in" in ((cand.get("design") or {}).get("params") or {}) else 1.0
         if _wooden(spec) and spec.get("loads"):
-            self.corner = WOOD_LOW
+            self.corner = 1.0 if any(i.get("wood_screw") for i in spec.get("interfaces") or []) else WOOD_LOW
         self.asked = self.corner                                  # what a fresh search of this kind of part asks for
         self.effort = float(cand.get("effort") or 1.0)
         self.lean = {s["name"]: self._value(s, min(s["_bins"] - 1, max(0, self._index(s, cand["lean"][s["name"]])))) for s in (self.space.specs if self.space else []) if s["name"] in (cand.get("lean") or {})}
@@ -1175,7 +1175,7 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
 
 
 CORNER = 1.12            # what a shape with a free inside corner is asked for in the search from the start, for the same reason: most first choices then pass the final judge, which saves a second search. MY CHOICE
-WOOD_LOW = 1.5           # the same for wood, whose peak sits beside a washer: on oak brackets the quick mesh read 1.30, 1.36 and 1.41 where the final one read 0.98, 0.97 and 1.08 (2 Jan 2027). MY CHOICE
+WOOD_LOW = 1.5           # the same for wood, whose peak sits beside a washer: on oak brackets the quick mesh read 1.30, 1.36 and 1.41 where the final one read 0.98, 0.97 and 1.08 (2 Jan 2027). MY CHOICE. A wood screw holds under its head and by its shank, and there the quick mesh reads on the safe side: 2.72 where the final one read 3.56, 3.49 and 4.64, 2.81 and 4.12, 3.68 and 3.71 (2 Jan 2027), so no more than the rule is asked of it
 QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
@@ -1348,6 +1348,7 @@ def _moves(spec, tops):
     square of a thickness and of a washer); every one is then judged like any other request"""
     from .synth._build import THICK
     from .synth._shared import SCREWS as tab
+    from . import timber
     near = [(min(_loaded(r["rows"]).values()), t, r) for t in tops for r in t.seen.values() if "error" not in r and _loaded(r.get("rows") or [])
             and all(LOADED.match(w["name"]) or w["name"].startswith("mesh convergence") for w in r["rows"] if not w["ok"])]
     if not near:
@@ -1383,6 +1384,8 @@ def _moves(spec, tops):
             first = next((m for m, k in enumerate(big) if (tab[k]["washer"] / a["washer"]) ** 2 * (tab[k]["d"] / a["d"] if rows else 1) >= lack), len(big) - 1)
             if big:
                 out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
+        if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and (i.get("wood_screw") or i.get("screw") in tab and timber.solid(spec)):
+            out += timber.moves(spec, n)
     for n, d in enumerate(spec.get("stated_dims") or []):
         if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
             put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, thick(d["value"])), up(d["value"] * (lack * extra) ** 0.5, thick(d["value"]))], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
@@ -1405,6 +1408,9 @@ def _moves(spec, tops):
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
             put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
+    if timber.solid(spec):                                        # what was our own guess first, then what was asked for, and less load last of all
+        guess = lambda name: any(k in assumed for k in (name, re.sub(r"^interfaces\.(\d+)\.(\w+)$", lambda m: f"interfaces.{spec['interfaces'][int(m[1])]['id']}.{'screw' if m[2] == 'wood_screw' else m[2]}", name)))
+        return sorted(out, key=lambda m: 2 if m[0].startswith("loads.") else 0 if guess(m[0]) else 1), (share, t, r)
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
 
 

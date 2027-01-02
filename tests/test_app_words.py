@@ -106,6 +106,26 @@ def test_what_changed_reports_values_and_verdicts():
     assert W.compare(b, b) == {"checks": [], "results": [], "sentence": "Every check still passes."}
 
 
+def test_what_changed_names_the_biggest_drop_in_margin():
+    """a longer opening took the screw from 2.6 to 1.98 times and the line said only that every check still passes"""
+    def v(bow, arm):
+        out = {"checks": [check(bow, 1, name="Screw stays straight"), check(arm, 2, name="Inside corners hold")], "results": []}
+        for i, c in enumerate(out["checks"]):
+            c["id"] = f"R{i}"
+            W._check(c, {}, None)
+        return out
+    said = W.compare(v(1.98, 2.2), v(2.6, 2.4))["sentence"]
+    assert said.startswith("Every check still passes; the biggest drop in margin is screw stays straight, from 2.6\u00d7 to 1.98\u00d7 what\u2019s needed.")
+    assert "drop" not in W.compare(v(2.6, 2.4), v(1.98, 2.2))["sentence"]
+
+
+def test_a_refused_clamps_chart_marks_the_fix_that_is_offered():
+    c = charts._hand_force({"force_n": 5000, "hand_torque_nm": 6, "opening_mm": 80}, fix=11)
+    assert c["fix"]["x"] == 11 and c["fix"]["y"] == pytest.approx(11000 / (0.2 * 10)) and "11 N m on an M10" in c["fix"]["label"]
+    assert c["x"]["values"][-1] > 11 and c["range"]["y"][1] > c["fix"]["y"]
+    assert "fix" not in charts._hand_force({"force_n": 5000, "hand_torque_nm": 6, "opening_mm": 80})
+
+
 def test_only_a_flat_plates_outline_is_called_a_cutting_file():
     def f(path, group="make"):
         return {"name": path.split("/")[-1], "label": "x", "path": "out/" + path, "size": 1, "group": group}
@@ -149,7 +169,7 @@ def test_a_follow_up_is_not_guessed_and_a_new_part_is_a_new_part():
 
 def test_a_refused_request_says_what_can_be_made():
     r = parse.parse("A brass doorknob 50 mm wide")
-    assert r["refused"].startswith("I can\u2019t make a brass doorknob yet.") and "brackets, plates" in r["refused"] and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
+    assert r["refused"].startswith("I can\u2019t make a brass doorknob yet.") and r["refused"].count(".") == 1 and {c["verb"] for c in r["can"]} == set(catalog.CATALOG)
     for c in r["can"]:
         assert parse.parse(c["example"])["verb"] == c["verb"]
     assert parse.parse("bevel gears, 3 to 1")["can"][0]["verb"] == "spur_gear"

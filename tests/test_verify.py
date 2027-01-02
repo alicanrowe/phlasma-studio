@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import math
 import pytest
@@ -410,7 +411,11 @@ def test_stage_generator_sizes_drives_from_the_charts(tmp_path):
     d_hand = 20.0 * 120 ** 3 / (48 * 68900.0 * (120 * 10 ** 3 / 12))
     assert d_hand == pytest.approx(0.001045, rel=1e-3)
     if fm:
-        assert fm["x carriage plate sag under the process force"]["value"] == pytest.approx(d_hand, rel=1e-6)
+        # the carriage is judged under its own weight, its hardware and the payload as well as the process force, and the sheet says its own width and thickness
+        row = fm["x carriage plate sag under what it carries"]
+        W, L, E, b, t = (float(v) for v in re.match(r"([\d.]+) \* ([\d.]+) \*\* 3 / \(48 \* ([\d.]+) \* \(([\d.]+) \* ([\d.]+) \*\* 3 / 12\)\)$", row["expr"]).groups())
+        assert W == pytest.approx(20.0 + (2.0 + s["masses_kg"]["xcar"] + s["masses_kg"]["hardware_x"]) * 9.81, rel=1e-3) and L == 120 and E == pytest.approx(68900.0)
+        assert row["value"] == pytest.approx(d_hand * W / 20.0 * (120 / b) * (10 / t) ** 3, rel=1e-6)
         # base plate: weights of both carriages and the payload plus the process force on the longer span, same beam formula
         bn = "base plate sag under carriages, payload and process force"
         assert bn in fm and fm[bn]["value"] > 0

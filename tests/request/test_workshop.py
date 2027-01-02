@@ -40,3 +40,10 @@ def test_the_steps_start_at_the_saw_and_end_at_the_wall(made):
     todo = json.load(open(os.path.join(made[0], "todo.json")))
     at = [next(i for i, t in enumerate(todo) if re.search(w, t)) for w in ("^Saw", "^Mill the outside", "^Drill 2 holes 6.6 mm", "sharp edge", "^Hold the part against the wall")]
     assert at == sorted(at)
+
+
+def test_the_steps_and_the_cutting_file_agree_on_the_holes():
+    hole = lambda axis, through=True: {"d": 5.0, "through": through, "axis": axis, "len": 6.0, "sunk": None, "steps": [(5.0, 6.0, True)]}
+    q = {"flat": {"normal": "z"}, "stacks": [hole((0, 0, 1)), hole((1, 0, 0)), hole((0, 0, 1), False)]}
+    from phlasma.request import workshop as WS
+    assert [WS._cuts(q, h) for h in q["stacks"]] == [True, False, False] and WS._in_file(q) == " 1 of the 3 holes is in the file."
