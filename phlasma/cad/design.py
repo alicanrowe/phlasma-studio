@@ -107,7 +107,7 @@ KEYS = {"name", "params", "parts", "joints", "at", "measure", "set", "tolerance"
 
 def clashes(job, params=None):
     """what stops the posed design from being real: a joint past its stops, or two parts in the same place. A press fit is declared with
-    job["allow"]: [{"a", "b", "max_mm3"}]. Only the pose in job["at"] is looked at; `phlasma cad mech` sweeps the motion."""
+    job["allow"]: [{"a", "b", "max_mm3"}]. Only the pose in job["at"] is looked at; `travel` moves the joints."""
     m, _ = build_design(job, params)
     for al in job.get("allow", []):
         m.allow(al["a"], al["b"], float(al["max_mm3"]), al.get("why", "declared"), 0.0)
@@ -119,6 +119,30 @@ def clashes(job, params=None):
         if vol > max(al["max_mm3"] if al else 0.0, m._tol(a, b)):
             bad.append(f"{a} and {b} are in the same place: {vol:.3g} mm3 of overlap")
     return bad
+
+
+def travel(job, params=None):
+    """(problems, [what was not looked at]): every joint with stated limits is moved through its whole range, one at a time from the pose in job["at"], and no two parts may meet on the way"""
+    m, _ = build_design(job, params)
+    for al in job.get("allow", []):
+        m.allow(al["a"], al["b"], float(al["max_mm3"]), al.get("why", "declared"), 0.0)
+    for n, v in job.get("at", {}).items():
+        if n in m.joints:
+            m.joints[n].home = float(v)
+    stated = {j["name"] for j in job.get("joints", []) if j.get("limits") and j["kind"] != "fixed"}
+    free = sorted(j["name"] for j in job.get("joints", []) if not j.get("limits") and j["kind"] != "fixed")
+    bad, notes = [], [f"joint {n} has no limits, so its travel was not swept" for n in free]
+    bad += [f"joint {n}: limits {m.joints[n].limits[0]:g} to {m.joints[n].limits[1]:g} are reversed" for n in sorted(stated) if m.joints[n].limits[0] > m.joints[n].limits[1]]
+    if not stated or bad:
+        return bad, notes
+    sw = m.sweep(only=stated)
+    for (a, b), r in sorted(sw["pairs"].items()):
+        al = m.allowed.get(frozenset((a, b)))
+        if r["max_vol"] > max(al["max_mm3"] if al else 0.0, m._tol(a, b)):
+            at = {k: v for k, v in r["at_vol"].items() if k != "run"}
+            bad.append(f"{a} and {b} run into each other within the limits of joint {r['at_vol']['run']}: {r['max_vol']:.3g} mm3 at {at}")
+    both = m._combined() if len(stated) > 1 else None
+    return bad, notes + ([str(sw["not_checked"])] if sw.get("not_checked") else []) + ([both["why"]] if both else [])
 
 
 def measure(job, params=None):

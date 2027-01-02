@@ -310,6 +310,39 @@ def _datum_flag(svg, x, y, label, dx, dy):
                f'<text class="k" x="{ex:.2f}" y="{ey + 1.2 + (3.4 if dy > 0 else (-3.4 if dy < 0 else 0)):.2f}" text-anchor="middle">{_esc(label)}</text>')
 
 
+def _zone(x):
+    return f"{x:.2f}" if abs(round(x, 2) - x) < 1e-9 else f"{x:g}"          # 0.005 used to be drawn as 0.01
+
+
+def _gdt_sane(g):
+    """refuse a tolerance that cannot mean anything: a face that is not one of the six, a zone of zero or less, limits the wrong way round, a modifier that is none"""
+    from ..core.jobs import BadJob
+
+    def zone(x, what, zero_ok=False):
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not (math.isfinite(x) and (x > 0 or zero_ok and x == 0)):
+            raise BadJob(f"gdt: {what} must be a number above zero, got {x!r}" + ("" if zero_ok else " (a zero position zone needs modifier MMC or LMC)" if "position" in what else ""))
+    for what, face in [*((f"datum {k}", v) for k, v in g.get("datums", {}).items()), *(("a face callout", s.get("face")) for s in g.get("faces", []))]:
+        if face not in _FACE:
+            raise BadJob(f"gdt: {what} is on face {face!r}; the faces are {', '.join(_FACE)}")
+    for s in g.get("holes", []):
+        odd = sorted(k for k in s if k not in ("d_min", "d_max", "size_tol", "modifier", "position", "datums", "note") and not k.startswith("_"))
+        if odd:
+            raise BadJob(f"gdt: a hole callout has {odd}, which nothing reads")
+        mod = s.get("modifier", "RFS")
+        if mod not in ("MMC", "LMC", "RFS"):
+            raise BadJob(f"gdt: modifier {mod!r} is none of MMC, LMC, RFS")
+        zone(s.get("position"), "the position zone", zero_ok=mod != "RFS")
+        st = s.get("size_tol", [0.0, 0.0])
+        if not isinstance(st, (list, tuple)) or len(st) != 2 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in st) or st[0] > st[1]:
+            raise BadJob(f"gdt: size_tol is [lower, upper] with the lower one first, got {st!r}")
+    for s in g.get("faces", []):
+        for k in ("flatness", "parallelism"):
+            if k in s:
+                zone(s[k], f"{k} of face {s['face']}")
+        if "parallelism" in s and "datum" not in s:
+            raise BadJob(f"gdt: parallelism of face {s['face']} needs a datum")
+
+
 def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
     """datum symbols on the view edges, feature control frames for holes and faces, with leaders to the holes. g:
     {"datums": {"A": "-z", "B": "-x", "C": "-y"},
@@ -325,6 +358,7 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
         for lab in [*spec.get("datums", []), *([spec["datum"]] if "datum" in spec else [])]:
             if lab not in g.get("datums", {}):
                 raise BadJob(f"gdt: a callout refers to datum {lab!r}, which the drawing does not define (it has {sorted(g.get('datums', {}))})")
+    _gdt_sane(g)
     placed = {}
     for lab, face in g.get("datums", {}).items():
         view, kind, hi = _FACE[face]
@@ -356,7 +390,7 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
         lo, hi_ = spec.get("size_tol", [0.0, 0.0])
         d0 = sel[0]["d"]
         mod = spec.get("modifier", "RFS")
-        cells = [f"⌀{spec['position']:.2f}" + (" M" if mod == "MMC" else (" L" if mod == "LMC" else ""))] + list(spec.get("datums", []))
+        cells = [f"⌀{_zone(spec['position'])}" + (" M" if mod == "MMC" else (" L" if mod == "LMC" else ""))] + list(spec.get("datums", []))
         txt = f"{len(sel)}x ⌀{d0:.2f} +{hi_:.2f}/{lo:+.2f}" if (lo or hi_) else f"{len(sel)}x ⌀{d0:.2f}"
         y = ty + 12 * row
         svg.append(f'<text class="t" x="{tx:.2f}" y="{y - 1.2:.2f}">{_esc(txt)}</text>')
@@ -378,7 +412,7 @@ def _gdt_annotate(svg, g, shape, bb, s, pos, extent, wh, fxs):
         sym = "flatness" if "flatness" in spec else "parallelism"
         if sym not in spec:
             raise BadJob(f"gdt: face {spec['face']}: only flatness and parallelism can be drawn, got {sorted(set(spec) - {'face', 'datum'})}")
-        cells = [f"{spec[sym]:.2f}"] + ([spec["datum"]] if sym == "parallelism" else [])
+        cells = [_zone(spec[sym])] + ([spec["datum"]] if sym == "parallelism" else [])
         svg.append(f'<text class="t" x="{tx:.2f}" y="{y - 1.2:.2f}">face {spec["face"]}</text>')
         _fcf(svg, tx, y, sym, cells)
         if view == "front":

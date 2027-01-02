@@ -8,7 +8,7 @@ simpler form used here for the solid check, Kb is reported) against 0.45 Sut wit
 (Shigley eq. 10-13). The candidate with the least wire volume that passes and fits the OD (and ID) limits wins; a verify record is sealed and a STEP of the coil is written.
 Cross-check: A / d^m is inside the ASTM A228 tensile band at 1 mm (2150-2400 MPa) and 2 mm (1950-2200 MPa), read from the standard's public preview.
 Shear modulus: two sources disagree for A228 (72 GPa a materials database, 81.7 GPa Shigley). The coils are sized at the middle value and the working force is checked at BOTH ends: it must stay within `rate_tolerance` (default 0.10) of the
-request, else the job fails loudly and asks for a measured modulus (job key g_gpa collapses the band). The stress at solid uses the high end. Optional surge: `forcing_hz` with `surge_factor` (default 15, chosen) requires the first natural frequency of the coil, f = 1/2 sqrt(k / m_active) with both ends held, to be that many times the forcing frequency. Optional fatigue: with `cycles` >= 1e3 and optional `min_force_n` (default 0) the force swing is checked by the Gerber
+request, else the job fails loudly and asks for a measured modulus (job key g_gpa collapses the band; outside 72 to 81.7 it is refused unless g_gpa_source says where it comes from, and is then listed under not_checked). The stress at solid uses the high end. Optional surge: `forcing_hz` with `surge_factor` (default 15, chosen) requires the first natural frequency of the coil, f = 1/2 sqrt(k / m_active) with both ends held, to be that many times the forcing frequency. Optional fatigue: with `cycles` >= 1e3 and optional `min_force_n` (default 0) the force swing is checked by the Gerber
 criterion on Zimmerli's unpeened endurance components (Ssa 241, Ssm 379 MPa, Ssu = 0.67 Sut, Sse = Ssa / (1 - (Ssm/Ssu)^2)), Bergstrasser Kb on both parts (conservative), factor 1.5 chosen; fewer cycles are not credited, no peening.
 Limits: no set removal, no surge, no relaxation or temperature; the coil pitch is not modelled in STEP (a plain helix sweep); nothing built or tested."""
 import json
@@ -83,8 +83,13 @@ def spring(job, out, log, **opts):
     min_id = float(req.get("min_id_mm", 0))
     clash = float(req.get("clash", 0.15))
     nf = float(req.get("solid_factor", 1.2))
+    own_g = None
     if "g_gpa" in req:
         g_lo = g_hi = float(req["g_gpa"])
+        if not G_BAND[0] <= g_lo <= G_BAND[1]:
+            if not str(req.get("g_gpa_source") or "").strip():
+                raise BadJob(f"spring: g_gpa = {g_lo:g} is outside {G_BAND[0]:g} to {G_BAND[1]:g} GPa, the published shear moduli of music wire (Young's modulus, about 200, is not meant here). If it was measured, say how in g_gpa_source")
+            own_g = f"g_gpa {g_lo:g} is outside the published {G_BAND[0]:g} to {G_BAND[1]:g} GPa for music wire and is taken from the job's word: {req['g_gpa_source']}"
     else:
         g_lo, g_hi = G_BAND
     G = 0.5 * (g_lo + g_hi) * 1000.0
@@ -156,5 +161,5 @@ def spring(job, out, log, **opts):
                "free_length_mm": b["L0"], "natural_frequency_hz_soft_end": surge_hz(b, g_lo / (G / 1000.0)), "rate_band_n_per_mm": [g_lo / (G / 1000.0) * b["k"], g_hi / (G / 1000.0) * b["k"]], "solid_length_mm": b["Ls"], "force_at_solid_n": b["Fs"], "shear_work_mpa": b["tau_work"], "shear_solid_mpa": b["tau_solid"],
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
     json.dump(summary, open(os.path.join(out, "spring.json"), "w"), indent=1, default=float)
-    return {"outputs": {"summary": os.path.join(out, "spring.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
+    return {**({"not_checked": [{"check": "shear_modulus", "why": own_g}]} if own_g else {}), "outputs": {"summary": os.path.join(out, "spring.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"wire_mm": b["d"], "rate": b["k"], "verified": summary["verified"]}}

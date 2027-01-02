@@ -18,6 +18,9 @@ ROLLING_MU = 0.004
 
 def mu_range(screw="steel", nut="bronze", state="oiled"):
     """(low, high) published coefficient for the pair; the drive checks run both ends"""
+    if (screw, nut, state) not in SCREW_NUT_MU:
+        from ..core.jobs import BadJob
+        raise BadJob(f"no friction value for a {screw!r} screw on a {nut!r} nut, {state!r}; known (screw, nut, lubrication): {sorted(SCREW_NUT_MU)}")
     return SCREW_NUT_MU[(screw, nut, state)]
 
 

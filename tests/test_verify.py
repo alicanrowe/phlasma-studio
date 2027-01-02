@@ -710,6 +710,8 @@ def test_spring_generator_matches_hand_calculation_and_fails_loudly(tmp_path):
     assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "rate_tolerance": 0.03}).returncode != 0
     # the same job with a measured modulus passes inside the tight tolerance
     assert run({"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "rate_tolerance": 0.03, "g_gpa": 79.0}).returncode == 0
+    off = {"name": "s", "force_n": 40, "deflection_mm": 15, "max_od_mm": 20, "g_gpa": 84.0}
+    assert run(off).returncode == 2 and run({**off, "g_gpa_source": "torsion test on this coil, 84 GPa"}).returncode == 0          # outside the published band only with a stated origin
     # fatigue: Gerber on Zimmerli unpeened, recomputed by hand
     assert run({"name": "s", "force_n": 40, "min_force_n": 10, "deflection_mm": 15, "max_od_mm": 20, "min_id_mm": 8, "cycles": 1e7}).returncode == 0
     f = json.load(open(tmp_path / "o" / "spring.json"))

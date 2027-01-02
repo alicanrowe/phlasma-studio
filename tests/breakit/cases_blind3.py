@@ -326,7 +326,7 @@ def cutp(*items):
 
 bad("bd_thin_ligament", "build", "10 mm bore 0.5 mm from the edge of an 80 x 50 x 10 block, 2 mm least wall stated", bd([cutp(box(80, 50, 10), {"prim": "cylinder", "r": 5, "h": 40, "at": [34.5, 0, -20]})]))
 bad("bd_thin_floor", "build", "20 x 20 pocket leaves a 0.5 mm floor, 2 mm least wall stated", bd([cutp(box(80, 50, 10), box(20, 20, 10, (0, 0, 0.5)))]))
-bad("bd_part_floats", "build", "the second block hangs 2 mm above the first, touching nothing", bd([{"name": "a", "tree": box(80, 50, 10)}, {"name": "b", "tree": box(20, 20, 10, (0, 0, 12))}]))
+bad("bd_part_floats", "build", "the second block hangs 2 mm above the first, touching nothing (wrapper corrected once, after the freeze: the run did name it under not_checked as 'attached', and the case had not said that this counts)", bd([{"name": "a", "tree": box(80, 50, 10)}, {"name": "b", "tree": box(20, 20, 10, (0, 0, 12))}]), names="attached")
 bad("bd_inch_units", "build", "model units set to inch, 80 x 50 x 10 mm stated: the part is 25.4 times too big", {**bd([{"name": "a", "tree": box(80, 50, 10)}], 0.08, requirements=[B80]), "units": "in"})
 bad("bd_slot_under_cutter", "build", "2 mm wide slot with a 3 mm end mill: the cutter cannot enter", bd([{"name": "a", "outline": R(100, 60), "holes": [R(2, 30, 50, 15)], "thick": 3}], 1, sheet={"w": 300, "h": 200, "thick": 3, "kerf": 0.2}, cnc={"tool_d": 3}))
 bad("bd_thin_bar_laser", "build", "0.4 mm bar between two slots in 3 mm sheet, 1 mm least wall stated", bd([{"name": "a", "outline": R(100, 60), "holes": [R(10, 30, 30, 15), R(10, 30, 40.4, 15)], "thick": 3}], 1, sheet={"w": 300, "h": 200, "thick": 3, "kerf": 0.2}))

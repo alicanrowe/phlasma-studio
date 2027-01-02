@@ -39,6 +39,10 @@ ASSUMED_KERF_MM = SPOT_MM["M"]
 SETTINGS = {("acrylic", 3.0): {"speed_mm_s": 22.0, "power_pct": 70.0, "passes": 1, "source": "maker's record, https://www.atomm.com/blog/2817-xtool-p-series-materials (10 Sep 2026); still test first"}}
 # "Never put PVC or unidentified vinyl in a CO2 machine": same Atomm page. (xTool's P3 FAQ lists PVC as processable; the two disagree and the refusal is the safe side.)
 REFUSED = re.compile(r"\b(pvc|vinyl|polyvinyl)\b", re.I)
+JOB_KEYS = set("name material thickness_mm kerf_mm sheet gap_mm lead_in_mm nest_in_holes tabs limits settings parts slats test_only generate".split())
+# words that say what a sheet is (wood, paper, leather, acrylic ...): a name with none of them is listed under not_checked, never taken as safe
+KNOWN_WORDS = re.compile(r"\b(acrylic|pmma|plexiglass|perspex|leather|wood|hardwood|softwood|plywood|ply|mdf|hdf|veneer|walnut|oak|maple|birch|cherry|ash|beech|mahogany|alder|poplar|basswood|lime|cedar|pine|spruce|fir|teak|sapele|"
+                         r"bamboo|cork|paper|card|cardboard|paperboard|chipboard|felt|cotton|linen|denim|canvas|wool|silk|polyester|rubber|delrin|acetal|pom)\b", re.I)
 OPS = [("ENGRAVE", "#00FF00", 3), ("SCORE", "#FF00FF", 6), ("CUT_D5", "#8000FF", 200), ("CUT_D4", "#FF8000", 30), ("CUT_D3", "#FFFF00", 2), ("CUT_D2", "#00FFFF", 4), ("CUT_D1", "#0000FF", 5), ("CUT_D0", "#FF0000", 1)]
 RANK = {o[0]: i for i, o in enumerate(OPS)}
 COLOUR = {o[0]: o[1] for o in OPS}
@@ -966,6 +970,8 @@ def _cut_sheet(path, job, sheets, sizes, kerf, assumed, settings, tm, W, H, fail
 def laser_p3(job, out, log=print, **opts):
     """kerf-compensated, ordered, true-scale SVG + DXF per sheet for xTool Studio, a cut sheet, a picture, and the replay verdict. opts override job keys of the same name."""
     from shapely import affinity
+    from .generator_contract import only_keys
+    only_keys("laser_p3", job, JOB_KEYS)
     job = {**job, **{k: v for k, v in opts.items() if v is not None}}
     base = job.get("_dir", ".")
     if REFUSED.search(str(job.get("material", ""))):
@@ -1084,7 +1090,7 @@ def laser_p3(job, out, log=print, **opts):
            "placed": [[{"name": p["name"], "angle_deg": p["angle"], "bounds_mm": [round(v, 3) for v in p["poly"].bounds]} for p in s] for s in sheets]}
     outputs["report"] = os.path.join(out, "laser_p3.json")
     json.dump(rep, open(outputs["report"], "w"), indent=1, default=float)
-    return {"outputs": outputs, "checks": checks, "metrics": metrics}
+    return {"outputs": outputs, "checks": checks, "metrics": metrics, **({} if KNOWN_WORDS.search(mat) else {"not_checked": [{"check": "material", "why": f"{job.get('material') or 'no material given'}: not a material this verb knows, so nothing says it is safe to cut"}]})}
 
 
 def _auto_tabs(p, kerf, want):

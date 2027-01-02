@@ -121,6 +121,11 @@ def spur_gear(job, out, log, **opts):
     GC.check_requirements("spur_gear", req, positive=("pinion_rpm", "ratio", "torque_nm", "power_kw", "yield_mpa", "allowable_contact_mpa", "elastic_modulus_gpa", "poissons_ratio"), zero_ok=("ratio_tolerance",), factors=("design_factor",), known=("profile", "material", "hardness_hb", "steel_grade",))
     n1, ratio = float(req["pinion_rpm"]), float(req["ratio"])
     T = float(req["torque_nm"]) if "torque_nm" in req else float(req["power_kw"]) * 1000.0 / (2 * math.pi * n1 / 60.0)
+    if "torque_nm" in req and "power_kw" in req:
+        Tp = float(req["power_kw"]) * 1000.0 / (2 * math.pi * n1 / 60.0)
+        if abs(Tp / T - 1) > 0.02:             # 2 %: my choice, room for rounding
+            raise BadJob(f"spur_gear: torque_nm {T:g} at {n1:g} rpm is {T * 2 * math.pi * n1 / 60e3:.3g} kW, and the job says power_kw {float(req['power_kw']):g} ({Tp:.3g} N m): give one of them, or make them agree")
+        T = max(T, Tp)
     prof = req.get("profile", "milled")
     if prof not in VELOCITY_A:
         raise BadJob(f"spur_gear: profile must be one of {sorted(VELOCITY_A)}")

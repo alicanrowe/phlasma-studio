@@ -69,7 +69,7 @@ DEFAULTS = {
     "fatigue": {"finish": "machined", "loading": "axial (kc 0.85)", "criterion": "goodman", "required_n": 1.5, "kt": "1, no stress concentration", "sy_mpa": "not given, first-cycle yield not checked"},
     "bolted": {"K": 0.2, "tightening_scatter": 1.6, "mu_slip": 0.15, "E_bolt_gpa": 207, "E_plate_gpa": 207, "washer_d_mm": "1.5 d", "embedding_um": 0},
     "bearing": {"C0_n": "not given, static rating (denting at low speed) not checked", "reliability_pct": 90},
-    "section": {"required_n": 2.0},
+    "section": {"required_n": 2.0, "bend_about": "u, the first of the two axes the section lies in"},
     "thermal": {"ambient_c": "30 C for a motor winding, 25 C otherwise", "h_w_m2k": "10 W/m2K for a motor winding", "phases_energised": 2, "min_gap_mm": 0},
     "drives": {"margin": 1.5},
 }
@@ -125,6 +125,17 @@ def _validate(job):
                         _known(d, SUB[st, k], f"{where} {k}")
                 if k in PLAUSIBLE and isinstance(v, (int, float)) and abs(v) > PLAUSIBLE[k]:
                     raise BadJob(f"verify: {where}: {k} = {v:g} is past anything real ({PLAUSIBLE[k]:g}); the unit is in the key's name")
+    for what, need in (("recorded", ("text", "from", "value", "limit")), ("requirements", ("text",))):
+        rows = job.get(what, [])
+        if not isinstance(rows, list):
+            raise BadJob(f"verify: '{what}' must be a list of rows")
+        for i, row in enumerate(rows):
+            gone = [k for k in need if not isinstance(row, dict) or row.get(k) in (None, "")]
+            if gone:
+                raise BadJob(f"verify: {what} [{i}] has no {' and no '.join(map(repr, gone))}; a row needs {', '.join(need)}")
+            odd = [k for k in ("value", "limit") if what == "recorded" and (isinstance(row[k], bool) or not isinstance(row[k], (int, float)))]
+            if odd or (what == "recorded" and row.get("op", "<=") not in ("<=", ">=")):
+                raise BadJob(f"verify: {what} [{i}] {row['text']!r}: value and limit are numbers and op is <= or >=, got {[row.get(k) for k in ('value', 'op', 'limit')]}")
     if not any(not _comment(k) for k in stages) and not job.get("recorded") and not job.get("requirements"):
         raise BadJob("verify: no stages, recorded results or requirements: nothing would be checked")
 
@@ -877,7 +888,8 @@ def verify(job, out, log, **opts):
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2), "from_cache": CK.hits})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
-    return {"not_checked": [{"check": "stages", "why": x} for x in not_covered if x.startswith("Not checked by")],
+    open_reqs = [{"check": "requirements", "why": f"{r['id']} {r['text']!r}: stated, and nothing here measures it"} for r in rec["requirements"] if r["status"] == "unverified"]
+    return {"not_checked": [{"check": "stages", "why": x} for x in not_covered if x.startswith("Not checked by")] + open_reqs, "must_check": ["requirements"],
             "outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
