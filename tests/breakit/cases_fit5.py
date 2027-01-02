@@ -15,7 +15,9 @@ import random
 
 import build123d as bd
 
-from tests.breakit.cases_cadgen import _dir, call, step_of
+from phlasma.cad.verbs import VERBS
+from phlasma.core.jobs import BadJob, run_verb
+from tests.breakit.cases_cadgen import _dir, step_of
 from tests.breakit.harness import Case
 
 V = "reconcile"
@@ -136,6 +138,16 @@ def chain(seed, d=1):
 
 
 # ------------------------------------------------------------------------------------------------ verdicts
+def call(verb, job, o=None):
+    """the whole run report"""
+    if verb not in VERBS:
+        raise BadJob(f"PHLASMA has no verb {verb!r}")
+    r = run_verb("cad", verb, VERBS[verb], job, o or _dir(), echo=False)
+    if r["status"] == "error":
+        raise RuntimeError(r["error"])
+    return r
+
+
 def run(job):
     o = _dir()
     r = call("reconcile", job, o)
