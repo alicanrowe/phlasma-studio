@@ -145,6 +145,18 @@ def buy(spec, q, got, sc):
     return rows
 
 
+def _cuts(q, h):
+    """the cutting file of a flat part makes this hole: it goes straight through the sheet, from face to face"""
+    return bool(q["flat"]) and h["through"] and abs(h["axis"]["xyz".index(q["flat"]["normal"])]) > 0.999
+
+
+def _in_file(q):
+    n, of = sum(_cuts(q, h) for h in q["stacks"]), len(q["stacks"])
+    if not n:
+        return " The file is the outline alone: drill from the drawing." if of else ""
+    return " " + ("The hole is" if of == 1 else "Every hole is" if n == of else f"{n} of the {of} holes {'is' if n == 1 else 'are'}") + " in the file."
+
+
 def steps(spec, cand, q, got, sc):
     """what to do, in order, one sentence or two each"""
     ext, proc, L = q["ext"], q["process"], []
@@ -161,7 +173,7 @@ def steps(spec, cand, q, got, sc):
         sold = DL._sold(q["t"], spec.get("material"))
         if sold > q["t"] + 1e-6:
             L.append(f"Mill the {_mm(sold)} mm plate down to {_mm(q['t'])} mm.")
-        L.append("Cut the outline from the DXF cutting file with a laser, a waterjet or a router, or mark it out from the drawing and saw it." + (" Every hole that goes straight through is in the file." if q["stacks"] else ""))
+        L.append("Cut the outline from the DXF cutting file with a laser, a waterjet or a router, or mark it out from the drawing and saw it." + _in_file(q))
     elif q["round"]:
         L.append(f"Saw the bar to {_mm(max(ext) + DL.FACING) if got.get('shape') == 'round bar' else 'length'} mm." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
         L.append("Face both ends and turn the outside to the sizes on the drawing.")
@@ -173,16 +185,17 @@ def steps(spec, cand, q, got, sc):
     plain, taps = {}, {}
     for h in q["stacks"]:
         t = next((t for t in q["threads"] if t["d"] and abs(t["d"] - h["d"]) < 0.06), None)
-        (taps if t else plain).setdefault((round(h["d"], 2), h["through"], t["thread"] if t else None, tuple(round(c, 1) for c in h["sunk"] or ())), []).append(h)
-    cut = bool(q["flat"]) and proc in ("laser", "cnc")
+        (taps if t else plain).setdefault((round(h["d"], 2), h["through"], t["thread"] if t else None, _cuts(q, h), tuple(round(c, 1) for c in h["sunk"] or ())), []).append(h)
     reamed = [i for i in spec.get("interfaces") or [] if i.get("kind") == "bore" and i.get("fit") in ("H7", "press")]
-    for (d, through, _, sunk), g in sorted(plain.items(), key=lambda q_: q_[0][0]):
+    for (d, through, _, cut, sunk), g in sorted(plain.items(), key=lambda q_: q_[0][0]):
         n, big = _n(len(g), "hole"), d > 13          # 13 mm: what an ordinary drill chuck holds (ours)
         fit = any(abs(float(i.get("d_mm") or 0) - d) < 0.01 for i in reamed)
         how = "right through" if through else f"{_mm(g[0]['len'])} mm deep"
-        if fit:
+        if fit and cut:
+            L.append(f"The file has the {_mm(d)} mm hole at its finished size. Have it cut a little under, then ream or bore it to the tolerance on the drawing.")
+        elif fit:
             L.append(f"Drill the {_mm(d)} mm hole a little under size and ream or bore it to the tolerance on the drawing.")
-        elif not (cut and through) and proc != "fdm":
+        elif not cut and proc != "fdm":
             L.append(f"{'Bore' if big else 'Drill'} {n} {_mm(d)} mm across, {how}.")
         elif cut and proc == "cnc" and not big:
             L.append(f"If you saw the outline by hand, drill {n} {_mm(d)} mm across, {how}.")
@@ -191,8 +204,12 @@ def steps(spec, cand, q, got, sc):
         for dd, deep, end in g[0]["steps"][1:]:
             if end and proc != "fdm":
                 L.append(f"Counterbore {'it' if len(g) == 1 else 'them'} to {_mm(dd)} mm, {_mm(deep)} mm deep.")
-    for (d, through, t, _), g in taps.items():
+    for (d, through, t, cut, _), g in taps.items():
         how = "right through" if through else f"{_mm(g[0]['len'])} mm deep"
+        if cut and proc != "fdm":
+            one = len(g) == 1
+            L.append(f"The file makes {'the hole' if one else _n(len(g), 'hole')} {_mm(d)} mm across, the size to tap: tap {'it' if one else 'them'} {t}. If you saw the outline by hand, drill {'it' if one else 'them'} first.")
+            continue
         L.append((f"Drill {_n(len(g), 'hole')} {_mm(d)} mm, {how}, and tap {'it' if len(g) == 1 else 'them'} {t}." if proc != "fdm" else f"Run an {t} tap through the {_n(len(g), 'hole')} marked {t}, slowly.") + ("" if through or proc == "fdm" else " The tap stops a little above the bottom of the hole."))
     L.append("Take off the supports and the brim, and clean the holes out with a drill turned by hand." if proc == "fdm" else f"Take {EDGE:g} mm off every sharp edge with a file or a deburring tool" + (", inside the holes too." if q["stacks"] else "."))
     if sc and sc[0]["wall"] and not sc[0]["tapped"]:

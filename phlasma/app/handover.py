@@ -37,6 +37,17 @@ def _nice(s):
     return s[:1].upper() + s[1:]
 
 
+def _lacks(v, part):
+    """what a cutting file leaves out, in a sentence. A clamp's or a stage's outline holds no holes at all; a plate's holds every hole that goes straight through, and what it can't is a step of its own in the list of work"""
+    if v.get("verb") in ("clamp", "stage"):
+        return "The holes aren't in it: drill them from the drawing."
+    if v.get("verb") != "make":
+        return ""
+    got = [m for m in (re.match(r"(?:Drill|Bore) (?:(\d+) holes? |the )", str(t)) for t in v.get("todo") or [] if "right through, and tap" not in str(t)) if m]          # older lists say that of a hole the file does make
+    n = sum(int(m[1] or 1) for m in got)
+    return "" if not n else "One hole isn't in it: drill it from the drawing." if n == 1 else f"{n} holes aren't in it: drill them from the drawing."
+
+
 def files(v):
     """the view's files again, grouped, named and in the order to show. A version that fails has nothing to cut or send: its drawings stay, under "more\""""
     out, failed = [], v.get("status") == "failed" and v.get("verb") in catalog.CATALOG
@@ -63,7 +74,7 @@ def files(v):
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
             part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
-            group, label, about = ("cut", "DXF tooth outline", "The true teeth and hole at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router." + (" The holes aren't in it: drill them from the drawing." if v["verb"] in ("clamp", "stage") else ""))
+            group, label, about = ("cut", "DXF tooth outline", "The true teeth and hole at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
         elif stem.endswith(".holes"):
             part = NAMES.get(stem[:-6], _nice(stem[:-6]))
             label, about = "DXF hole guide", "The outline with every drill size and centre line, for marking out. Not a cutting file."
@@ -74,7 +85,8 @@ def files(v):
                 continue          # a part that fails its checks is there to be looked at, not to be made
             group, about = "more", "Views and sizes, to look at. It fails a check, so don't make it from this."
         what = re.sub(r"( at home|, \d+ sheets?).*", "", label.split(" ", 1)[-1])
-        out.append({**f, "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
+        lacks = _lacks(v, part) if group == "cut" else ""
+        out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
     rank = lambda f: next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
     return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("Made parts, in place", "Proof", "To buy"), order[f["part"]], rank(f)))
@@ -211,11 +223,23 @@ def report(root):
         return None
 
 
+def _measured(c):
+    """how a garment's check was measured, and what it came to"""
+    from .words import num, with_unit
+    said, v, lim = str(c.get("method") or "").strip(), c.get("value"), c.get("limit")
+    if not said or c.get("told") or not isinstance(v, (int, float)):
+        return ""
+    u = c.get("unit") or ""
+    v, lim = with_unit(num(v, 3), u), with_unit(num(lim, 3), u) if isinstance(lim, (int, float)) else ""
+    got = f"It is {v} from what was asked" if "asked" in c["name"] else f"Here it is {v}"
+    return f"{said.rstrip('.')}. {got}" + (f", and {'at least' if str(c.get('op')).startswith('>') else 'at most'} {lim} is allowed." if lim else ".")
+
+
 def unsealed(v):
     """a garment's checks in the shape of a record: the drape's own measurements, which nobody has sealed"""
     st = {"pass": "verified_simulated", "fail": "failed"}
     return {"design": {"name": v.get("verb"), "date": "", "revision": ""}, "status": v.get("status"), "limits_of_this_record": [v["note"]] if v.get("note") else [],
-            "requirements": [{"id": c["id"], "text": c["name"], "status": st.get(c["status"], "unverified"), "method": "", "result": {k: c.get(k) for k in ("value", "limit", "op", "unit", "assumes")}} for c in v["checks"]]}
+            "requirements": [{"id": c["id"], "text": c["name"], "status": st.get(c["status"], "unverified"), "method": _measured(c), "result": {k: c.get(k) for k in ("value", "limit", "op", "unit", "assumes")}} for c in v["checks"]]}
 
 
 def _text(path):
