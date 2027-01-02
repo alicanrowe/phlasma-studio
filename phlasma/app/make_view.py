@@ -940,6 +940,9 @@ def _two(x):
     return f"{float(f'{x:.2g}'):,.0f}" if x >= 10 else f"{x:.2g}"
 
 
+HEAVY = 10                # mm: a bent part this thick says why it is no lighter. OUR CHOICE
+
+
 def notes(m, job):
     """what was assumed, warned about or left unchecked: [{title, items}], for the window to list as it is"""
     out = []
@@ -974,6 +977,8 @@ def notes(m, job):
         warn.append("You changed this part after it was read, so the second reading of your words no longer applies and wasn\u2019t checked against it.")
     if m.get("not_bent") and m.get("status") == "verified":
         warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
+    if m.get("status") == "verified" and str(m.get("winner") or "").startswith("angle") and (m.get("spec") or {}).get("process") == "sheet" and isinstance(t := (m.get("params") or {}).get("t"), (int, float)) and t >= HEAVY:          # bending strength goes with width times thickness squared
+        warn.append(f"This is one heavy bent bar, {_mm(t)} thick, because a thinner one weighs more: at half the thickness it would have to be four times as wide to be as strong. A rib welded into the corner would make it lighter, but welds can\u2019t be checked here, so that isn\u2019t offered.")
     p = m.get("pull") or {}
     if p.get("each_n"):
         how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull" if p.get("by") == "washer" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
@@ -1154,6 +1159,8 @@ def cures(root, job, unit=None):
             now = m["spec"][k] if k in ("material", "grain") else w["from"]
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
+    if not note and make_spec.WOOD_MARGIN in str((by.get("limit_min_safety_factor") or {}).get("hint")) and any("strength" in r["name"] for r in bad):          # why it has to be so strong, once
+        note = "It is held to 3 times the load. " + make_spec.WOOD_MARGIN
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
