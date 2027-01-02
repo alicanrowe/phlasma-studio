@@ -1080,3 +1080,79 @@ def test_gap_wider_than_the_search_and_odd_notes_are_refused():
         SC.contact_check(on_floor(1.5, [0, 0, -10]))
     with pytest.raises(BadJob, match="note must be text"):
         SC.contact_check(on_floor(0.0, [0, 0, -10], note=3))
+
+
+# ---------------------------------------------------------------- everyday contacts, after the blind set of 1 Jan 2027 (docs/benchmarks/blind_solid.md)
+def _everyday(name, *more):
+    import pathlib
+    import sys
+    sys.path.insert(0, str(pathlib.Path(__file__).parent / "breakit"))
+    try:
+        import contact_everyday as E
+    finally:
+        sys.path.pop(0)
+    make, args, margin = E.CASES[name]
+    return make(*args, *more), margin
+
+
+@pytest.mark.parametrize("name,size", [("lug", ()), ("foot", ()), ("stack", ()), ("press", ()), ("clamp", ()), ("roller", (0.13,)), ("dome", (0.45,))])
+def test_everyday_sound_contact_passes(name, size):
+    """not one of these passed before: support points and flush ends were taken for pressed edges, and a narrow line contact was read off three facets"""
+    job, margin = _everyday(name, *size)
+    res = SC.contact_check(job)
+    assert margin > 2 and res["pass"], [r["text"] for r in res["rows"] if not r["pass"]]
+    if size:  # the peak is Hertz's, for the force found
+        h = res["result"]["fine"]["contacts"][0]["hertz"]
+        assert abs(h["pressure"] / {"roller": 1400.9, "dome": 469.3}[name] - 1) < 0.05
+
+
+@pytest.mark.parametrize("name,size", [("lug_x", ()), ("clamp_x", ()), ("roller_x", (0.13,)), ("dome_x", (0.45,))])
+def test_everyday_wrong_contact_is_refused(name, size):
+    job, margin = _everyday(name, *size)
+    res = SC.contact_check(job)
+    assert margin < 0.8 and not res["pass"] and [r for r in res["rows"] if "factor of safety against yield" in r["text"] and not r["pass"]]
+
+
+def _cantilever(k):
+    """10 x 10 beam clamped at one end, pushed at its tip through a block that ends flush with it: root stress F arm / W = k x yield"""
+    F = k * 235 * (1000 / 6) / 50
+    st = {"E_mpa": 210000, "nu": 0.3, "yield_mpa": 235, "ductile": True, "maxh_mm": 5}
+    return {"bodies": {"beam": {"geometry": {"box": [[0, -5, -10], [55, 5, 0]]}, **st, "fixes": [{"select": {"plane": "x", "at": 0}}]},
+                       "block": {"geometry": {"box": [[45, -5, 0], [55, 5, 10]]}, **st, "fixes": [{"select": {"plane": "z", "at": 10}, "dofs": "xy"}], "loads": [{"select": {"plane": "z", "at": 10}, "force": [0, 0, -F]}]}},
+            "contacts": [{"name": "tip", "a": "block", "select_a": {"plane": "z", "at": 0}, "b": "beam", "select_b": {"plane": "z", "at": 0}, "edge_indentation": "accept"}], "min_factor_of_safety": 1}
+
+
+def test_stress_at_the_rim_of_a_clamp_is_led_back_not_dropped():
+    ok, bad = SC.contact_check(_cantilever(0.4)), SC.contact_check(_cantilever(1.02))
+    assert ok["pass"] and not bad["pass"]
+    b = bad["result"]["fine"]["bodies"]["beam"]
+    assert b["at_support_rim"] and abs(b["max_von_mises_mpa"] / (1.02 * 235) - 1) < 0.05  # bending closed form
+
+
+def test_too_big_a_job_is_refused_before_it_is_solved():
+    job, _ = _everyday("foot")
+    job["bodies"]["plate"]["maxh_mm"] = 0.5
+    with pytest.raises(BadJob, match="coarser maxh_mm"):
+        SC.contact_check(job)
+    K = SC.sp.eye(3 * 1000, format="csr")
+    was, SC.MAX_FACTOR_GB = SC.MAX_FACTOR_GB, 1e-6
+    try:
+        with pytest.raises(SC.TooLarge, match="Nothing was solved"):
+            SC._Factor(K, np.arange(3000), np.repeat(np.random.default_rng(0).random((3, 1000)), 3, axis=1), name="part")
+    finally:
+        SC.MAX_FACTOR_GB = was
+
+
+def test_only_motion_that_nothing_drives_is_left_out():
+    """a hub may spin on its shaft as the mesh likes; a block that a side load pushes along is not idle"""
+    job, _ = _everyday("press")
+    cm, res = SC.solve_spec(job)
+    b = cm.bodies["hub"]
+    X = b.basis.doflocs[:, ::3].T
+    b.u = b.u + 0.1 * np.stack([-X[:, 1], X[:, 0], 0 * X[:, 0]], -1).ravel() / 20  # spin it by hand
+    left, gone = cm.idle("hub")
+    assert gone > 0.09 and left < 0.02
+    cm, _ = SC.solve_spec(SC._normalise(on_floor(0.0, [1, 0, -10], mu=0.3)))
+    b = cm.bodies["b"]
+    b.u = b.u + np.tile([0.1, 0.0, 0.0], len(b.u) // 3)
+    assert cm.idle("b")[0] > 0.09
