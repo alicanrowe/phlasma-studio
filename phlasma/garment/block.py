@@ -286,7 +286,7 @@ def _run(verb, job, out, log, m, why, body_spec, **opts):
     f = body.field(Pp * 100.0) / 100.0
     low = f < skin.t
     Pp[low] += body.normals(Pp[low]) * (skin.t - f[low])[:, None]
-    K.write_glb(os.path.join(live, "cloth.glb"), (Pp + Np * skin.t / 2) * 1000.0, skin.faces(), Np, skin.uv * 1000.0)
+    K.write_glb(os.path.join(live, "cloth.glb"), (Pp + Np * skin.t / 2) * 1000.0, skin.faces(), Np, skin.uv * 1000.0, skin.near_seam())
 
     # ---- measured on the draped cloth
     num = {p.name: i for i, p in enumerate(pieces)}
@@ -442,9 +442,9 @@ def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
     os.makedirs(d, exist_ok=True)
     parts, allV, allF, allN, n = [], [], [], [], 0
 
-    def add(pid, name, kind, V, VN, FF, uv=None):
+    def add(pid, name, kind, V, VN, FF, uv=None, seam=None):
         nonlocal n
-        K.write_glb(os.path.join(d, pid + ".glb"), V * 1000.0, FF, VN, uv)
+        K.write_glb(os.path.join(d, pid + ".glb"), V * 1000.0, FF, VN, uv, seam)
         parts.append({"id": pid, "name": name, "glb": f"parts/{pid}.glb", "kind": kind, "bbox": np.round([V.min(0) * 1000.0, V.max(0) * 1000.0], 2).tolist()})
         allV.append(V), allF.append(FF + n), allN.append(VN)
         n += len(V)
@@ -495,7 +495,7 @@ def _draw(verb, out, skin, P, N, pieces, num, facts, sa):
             b = Z.turned(skin, P, N, i, L if p.line("back")[0, 1] > p.line("back")[-1, 1] else L[::-1], (sa - 1000.0 * skin.t) / 1000.0, Z.SETBACK)
             bits += [b] if b else []
         o = np.cumsum([0] + [len(b[0]) for b in bits])
-        add(p.name.replace(" ", "_"), p.name[:1].upper() + p.name[1:], "cloth", np.vstack([b[0] for b in bits]), np.vstack([b[1] for b in bits]), np.vstack([b[2] + k for b, k in zip(bits, o)]), np.vstack([b[3] for b in bits]) * 1000.0)
+        add(p.name.replace(" ", "_"), p.name[:1].upper() + p.name[1:], "cloth", np.vstack([b[0] for b in bits]), np.vstack([b[1] for b in bits]), np.vstack([b[2] + k for b, k in zip(bits, o)]), np.vstack([b[3] for b in bits]) * 1000.0, skin.near_seam(i, np.vstack([b[3] for b in bits])))
     rows = [(num[p.name], _inset(L, _row_offset(e))) for p in pieces for e, L in zip(p.edges, p.lines) if _row_offset(e)]
     on = P + N * np.array([lift.get(p.name, 0.0) for p in pieces])[skin.pid][:, None]
     s = K.stitches(skin, on, N, rows)

@@ -1,6 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  InstancedMesh,
+  InstancedMesh, SplineCurve,
   ACESFilmicToneMapping, LatheGeometry, Vector2, ConeGeometry, CylinderGeometry, MeshBasicMaterial, RepeatWrapping, ShapeGeometry, SphereGeometry, TextureLoader, TorusGeometry, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineSegments, LineBasicMaterial, Matrix4, Mesh, PCFShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
@@ -267,7 +267,7 @@ export class Viewer {
     const c = top.getCenter(new Vector3()), r = top.getSize(new Vector3()), turned = (pts) => { const g = new LatheGeometry(pts.map(([x, y]) => new Vector2(x, y)), 72); g.rotateX(Math.PI / 2); return g; };
     const wood = surface({ color: [0.040, 0.029, 0.022], metalness: 0, roughness: 0.36 }), steel = surface({ color: [0.42, 0.42, 0.43], metalness: 1, roughness: 0.3 }), iron = surface({ color: [0.03, 0.03, 0.031], metalness: 0.4, roughness: 0.42 });
     const cap = turned([[0, -4], [0.985, -4], [1.03, -1], [1.045, 3], [1.03, 7], [0.95, 10], [0.6, 13], [0.34, 15]].map(([x, y]) => [x * r.x / 2, y])); cap.scale(1, r.y / r.x, 1); cap.translate(c.x, c.y, b.max.z);
-    const k = r.x / 112, knob = turned([[19, 12], [12, 16], [8.5, 22], [9, 27], [15, 33], [18.5, 41], [17.5, 50], [11, 57], [0, 59.5]].map(([x, y]) => [x * k, y * k])); knob.translate(c.x, c.y, b.max.z);
+    const k = r.x / 112, knob = turned(new SplineCurve([[19, 12], [12, 16], [8.5, 22], [9, 27], [15, 33], [18.5, 41], [17.5, 50], [11, 57], [4, 59.3], [0, 59.5]].map(([x, y]) => new Vector2(x * k, y * k))).getPoints(72).map((p) => [Math.max(0, p.x), p.y])); knob.translate(c.x, c.y, b.max.z);
     const foot = low.min.z - 62, post = turned([[13, 0], [13, b.min.z + 30 - foot]]), x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2, R = 128; post.translate(x, y, foot);
     const base = turned([[0, -16], [R - 1, -16], [R, -15], [R, -5], [R - 3, -2], [R - 12, 0], [30, 2.5], [22, 5], [19, 12], [13.5, 15]]); base.translate(x, y, foot);
     for (const [id, gs, m] of [['stand-cap', [cap, knob], wood], ['stand-post', [post], steel], ['stand-base', [base], iron]]) { const g = this.add(id, gs, m, null, { edges: 0 }); g.userData.body = true; g.children.forEach((q) => { q.userData.own = true; }); }
@@ -438,7 +438,7 @@ export class Viewer {
     this.clearGhost(); this.clear(); this.solid = false;
     if (body) { const g = this.add('body', body, linen(formOf(body)), null, { edges: 0 }); g.userData.body = true; }
     const own = cloth.map(copy);
-    this.cloth = own;
+    this.cloth = own; this.clothOf = sim.material || { color: [0.62, 0.61, 0.59] };
     own.forEach((g, i) => { const col = cloth[i].userData.color; const grp = this.add(`cloth${i}`, [g], this.weave(surface(sim.material || { color: col ? col.toArray() : [0.62, 0.61, 0.59] }, true), sim.material, url), null, { edges: 0 }); grp.children[0].userData.own = true; });
     this.stand(); this.trim = kit.flatMap((p, i) => (trim[i] || []).map((geo) => { const g = copy(geo), grp = this.add(`${p.id}-trim`, [g], p.material.metalness ? surface(p.material, false, finishOf(p, boxOf([geo]))) : surface(p.material, true), null, { edges: 0 }); grp.children[0].userData.own = true; const ride = bindTrim(g, own, rides[i]?.length === 2 * g.getAttribute('position').count ? rides[i] : null); ride.mesh = grp.children[0]; return ride; }));
     this.move(); this.measure();
@@ -450,7 +450,7 @@ export class Viewer {
     if (!strain) { for (const m of groups) if (m.userData.hide) { if (m.material !== m.userData.hide) m.material.dispose(); m.material = m.userData.hide; } this.strain = null; this.draw(); return null; }
     const buf = await fetch(url(strain.url)).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null), n = own.reduce((a, g) => a + g.getAttribute('position').count, 0); if (this.cloth !== own || !buf || buf.byteLength !== n * 4) return null;
     const f = new Float32Array(buf), p95 = strain.p95 ?? strain.max, top = [1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 100].find((x) => x >= p95 * 1.2) || 100; let at = 0;
-    groups.forEach((m, i) => { const c = own[i].getAttribute('position').count; m.geometry.setAttribute('_strain', new BufferAttribute(f.slice(at, at + c), 1)); at += c; m.userData.hide ||= m.material; if (m.material !== m.userData.hide) m.material.dispose(); m.material = strainSurface(top); });
+    groups.forEach((m, i) => { const c = own[i].getAttribute('position').count; m.geometry.setAttribute('_strain', new BufferAttribute(f.slice(at, at + c), 1)); at += c; m.userData.hide ||= m.material; if (m.material !== m.userData.hide) m.material.dispose(); m.material = strainSurface(surface(this.clothOf, true), top); });
     this.draw(); return (this.strain = { min: 0, top, max: strain.max, over: strain.max > top, unit: '%', css: RAMP_CSS, left: 'Not stretched', right: `${top}%${strain.max > top ? ' or more' : ''}`, what: 'How far the cloth is stretched' });
   }
   /** the share of the seams that are still apart, 0 to 1 */

@@ -221,8 +221,8 @@ function hide(mat, wear = 1) {
   mat.userData.hide = true; mat.customProgramCacheKey = () => 'phlasma-hide';
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR); soften(sh);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float rim; varying float vRim; varying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRim = rim; vPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; varying float vRim; uniform vec3 uMidW; uniform float uInv;').replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''));
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float rim, _seam; varying float vRim, vSeam; varying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRim = rim; vSeam = _seam; vPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; varying float vRim, vSeam; uniform vec3 uMidW; uniform float uInv;').replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''));
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uWear;${GRAIN}${BUMP}
       float hd_cell(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(ph_h(i + g), ph_h(i + g + 37.3)) * 0.85, r = g + o - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a)); }
       float hd_fold(vec2 p){ float n = ph_n(p) * 0.65 + ph_n(p * 2.13 + 5.7) * 0.35; return 1.0 - smoothstep(0.0, 0.10, abs(n - 0.5)); }
@@ -240,22 +240,23 @@ function hide(mat, wear = 1) {
       // black leather shows only what it mirrors: one tall, soft lamp at the left front, whose light slides over every fold, and two narrow ones behind for the outline
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
  { vec3 V = normalize(vViewPosition), N0 = normalize(vNormal) * faceDirection, N1 = normalize(mix(N0, normal, 0.6)), R = reflect(-V, N1); float nv = saturate(abs(dot(N1, V))), F = 0.045 + 0.955 * pow(1.0 - nv, 5.0), az = atan(R.x, R.z), up = smoothstep(-0.85, 0.15, R.y) * (1.0 - 0.45 * smoothstep(0.3, 0.95, R.y));
-   float key = exp(-pow((az + 0.98) / 0.36, 2.0)), low = exp(-pow((az - 1.05) / 0.26, 2.0)), back = exp(-pow((abs(az) - 2.2) / 0.45, 2.0)), edge = exp(-pow(((1.0 - vRim) * 80.0 - 0.9) / 0.9, 2.0));
-   reflectedLight.indirectSpecular = 0.30 * reflectedLight.indirectSpecular + vec3(F * up * (2.6 * key + 0.8 * low) + 0.75 * min(F, 0.5) * back + 0.13 * edge * (0.4 + 0.6 * up)); reflectedLight.directSpecular *= 0.6; }`)
+   // two wide soft lamps, one each side of the camera and nearly alike, so both fronts of a garment read as one hide; a turned edge catches a thin line, a sewn one lies in its seam and is dark there
+   float key = exp(-pow((az + 0.95) / 0.42, 2.0)), low = exp(-pow((az - 0.98) / 0.40, 2.0)), back = exp(-pow((abs(az) - 2.2) / 0.45, 2.0)), in_ = (1.0 - vSeam) * 12.0, d_ = (1.0 - vRim) * 80.0, edge = exp(-pow((d_ - 0.8) / 0.8, 2.0)) * smoothstep(2.0, 5.0, in_), pressed = exp(-in_ * in_ / 1.6);
+   reflectedLight.indirectSpecular = 0.30 * reflectedLight.indirectSpecular + vec3(F * up * (2.2 * key + 1.5 * low) + 0.75 * min(F, 0.5) * back + 0.16 * edge * (0.4 + 0.6 * up)); reflectedLight.indirectSpecular *= 1.0 - 0.75 * pressed; reflectedLight.indirectDiffuse *= 1.0 - 0.5 * pressed; reflectedLight.directSpecular *= 0.6; }`)
       // where the relief is as fine as the picture, its highlights spread into a sheen instead of glittering
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
  { vec3 nx = dFdx(normal), ny = dFdy(normal); float rough = min(0.30, 0.55 * (dot(nx, nx) + dot(ny, ny))); material.roughness = min(1.0, sqrt(material.roughness * material.roughness + rough)); material.clearcoatRoughness = min(1.0, sqrt(material.clearcoatRoughness * material.clearcoatRoughness + rough)); }`);
   };
   return mat;
 }
-/** how far the cloth is stretched, from neutral to warm, with the folds still shaded. top: the stretch in % at the warm end */
-export function strainSurface(top) {
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.55, side: DoubleSide }), u = { uTop: { value: top } }; mat.customProgramCacheKey = () => 'phlasma-strain';
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u); soften(sh);
+/** how far the cloth is stretched, painted over the cloth itself (mat): where it hangs easy it is plain cloth, and the colour comes in over its folds as it stretches. top: the stretch in % at the warm end */
+export function strainSurface(mat, top) {
+  over(mat, 'strain', (sh) => {
+    sh.uniforms.uTop = { value: top };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float _strain; varying float vT;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvT = _strain;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vT; uniform float uTop;${RAMP_GLSL}`).replace('#include <color_fragment>', 'diffuseColor.rgb = ramp(max(vT, 0.0) / uTop) * 0.34;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * 0.5;');
-  };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vT; uniform float uTop;${RAMP_GLSL}`).replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>
+      { float t = max(vT, 0.0) / uTop, lum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)), shade = clamp(0.30 + 1.1 * lum / (0.10 + lum), 0.0, 1.15); gl_FragColor.rgb = mix(gl_FragColor.rgb, ramp(max(t, 0.30)) * shade, smoothstep(0.12, 0.60, t) * 0.92); }`);
+  });
   return mat;
 }
 /** the tailor's form: unbleached linen over a padded body, sewn from panels. mid: [x, y] of its axis, waist: where it is narrowest */
