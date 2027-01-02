@@ -380,6 +380,8 @@ export class Viewer {
     groups.forEach((m, i) => { const c = own[i].getAttribute('position').count; m.geometry.setAttribute('_strain', new BufferAttribute(f.slice(at, at + c), 1)); at += c; m.userData.hide ||= m.material; if (m.material !== m.userData.hide) m.material.dispose(); m.material = strainSurface(top); });
     this.draw(); return (this.strain = { min: 0, top, max: strain.max, over: strain.max > top, unit: '%', css: RAMP_CSS, left: 'Not stretched', right: `${top}%${strain.max > top ? ' or more' : ''}`, what: 'How far the cloth is stretched' });
   }
+  /** the share of the seams that are still apart, 0 to 1 */
+  get apart() { return Math.max(0, ...(this.trim || []).map((t) => t.apart || 0)); }
   clothFrame(buf) {
     const f = new Float32Array(buf); let at = 0;
     for (const g of this.cloth || []) {

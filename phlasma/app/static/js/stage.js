@@ -298,11 +298,11 @@ export class Stage {
     this.shown = null; this.dims.set([]); this.dims.hide(true); if (!ok) return; this.frame(false);
     const n = sim.frames?.length || 0; if (!n) return;
     const dt = sim.dt || 1 / 24, cache = [], get = (i) => (cache[i] ||= fetch(this.url(sim.frames[i])).then((r) => r.arrayBuffer()));
-    const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }); let want = n - 1;
-    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) this.v.clothFrame(b); };
+    const r = h('input', { type: 'range', min: 0, max: n - 1, step: 1, value: n - 1, 'aria-label': 'Time in the drape' }), what = h('span', { style: { minWidth: '8.4em' }, text: 'Falling into place' }); let want = n - 1;
+    const set = async (i) => { want = i; r.value = i; r.style.setProperty('--at', `${(100 * i) / Math.max(1, n - 1)}%`); const b = await get(i).catch(() => null); if (b && want === i && this.tab === 'drape' && this.item === sim.id) { this.v.clothFrame(b); const q = this.v.apart; what.textContent = q > 0.03 && i < 2 ? 'Before sewing' : q > 0.03 ? 'Sewing the seams' : 'Falling into place'; } };
     r.addEventListener('input', () => { this.pause(); set(Number(r.value)); });
     const go = this.player((t) => { const i = Math.min(n - 1, Math.max(0, Math.floor(t / Math.max(dt, 2.4 / n)))); if (i !== want) set(i); get(Math.min(n - 1, i + 4)); return i < n - 1; }, ['Drape it again', 'Stop']);
-    this.ctl.replaceChildren(...[go, h('div', { class: 'slide' }, h('span', { text: 'Falling into place' }), r), sim.strain?.url ? this.stretched(sim.strain, () => { this.pause(); set(n - 1); }) : null].filter(Boolean)); r.style.setProperty('--at', '100%');
+    this.ctl.replaceChildren(...[go, h('div', { class: 'slide' }, what, r), sim.strain?.url ? this.stretched(sim.strain, () => { this.pause(); set(n - 1); }) : null].filter(Boolean)); r.style.setProperty('--at', '100%');
     if (!calm.matches) go.click();
   }
   /** a switch that colours the finished drape by how far each place is stretched */
@@ -321,11 +321,11 @@ export class Stage {
   async liveStart(d, url) {
     if (!this.gl) return; this.pause(); this.mode = 'drape'; this.tab = 'live'; this.list = []; this.tabs.replaceChildren(); this.blank(); this.back.hidden = true; this.canvas.style.visibility = '';
     this.shown = null; this.dims.set([]); this.dims.hide(true);
-    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 24, b: 30 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.v.draw(); }
+    if (await this.v.showDrape({ glb: d.glb, body_glb: d.body, material: d.material }, url)) { this.v.pad = { l: 64, r: 64, t: 24, b: 30 }; this.v.fit([], viewFor('drape', this.v.ext), false); this.caption('', 'Before sewing. The pieces are still apart.'); this.v.draw(); }
   }
   async liveFrame(d, url) {
     this.liveAt = d.i; const b = await fetch(url(d.url)).then((r) => r.arrayBuffer()).catch(() => null);
-    if (b && this.tab === 'live' && this.liveAt === d.i && this.v.cloth) this.v.clothFrame(b);
+    if (b && this.tab === 'live' && this.liveAt === d.i && this.v.cloth) { this.v.clothFrame(b); if (d.i > 1) this.caption('', ''); }
   }
 
   drawFigure() {
