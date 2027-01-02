@@ -7,6 +7,7 @@ Drawn as a maker would: both legs one thickness unless the request says otherwis
 or a pair at the edges, never one to the side."""
 import math
 
+from ..grain import AXES, at_angle
 from ..matdb import MATERIALS
 from ._build import AX, arm_end, bend, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
 
@@ -15,6 +16,7 @@ WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about 
 RIB_TALL = 10.0        # a milled rib stands at most this many times its thickness. xometry.com/resources/machining/cnc-machining-thin-walls (search extract, 2 Jan 2027: no larger than 10:1 to keep the cost down); rapiddirect.com/blog/cnc-thin-wall-machining-guide (read) gives 15:1 as the limit for any wall
 SLIM = 6.0             # a bracket is at least its reach over this wide, and WIDE mm, so that it does not twist on its screws or look like a strip. MY CHOICE
 WIDE = 20.0
+STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
@@ -57,10 +59,13 @@ def _variants(spec):
     _leg_plane(p, A, first)
     _leg_plane(p, B, next((f for f in B if f.kind != "bore"), B[0]))
     rib = any(f["kind"] == "rib" for f in spec.get("features") or [])
+    wide = (spec.get("size_mm") or {}).get(AX[3 - first.k - B[0].k]) or {}
     out = [] if rib else [("angle_plain", "two plates meeting in an L, the simplest bracket for two perpendicular faces", lambda p: _make(p, spec, 0))]
     if spec.get("process") == "sheet":
         if rib:
             raise No("a bent sheet bracket has no rib")
+        return out
+    if out and "eq" in wide and (MATERIALS.get(spec.get("material")) or {}).get("grain"):          # sawn in one piece from the board whose thickness this is: no gusset to glue in
         return out
     return out + [("angle_rib", "an L with one rib in the middle of its width, which carries bending at the corner with little metal", _ways(spec, 1)),
                   ("angle_gussets", "an L with a gusset along each side, the stiffest form, with the screws between them", _ways(spec, 2))]
@@ -69,6 +74,14 @@ def _variants(spec):
 def _ways(spec, ribs):
     """the rib runs nearly to the ends of the legs; where a screw is in its way, less far"""
     return tuple(lambda p, g=g: _make(p, spec, ribs, g) for g in ((0.9, 0.9), (0.6, 0.6), (0.4, 0.4)))
+
+
+def _stout(spec, mat, along, reach, width):
+    """mm, what bending at the corner asks of a leg of solid wood that runs along axis `along`: the grain decides, so the two legs differ. A hand estimate that only sets the range that is tried"""
+    g = mat["grain"]
+    F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
+    may = at_angle(min(g["tension"], g["crush"]), g["tension_across"], AXES[spec.get("grain") or "x"], [float(i == along) for i in range(3)]) / ((spec.get("limits") or {}).get("min_safety_factor") or mat["sf"])
+    return math.sqrt(6 * F * reach / (width * may))
 
 
 def _make(p, spec, ribs, g=(0.9, 0.9)):
@@ -100,6 +113,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
         tA = tB = p.var("t", max(lowA, lowB), max(6.0, lowA, lowB), THICK, idA + idB, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
+    elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said:
+        tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, STOUT[2] / 1.5))), max(1.5 * lo, min(STOUT[1] * t, STOUT[2])), THICK, ids, wall=True) for n, low, ids, t in
+                  (("t_fixed", lowA, idA, _stout(spec, mat, b, reach, (size.get(AX[w]) or {}).get("eq") or width)), ("t_load", lowB, idB, _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width))))
     elif not said or all(d.get("of") is None and (d.get("op") or "eq") != "eq" for d in said):
         p.var("t", max(lowA, lowB), max(hi, 1.5 * max(lowA, lowB)), THICK, idA + idB)
         tA, tB = p.let("t_fixed", "t"), p.let("t_load", "t")

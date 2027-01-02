@@ -1,0 +1,175 @@
+"""What a maker in solid wood takes for granted, put into a request that leaves it open: which way the grain runs, that a wall bracket is sawn from one board lying on its side, how far apart its screws
+sit and that they are wood screws. Only what was not stated is filled in, each with its reason in `assumed`. `settle` is called on a fresh request (parse.py) and again when one of its sizes is changed
+(app/make_spec.py)."""
+import math
+import re
+
+from .grain import AXES
+
+HANDBOOK = "FPL-GTR-282 Wood Handbook"
+# shank diameter in mm by gauge, table 8-9 (chapter 8, research.fs.usda.gov/treesearch/62253, read 2 Jan 2027); only the gauges sold everywhere. A wood screw in mm is named by its shank
+SCREWS = {"#6": 3.51, "#8": 4.17, "#10": 4.83, "#12": 5.49, "#14": 6.15, "4 mm": 4.0, "5 mm": 5.0, "6 mm": 6.0, "8 mm": 8.0}
+HEAD = 2.0          # the head of a wood screw over its shank. MY CHOICE: a little under what flat and round heads measure
+# what a board of each nominal thickness measures once planed, mm: hardwood, surfaced two sides, table 6-4; softwood, dressed dry, table 6-6 (chapter 6, research.fs.usda.gov/treesearch/62245, read 2 Jan 2027)
+HARD = (14.3, 20.6, 27.0, 33.3, 38.1, 44.5, 57.2, 69.9)          # 9/16, 13/16, 1 1/16, 1 5/16, 1 1/2, 1 3/4, 2 1/4, 2 3/4 in
+SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/4, 1 1/2, 2, 2 1/2 in
+SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
+SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
+END = 4.0           # shank diameters from a screw to the end of its board: what the handbook asks of a bolt on the side it is pushed to (page 8-16). Used to lay them out
+WHY = {"grain": "which way the grain runs is not stated: along the longest part that carries the load, as a maker would run it",
+       "flat": "which way the grain runs is not stated: along the longest side",
+       "said": "the stated thickness is the board's: the bracket is sawn from it in one piece",
+       "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth, MY CHOICE",
+       "dy": "hole spacing not stated: the screws follow the height of the back, about half the bracket's depth in all, MY CHOICE",
+       "room": "hole spacing not stated: as far apart as the stated height leaves room for, MY CHOICE",
+       "screw": "no screw size stated: a wood screw, MY CHOICE"}
+GRAIN = re.compile(r"[,;]?\s*(?:\b(?:and|but|with|please|so)\s+)*(?:\b(?:run|running|have|keep|put|turn|make)\s+)?(?:\bthe\s+|\bits\s+)?\bgrain\b(?:\s+(?:running|runs?|to run|should run|goes|going|go|is|lies|laid))*"
+                   r"\s+(?P<how>along|up and down|up|down|across|with|parallel to|in line with|over)?\s*(?:the\s+|its\s+)?(?P<what>arm|depth|shelf|reach|load|back|wall|height|length|width|long way|long side|longest side|short side|vertical(?:ly)?|horizontal(?:ly)?|upright|sideways)?\b", re.I)
+
+
+def solid(spec):
+    from .matdb import MATERIALS
+    return bool((MATERIALS.get((spec or {}).get("material")) or {}).get("grain"))
+
+
+def board_list(material):
+    return SOFT if "pine" in str(material) else HARD
+
+
+def asked(text):
+    """(how the text says the grain should run: "arm", "back", "width", "long" or None, the text without those words)"""
+    m = GRAIN.search(text or "")
+    if not m or not (m["how"] or m["what"]):
+        return None, text
+    how, what = (m["how"] or "").lower(), (m["what"] or "").lower()
+    if how == "across" and what or what in ("width", "sideways", "short side"):
+        way = "width"
+    elif what in ("arm", "depth", "shelf", "reach", "load") or what.startswith("horizontal"):
+        way = "arm"
+    elif what in ("back", "wall", "height", "upright") or what.startswith("vertical") or how in ("up", "down", "up and down"):
+        way = "back"
+    elif what:
+        way = "long"
+    else:
+        return None, text
+    return way, (text[:m.start()] + " " + text[m.end():]).strip()
+
+
+def _fixed(spec):
+    return next((f for f in spec.get("interfaces") or [] if f.get("role") == "fixed" and f.get("normal")), None)
+
+
+def is_bracket(spec):
+    return bool(re.search("bracket|hook|peg|holder", str(spec.get("name")))) and _fixed(spec) is not None
+
+
+def way(spec, word=None):
+    """the axis the grain runs along. `word`: as `asked` gives it"""
+    f, size = _fixed(spec), {a: (v.get("eq") or v.get("max") or 0) for a, v in (spec.get("size_mm") or {}).items()}
+    if is_bracket(spec):
+        out = f["normal"][1]
+        back = "z" if out != "z" else "x"
+        return {"back": back, "width": next(a for a in "xyz" if a not in (out, back))}.get(word, back if word is None and (size.get(back) or 0) > 1.2 * _reach(spec) else out)
+    flat = sorted("xyz", key=lambda a: -size.get(a, 0)) if size else ["x", "y", "z"]
+    return flat[1] if word == "width" else "z" if word == "back" and f is not None and f["normal"][1] != "z" else flat[0]
+
+
+def _reach(spec):
+    """how far a wall bracket stands out, or how far out its load is"""
+    f = _fixed(spec)
+    k = f["normal"][1]
+    s = (spec.get("size_mm") or {}).get(k) or {}
+    return float(s.get("eq") or s.get("max") or max([abs(i["at"]["xyz".index(k)] or 0) for i in spec.get("interfaces") or [] if i is not f and isinstance(i.get("at"), list) and not isinstance(i["at"]["xyz".index(k)], str)] + [0.0]))
+
+
+def _pull(spec, f):
+    """N on the screw that is pulled hardest, by leverage about the lower end of the back: a hand rule that only chooses the screw"""
+    F, arm, n = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n")), _reach(spec), int(f.get("count") or 1)
+    up = [25.0 + i * (f.get("dy") or 25.0) for i in range(n)]
+    return F * arm * up[-1] / sum(y * y for y in up) if f["normal"][1] == "x" else F / n
+
+
+def screw(spec, f, inch):
+    """the smallest usual wood screw whose head presses the wood no harder than it may"""
+    from .grain import at_angle
+    from .matdb import MATERIALS
+    m = MATERIALS[spec["material"]]
+    g = m["grain"]
+    most = at_angle(g["crush"], g["crush_across"], AXES[spec["grain"]], AXES[f["normal"][1]]) / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])
+    row = ("#10", "#12", "#14") if inch else ("5 mm", "6 mm", "8 mm")
+    N = _pull(spec, f)
+    return next((s for s in row if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), row[-1])
+
+
+def corner(spec, f):
+    """what the arm and the curve under it take of the back: a fifth of the reach, MY CHOICE"""
+    return 0.2 * _reach(spec) + END * (f.get("d_mm") or 5.0)
+
+
+def spread(spec, f):
+    """-> (spacing of a row of screws up the back of a wall bracket, its reason)"""
+    gaps, d = max(1, int(f.get("count") or 2) - 1), f.get("d_mm") or 5.0
+    step = 12.7 if spec.get("grid") == "in" else 10.0
+    size = (spec.get("size_mm") or {}).get("z") or {}
+    high = size.get("eq") or size.get("max")
+    if high:
+        v, why = (high - corner(spec, f) - 2 * END * d) / gaps, "room"
+    else:
+        v, why = SPAN * _reach(spec) / gaps, "dy"
+    step = step if v > 3 * step else step / 4
+    return round(max(math.floor(v / step + (0.5 if why == "dy" else 1e-9)) * step, 2.5 * d), 3), WHY[why]
+
+
+def settle(spec, text=None, word=None):
+    """the same spec with the open points of a part in solid wood filled in (in place). Nothing stated is touched, and another material is left alone"""
+    if not solid(spec) or spec.get("solid"):
+        return spec
+    told = spec.setdefault("assumed", [])
+    why = {str(a.get("key")): a for a in told if isinstance(a, dict)}
+    drop = lambda *keys: [told.remove(why.pop(k)) for k in keys if k in why]
+
+    def assume(key, value, reason):
+        drop(key)
+        why[key] = {"key": key, "value": value, "why": reason}
+        told.append(why[key])
+    text = str(spec.get("text") or "") if text is None else text
+    inch = spec.get("grid") == "in" or bool(re.search(r"\d\s*(?:in\b|inch|\"|\u201d)|#\s?\d", text))
+    bracket, f = is_bracket(spec), _fixed(spec)
+    if word:
+        spec["grain"] = way(spec, word)
+        drop("grain")
+    elif not spec.get("grain") or "grain" in why:
+        spec["grain"] = way(spec)
+        assume("grain", spec["grain"], WHY["grain" if bracket else "flat"])
+    rows = [i for i in spec.get("interfaces") or [] if i.get("kind") == "bolt_pattern"]
+    wall = bracket and f["normal"] == "-x" and re.search("bracket", str(spec.get("name"))) and f["kind"] == "bolt_pattern"
+    if wall and f.get("layout") in ("line", "single", None) and not f.get("dx") and not any(i is not f and (i.get("dx") or i.get("dy") or i.get("layout") in ("rect", "circle", "points")) for i in rows):
+        size, dims = spec.setdefault("size_mm", {}), spec.get("stated_dims") or []
+        t = next((d for d in dims if d["what"] in ("thickness", "plate_thickness") and d.get("op", "eq") == "eq" and d.get("of") is None and isinstance(d["value"], (int, float))), None)
+        if t and "y" not in size and t["value"] >= 12.0:
+            dims.remove(t)
+            size["y"] = {"eq": t["value"]}
+            assume("context.board", t["value"], WHY["said"])
+        elif not t and ("y" not in size or "size_mm.y" in why):
+            lst = board_list(spec["material"])
+            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0), lst[-1])
+            size["y"] = {"eq": v}
+            assume("size_mm.y", v, WHY["board"])
+            assume("context.board", v, WHY["board"])
+    for i in rows:
+        key, iid = f"interfaces.{i['id']}", i["id"]
+        gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))
+        said = "#" + gauge[1] if gauge and i.get("hole") == "plain" else i.get("wood_screw")
+        open_ = key + ".screw" in why and "no screw size" in str(why[key + ".screw"]["why"])
+        if i is f and wall and i.get("layout") == "line" and (key + ".dy" in why and str(why[key + ".dy"]["why"]).startswith("hole spacing not stated")):
+            i["dy"], reason = spread(spec, {**i, "d_mm": i.get("d_mm") or 5.0})
+            assume(key + ".dy", i["dy"], reason)
+        if said in SCREWS and not open_:
+            if i.get("wood_screw") != said or i.get("d_mm") != SCREWS[said]:
+                i.update(wood_screw=said, screw=None, hole="plain", d_mm=SCREWS[said])
+            drop(key + ".d_mm")
+        elif open_ and i.get("hole") != "tapped" and not i.get("counterbored") and not i.get("countersunk") and i.get("role") == "fixed":
+            s = screw(spec, i, inch)
+            i.update(wood_screw=s, screw=None, hole="plain", d_mm=SCREWS[s])
+            assume(key + ".screw", s, WHY["screw"])
+    return spec

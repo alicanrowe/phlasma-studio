@@ -1,5 +1,5 @@
 """The judge's linear-elastic solve: cad/solid_fea.py's Netgen mesh and 10-node tetrahedra, with its own fast assembly, elastic supports and loads that do not depend on where the
-mesh happens to put its nodes. Simulation only, nothing built.
+mesh happens to put its nodes. Solid wood is solved with its grain (`Fem.wood`, grain.py). Simulation only, nothing built.
 
 Regions. A support or load acts on a `Region`: boundary triangles picked by a coarse test, plus a mask evaluated at 48 points inside each triangle. A washer's ring or a pad smaller than
 its face is therefore the same size on every mesh, which is what makes two meshes comparable.
@@ -22,6 +22,7 @@ from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.linalg import splu
 
 from ..cad import solid_fea as S
+from . import grain as GR
 from .chol import Chol
 
 DIRECT_MAX = 110000          # unknowns up to which the direct solve is simply taken. MY CHOICE from timings, 2 Jan 2027: a plain L bracket of 79 k, one element through its thickness in places, took the block Cholesky of chol.py 11 s and 1.4 GB, and CG 84 s (375 steps) on the same machine; 47 k in a bulky pillow block 7 s against 11 s, 29 k 4 s against 9 s
@@ -180,6 +181,7 @@ class Fem:
         self.fnormal = nr / np.linalg.norm(nr, axis=1)[:, None] * self.sign[:, None]
         self.X = np.vstack([self.p, (self.p[m.edges[0]] + self.p[m.edges[1]]) / 2])
         self.springs, self.means, self.patches, self.pushes, self.stalled, self.K = [], [], [], [], False, None
+        self.wood = None                                     # (matdb record's `grain`, the direction it runs): solved and judged with its grain
 
     def surface_share(self):
         """share of the nodes that lie on the surface: near 1 in a part one element thick, whose stiffness matrix is almost that of a flat net and factorises with little fill"""
@@ -221,10 +223,14 @@ class Fem:
         # A_ij^{cd} = V sum_ab R_ijab G_ca G_db
         T = np.einsum("nca,ndb->ncdab", G, G).reshape(len(V), 9, 16) * V[:, None, None]
         A = (T @ _R.reshape(100, 16).T).reshape(len(V), 3, 3, 10, 10)            # (ne, c, d, i, j)
-        K = lam * A + mu * A.transpose(0, 2, 1, 3, 4)
-        tr = mu * np.einsum("nccij->nij", A)
-        for c in range(3):
-            K[:, c, c] += tr
+        if self.wood:
+            self.C = GR.stiffness(*self.wood)
+            K = np.einsum("abcd,nbdij->nacij", self.C, A, optimize=True)
+        else:
+            K = lam * A + mu * A.transpose(0, 2, 1, 3, 4)
+            tr = mu * np.einsum("nccij->nij", A)
+            for c in range(3):
+                K[:, c, c] += tr
         dof = 3 * self.conn[:, None, :] + np.arange(3)[None, :, None]            # (ne, c, i)
         I = np.broadcast_to(dof[:, :, None, :, None], K.shape)
         Jx = np.broadcast_to(dof[:, None, :, None, :], K.shape)
@@ -433,13 +439,21 @@ class Fem:
                     dN[4 + e, a] = 4.0
             g = np.einsum("nid,ia,nca->ndc", U, dN, G, optimize=True)
             e = (g + g.transpose(0, 2, 1)) / 2
-            tr = self.lam * np.einsum("ncc->n", e)
-            s = [2 * self.mu * e[:, i, i] + tr for i in range(3)] + [2 * self.mu * e[:, a, b] for a, b in ((0, 1), (1, 2), (0, 2))]
-            raw = max(raw, float(_vm(s).max()))
+            if self.wood:
+                q = np.einsum("abcd,ncd->abn", self.C, e, optimize=True)
+                s = [q[a, b] for a, b in GR.SIX]
+            else:
+                tr = self.lam * np.einsum("ncc->n", e)
+                s = [2 * self.mu * e[:, i, i] + tr for i in range(3)] + [2 * self.mu * e[:, a, b] for a, b in ((0, 1), (1, 2), (0, 2))]
+            raw = max(raw, float(self.worth(s).max()))
             for i in range(6):
                 sig[i] += np.bincount(self.conn[:, k], s[i], self.nv)
         self.sig = sig / cnt                                                     # kept for the picture (app/sims.between)
-        return _vm(self.sig), raw
+        return self.worth(self.sig), raw
+
+    def worth(self, s):
+        """the one figure a stress is judged by: von Mises, or for wood the pull across the grain that uses up as much of it"""
+        return GR.worth(s, *self.wood) if self.wood else _vm(s)
 
 
 def _vm(s):
