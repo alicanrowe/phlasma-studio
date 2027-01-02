@@ -524,19 +524,55 @@ class CurvedModel(SF.Model):
             patch = connected_components(coo_matrix((np.ones(2 * len(fac)), (np.r_[T[0], T[1]], np.r_[T[1], T[2]])), shape=(n, n)), directed=False)[1][T[0]]
             for q in np.unique(patch):
                 i, A = patch == q, np.linalg.norm(N[:, patch == q], axis=0)
+                M = N[:, i] / np.maximum(A, 1e-300)
+                share, d = np.linalg.eigh(np.einsum("ij,kj,j->ik", M, M, A) / A.sum())
+                wide = np.ptp(d.T @ P[:, np.unique(T[:, i])], axis=1)
+                if (share > 0.1).sum() < 3 and wide[share > 0.1].min() > 2 * wide[share <= 0.1].max():  # the edge faces of a plate go round it, but it bends between them: a grip is deeper than it is wide
+                    continue
                 out = max(out, float(np.einsum("ij,ij->", x[:, i] - (x[:, i] @ A / A.sum())[:, None], N[:, i])) / 3)
         return out / float(w.sum())
 
     def sharp_corner_stress(self, u):
         """elements at sharp inside corners away from the supports: (mean stress (3, 3, n), place (3, n), element size (n,), turn of the corner in degrees (n,)); empty without such a corner"""
-        _, edges, _ = self._sharp()
+        e, t = self._at_corner(), self.mesh.t[:4]
+        return (*self._means(u, e), self._corner_turn[t[:, e]].max(axis=0) if len(e) else np.zeros(0))
+
+    def _at_corner(self):
+        """elements at sharp inside corners away from the supports"""
         at = np.zeros(self.mesh.nvertices, dtype=bool)
-        at[edges] = True
+        at[self._sharp()[1]] = True
         held = np.zeros(self.basis.N, dtype=bool)
         held[self.D] = True
         t = self.mesh.t[:4]
-        e = np.nonzero(at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
-        return (*self._means(u, e), self._corner_turn[t[:, e]].max(axis=0) if len(e) else np.zeros(0))
+        return np.nonzero(at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+
+    def corner_opening(self, S, judge):
+        """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
+        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised"""
+        e, edges = self._at_corner(), self._sharp()[1]
+        grows, rest = np.zeros(len(e)), np.zeros(len(e))
+        if not len(e):
+            return grows, rest
+        d = (self.mesh.p[:, edges[:, 1]] - self.mesh.p[:, edges[:, 0]]).T
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        o = np.argsort(edges.T.ravel(), kind="stable")
+        who, v = np.tile(np.arange(len(edges)), 2)[o], edges.T.ravel()[o]
+        first = np.searchsorted(v, np.arange(self.mesh.nvertices + 1))
+        t = self.mesh.t[:4, e]
+        for i in range(4):  # every edge line that an element touches
+            n = first[t[i] + 1] - first[t[i]]
+            for q in range(int(n.max(initial=0))):
+                k = np.nonzero(n > q)[0]
+                a = d[who[first[t[i, k]] + q]]
+                s = S[:, :, k]
+                along = np.einsum("ni,ijn,nj->n", a, s, a)
+                trace = s[0, 0] + s[1, 1] + s[2, 2] - along
+                aa = np.einsum("ni,nj->ijn", a, a)
+                flat = s - along * aa
+                g = np.maximum(judge(flat), judge(flat + self.nu * trace * aa))  # free to narrow along the edge, or held by the metal beside it
+                new = g > grows[k]
+                grows[k[new]], rest[k[new]] = g[new], np.abs(along - self.nu * trace)[new]
+        return grows, rest
 
     def _corner_edges(self):
         """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a

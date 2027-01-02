@@ -844,7 +844,7 @@ def _number(spec, key, default=None, lo=0.0, hi=math.inf, lo_open=True):
     return v
 
 
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
          "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "stress_error_band", "reversible", "symmetry", "bonded", "stl_flats_are_real", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
@@ -889,7 +889,7 @@ def _check(spec, base, need_yield=True):
     tol = _number(spec, "max_mesh_change", DEFAULT_MAX_MESH_CHANGE, hi=SC.MAX_MESH_CHANGE)
     modes = int(_number(spec, "modes" if spec.get("modes") is not None else "n_modes", 3, lo=1, hi=50, lo_open=False))
     try:
-        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (ValueError, KeyError, TypeError) as e:
         raise BadJob(f"solid_buckling: material: {e}")
     if (sy is None and need_yield) or (sy is not None and sy <= 0):

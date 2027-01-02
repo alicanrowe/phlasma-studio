@@ -1563,7 +1563,7 @@ class ContactModel:
 # ---------------------------------------------------------------- spec -> model
 SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
              "stress_error_band", "pressure_error_band", "load_steps", "note", "_dir"}
-BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "ductile", "bonded", "fixes", "loads"}
+BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "values_from", "ductile", "bonded", "fixes", "loads"}
 PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
              "max_pressure_mpa", "must_stay_closed", "edge_radius_mm", "edge_indentation"}
 AUTO_KEYS = {"edge_radius_mm", "edge_indentation", "clearance_mm", "friction", "may_stay_open", "max_pressure_mpa"}
@@ -1852,7 +1852,7 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
     bl = spec["bodies"]
     for bn, d in bl.items():
         try:
-            E, nu, sy, s = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"))
+            E, nu, sy, s = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"), d.get("values_from"))
         except KeyError as e:
             raise ValueError(f"body {bn!r}: unknown material {e}")
         if not (E > 0 and -1 < nu < 0.5):

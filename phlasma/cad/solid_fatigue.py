@@ -311,7 +311,7 @@ SUPPORT_DEPTH = 0.15       # MY CHOICE: of the radius, where the fall of the str
 NEAR = 0.25                # MY CHOICE: of the radius: a place this close to one with a support factor, and not more stressed, gets the same one
 MAX_SUPPORTED = 400        # places that get a support factor; the others count without one
 CORNER_KEY = "corner_radius_mm"
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
          "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "bonded", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 _CYCLE = {"max", "min", "path", "history", "rotate", "with", "case", "count", "note"}
 
@@ -686,7 +686,7 @@ def _check(spec, base):
         if k in spec:
             _number(spec, k, None, -math.inf)
     try:
-        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (KeyError, TypeError) as e:
         raise _bad(f"unknown material {e}")
     except ValueError:

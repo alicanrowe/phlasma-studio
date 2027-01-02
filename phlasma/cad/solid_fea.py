@@ -27,6 +27,7 @@ P2 node the selector picks, for edge or point supports. Loads: {"select": sel, "
 uniform traction over the selected area) or {"select": sel, "pressure": p} (p > 0 pushes into the surface)."""
 import atexit
 import json
+import logging
 import math
 import os
 import sys
@@ -37,6 +38,7 @@ import numpy as np
 from scipy.sparse.linalg import splu
 
 LABEL = "simulation only, nothing built"
+logging.getLogger("skfem.mesh.mesh").addFilter(lambda r: "C_CONTIGUOUS" not in r.getMessage())  # says nothing about the part, and came with every mesh
 DIRECT_MAX_DOFS = 60000  # MY CHOICE: above this the pyamg iterative solver is used. Measured 17 Dec 2026 on NAFEMS LE10 at 71k dofs:
 #                          SuperLU 71 s, pyamg SA+CG 11 s (37 iterations), same answer to 1e-12
 AMG_MAXITER = 300        # MY CHOICE
@@ -438,14 +440,18 @@ class Model:
         else:
             fac = self.facets(select)
             if len(fac) == 0:
-                raise ValueError(f"solid_fea: fix selector {select!r} picked no boundary faces")
+                raise ValueError(f"solid_fea: fix selector {select!r} picked no boundary faces; {self.extent()}")
             idx = self.basis.get_dofs(fac).all()
         idx = idx[np.isin(idx % 3, comps)]  # ElementVector dofs are interleaved x, y, z at each node (checked against doflocs)
         if len(idx) == 0:
-            raise ValueError(f"solid_fea: fix selector {select!r} picked no nodes")
+            raise ValueError(f"solid_fea: fix selector {select!r} picked no nodes; {self.extent()}")
         for i in idx:
             self.fixed[int(i)] = 0.0
         return len(idx)
+
+    def extent(self):
+        """where the part is, for messages"""
+        return "the part spans " + ", ".join(f"{c} {a:.6g} to {b:.6g}" for c, a, b in zip("xyz", self.mesh.p.min(axis=1), self.mesh.p.max(axis=1))) + " mm"
 
     def _traction(self, fac, tfun):
         from skfem import FacetBasis, LinearForm
@@ -463,7 +469,7 @@ class Model:
     def load(self, select, force=None, pressure=None):
         fac = self.facets(select)
         if len(fac) == 0:
-            raise ValueError(f"solid_fea: load selector {select!r} picked no boundary faces")
+            raise ValueError(f"solid_fea: load selector {select!r} picked no boundary faces; {self.extent()}")
         if force is not None:
             t = np.asarray(force, float) / self.area(fac)
             fv, size = self._traction(fac, lambda w: t), float(np.linalg.norm(np.asarray(force, float)))
@@ -603,18 +609,46 @@ class Model:
 
 
 # ---------------------------------------------------------------- high level
-def material_props(name=None, E=None, nu=None, sy=None):
-    """E (MPa), nu, yield (MPa) and where they came from. materials.py carries E in GPa and no Poisson ratio."""
-    src = []
+class UnknownMaterial(KeyError):
+    """a name that materials.py does not have; its text lists those it has"""
+
+    def __str__(self):
+        from .materials import MATERIALS
+        return f"{self.args[0]!r}; materials.py has {', '.join(sorted(MATERIALS))}"
+    __repr__ = __str__
+
+
+TYPED_OVER = 1.1           # MY CHOICE: a typed yield or E may lie this much above that of the material named beside it
+
+
+def material_props(name=None, E=None, nu=None, sy=None, stated=None):
+    """E (MPa), nu, yield (MPa) and where they came from. materials.py carries E in GPa and no Poisson ratio. A typed E or yield more than 10 % above that of the named material is refused
+    (7075's yield beside 6061 passed a bar that breaks, 2 Jan 2027) unless `stated` says where it comes from."""
+    src, typed = [], []
     if name:
         from .materials import MATERIALS
-        m = MATERIALS[name]
+        if name not in MATERIALS:
+            raise UnknownMaterial(name)
+        m, taken = MATERIALS[name], []
+        for what, v, known in (("yield", sy, m.get("sy")), ("E", E, m["E"] * 1000.0)):
+            if v is None:
+                taken += [what] if known is not None else []
+            elif isinstance(v, (int, float)) and known and v > TYPED_OVER * known and not (isinstance(stated, str) and stated.strip()):
+                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: one of the two is wrong. Remove the number or name the "
+                                 "right material; if the number is right, say where it comes from in values_from, e.g. \"mill certificate 1234\"")
+            else:
+                typed.append(f"{what} {v:g} MPa" if isinstance(v, (int, float)) else what)
         E = E if E is not None else m["E"] * 1000.0
         sy = sy if sy is not None else m.get("sy")
         if nu is None:
             nu = 0.29 if m.get("steel") else 0.33
             src.append(f"nu {nu} ASSUMED (textbook typical for {'steel' if m.get('steel') else 'aluminium'}; materials.py has none)")
-        src.append(f"E, yield from materials.py {name}: {m['source']}")
+        if taken:
+            src.append(f"{', '.join(sorted(taken))} from materials.py {name}: {m['source']}")
+    else:
+        typed = [f"{k} {v:g} MPa" for k, v in (("E", E), ("yield", sy)) if isinstance(v, (int, float))]
+    if typed:
+        src.append(f"{', '.join(sorted(typed))} typed in the job" + (f", from: {stated}" if stated else ", source not given"))
     if E is None or nu is None:
         raise ValueError("solid_fea: give a material name or E_mpa and nu")
     return float(E), float(nu), (float(sy) if sy else None), src
@@ -661,7 +695,7 @@ RIM_HOT, RIM_FINER = 0.5, 0.5  # MY CHOICE: where the rim of a support carries o
 MAX_RIM_SHARE = 0.15       # MY CHOICE: of the volume of the first mesh, in elements at the rim of a support; at 0.25 to 0.8 a short stub read its root stress 27 to 52 % low
 MAX_MESHES, MAX_ADAPT_DOFS = 5, 100000  # MY CHOICE: a third mesh when the peak has not settled, unless the second is this big already; two more, finer at the peak only, to earn the smaller error band
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "material_kind", "E_mpa", "nu", "yield_mpa", "fixes", "loads", "min_factor_of_safety", "stress_error_band", "max_mesh_change",
-         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "stl_flats_are_real", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "stl_flats_are_real", "values_from", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 def _judged_stress(M, S, kind):
@@ -734,7 +768,7 @@ def _check(spec, base):
         if k in spec:
             number(k, None, -math.inf)
     try:
-        E, nu, sy, src = material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except KeyError as e:
         raise BadJob(f"solid_fea: unknown material {e}")
     except (ValueError, TypeError) as e:
@@ -824,10 +858,10 @@ def _check(spec, base):
             vm = M.von_mises(now["S"])
             cs, cx, size, turn = M.sharp_corner_stress(M.u)
             p = SC.corner_power(turn)
-            raw = _judged_stress(M, cs, kind)[0] * grow
+            raw, rest = (q * grow for q in M.corner_opening(cs, judge))
             z = M.corner_read() if len(raw) else None
             wall = z(cx) if z else None
-            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw
+            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw + rest
             if yielding and sy and len(cv):  # how far the elastic stress of the corner stays above yield at the required load
                 cz = size * (bar * raw / sy) ** (1 / p)
                 r["corner_zone"] = float((cz / wall).max()) if z else None
@@ -897,7 +931,7 @@ def _check(spec, base):
                              if sy else f"The factor of safety must be at least {bar:g}: NOT JUDGED, the job has no yield_mpa (peak stress {peak:.4g} MPa).") + default + note,
         "Is it strong enough?", sy is not None and fos >= bar, fos, bar, ">=", "x load",
         f"{what}, at nodes and quadrature points. At the rim of a support and a sharp inside corner, where elastic stress is endless, the stress of the section is led back to the edge from 1 and 2 wall "
-        "thicknesses away (corners and short stubs: {SC.ZONE:g} and {SC.ZONE_FAR:g}, the hot-spot rule for welds); where that cannot be read, and at point supports, elements count with their mean stress. Error band: "
+        f"thicknesses away (corners and short stubs: {SC.ZONE:g} and {SC.ZONE_FAR:g}, the hot-spot rule for welds); where that cannot be read, and at point supports, elements count with their mean stress. Error band: "
         + ("set in the job" if "stress_error_band" in spec else f"{100 * low:.3g} % where the peak has settled, {100 * band:.3g} % elsewhere, measured on parts with a known answer; docs/benchmarks/solid_fea.md") + f". {asm}")
     if b["corner_stress_mpa"] is not None and sy:
         w = max((a, b), key=lambda q: q["corner_stress_mpa"])

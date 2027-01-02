@@ -431,7 +431,13 @@ class _Free:
             b = np.stack([i, j, q - i - j], axis=1) / q
             k = np.nonzero(n == q)[0]
             K = np.repeat(k, len(b))
-            x, m = _pn(P[K], S.Nc[s][K], np.tile(b, (len(k), 1)))
+            t = np.tile(b, (len(k), 1))
+            x, m = _pn(P[K], S.Nc[s][K], t)
+            flat = np.einsum("ij,ijk->ik", t, P[K])  # corner normals beside slivers can be far off: no further from the facet than facets this fine can lie
+            off, most = np.linalg.norm(x - flat, axis=1), 0.03 * (2 * S.A[s] / side.max(axis=1))[K]
+            far = off > most
+            x[far] = flat[far] + (x - flat)[far] * (most[far] / off[far])[:, None]
+            m[far] = S.N[s][K[far]]
             xs.append(x)
             ns.append(m)
             own.append(K)
