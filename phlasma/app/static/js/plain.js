@@ -29,6 +29,7 @@ const WHY = [
   [/metal under (?:its|the) teeth/i, 'The groove for the key cuts into the gear from inside. What’s left under the teeth must carry them.'],
   [/^tooth faces don.t pit/i, 'The teeth press on each other along a thin line. Too hard, and small pits break out of their faces.'],
   [/^gear width suits/i, 'Gears that are too wide carry the load on one edge.'],
+  [/^wall holds where/i, 'The bolts sit outside the wall, so the pressure tips each rim and bends the wall beside it. It must not stay bent.'],
   [/^flanges hold/i, 'The pressure pulls on the rims through the bolts. They must not stay bent.'],
   [/nut.*(?:holds|strong|strip|thread|wear|press)/i, 'The nut’s thread carries the whole load. It’s softer than the screw, so it goes first.'],
   [/^cloth stays outside/i, 'If the cloth sank into the body, the shape on screen would be smaller than the one you’d sew.'],
@@ -70,6 +71,7 @@ const WHY = [
   [/grease limit|^bearings can run/i, 'How far below the fastest safe speed for greased bearings it runs.'],
   [/rotating bending|^shaft survives turning/i, 'Each turn bends the shaft back and forth. It must not crack over its life.'],
   // jack
+  [/^thrust bearing/i, 'The whole load comes down through the screw. This bearing takes it, so the motor’s own small bearings carry none.'],
   [/screw root|^screw is strong/i, 'The thinnest part of the screw carries the whole load and the twist that turns it.'],
   [/euler|column buckling|^screw doesn.t buckle/i, 'A long thin screw pushed from its end can suddenly bend sideways.'],
   [/pull.?out torque|^motor is strong/i, 'The motor’s turning force at this speed against what lifting needs.'],

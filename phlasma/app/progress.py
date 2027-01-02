@@ -84,7 +84,7 @@ class Progress:
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))
             m = e.get("mass_g")
-            trial = {"trial": {"mass_g": m, "room": e["share"], "passes": not e.get("failed"), "final": e.get("level") == "final", "shape": e.get("candidate")}} if m and e.get("share") and not e.get("error") and not self.relaxing else {}          # one dot of the chart
+            trial = {"trial": {"mass_g": m, "room": e["share"], "passes": not e.get("failed"), "final": e.get("level") == "final", "shape": e.get("candidate"), **({"design": e["design"]} if e.get("design") else {})}} if m and e.get("share") and not e.get("error") and not self.relaxing else {}          # one dot of the chart
             at = min(60, 5 + int(55 * self.tried / e["of"])) if e.get("of") and not self.relaxing else None
             if e.get("level") == "final":
                 self.finals += 1

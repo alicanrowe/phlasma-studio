@@ -179,6 +179,13 @@ def bore_outline(w, n=72):
     return [*arc, (k["b"] / 2, r + k["t2"]), (-k["b"] / 2, r + k["t2"])]
 
 
+def bore_cut(w, n=4):
+    """the same loop for the cutting file: the bore as n true arcs, each corner with its bulge (the tangent of a quarter of the arc's angle), the key seat as straight lines"""
+    pts = bore_outline(w, n)
+    turn = 2 * math.pi - 2 * math.asin(w["key"]["b"] / w["shaft_mm"])
+    return [(x, y, math.tan(turn / n / 4) if i < n else 0.0) for i, (x, y) in enumerate(pts)]
+
+
 def wheel_solid(w, m, F, teeth=True):
     """the gear from z = 0 to F, a boss above it; `teeth=False`: the plain blank at the outside diameter, as a gear drawing shows it"""
     from build123d import Align, Box, Cylinder, Polyline, Pos, extrude, make_face
@@ -226,7 +233,7 @@ def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
     files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
     path = os.path.join(out, "cut", tag, "profile.dxf")
     try:
-        DL.cut_file(path, [(pts, "CUT_OUTER"), *([(bore_outline(w), "CUT_INNER")] if w["kind"] == "bore" else [])])
+        DL.cut_file(path, [(pts, "CUT_OUTER"), *([(bore_cut(w), "CUT_INNER")] if w["kind"] == "bore" else [])])
         files[f"{tag}_dxf"] = path
     except ImportError:
         files[f"{tag}_dxf_error"] = "ezdxf not installed"

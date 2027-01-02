@@ -137,7 +137,7 @@ def build(root, simulate=False):
             specs, joints, names = assemble(a["verb"], a["job"], summary, out)
             parts, joints = write_parts(specs, joints, root)
             try:
-                handover.deliver(root, specs, spec.get("title") or _nice(a["verb"]), out)
+                handover.deliver(root, specs, spec.get("title") or _nice(a["verb"]), out, a["verb"])
             except Exception as e:  # noqa: BLE001 - the parts' own files are there without it
                 print(f"assembly file: {e!r}", flush=True)
             dims, results = anchors.describe(a["verb"], a["job"], summary, names, parts)
@@ -155,7 +155,8 @@ def build(root, simulate=False):
         v["nearest"] = nearest.say(a["job"], summary["rounded"])
         v["context_note"] = f"{v['nearest']} The handle and swivel pad are drawn for scale and aren't checked."
     n = len(checks)
-    v["headline"] = {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
+    from . import words
+    v["headline"] = {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
     return v
 
 

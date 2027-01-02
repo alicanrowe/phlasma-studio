@@ -49,6 +49,7 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Shaft stays straight in the bearings": (rf"limit {N} rad", "The bend of the shaft is added up along its length, which gives its tilt inside each bearing. The most allowed is {0} of a radian."),
     "Bearings can run this fast": (rf"grease, {N} 1/min for (\w+)", "A {1} bearing with grease can run at up to {0} rpm."),
     "Screw is strong enough": (rf"(Tr[\dx.]+): root d3 {N} mm, axial {N} MPa, torsion {N} MPa", "At the bottom of its thread the screw is {1} mm thick. The load presses on it with {2} MPa and the motor twists it with {3} MPa. The figure is the stress at which the steel stays bent, over the two together, with the margin taken off."),
+    "Thrust bearing carries the load": (rf"NSK (\S+), {N} x {N} x {N} mm: C0a {N} N against the load {N} N.*?L10 {N} h of lifting at {N} rpm", "The screw stands on a {0} bearing, {1} by {2} by {3} mm. Standing still it is rated for {4} N and it carries {5} N. The maker asks for up to twice the load, where it has to run quietly, and that is the limit used here."),
     "Screw doesn't buckle": (rf"L {N} mm", "The load at which a thin rod {0} mm long, held this way, suddenly bows sideways, over your load with the margin."),
     "Screw turns without whipping": (r"", "A long screw bows out like a skipping rope at one speed, worked out from its root thickness and how its ends are held. The figure is that speed over this one's."),
     "Teeth aren't too fast": (rf"V {N} m/s", "The teeth pass each other at {0} m/s. The figure is the fastest recommended for teeth cut this way, over that."),
@@ -66,6 +67,7 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Bolts hold the caps": (r"", "Each bolt is tightened to a set torque. The pressure then adds its share of the load. The figure is the most the bolt can take before it stays stretched, over the two together."),
     "Caps stay shut": (r"", "The force that presses the cap down when the bolts are tight, over the force the pressure lifts it with."), "Caps don't slide": (r"", "The grip under the tightened bolts, over the sideways force."),
     "Tube wall holds the pressure": (rf"ri {N}, ro {N} mm: hoop {N}, axial {N}", "The wall runs from {0} to {1} mm from the middle. The pressure pulls it round with {2} MPa and lengthwise with {3} MPa. The figure is the stress the margin allows, over those together."),
+    "Wall holds where the flange bends it": (rf"bolts pull {N} mm outside the wall and turn the flange {N} degrees: ring of {N} mm.*?has {N} MPa along it and {N} MPa round it", "The bolts pull {0} mm outside the wall, so the {2} mm flange tips by {1} of a degree and bends the wall with it. That adds up to {3} MPa along the wall and {4} MPa round it. The figure is the stress the margin allows, over those together. The flange is taken where a bolt hole and the O-ring groove make it weakest."),
     "End caps hold the pressure": (rf"bolt circle {N} mm, pressure inside the bore radius {N} mm.*?t {N} mm", "The cap is worked out as a flat disc {2} mm thick, held only at its circle of bolts, {0} mm from the middle, with the pressure pushing on the {1} mm inside them. The holes aren't counted."),
     "Bolts have room": (rf"radius {N} mm", "The bolts sit on a circle {0} mm from the middle. Their spacing should be at least 3 bolt diameters."),
     "Key doesn't shear": (rf"= {N} MPa, key (\S+) x (\S+) x (\S+) mm", "The torque tries to slice the {1} by {2} by {3} mm key along its length with {0} MPa. The figure is the stress the margin allows, over that."),
@@ -90,6 +92,7 @@ TITLES = [  # (what a cited name looks like, title, page). A page is given only 
     (r"motor maker's speed|StepperOnline", None, None), (r"NSK", None, None), (r"drape engine's own", "The limit PHLASMA's cloth simulation warns at", None), (r"ISO 898-1", "ISO 898-1, strength of steel bolts and screws", None), (r"ISO 281", "ISO 281, rated life of rolling bearings", None), (r"VDI 2230", "VDI 2230, bolted joints", None),
     (r"ASTM A228", "ASTM A228, music wire", None), (r"Palmgren-Miner", "Palmgren-Miner rule for adding up wear from repeated loads", None), (r"EN 13402", "EN 13402, clothing sizes, Wikipedia", "https://en.wikipedia.org/wiki/EN_13402"),
     (r"Jones and Ryffel", "Jones and Ryffel, Gear Design Simplified, p. 20, as quoted by Wikipedia", "https://en.wikipedia.org/wiki/Backlash_(engineering)"),
+    (r"J\. Eng\. Studies", "Journal of Engineering Studies and Research 29 (2023), no. 1, flat ring flanges", "https://jesr.ub.ro/1/article/download/365/345"), (r"ASME III", "ASME III, appendix A-2000, cylinders bent at their edge, as copied at MIT", "https://ocw.mit.edu/courses/22-314j-structural-mechanics-in-nuclear-power-technology-fall-2006/c9f2e8fc045450dffd352495c2301509_article_a_2000.pdf"),
     (r"Garrett Leather", "Garrett Leather, average dimensions of a typical cowhide", "https://garrettleather.com/media/wysiwyg/cmspage/Hide-Sizes-Pdf-1.pdf"), (r"The geometry itself", "Measured on the 3D model", None), (r"Stress is force over area", "Stress is force over area", None)]
 METHODS = [  # words in the record -> what the method is called, for a row that names no book (the formulas themselves are in the record)
     (r"curved beam", ["Curved beam (Winkler): " + BOOK + ", 10th edition, table 3-4", "The frame metal's handbook yield strength"]), (r"[Cc]ircular plate", ["Flat round plate, resting on its bolt circle", "The cap metal's handbook yield strength"]),
@@ -119,7 +122,11 @@ def sources(text, cited):
             continue
         hit = next((q for q in TITLES if re.search(q[0], s)), None)
         title, url = (_shigley(s), None) if s.startswith("Shigley") else (hit[1], hit[2]) if hit else (s, None)
-        if hit and hit[1] is None and "NSK" in s:
+        if "E1102m" in s:
+            title, url = "NSK Rolling Bearings, catalogue E1102m, table 5.8", None
+        elif hit and hit[1] is None and "NSK" in s and re.search(r"\b51[12]0\d\b", text):
+            title, url = "NSK single-direction thrust ball bearings, " + re.search(r"\b51[12]0\d\b", text)[0], "https://www.nsk.com/engineering/products/bearings/ball-bearings/thrust-ball-bearings/single-direction-thrust-ball-bearings.html"
+        elif hit and hit[1] is None and "NSK" in s:
             m = re.search(r"\b(6\d{3})\b", text)
             title, url = ("NSK deep groove ball bearings" + (f", {m[1]}" if m else ""), f"https://www.nsk.com/engineering/{m[1]}-dgbb-sr.html" if m else None)
         elif hit and hit[1] is None:
@@ -157,7 +164,7 @@ def _method(name, text):
     m = re.search(rx, text, re.S) if rx is not None else None
     if not m:
         return _bare(text)
-    return say.format(*[_n(g) if re.fullmatch(N, g or "") and not re.fullmatch(r"6\d{3}", g) else g for g in m.groups()])
+    return say.format(*[_n(g) if re.fullmatch(N, g or "") and not re.fullmatch(r"6\d{3}|51[12]0\d", g) else g for g in m.groups()])
 
 
 def say(name, text, cited, assumes):
@@ -178,7 +185,7 @@ def say(name, text, cited, assumes):
 COVERS = {  # what the proof of each kind of part leaves out: plain, and true of every run of it
     "clamp": ["Cracks are checked for 20,000 tightenings at the force you asked for. Using it longer, always as hard as a hand can, with deep scratches inside the corners or out in salt water isn't.", "Wear of the screw, and a clamp that is dropped or hit, aren't checked."], "stage": ["How long the guides and screws last, and how much play is in the lead screws, aren't checked."],
     "spring": ["How it lasts when it is squeezed again and again isn't checked, unless there is a line above that says so."], "shaft_bearing": ["Shocks, dirt and poor greasing shorten a bearing's life, and none of them is counted."],
-    "screw_jack": ["Friction where the screw pushes on its bearing isn't counted, so the motor has a little less to spare than shown.", "A load that shakes can still turn a screw that holds still by itself."],
+    "screw_jack": ["Friction in the bearing under the screw isn't counted, so the motor has a little less to spare than shown.", "The collar that rests on the bearing, and the plate and posts that hold it over the motor, aren't checked. They carry the whole load.", "A load that shakes can still turn a screw that holds still by itself."],
     "spur_gear": ["Wear from dirt or too little oil, and teeth that tire and crack at the root over millions of turns, aren't checked."], "pressure_vessel": ["This isn't a pressure vessel code calculation, and it doesn't replace one. Test it with water, never with air, and keep people away from it.", "Leaks, and filling it again and again, aren't checked."],
     "shaft_key": ["Shocks, and a torque that keeps changing direction, aren't checked. Ask for a larger safety margin if yours does either."],
     "vest": ["How it moves and wears with you isn't checked. The body it hangs on is built from your measurements, not scanned."], "skirt": ["How it moves and wears with you isn't checked. The body it hangs on is built from your measurements, not scanned."]}

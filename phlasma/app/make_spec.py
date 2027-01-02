@@ -27,9 +27,12 @@ WHAT = {"wall_thickness": "Wall thickness", "plate_thickness": "Plate thickness"
 LIMIT = {"max_deflection_mm": ("Most it may bend", "mm"), "min_safety_factor": ("Safety margin", "x"), "max_mass_g": ("Most it may weigh", "g"), "min_wall_mm": ("Thinnest wall allowed", "mm")}
 PARAM = {"t": "Thickness", "t_fixed": "Thickness at the mounting", "t_load": "Arm thickness", "t_rib": "Rib thickness", "t_base": "Base thickness", "t_seat": "Seat thickness", "wall_u": "Wall thickness", "wall_v": "End wall thickness", "floor": "Floor thickness", "rib": "Rib thickness", "rim": "Rim width",
          "ring": "Ring thickness", "tube": "Tube wall", "web": "Web thickness", "L": "Length", "OD": "Outside diameter", "W": "Length", "H": "Width", "b": "Width", "t_wall": "Back thickness", "t_shelf": "Shelf thickness"}
-ALSO = {"wide": "Width", "r": "Inside corner radius", "length": "Length", "depth": "Depth"}          # sizes the search chooses that another dimension already shows
+ALSO = {"e_fixed": "Extra height of the back leg", "wide": "Width", "r": "Inside corner radius", "length": "Length", "depth": "Depth"}          # sizes the search chooses that another dimension already shows
 HOLD = "hold_"          # a job key for a size the search chose: hold_t = [6, 6] keeps the parameter t at 6
 OWN = ("text", "spec", "facts", "try")
+LIPS = ("lip_height", "hook_depth", "lip", "hook_height")          # request/synth/peg.py and angle.py
+THICKS = ("thickness", "plate_thickness")
+TIP = 12.0          # mm from the end of an arm to the middle of its load when nobody says where it is: request/frames.py
 THING = re.compile(r"\b(pipe|tube|rod|shaft|bar|pole|bearing|pin|axle|dowel|handle|cable|hose)s?\b", re.I)
 
 
@@ -202,7 +205,7 @@ def _fields(spec, like=None):
         for n, d in enumerate(spec.get("stated_dims") or []):
             if n != od and num(d["value"]):
                 more = {"eq": "", "max": ", at most", "min": ", at least"}[d.get("op", "eq")]
-                add(_length(f"dim_{n}", (WHAT.get(d["what"]) or _nice(d["what"])) + more, d["value"], what=d["what"]), at("stated_dims", n, "value"), f"stated_dims.{n}")
+                add(_length("lip", "Lip height", d["value"], "How far the end is turned up, from the face the load sits on.") if d["what"] in LIPS else _length("thick" if like and n >= len(like.get("stated_dims") or []) and d["what"] in THICKS else f"dim_{n}", (WHAT.get(d["what"]) or _nice(d["what"])) + more, d["value"], what=d["what"]), at("stated_dims", n, "value"), f"stated_dims.{n}")
     for k, d in (spec.get("dims") or {}).items():
         if "value" in d and num(d["value"]):
             q = f"{d.get('quote') or ''} {d.get('why') or ''}".lower()
@@ -216,6 +219,20 @@ def _fields(spec, like=None):
             if i:
                 add(i, at("dims", k, "value"), f"dims.{k}")
 
+    if not described and fixed is not None and fixed["normal"][1] == "x" and re.search("bracket|hook", str(spec.get("name"))):          # sizes nobody gave: they stay open, and can be named later ("height 60 mm")
+        ax, far = _lie(spec), max([v for q in size.values() for v in q.values() if num(v)] + [100.0])
+
+        def unsaid(key, label, put, hi, *paths):
+            add({**_length(key, label, far, least=hi), "value": None, "open": True}, put, *paths)
+        for a in "xyz":
+            if a not in size:
+                unsaid(f"size_{a}", ax[a], lambda s, v, a=a: s.setdefault("size_mm", {}).__setitem__(a, {"eq": v}), 100, f"size_mm.{a}")
+        dims_ = [d["what"] for d in spec.get("stated_dims") or []]
+        grow = lambda what: lambda s, v: s.setdefault("stated_dims", []).append({"what": what, "value": v, "of": None, "op": "eq"})
+        if not any(w in THICKS for w in dims_):
+            unsaid("thick", "Thickness", grow("plate_thickness"), 20, "thick")
+        if not any(w in LIPS for w in dims_):
+            unsaid("lip", "Lip height", grow("lip_height"), 20, "lip")
     # ---- what it is held by, what it holds
     holes = [f for f in fs if f["kind"] == "bolt_pattern"]
     for n, f in enumerate(fs):
@@ -265,7 +282,7 @@ def _fields(spec, like=None):
                     add({**i, **({} if f.get("countersunk") or f.get("counterbored") else {"plain_default": True})}, put_head, f"{who}.countersunk", f"{who}.counterbored")
         elif k == "bore":
             m = THING.search(str(spec.get("text") or ""))
-            name = f"{m[1].capitalize()} diameter" if m and f["id"] == "held" else "Hole diameter" if sum(x["kind"] == "bore" for x in fs) == 1 else f"{_nice(f['id']).replace('Bore', 'Hole ')} diameter".replace("Hole  ", "Hole ")
+            name = f"{m[1].capitalize()} diameter" if m and f["id"] == "held" else "Middle hole diameter" if sum(x["kind"] == "bore" for x in fs) == 1 and any(num(x.get("d_mm")) for x in holes) and [q or 0 for q in f["at"]] == [0, 0, 0] else "Hole diameter" if sum(x["kind"] == "bore" for x in fs) == 1 else f"{_nice(f['id']).replace('Bore', 'Hole ')} diameter".replace("Hole  ", "Hole ")
             add(_length(f"i{n}_d", name, f["d_mm"]), at("interfaces", n, "d_mm"), f"{who}.d_mm")
             add(_choice(f"i{n}_fit", "Fit", f["fit"], [("clearance", "sliding"), ("H7", "close, H7"), ("press", "press"), ("plain", "exactly that size")], "How the thing in the hole fits. Sliding leaves a little room.", plain_default=not re.search(r"slid|clearance|press|h7|exact|loose|fit\b", text)), at("interfaces", n, "fit"), f"{who}.fit")
             if num(f.get("min_length_mm")):
@@ -337,8 +354,33 @@ def _fields(spec, like=None):
     return out
 
 
+def tape(s, v, up=False):
+    """an assumed size on the tape the person reads: to a sixteenth of an inch for a part asked for in inches, else as it is. Screws come closer together, a load goes further out"""
+    e = 25.4 / 16
+    return v if s.get("grid") != "in" else round((math.ceil(v / e - 1e-9) if up else math.floor(v / e + 1e-9)) * e, 6)
+
+
 def _settle(s, base, ch=()):
     """what follows from the values that were changed: a box's inside from its outside and walls, as the request module worked it out"""
+    for a in base.get("assumed") or []:          # a load nobody placed acts at the end of the arm, so it goes where the end goes
+        m = re.fullmatch(r"interfaces\.(\w+)\.at", str(a.get("key")))
+        n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
+        if n is None or f"i{n}_reach" in ch or not str(a.get("why")).startswith(("the load acts at the end of the arm", "load at the end of the arm")):
+            continue
+        for k, q in enumerate("xyz"):
+            x, was, at = (s.get("size_mm") or {}).get(q, {}).get("eq"), (base.get("size_mm") or {}).get(q, {}).get("eq"), base["interfaces"][n]["at"][k]
+            if x and was and x != was and isinstance(at, (int, float)) and abs(abs(at) - tape(base, was - min(TIP, was / 4), up=True)) < 1e-6:
+                s["interfaces"][n]["at"][k] = math.copysign(tape(s, round(x - min(TIP, x / 4), 6), up=True), at)
+                next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = abs(s["interfaces"][n]["at"][k])
+    for a in base.get("assumed") or []:          # screws nobody gave a spacing stay where the leg on the wall has room for them
+        m = re.fullmatch(r"interfaces\.(\w+)\.dy", str(a.get("key")))
+        n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
+        f = s["interfaces"][n] if n is not None else {}
+        if f.get("normal") == "-x" and f.get("screw") and f.get("dy") and f.get("layout") == "line" and f"i{n}_dy" not in ch and "screw diameters" in str(a.get("why")) and ("size_z" in ch or "process" in ch) and re.search("bracket|hook", str(s.get("name"))):
+            from ..request.frames import corner, spacing
+            up = sum(d["value"] for d in s.get("stated_dims") or [] if d["what"] in LIPS)
+            high = (s.get("size_mm") or {}).get("z", {}).get("eq")
+            f["dy"] = next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = tape(s, spacing(float(f["screw"][1:]), high and high - up, max(1, f["count"] - 1), corner(s.get("process"), s.get("material"), next((d["value"] for d in s.get("stated_dims") or [] if d["what"] in THICKS), None))))
     wall = next((d["value"] for d in s.get("stated_dims") or [] if d["what"] == "wall_thickness" and d.get("op", "eq") == "eq"), None)
     for d in base.get("derived") or []:
         m = re.fullmatch(r"interfaces\.(\w+)\.(w_mm|l_mm|depth_mm)", d["key"])
@@ -371,8 +413,9 @@ def _settle(s, base, ch=()):
 
 def edits(job):
     """the flat changes of a job that say something else than its spec"""
-    now = {i["key"]: i["value"] for i, _ in _fields(job.get("spec") or {})}
-    return {k: v for k, v in job.items() if k in now and v is not None and v != now[k]}
+    now = {i["key"]: i for i, _ in _fields(job.get("spec") or {})}
+    one = lambda k, v: v[0] if now[k].get("open") and isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1] else v          # a size that was open is fixed in the window as [v, v]
+    return {k: one(k, v) for k, v in job.items() if k in now and v is not None and one(k, v) != now[k]["value"]}
 
 
 def held(job):
@@ -386,7 +429,7 @@ def resolve(job):
     if not isinstance(base, dict):
         raise BadJob("this part has no spec to work from")
     ch = edits(job)
-    left = [i["label"] for i, _ in _fields(base) if i["type"] == "number" and i["key"] in job and job[i["key"]] is None]
+    left = [i["label"] for i, _ in _fields(base) if i["type"] == "number" and not i.get("open") and i["key"] in job and job[i["key"]] is None]
     if left:          # understand.gaps: the request didn't say it, and nothing here makes one up
         raise BadJob(f"{left[0].lower()} isn\u2019t given yet")
     s = copy.deepcopy(base)
@@ -431,12 +474,16 @@ def inputs(job):
     live = {i["key"]: i for i, _ in _fields(now, base)} if now else {}
     for i, _ in _fields(base):
         k, first = i["key"], i["value"]
+        if i.get("open") and k not in ch:
+            continue
         v = ch.get(k, live.get(k, i)["value"])          # a spacing that follows its screw shows what it came to
         a = next((why[p] for p in i["paths"] if p in why), None)
         src = "stated" if k in ch else "assumed" if a or i.get("own") or v is None or v != first else "default" if i.get("plain_default") else "stated"
         if now and k not in live:          # a change took it away: two holes in a row have no second spacing
             continue
-        row = {x: y for x, y in i.items() if x not in ("paths", "own", "plain_default", "value", "what")}
+        row = {x: y for x, y in i.items() if x not in ("paths", "own", "open", "plain_default", "value", "what")}
+        if row["label"] == "Depth, out from the wall":
+            row.update(label="Depth", hint=row["hint"] or "How far it stands out from the wall.")
         out.append({**row, "default": first, "required": k.startswith(("size_", "outside_d", "load", "i")) and i["type"] == "number", "value": v, "source": src,
                     "why": "" if src in ("stated", "default") else plain(a["why"]) if a else "the usual margin for this material" if i.get("own") else "you didn\u2019t say, so it is picked while the part is worked out" if v is None else ""})
     if out:
@@ -451,7 +498,7 @@ def sentence(spec, ins):
     name = title(spec)
     low = name if re.match(r"[A-Z] |NEMA|[A-Z]{2}", name) else name[:1].lower() + name[1:]
     an = "An" if re.match(r"[aeiou]|[lmnsfhrx] ", low, re.I) and not re.match(r"u |uni|one", low, re.I) else "A"
-    parts, tail, used = [], [], set()
+    parts, tail, used, clauses_ = [], [], set(), []
 
     def has(*ks):
         return all(k in by and k not in used for k in ks)
@@ -470,6 +517,8 @@ def sentence(spec, ins):
     for k in sizes:
         if k not in used:
             say(parts, f"{{{k}}} " + {"Length": "long", "Width": "wide", "Height": "high", "Thickness": "thick", "Depth, out from the wall": "deep", "Depth": "deep"}[by[k]["label"]])
+    if has("lip") and isinstance(by["lip"]["value"], (int, float)):
+        say(clauses_, "its end turned up {lip}")
     for w, t in (("Wall thickness", "with walls {} thick"), ("Plate thickness", "{} thick"), ("Thickness", "{} thick")):
         if lab.get(w) in by and has(lab[w]):
             say(parts, t.format(f"{{{lab[w]}}}"))
@@ -499,12 +548,13 @@ def sentence(spec, ins):
             say(clauses, t)
         elif f["kind"] == "bore" and p + "d" in by:
             m = by[p + "d"]["label"]
-            say(clauses, f"a {{{p}d}} " + ("hole" if m.startswith("Hole") else "hole for the " + m.split()[0].lower()))
+            say(clauses, f"a {{{p}d}} " + ("hole" if m.startswith("Hole") else "hole in the middle" if m.startswith("Middle") else "hole for the " + m.split()[0].lower()))
     first = f"{an} {low}"
     if parts:
         first += (" " if not parts[0].startswith("with") else " ") + ", ".join(parts)
     if loads:
         first += (" that holds " if not parts else ", holding ") + " and ".join(loads)
+    clauses += clauses_
     if clauses:
         first += (", with " if parts or loads else " with ") + " and ".join(clauses)
     say(tail, "In {material}, {process}")
@@ -531,13 +581,13 @@ def summary(job):
 # ---------------------------------------------------------------- a change said in words
 CUE = [  # words -> the label they point at (a pattern over labels)
     (r"thick(?:ness)?|thicker|thinner|gauge", r"hickness"), (r"walls?", r"Wall thickness"), (r"long|length|longer|shorter", r"^Length|Arm length|length"), (r"wide|width|wider|narrower", r"^Width|width"), (r"high|tall|height|higher|taller|lower", r"^Height|height"),
-    (r"apart|spacing|between|centres|centers|pitch", r"Holes apart"), (r"bolt circle|circle|pcd|bcd", r"Bolt circle"), (r"bore|hole diameter", r"Hole(?: \d)? diameter"), (r"outside|od|outer|across", r"Outside diameter"), (r"inside|inner", r"^Inside|Inside diameter"),
+    (r"apart|spacing|between|centres|centers|pitch", r"Holes apart"), (r"bolt circle|circle|pcd|bcd", r"Bolt circle"), (r"bore|(?:middle|cent(?:er|re)) hole", r"^Middle hole"), (r"lips?|upstand|turned[ -]up", r"^Lip"), (r"stick(?:s|ing)? out|project(?:s|ing|ion)?", r"^Depth"), (r"(?:wall|back|vertical|upright) leg", r"^Height"), (r"bore|hole diameter|(?:middle|cent(?:er|re)) hole", r"Hole(?: \d)? diameter"), (r"outside|od|outer|across", r"Outside diameter"), (r"inside|inner", r"^Inside|Inside diameter"),
     (r"from the wall|from wall|out from|reach(?:es)?|away|arm|further|farther|closer", r"Distance from"), (r"load|holds?|carr(?:y|ies)|force|weight|stronger for", r"^Load( \d)?$|Torque|Pressure"), (r"safety|margin|factor|stronger|sturdier", r"Safety margin"), (r"bend|deflect\w*|sag", r"bend"), (r"weigh|mass|heavy", r"weigh"),
-    (r"depth|deep|deeper", r"[Dd]epth"), (r"pipe|tube|rod|shaft|bar|pole|bearing|pin", r"^(Pipe|Tube|Rod|Shaft|Bar|Pole|Bearing|Pin) diameter"), (r"corner|radius|fillet", r"radius"), (r"holes?|screws?|bolts?", r"Number of holes")]
+    (r"depth|deep|deeper", r"[Dd]epth"), (r"pipe|tube|rod|shaft|bar|pole|bearing|pin", r"^(Pipe|Tube|Rod|Shaft|Bar|Pole|Bearing|Pin) diameter"), (r"corner|radius|fillet", r"radius"), (r"holes?|screws?|bolts?", r"Number of holes"), (r"holes?", r"[Hh]ole diameter")]
 MORE = r"more|longer|wider|deeper|taller|higher|larger|bigger|stronger|sturdier|thicker|further|farther|heavier"
 LESS = r"less|shorter|narrower|shallower|lower|smaller|lighter|thinner|closer|fewer"
 COUNT = dict(zip("one two three four five six seven eight nine ten twelve".split(), (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12)))
-FILL = set("a an the it its to of by with and make be is at in on for please now change set use but from that this should can i want me them mm cm kg n same keep only just instead into have has part".split())
+FILL = set("a an the it its to of by with and make be is at in on for please now change set use but from that this should can i want me them mm cm kg n same keep only just instead into have has part add give put let also need want too end front tip".split())
 
 
 def _material_in(t):
@@ -553,12 +603,16 @@ def _material_in(t):
     return None, None
 
 
-def edit(text, job):
+def edit(text, job, units=None):
     """a change to a made part -> parse.edit's answer. Only what is named is changed; what isn't understood is given back in `unread`"""
-    from . import parse as P, words
+    from . import parse as P, units as U, words
+    from .understand import WOOD, question
     t, ins = P._clean(text), inputs(job)
+    have = {i["key"] for i in ins}
+    ins += [{"default": None, **i} for i, _ in _fields((job or {}).get("spec") or {}) if i.get("open") and i["key"] not in have]          # sizes that were left open can be named too
     by, now = {i["key"]: i for i in ins}, {i["key"]: i["value"] for i in ins}
-    put, notes, missing = {}, {}, []
+    own, typed = units if isinstance(units, U.Units) else U.Units(U.made(str((job or {}).get("text") or ""), ins), ins), {}          # a bare number is in the unit that size is shown in
+    put, notes, missing, leg = {}, {}, [], False
     blank = lambda a, b: t[:a] + " " * (b - a) + t[b:]
     if re.match(r"\s*(?:another|a new|an?)\s+(?!bit|little|touch|lot)", t) and re.search(r"\b(?:bracket|plate|spacer|holder|box|flange|clamp|spring|gear|washer|hook|block|ring|vest|skirt)\b", t) and len(P._numbers(t)) > 1:
         return None
@@ -571,7 +625,7 @@ def edit(text, job):
                 put[k] = size
             t = blank(*m.span())
     for rx, key, v in ((r"countersunk|countersink|csk|flush heads?", "_head", "sunk"), (r"counterbored?", "_head", "pocket"), (r"tapped|threaded", "_hole", "tapped"), (r"clearance|pass[ -]through", "_hole", "clearance"), (r"press[ -]?fit|press", "_fit", "press"), (r"h7", "_fit", "H7"), (r"sliding(?: fit)?|loose", "_fit", "clearance"),
-                       (r"laser[ -]?cut|laser", "process", "laser"), (r"3d[ -]?print(?:ed|ing)?|print(?:ed)?", "process", "fdm"), (r"machined|cnc|milled", "process", "cnc"), (r"bent|folded|sheet metal", "process", "sheet"),
+                       (r"laser[ -]?cut|laser", "process", "laser"), (r"3d[ -]?print(?:ed|ing)?|print(?:ed)?", "process", "fdm"), (r"machined|cnc|milled", "process", "cnc"), (r"(?:(?:bent|folded|made|bend it|fold it|make it|cut)\s+(?:up\s+)?(?:from|out of|in|of)\s+(?:(?:a|one|single|thin)\s+)*(?:metal\s+)?sheet(?:\s+metal)?)|(?:from|in|out of) (?:metal )?sheet(?: metal)?|bent|folded|bend it|fold it|sheet metal", "process", "sheet"),
                        (r"downwards?|straight down", "_dir", "down"), (r"upwards?|lifting", "_dir", "up"), (r"sideways", "_dir", "side"), (r"(?:pull(?:ed|ing)?|straight) out(?:wards?)?|outwards?", "_dir", "out")):
         m = re.search(rf"\b(?:{rx})\b", t)
         ks = [k for k in by if k == key or key[0] == "_" and k.endswith(key)]
@@ -589,7 +643,7 @@ def edit(text, job):
             notes["material"] = f"the commonest {w}"
     # ---- numbers
     t = re.sub(r"\b(" + "|".join(COUNT) + r")\b(?=\s+(?:\w+\s+)?(?:holes?|screws?|bolts?)\b)", lambda m: str(COUNT[m[1]]), t)
-    qs, unread = P._numbers(t), []
+    qs, unread, said = P._numbers(t), [], t
     for a, b in zip(qs, qs[1:]):          # "holes 90 by 50 apart", "120 by 80 mm": the two sizes of one thing, the way round they are given
         if a.get("pair") == 1 and b.get("pair") == 2:
             gap = re.search(r"apart|spacing|holes?|screws?|bolts?|pattern", t[max(0, a["at"] - 20):b["end"] + 20])
@@ -612,15 +666,28 @@ def edit(text, job):
             hit = m and next((i for i in fits if re.search(lab, i["label"]) and i["key"] not in put), None)
             if hit and (got is None or len(m[0]) > best):
                 got, best = hit, len(m[0])
+        if got and got["label"].startswith("Distance from") and got["source"] == "assumed" and not re.search(r"\bfrom\b|\bload\b|\bweight\b", near):          # nobody said where the load sits, so "reach 180 mm" is how far the bracket sticks out; the load follows it
+            got = next((i for i in fits if i["label"] == "Depth" and i["key"] not in put), got)
+        if got is None and q["kind"] != "bare" and re.search(r"\bholes?\s*(?:of|at|to|are|is|,|:)?\s*$", said[:q["at"]]):          # "6 holes of 11 mm"
+            got = next((i for i in fits if re.search("[Hh]ole diameter", i["label"]) and i["key"] not in put), None)
+        if got is None and re.search(r"\b(?:high|tall|height)\b", near) and not any(i["label"].startswith("Height") for i in ins) and sum(i["label"] in ("Length", "Width") for i in ins) == 2:          # a flat plate has no height: stood up, its shorter side is that
+            got = next((i for i in fits if i["label"] == "Width" and i["key"] not in put), None)
+            if got:
+                notes[got["key"]] = "this part is flat and has no height, so I took it as the width"
         if got is None and q["kind"] != "bare":
             only = [i for i in fits if i["key"] not in put]
             got = only[0] if len(only) == 1 else None
         if got is None:
             unread.append(q["text"])
             continue
-        v = q["v"] * (P.READS[got["unit"]][q["kind"]][0] if q["kind"] != "bare" else 1)
+        v = q["v"] * (P.READS[got["unit"]][q["kind"]][0] if q["kind"] != "bare" else U.SCALE.get(got["unit"], {}).get(own.of(got["key"], got["unit"]), 1))
+        u = q.get("f") and q["kind"] != "bare" and U.named(got["unit"], q["f"] * P.READS[got["unit"]][q["kind"]][0])
+        if u:
+            typed[got["key"]] = u
+        if got["key"] == "size_z" and re.search(r"\bleg\b", near) and not step:          # the leg on the wall, and the lip that stands above it
+            leg = True
         if step:
-            v = now[got["key"]] + (-1 if re.search(rf"\b(?:{LESS}|reduce|lower|decrease|shorten|cut)\b", step[0]) else 1) * v
+            v = (now[got["key"]] or 0) + (-1 if re.search(rf"\b(?:{LESS}|reduce|lower|decrease|shorten|cut)\b", step[0]) else 1) * v
         put[got["key"]] = int(round(v)) if got.get("number") or got["unit"] == "" and v == round(v) else round(v, 4)
         t = t[:a] + re.sub(r"[a-z0-9.\"]", " ", near) + t[b:]
     safe = next((i for i in ins if re.search("Safety margin", i["label"]) and i["type"] == "number" and isinstance(i["value"], (int, float))), None)
@@ -637,8 +704,25 @@ def edit(text, job):
             put[hit["key"]] = round(round(v / hit["step"]) * hit["step"], 4)
             notes[hit["key"]] = "no number in the text, so this is a guess to start from"
             t = blank(*m.span())
+    m = re.search(r"\b(?:(no|without(?: a| the)?|remove the|drop the|leave out the|take off the) )?(?:(?:a|an|the|small|front|raised|upturned) )*(?:lip|upstand)\b", t)          # "add a lip", "no lip"
+    if m and "lip" in by and "lip" not in put:
+        if m[1] and by["lip"].get("open", by["lip"]["default"] is None):
+            put["lip"], t = None, blank(*m.span())
+        elif m[1]:
+            unread.append(m[0].strip())
+            t = blank(*m.span())
+        elif now.get("lip") is None:
+            put["lip"] = float(max(10, min(20, round((put.get("size_x") or now.get("size_x") or 40.0) / 5))))
+            notes["lip"] = "no height given, so it is a fifth of the depth, between 10 and 20 mm"
+            t = blank(*m.span())
+    up = put.get("lip", now.get("lip")) if leg and "size_z" in put else None
+    if up:
+        put["size_z"] += up
+        notes["size_z"] = f"the leg you asked for and the {up:g} mm lip above it"
     for k in list(put):
         i, v = by[k], put[k]
+        if v is None:
+            continue
         if i["type"] == "number" and not i["min"] <= v <= i["max"] or i.get("number") and v not in [c["value"] for c in i["choices"]]:
             lo, hi = (i["min"], i["max"]) if i["type"] == "number" else (None, None)
             missing.append({"key": k, "question": f"{i['label']} can be {lo:g} to {words.with_unit(f'{hi:g}', i['unit'])}, and the text says {v:g}. What should it be?" if lo is not None else f"{i['label']} can be {words.joined([c['label'] for c in i['choices']]).replace(' and ', ' or ')} here.", **({"min": lo, "max": hi} if lo is not None else {})})
@@ -647,14 +731,22 @@ def edit(text, job):
     if left:
         unread.append(" ".join(left))
     new = {**job, **put}
+    if "thick" in put or any(re.fullmatch(r"dim_\d+", k) and re.search("hickness", by[k]["label"]) for k in put):          # the thickness that was fixed on the picture gives way to the one that is said
+        for k in [k for k in new if re.fullmatch(HOLD + r"t(?:_fixed|_load)?", k)]:
+            new.pop(k)
     for k in put:
         if put[k] == by[k]["default"]:
             new.pop(k, None)
-    diff = words.changes("make", job, new)
+    said, diff = None, words.changes("make", job, new, U.Units({**own.keys, **typed}, ins))
     said = (words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else "That is what it already is." if put else ""
     like = next((i for i in ins if i["type"] == "number" and i["unit"]), None)
-    no = None if said or missing else "I don\u2019t see a change to this part in that. Name a size and its new value" + (f", like \u201c{like['label'].lower()} {words.value_of(like, round(like['value'] * 1.2))}\u201d." if like else ".")
-    return {"edit": True, "verb": "make", "module": "cad", "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "unread": unread, "unread_say": P._unread_say(unread), "refused": no}
+    no = None if said or missing else "I don\u2019t see a change to this part in that. Name a size and its new value" + (f", like \u201c{like['label'].split(',')[0].lower()} {words.value_of(like, U.round_to(like['value'] * 1.2, like, own.of(like['key'], like['unit'])), own)}\u201d." if like else ".")
+    what = next((w for w in left if re.fullmatch(WOOD, w)), None)
+    if no and what:
+        no = question(what, "", t)
+    elif no and any("lip" in u for u in unread):
+        no = "A hook keeps its lip, or what hangs on it slides off. Its height can be changed, like \u201clip 10 mm\u201d."
+    return {"edit": True, "verb": "make", "module": "cad", "set": put, "job": new, "changes": diff, "understood": said, "assumed": [{"key": k, "value": put[k], "why": w} for k, w in notes.items() if k in put], "missing": missing, "units": {k: u for k, u in typed.items() if k in put}, "unread": unread, "unread_say": P._unread_say(unread), "refused": no}
 
 
 def reading(r, text):
@@ -664,8 +756,29 @@ def reading(r, text):
     if no:
         return {"verb": None, "module": None, "title": None, "job": {}, "inputs": [], "assumed": [], "missing": [], "unread": [], "refused": no}
     job = {"text": text, "spec": spec, **({"facts": r["job"]["facts"]} if r["job"].get("facts") else {})}
+    from . import units as U
     ins = inputs(job)
-    return {"verb": "make", "module": "cad", "title": title(spec), "job": job, "inputs": ins, "assumed": [{"key": i["key"], "value": i["value"], "why": i["why"]} for i in ins if i["source"] == "assumed"], "missing": [], "unread": [], "refused": None}
+    typed = U.made(text, ins)
+    if {U.pick(U.Units(typed, ins), "mm")} == {"in"}:
+        spec["grid"] = "in"          # the sizes the search picks fall on sixteenths too, and so do the two that were assumed here
+        for a in spec.get("assumed") or []:
+            m = re.fullmatch(r"interfaces\.(\w+)\.(dy|at)", str(a.get("key")))
+            f = next((f for f in spec["interfaces"] if m and f["id"] == m[1]), None)
+            if not f or not isinstance(a.get("value"), (int, float)):
+                continue
+            if m[2] == "dy" and f.get("dy") == a["value"]:
+                f["dy"] = a["value"] = tape(spec, f["dy"])
+            elif m[2] == "at":
+                k = next((k for k, v in enumerate(f["at"]) if isinstance(v, (int, float)) and v and abs(abs(v) - a["value"]) < 1e-6), None)
+                if k is not None and not (spec.get("exprs") or {}):
+                    a["value"] = tape(spec, a["value"], up=True)
+                    f["at"][k] = math.copysign(a["value"], f["at"][k])
+        job["spec"] = spec
+        ins = inputs(job)
+    for i in ins:
+        if i["key"] in typed:
+            i["show_unit"] = typed[i["key"]]
+    return {"verb": "make", "module": "cad", "title": title(spec), "job": job, "inputs": ins, "units": typed, "assumed": [{"key": i["key"], "value": i["value"], "why": i["why"]} for i in ins if i["source"] == "assumed"], "missing": [], "unread": [], "refused": None}
 
 
 def _unlike(spec, text):

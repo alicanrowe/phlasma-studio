@@ -98,6 +98,28 @@ def _from_text(verb, text):
         return {}, {}
 
 
+def made(text, inputs):
+    """{key: unit} of a made part: the unit each of its values was typed in. A value the words don't hold (an assumed one) takes the unit all typed values of its kind share"""
+    from . import parse
+    qs, out, seen = [q for q in parse._numbers(parse._clean(text)) if q.get("f")], {}, {}
+    ins = [i for i in inputs if i.get("unit") in SCALE and i.get("type") == "number"]
+    for i in ins:
+        base = i["unit"]
+        for q in qs:
+            f = parse.READS[base].get(q["kind"], (None,))[0]
+            u = f and named(base, q["f"] * f)
+            if not u:
+                continue
+            seen.setdefault(base, []).append(u)
+            if isinstance(i.get("value"), (int, float)) and abs(q["v"] * f - i["value"]) <= 1e-3 * max(1.0, abs(i["value"])):
+                out.setdefault(i["key"], u)
+    for i in ins:
+        us = set(seen.get(i["unit"], []))
+        if i["key"] not in out and len(us) == 1:
+            out[i["key"]] = us.pop()
+    return {k: u for k, u in out.items() if u != next(i["unit"] for i in ins if i["key"] == k)}
+
+
 def of_run(a):
     """the units of a run, from its app.json: what was stored, else what its words say"""
     from . import catalog, words
@@ -107,11 +129,24 @@ def of_run(a):
     keys, common = _from_text(verb, str(a.get("request") or ""))
     if isinstance(a.get("units"), dict):
         keys = a["units"]
-    got = Units(keys, catalog.inputs(verb, a.get("job") or {}) if keys else (), common)
+    ins = catalog.inputs(verb, a.get("job") or {}) if keys or verb == "make" else ()
+    if verb == "make":
+        keys = {**made(str(a.get("request") or ""), ins), **keys}
+    got = Units(keys, ins, common)
     return got or None
 
 
-NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?(?: ?[\u00d7x] ?\d[\d,]*(?:\.\d+)?)*)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+
+
+def inches(v):
+    """inches as a tape reads them when they fall on a sixteenth, "4 3/4"; None for what does not"""
+    n = round(v * 16)
+    if not n or abs(v * 16 - n) > 0.02:
+        return None
+    w, r = divmod(n, 16)
+    g = math.gcd(r, 16)
+    return " ".join(x for x in (str(w) if w or not r else "", f"{r // g}/{16 // g}" if r else "") if x)
 
 
 def say(text, unit):
@@ -121,8 +156,9 @@ def say(text, unit):
     from .words import num
 
     def one(m):
-        v, u = shown(float(m[1].replace(",", "")), m[2], unit.common(m[2]))
-        return m[0] if u == m[2] else f"{num(v, 4) if v >= 100 else num(v)} {u}"
+        got = [shown(float(x.replace(",", "")), m[2], unit.common(m[2])) for x in re.split(r" ?[\u00d7x] ?", m[1])]
+        u = got[0][1]
+        return m[0] if u == m[2] else " \u00d7 ".join((inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v, 1 if u == "in" and v < 0.01 else 3)) for v, _ in got) + f" {u}"
     return NUMBER.sub(one, text)
 
 
@@ -170,8 +206,11 @@ def round_to(v, i, as_unit=None, down=False):
 def stored(verb, parent, request, typed=None):
     """what a new run keeps: its parent's units (or what its own words say), with the ones typed since. {} when everything is in the engine's units"""
     from . import catalog
-    if verb == "make" or catalog.CATALOG.get(verb, {}).get("module") == "garment":
+    if catalog.CATALOG.get(verb, {}).get("module") == "garment":
         return None
+    if verb == "make":          # its inputs are its own: what was typed since the request, and what the version before kept
+        names = {u for us in SCALE.values() for u in us}
+        return {k: u for k, u in {**((parent or {}).get("units") or {}), **(typed or {})}.items() if u in names} or None
     keys = (parent.get("units") if isinstance(parent.get("units"), dict) else _from_text(verb, str(parent.get("request") or ""))[0]) if parent else _from_text(verb, str(request or ""))[0]
     known = {i["key"]: i["unit"] for i in catalog.inputs(verb, {})}
     return {k: u for k, u in {**keys, **(typed or {})}.items() if u in SCALE.get(known.get(k), {})}

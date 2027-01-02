@@ -435,12 +435,17 @@ def bearing(d, D, B):
 
 
 @functools.lru_cache(maxsize=8)
-def thrust_bearing(d, high):
-    """a thrust ball bearing standing on z = 0 round a screw of this size: two washers and the balls between them. No check sizes it: drawn in the usual proportions"""
-    ro, b, w = 1.22 * d, 0.42 * high, 0.34 * high
-    ri, mid = d / 2 + 0.25, (d / 2 + 0.25 + ro) / 2
-    n = max(8, int(math.pi * mid / b / 0.62))
-    return join(pipe(ri, ro, 0, w, 0.06 * high, 64), pipe(ri, ro, high - w, high, 0.06 * high, 64), *[ball(0.999 * (high - 2 * w) / 2, mid * math.cos(a), mid * math.sin(a), high / 2, 14) for a in np.arange(n) * 2 * math.pi / n])
+def thrust_bearing(d, D, high):
+    """a single-direction thrust ball bearing standing on z = 0: bore, outside and height are its maker's; the balls and their groove are in the usual proportions"""
+    b, mid = 0.27 * min(high, 0.9 * (D - d)), (d + D) / 4 + 0.15                     # the balls' radius and their circle
+    w, c, g = high / 2 - 0.42 * b, 0.04 * high, 1.03 * b                             # thickness of each washer
+    t = np.linspace(-1, 1, 11) * math.acos((high / 2 - w) / g)
+    low = [(d / 2 + 0.5, 0), (D / 2 - c, 0), (D / 2, c), (D / 2, w), *[(mid + g * math.sin(a), high / 2 - g * math.cos(a)) for a in t[::-1]], (d / 2 + 0.5, w)]
+    top = [(r - (0.5 if r < mid else 0.0), high - z) for r, z in low[::-1]]
+    top = [(r - 0.5 if r > D / 2 - 2 * c and r > mid else r, z) for r, z in top]          # the shaft's washer is smaller outside and tighter on the screw than the housing's
+    n = max(8, int(math.pi * mid / b / 1.25))
+    ring = pipe(mid - 0.6 * b, mid + 0.6 * b, high / 2 - 0.16 * b, high / 2 + 0.16 * b, 0.0, 64)
+    return join(lathe(low, 72, closed=True, crease=0.5), lathe(top, 72, closed=True, crease=0.5), ring, *[ball(b, mid * math.cos(a), mid * math.sin(a), high / 2, 14) for a in np.arange(n) * 2 * math.pi / n])
 
 
 def end_plate(d, D, high):

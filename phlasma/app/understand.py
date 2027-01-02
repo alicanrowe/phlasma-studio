@@ -24,6 +24,7 @@ COULD = re.compile(r"water|air ?tight|seal|gasket|leak|hinge|curv|bent|bend|twis
                    r"stack|adjust|fold|slid|rotat|swivel|flex|spring|insulat|fire|heat|temperature|hot|cold|freez|food|outdoor|outside|marine|salt|rust|corros|chemical|acid|vibrat|shock|impact|dynamic|cyclic|fatigue|earthquake|child|baby|bab(?:y|ies)|safe|lift|crane|climb|person|people|human|stand|overhead|sharp|round|angle|slop|slant|offset|asymm|mirror|left|right|double|triple|twice|half|"
                    r"thin|thick|wide|narrow|tall|short|long|deep|shallow|flush|tolerance|draft|accura|precis|\bnot?\b|without|never|except|only|instead|usual|same|previous|last|lid|cover|rib|gusset|flange|lip|rim|slot|pocket|recess|boss|chamfer|fillet|radius|weld|glue|insert|nut|washer|corner|edge|side|top|bottom|middle|centre|center|end|between|apart|each|every|both|row|grid|circle|pattern|hole|screw|bolt|pin|peg|bore|tube|pipe|channel|cable|wire|"
                    r"grade|alloy|metal|steel|alumin|plastic|resin|rubber|silicone|foam|carbon|titan|wood|light|stiff|rigid|soft|hard|strong|weight|load|force|pressure|torque|other|another|second", re.I)
+PLACE = re.compile(r"[a-z]{3,}(?:board|wall|room|house|shop|yard|barn|hut|wardrobe|cupboard)s?", re.I)          # pegboard, greenhouse, slatwall: where it goes, whatever word it begins with
 LEAD = re.compile(r"\b(?:with|has|have|having|plus|including|and|made (?:of|from|out of)|made in|in|out of)\s+(?:(?:an?|the|some|one|two|three|four|five|six|\d+)\s+)?$", re.I)
 MADE_OF = re.compile(r"\b(?:made (?:of|from|out of|in)|in|out of)\s+(?:solid\s+)?$", re.I)
 SMALL = "no one two three four five six seven eight nine ten eleven twelve".split()
@@ -133,7 +134,7 @@ def harmless(r, t):
     out = []
     for w, why in no:
         at = _find(w, t)
-        if why or not at or not re.fullmatch(r"[A-Za-z][A-Za-z' -]*", w) or len(w.split()) > 2 or COULD.search(w) or re.search(r"ed$", w) or LEAD.search(t[:at[0]]) or re.fullmatch(WOOD, w, re.I):
+        if why or not at or not re.fullmatch(r"[A-Za-z][A-Za-z' -]*", w) or len(w.split()) > 2 or COULD.search(w) and not PLACE.fullmatch(w) or re.search(r"ed$", w) or LEAD.search(t[:at[0]]) or re.fullmatch(WOOD, w, re.I):
             return None
         out.append((*at, t[at[0]:at[1]]))
     return out

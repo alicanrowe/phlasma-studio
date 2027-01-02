@@ -181,7 +181,8 @@ NOTHING DROPPED: every number and every shape word of the request must be in the
 NOTHING INVENTED: a number of your own has a why.
 
 WHEN TO REFUSE, AND WHEN NOT
-unsupported: [phrases] only when it cannot be one solid part of these elements: several parts or moving parts, electronics, springs, text or organic shapes, external screw threads that must work, service conditions no data covers (a furnace). Also when the request refers to something you cannot see.
+outside_threads: [{{"on": "stud", "thread": "M3", "quote"}}] for a standard screw thread on the OUTSIDE of a stud, a bolt end or a pipe end: model that length as a cylinder of the thread's outside diameter (M3: d 3; 1/4-20: d 6.35) and name the cylinder here. The thread goes on the drawing for a die or a lathe; it is not a shape in the model.
+unsupported: [phrases] only when it cannot be one solid part of these elements: several parts or moving parts, electronics, springs, text or organic shapes, worm or lead screw threads, service conditions no data covers (a furnace). Also when the request refers to something you cannot see.
 missing: [{{"key", "question"}}] only when there is no way to start: no shape and no job, or a load that matters is mentioned without an amount and nothing else fixes the sizes.
 Do NOT ask about an ordinary detail: thickness, edge distance, corner radius, hole position ("near the end"), wall, fit, grade, screw length. Choose a normal value with a why. A request with odd or impossible numbers (holes that overlap, a bore larger than the outside) is still written down exactly as it says; the program finds and reports the clash. Do not correct it.
 
@@ -309,6 +310,7 @@ def _load(answer):
     return d
 
 
+_PUSH = r"\b(?:i|you|we|they|he|she|someone|somebody|hand|hands|arm|foot) (?:\w+ ){0,2}?(?:puts?|push(?:es)?|pulls?|press(?:es)?|leans?|yanks?|applies|apply|crank(?:s)?|turns?|twists?)\b|\b(?:push|pull|force|clamp(?:ing)?|thrust|preload|bump|yank)(?:es|s|ed)?\b"
 _TAP, _CSK, _CBORE = r"\btapped\b|\bthreaded\b|\bthreads?\b|\btap\b", r"\bcounter-?s[iu]nk\b", r"\bcounter-?bor"
 # shape words that a reading should account for in a quote. A missing one is a doubt, not an error: many name the part, not a detail of it
 _SHAPE = (r"fillet\w*|round(?:ed)?|radius\w*|chamfer\w*|bevel\w*|taper\w*|slots?|slotted|grooves?|notch\w*|keyway|ribs?|gussets?|flanges?|lips?|hooks?|hex(?:agonal)?|knurl\w*|splines?|spokes?|lugs?|boss(?:es)?|hubs?|"
@@ -344,7 +346,8 @@ def _words(spec, text):
     for t in S.readings(text):
         if t["k"] == "K" and spec["loads"] and not re.search(_ASIDE, low):
             mine = [w["force_n"] for w in spec["loads"] if w.get("force_n") and S._close(math.hypot(*w["force_n"]), t["v"] / 1000 * S.G0)]
-            if mine and not any(v[2] < 0 for v in mine):
+            push = re.search(_PUSH, low)                     # "I put 100 lb on the end of it": a push, whose direction the words or the part give, where the pound is as often a force
+            if mine and not any(v[2] < 0 for v in mine) and not (push and re.search(r"lb|pound|#", t["raw"], re.I)):
                 hard.append(f"{t['raw']!r} is a weight, so its force points down: [0, 0, -F]")
     for n in range(len(spec["loads"])):
         for a in spec["assumed"]:
