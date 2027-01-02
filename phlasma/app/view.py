@@ -190,7 +190,7 @@ SAID = {  # the checks added since working.py was written, as a maker would say 
     r"^Survives repeated squeezing": "The stress in the wire swings each time it is squeezed. That swing is compared with what this wire is published to take.",
     r"^Shaft doesn't sag": "The bend of the shaft is added up along its length, which gives how far it drops under the load.",
     r"^Shaft step survives": "The stress at the step is raised by its sharp corner. The swing of it, once a turn, is compared with what the metal can take for ever.",
-    r"shaft is strong enough$": "The shaft is worked out as a round bar, twisted by the torque. The figure is the stress the margin allows, over the stress at its surface.",
+    r"(?:[Pp]inion|[Gg]ear) shaft (?:holds the twist|is strong enough)$": "The shaft is worked out as a round bar, twisted by the torque and not bent. The figure is the stress the margin allows, over the stress at its surface.",
     r"key holds$": "The torque tries to slice the key and to crush its sides. The figure is for whichever comes first, with the margin taken off.",
     r"metal under its teeth$": "The metal between the key's groove and the bottom of the teeth, over the height of a tooth. With too little, the rim bends along with the teeth.",
     r"^End caps hold": "The cap is worked out as a flat disc held only at its circle of bolts, with the pressure pushing on everything inside the seal. The bolt holes aren't counted. The figure is the stress the margin allows, over the stress at the middle.",

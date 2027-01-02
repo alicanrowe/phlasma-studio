@@ -30,6 +30,7 @@ def drills(m):
 # (metric sizes, and the inch ones over 40). Read from those pages on 1 Jan 2027. Other metals: no list was read, so the size is given as "at least".
 BARS = {"steel": (6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 45, 50), "aluminium": (10, 12, 15, 20, 25, 30, 40, 44.45, 50.8, 57.15, 63.5, 69.85, 76.2, 82.55, 88.9, 101.6, 114.3, 127, 139.7, 152.4, 177.8, 203.2)}
 FACING = 3.0          # mm added to a bar's length for sawing and facing both ends, and to each side of a block (ours)
+TURNING = 2.0          # mm added to a bar's diameter when the part's outside is turned true to its bore, 1 mm a side for the skin and the run-out in the chuck (ours)
 SPARE = 10.0          # mm of plate left all round a part that is cut from it, for the clamps and the lead-in of the cut (ours)
 PINS = (4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 45, 50)          # lengths of slotted spring pins, ISO 8752 (fasteners.eu/standards/ISO/8752)
 DENSITY = {"bronze": 8800.0}          # kg/m3, tin bronze, a rounded handbook figure used for the weight on the shopping list only; the rest are in materials.py
@@ -53,8 +54,8 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None, rho=None):
-    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is turned, else a block"""
+def stock(shape, material, thickness=None, rho=None, turned=False):
+    """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger"""
     from .drawing import holes
     from .materials import MATERIALS
     from .sheet import look, size as fig
@@ -73,9 +74,10 @@ def stock(shape, material, thickness=None, rho=None):
         o = [j for j in range(3) if j != i]
         D = max(ext[j] for j in o)
         if abs(ext[o[0]] - ext[o[1]]) < 0.01 * D and any(h["kind"] == "boss" and abs(h["axis"][i]) > 0.999 and abs(h["d"] - D) < 0.02 for h in hs):
+            D += TURNING if turned else 0.0
             got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
             L = math.ceil(ext[i] + FACING)
-            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
+            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
     return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
@@ -262,7 +264,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
     meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": "cut" if mat in MATERIALS or mat in DENSITY else None}
     got = None
     try:
-        got = None if bought or not mat else stock(shape, mat, kw.get("thickness"))
+        got = None if bought or not mat else stock(shape, mat, kw.get("thickness"), turned=bool(kw.get("turned")))
         if got and got["shape"] == "round bar" and got.get("d"):
             meta["thickness"] = f"{got['d']:g} mm round bar"
         if got and got["shape"] == "plate" and _sold(kw["thickness"], mat) > float(kw["thickness"]) + 1e-6:

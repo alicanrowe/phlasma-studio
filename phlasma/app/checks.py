@@ -57,7 +57,7 @@ ROWS = {
     "screw_jack": [(r"thrust bearing", "Thrust bearing carries the load", "Does the bearing under the screw take the load without its balls marking their tracks?", ["load_n"]), (r"von mises", "Screw is strong enough", "Does the screw hold the load and the twist together?", ["load_n", "lubrication", "strength_factor", "screw_material"]), (r"euler column", "Screw doesn't buckle", "Does the screw stay straight at full stroke?", ["load_n", "stroke_mm", "end_condition", "strength_factor", "screw_material"]),
                    (r"pull-out torque", "Motor is strong enough", "Can the motor raise the load at this speed?", ["load_n", "speed_mm_s", "lubrication", "margin"]), (r"critical \(whip\) speed|critical +speed of the screw", "Screw turns without whipping", "Does the screw stay straight as it spins?", ["speed_mm_s", "stroke_mm", "end_condition", "load_n", "strength_factor", "screw_material"]), (r"self-locks", "Holds the load with the power off", "Does the screw stay put when the motor stops?", ["lubrication", "load_n"])],
     "spur_gear": [*[(rf"^{w} {rx}", f"{w.capitalize()} {name}", q.format({'pinion': 'small gear', 'gear': 'large gear'}[w]), GEAR) for w in ("pinion", "gear") for rx, name, q in (
-                      ("shaft is strong", "shaft is strong enough", "Does the {0} shaft carry the twist?"), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
+                      ("shaft is strong", "shaft holds the twist", "Does the {0} shaft carry the twist? Bending isn't checked."), ("key holds", "key holds", "Does the key between the {0} and its shaft hold?"),
                       ("has enough metal", "has enough metal under its teeth", "Does the hole for the shaft leave enough metal under the {0}'s teeth?"))],
                   (r"^pinion lewis", "Pinion teeth are strong enough", "Do the small gear's teeth hold?", GEAR), (r"^gear lewis", "Gear teeth are strong enough", "Do the large gear's teeth hold?", GEAR),
                   (r"hertz contact", "Tooth faces don't pit", "Do the tooth surfaces last?", GEAR), (r"pitch-line speed", "Teeth aren't too fast", "Is the speed right for teeth cut this way?", GEAR), (r"contact ratio", "Teeth hand over smoothly", "Is the next pair of teeth always in touch before the last one lets go?", GEAR),
@@ -217,8 +217,13 @@ def reasons(verb, job, s):
         h = s["thrust"]["L10h"]
         life = "Over 100,000" if h > 1e5 else f"About {float(format(h, '.2g')):,.0f}"
         return {"Thrust bearing carries the load": f"{life} hours of lifting at this speed, for 9 bearings in 10."}
+    twist = {f"{w} shaft holds the twist": "Twist only. Bending depends on where your bearings go, and isn't checked." for w in ("Pinion", "Gear")}
     if verb == "spur_gear" and s.get("contact_load_factor"):
-        return {"Tooth faces don't pit": "For 10 million turns or more, kept oiled and clean."}
+        k, nd = float(s["contact_load_factor"]), float(job.get("design_factor", 3.0))
+        own = "" if abs(k - nd) < 1e-6 else f" It has its own margin, {math.sqrt(k):.3g} times the pressure, which is {k:.3g} times the torque." if k < nd else ""
+        return {**twist, "Tooth faces don't pit": "This is about wear, over 10 million turns or more, kept oiled and clean." + own}
+    if verb == "spur_gear":
+        return twist
     return {}
 
 
@@ -232,7 +237,9 @@ def caveat(verb, job, s):
         od, play = float(job["max_od_mm"]), float(s["hole_play_mm"])
         return f"This spring is loose in a {od:g} mm hole: {play:.1f} mm of play. No wider one passes." if play > max(0.12 * od, 1.0) else ""
     if verb == "spur_gear" and s.get("surface_strength_mpa") is None:
-        return f"Wear of the tooth faces isn't checked: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}. The teeth are checked for breaking only."
+        return f"The shafts are checked for twist only, not for bending. Wear of the tooth faces isn't checked either: there is no wear figure here for {LABELS.get(job.get('material'), 'this material')}."
+    if verb == "spur_gear":
+        return "The shafts are checked for twist only. Bending isn't checked, because it depends on where your bearings go: keep them close to the gears."
     if verb == "pressure_vessel":
         return "" if s.get("wall_bend_mpa") else "Where each flange meets the wall, the wall bends. The checks don't cover that; the stress picture shows it."
     return ""

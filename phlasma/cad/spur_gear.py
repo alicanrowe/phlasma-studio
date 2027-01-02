@@ -136,6 +136,7 @@ STOCK = [8, 10, 12, 14, 15, 16, 17, 18, 20, 22, 24, 25, 28, 30, 32, 35, 38, 40, 
 KEY_T2 = {2: 1.0, 3: 1.4, 4: 1.8, 5: 2.3, 6: 2.8, 8: 3.3, 10: 3.3, 12: 3.3, 14: 3.8, 16: 4.3}      # key width -> depth of the seat in the hub, mm, DIN 6885-1
 RIM = 1.2                         # metal under the teeth over the tooth depth 2.25 m: at this backup ratio and above AGMA's rim factor is 1 (Shigley ch. 14)
 SHAFT = "1018_cold_drawn"
+KEY_LEAST = 2.0                   # a key keeps the design factor asked for, and never less than shaft_key's own default
 
 
 def wheel(tag, m, N, F, T, sy, nd, bore=None):
@@ -162,12 +163,15 @@ def wheel(tag, m, N, F, T, sy, nd, bore=None):
         if d > 2 * root:
             raise BadJob(f"spur_gear: the {tag} needs a {d:g} mm shaft, wider than its own {2 * root:.1f} mm root; lower the torque or the ratio, or ask for stronger steel")
         return {**w, "kind": "shaft", "stub": 2.5 * d}
-    L = next((x for k in (ROOM, 1.0) for x in SK.LENGTHS if x >= k * 4000.0 * T * 2.0 / (d * h * min(sy, sh))), None)      # crushing on half the key's height, factor 2 as shaft_key takes it
+    nk = max(nd, KEY_LEAST)
+    needs = 4000.0 * T * nk / (d * h * min(sy, sh))          # crushing on half the key's height
+    L = next((x for k in (ROOM, 1.0) for x in SK.LENGTHS if x >= k * needs), None)
     if L is None:
         raise BadJob(f"spur_gear: no single key up to {SK.LENGTHS[-1]} mm carries {T:g} N m on the {tag}'s {d:g} mm shaft; give a bigger {want}")
+    L = max([L, *(x for x in SK.LENGTHS if x <= F)])          # the longest stock key the gear is wide enough for: a shorter one would leave face unused. Longer than the face only when the torque needs it
     deep = KEY_T2[b]
-    hub = max(0.0, L + 2.0 - F)
-    return {**w, "kind": "bore", "key": {"b": b, "h": h, "L": L, "t2": deep, "crush": 4000.0 * T / (d * h * L), "allow": min(sy, sh) / 2.0}, "hub_l": hub, "hub_d": min(round(1.6 * d + 2 * deep), 2 * root - 0.5 * m) if hub else 0.0}
+    hub = max(0.0, L + 2.0 - F) if L > F else 0.0
+    return {**w, "kind": "bore", "key": {"b": b, "h": h, "L": L, "t2": deep, "crush": 4000.0 * T / (d * h * L), "allow": min(sy, sh) / nk, "factor": nk}, "hub_l": hub, "hub_d": min(round(1.6 * d + 2 * deep), 2 * root - 0.5 * m) if hub else 0.0}
 
 
 def bore_outline(w, n=72):
@@ -230,7 +234,7 @@ def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
         dims += [S("Bore", d, (-d / 2, 0, top), (d / 2, 0, top), "diameter"), S("Key seat", k["b"], (-k["b"] / 2, d / 2 + k["t2"], top), (k["b"] / 2, d / 2 + k["t2"], top), "top"), S("Bore and key seat", d + k["t2"], (0, -d / 2, top), (0, d / 2 + k["t2"], top), "left")]
         if w["hub_l"]:
             dims += [S("Boss", w["hub_d"], (-w["hub_d"] / 2, 0, top), (w["hub_d"] / 2, 0, top), "diameter"), S("Overall", top, (-ra, 0, 0), (-ra, 0, top), "left")]
-    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
+    files, _ = DL.part(out, tag, wheel_solid(w, m, face), tag.capitalize(), dims, turned=True, info=data, draw=wheel_solid(w, m, face, teeth=False), log=log, material=mat, data=tooth_table(m, N, mate), rings=[(m * N, "c"), (m * (N - 2.5), "d")])
     path = os.path.join(out, "cut", tag, "profile.dxf")
     try:
         DL.cut_file(path, [(pts, "CUT_OUTER"), *([(bore_cut(w), "CUT_INNER")] if w["kind"] == "bore" else [])])
@@ -256,7 +260,7 @@ def _rows(W):
         if w["kind"] == "bore":
             k = w["key"]
             rows += [{"name": f"{tag} key holds", "expr": f"{k['allow']} / {k['crush']}", "limit": 1.0, "op": ">=", "unit": "x",
-                      "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over 2; shear of a key this square is always the lesser"},
+                      "source": f"sigma = 4 T / (d h L) = {k['crush']:.1f} MPa, key {k['b']:g} x {k['h']:g} x {k['L']:g} mm (DIN 6885-1), lower yield of gear and shaft over {k['factor']:g}; shear of a key this square is always the lesser"},
                      {"name": f"{tag} has enough metal under its teeth", "expr": f"{w['rim']}", "limit": RIM, "op": ">=", "unit": "x", "source": f"from the bottom of the key seat to the root circle, over 2.25 m; below {RIM:g} AGMA's rim factor adds bending stress (Shigley ch. 14)"}]
     return rows
 

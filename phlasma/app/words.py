@@ -15,9 +15,10 @@ from .runs import _obj, _read
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
     "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
     "Fits have the right clearance": "Fits have the right gap", "Gears are not too wide": "Gear width suits the tooth size",
-    **{f"{a} {x}": f"{b} {x}" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear")) for x in ("shaft is strong enough", "key holds", "has enough metal under its teeth", "has enough teeth")},
+    **{f"{a} {x}": f"{b} {x}" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear")) for x in ("shaft holds the twist", "key holds", "has enough metal under its teeth", "has enough teeth")},
+    **{f"{a} shaft is strong enough": f"{b} shaft holds the twist" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear"))},          # runs saved before the name said what is checked
     "Pinion teeth are strong enough": "Small gear\u2019s teeth are strong enough", "Gear teeth are strong enough": "Large gear\u2019s teeth are strong enough"}
-OLD = {v: k for k, v in NEW.items()}
+OLD = {v: k for k, v in NEW.items() if not k.endswith("shaft is strong enough")}
 RULES = {"Enough metal beside the screw hole", "Frame wide enough to cut", "Bolts have room", "Gears are wide enough", "Gear width suits the tooth size", "Small gear has enough teeth", "Small gear has enough metal under its teeth", "Large gear has enough metal under its teeth", "Teeth have room to turn", "Teeth are not too loose"}          # rules of thumb about shape: meeting one exactly is what is meant. Everything else with a number is about strength or about doing its job
 TIGHT, MORE = 1.03, 1.25          # a pass with less than this is called what it is; a pass with less than this can be given more margin in one click
 MARGIN = {"clamp": "n_frame", "stage": "required_margin", "screw_jack": "strength_factor", "spur_gear": "design_factor", "pressure_vessel": "yield_factor", "shaft_key": "safety_factor"}      # the input that is a kind of part's safety margin

@@ -107,7 +107,7 @@ def test_one_number_governs_and_notes_stand_beside_the_checks():
     job = {"max_od_mm": 100}
     assert "84.0 mm of play" in checks.caveat("spring", job, {"hole_play_mm": 84.0}) and checks.caveat("spring", {"max_od_mm": 16}, {"hole_play_mm": 0.8}) == ""
     assert "13 mm isn't" in checks.caveat("clamp", {}, {"rounded": {"t": 13.0}, "stock_plate": False}) and "13 mm" not in checks.caveat("clamp", {}, {"rounded": {"t": 15.0}, "stock_plate": True})
-    assert "isn't checked" in checks.caveat("spur_gear", {"material": "6061_t6"}, {}) and checks.caveat("spur_gear", {}, {"surface_strength_mpa": 413.0}) == ""
+    assert "isn't checked" in checks.caveat("spur_gear", {"material": "6061_t6"}, {}) and "twist only" in checks.caveat("spur_gear", {}, {"surface_strength_mpa": 413.0})
 
 
 def test_a_number_nobody_gave_moves_far_enough_to_keep_the_same_spare():
