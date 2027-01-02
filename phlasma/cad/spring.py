@@ -4,7 +4,7 @@ Requirements (JSON): force_n at deflection_mm (the working point), max_od_mm, op
 leave this factor against the torsional yield; chosen), name.
 Steps: for each standard wire diameter and outside diameter with a spring index C = D/d from 4 to 12 the active coils follow from the rate (k = G d^4 / (8 D^3 Na), Na rounded to the nearest quarter turn and D then set, to 0.01 mm, so that k is the one asked for), Nt = Na + 2, solid
 length Ls = Nt d, free length L0 = Ls + (1 + clash) y; shear stress at solid with the direct-shear Bergstrasser factor Kb = (4C + 2)/(4C - 3) (Shigley ch. 10: Ks = 1 + 0.5/C at the working point is the
-simpler form used here for the solid check, Kb is reported) against 0.45 Sut with Sut = A / d^m (music wire A = 2211 MPa mm^m, m = 0.145, Shigley table 10-4); absolute stability L0 < 2.63 D / alpha
+simpler form used here for the solid check, Kb is reported) against 0.45 Sut with Sut = A / d^m (music wire A = 2211 MPa mm^m, m = 0.145, Shigley table 10-4, read where the 11th edition's solutions manual uses it, secs.oakland.edu/~latcha/ME4300/SM_PDF/CH10.pdf page 2, 2 Jan 2027); absolute stability L0 < 2.63 D / alpha
 (Shigley eq. 10-13). The spring is made to fill its hole: outside diameters are tried from the hole less its play downwards, and at the first that any wire passes the one with the least wire
 wins. Play is 5 % of the hole, at least 0.3 mm (chosen here; Lee Spring's LCM130F 02 is sold as 10.8 mm for an 11.3 mm hole, 4.4 %). Shut, the coil is wider: with its ends free to turn and the
 wire's length unchanged, (pi D')^2 + d^2 = (pi D)^2 + p^2, and it is that width the hole must take. Springs of 3 to 15 active coils (Shigley eq. 10-19) with 1.1 times what each strength row needs (chosen here) are
@@ -143,7 +143,7 @@ def spring(job, out, log, **opts):
     man = {"name": req.get("name", "spring"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "shear stress at solid height against torsional yield over the factor", "expr": f"{0.45 * sut(b['d'])} / {b['tau_solid'] * g_hi / (G / 1000.0)}", "limit": nf, "op": ">=", "unit": "x",
-                "source": f"d {b['d']:g}, D {b['D']:g}, C {b['C']:g}; Sut {sut(b['d']):.0f} MPa = {A_MPA:g}/d^{M_EXP} (Shigley table 10-4 as quoted, checked against ASTM A228 bands), Ssy = 0.45 Sut, Ks = 1 + 0.5/C, force at solid {b['Fs']:.1f} N at the middle modulus, stress scaled to the stiff end {g_hi:g} GPa"},
+                "source": f"d {b['d']:g}, D {b['D']:g}, C {b['C']:g}; Sut {sut(b['d']):.0f} MPa = {A_MPA:g}/d^{M_EXP} (Shigley solutions manual ch. 10, table 10-4, checked against ASTM A228 bands), Ssy = 0.45 Sut, Ks = 1 + 0.5/C, force at solid {b['Fs']:.1f} N at the middle modulus, stress scaled to the stiff end {g_hi:g} GPa"},
                {"name": "absolute stability: critical free length over the free length", "expr": f"{2.63 * b['D'] / alpha} / {b['L0']}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": f"L0 < 2.63 D / alpha, alpha {alpha:g} ({req.get('end_support', 'flat_flat')}), Shigley eq. 10-13"},
                {"name": "outside diameter within the limit", "expr": f"{od} / {shut}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"OD {b['D'] + b['d']:.2f} mm, {shut:.2f} mm with the coils shut: pi^2 (D'^2 - D^2) = p^2 - d^2, the wire's length unchanged and the ends free to turn"},

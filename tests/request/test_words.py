@@ -92,7 +92,8 @@ def test_a_finished_part_says_what_was_asked(tmp_path):
     assert d["status"] == "verified", d["reason"]
     assert d["quantity"] == 4 and {w["words"]: w["state"] for w in d["asked"]} == {"Black anodised": "drawing", "qty 4": "drawing", "food safe": "open"}
     assert [(c["screw"], c["count"], c["class"]) for c in d["clearances"]] == [("M6", 2, "medium")]
-    assert any("food safe" in w for w in d["warnings"]) and {"the request's own words: material", "the request's own words: threads"} <= {x["name"] for x in d["rows"]}
+    assert any("food safe" in w for w in d["warnings"])
+    assert {x["name"] for x in d["rows"] if "own words" in x["name"]} == {"the request's own words: material"}          # 6061 is named, a pitch is not: no row for what was not there to check
     sheet = next(tmp_path.glob("*.drawing.svg")).read_text()
     assert "4 pieces" in sheet and "nodised" in sheet and "medium" in sheet
     assert "not done" in (tmp_path / "report.md").read_text()
@@ -175,3 +176,53 @@ def test_run_can_be_the_first_thing_imported():
     import subprocess
     import sys
     subprocess.run([sys.executable, "-c", "import phlasma.request.run"], check=True)
+
+
+@pytest.mark.parametrize("text,grade,thread", [("An oak shelf bracket 8 inches deep that holds 40 kg, three screws", False, False), ("A steel wall bracket that holds 400 N, 150 mm deep", False, False), ("A bracket in 6061 with two M6 bolts", True, False),
+                                               ("A 1/4 inch thick A36 steel plate 6 by 4 inches", True, False), ("A 6061 block with an M6x0.75 tapped hole", True, True), ("304 stainless bracket, 1/4-20 tapped", True, True), ("A screw jack plate for 1018 N", False, False)])
+def test_what_the_words_do_not_name_is_not_a_check(text, grade, thread):
+    assert W.names_grade(text) is grade and W.names_thread(text) is thread
+
+
+@pytest.mark.parametrize("text, key, ok", [
+    ("C464 naval brass puck", "brass_C360", False), ("C464 naval brass puck", "brass_c464_annealed", True), ("arms in nylon with 30% glass", "pa6_extruded", False), ("arms in nylon with 30% glass", "pa6_gf30", True),
+    ("Cu-ETP half hard bar", "copper_c110_annealed", False), ("Cu-ETP half hard bar", "copper_c110_half_hard", True), ("7075-T73 lever", "7075_T6", False), ("7075-T73 lever", "al_7075_t73", True), ("2024-T3 sheet", "6061_T6", False),
+    ("petg hook", "printed_petg_cf", False), ("oil filled cast nylon strip", "pa6g_cast", False), ("oil filled cast nylon strip", "pa6g_oil", True), ("a steel clamp for a 6061 tube", "A36", True), ("aluminium clamp, 5083 if you can", "6061_T6", False),
+    ("stainless plate 410 x 430, M6 holes", "304_annealed", True), ("430 stainless plate", "304_annealed", False), ("steel rail 1040 mm long", "A36", True), ("D2 tool steel punch", "O1", False), ("held with A2 stainless bolts, steel plate", "A36", True)])
+def test_the_less_common_materials_are_told_apart(text, key, ok):
+    assert (W.material(text, key) == []) is ok
+
+
+@pytest.mark.parametrize("name, key", [("Cu-ETP", "copper_c110_annealed"), ("tool steel", "O1"), ("S2 tool steel", "S2"), ("1075 spring steel", "1075"), ("Oil soaked sintered bronze, SAE 841", "bronze_sae841"), ("Glass filled ASA", "printed_asa_gf"), ("PA6 GF30", "pa6_gf30"),
+                                       ("42CrMo4", "42CrMo4_QT"), ("half hard copper", "copper_c110_half_hard"), ("7075-T651", "al_7075_t651"), ("17-4 stainless", "17-4PH_H1150"), ("teak", "teak"), ("polycarbonate", "polycarbonate_sheet")])
+def test_what_people_call_a_material_finds_its_record(name, key):
+    from phlasma.request import matdb
+    assert matdb.family(name)[0] == key
+
+
+def test_no_name_stands_for_two_materials_and_every_record_says_its_state():
+    from phlasma.request import matdb, matdb_more
+    names = [n for r in matdb_more.RECORDS for n in r["names"]]
+    assert len(names) == len(set(names))
+    for r in matdb_more.RECORDS:
+        assert r["source"] and r["condition"] and (r.get("grain_rows") or W.stands("x", r["key"])[-1].startswith(r["key"]))
+    assert not {k for v in matdb.GROUPS.values() for k in v} - set(matdb.MATERIALS)
+
+
+def test_abs_and_two_more_steels():
+    from phlasma.request import matdb
+    assert set(matdb.family("ABS")) == {"ABS", "abs_sheet"} and matdb.family("PLA") == ["PLA"]
+    assert matdb.family("409 stainless") == ["409"] and matdb.family("steel 51CrV4") == ["51CrV4"]
+
+
+def test_lettering_and_lags_need_no_second_try():
+    from phlasma.request import llm_spec as L
+    text = "a hook with her initials M.K. on the side"
+    a = L._settled({"solid": [{}], "unsupported": ["her initials M.K. on the side"]}, text)
+    assert a["unsupported"] == [] and a["notes"][0]["quote"] == "her initials M.K. on the side"
+    assert L._settled({"solid": [{}], "unsupported": ["a ball bearing runner"]}, text)["unsupported"]
+    assert L._settled({"solid": [{}], "unsupported": ["her name in gold"]}, text)["unsupported"]          # not the person's words
+    lag = {"interfaces": [{"id": "w", "hole": "plain", "d_mm": "h", "wood_screw": "9.525 mm"}]}
+    b = L._settled(lag, "four holes for 3/8 lags")
+    assert "wood_screw" not in b["interfaces"][0] and b["assumed"][0]["key"] == "interfaces.w.wood_screw"
+    assert L._settled(lag, "four holes for 3/8 screws") == lag

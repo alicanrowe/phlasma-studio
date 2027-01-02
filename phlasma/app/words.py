@@ -13,7 +13,7 @@ from . import catalog, handover, units, working, wrong
 from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
-    "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
+    "Teeth hand over smoothly": "Teeth overlap enough", "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
     "Fits have the right clearance": "Fits have the right gap", "Gears are not too wide": "Gear width suits the tooth size",
     **{f"{a} {x}": f"{b} {x}" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear")) for x in ("shaft holds the twist", "key holds", "has enough metal under its teeth", "has enough teeth")},
     **{f"{a} shaft is strong enough": f"{b} shaft holds the twist" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear"))},          # runs saved before the name said what is checked
@@ -79,7 +79,7 @@ def length_unit(verb, request):
 
 # ---------------------------------------------------------------- checks
 PLAIN = {  # garments name their checks in block.py; id -> what the window calls them
-    "no_penetration": ("Cloth stays outside the body", "Does the cloth stay clear of the body everywhere?"), "at_rest": ("Cloth has come to rest", "Has the cloth stopped moving?"),
+    "no_penetration": ("Cloth stays outside the body", "Does the cloth stay clear of the body everywhere?"), "at_rest": ("Cloth has come to rest", "Has the cloth all but stopped moving?"),
     "stretch": ("Cloth isn't stretched too far", "Is the cloth stretched no more than it can take?"), "seams_closed": ("Seams are closed", "Do the sewn edges meet?"), "length": ("Length is what you asked for", "Is the finished length close enough?"),
     "chest_ease": ("Room round the chest is as asked", "Is the room round the chest close enough to what was asked?"), "waist_ease": ("Room round the waist is as asked", "Is the room round the waist close enough to what was asked?"), "hip_ease": ("There is room round the hips", "Can the hips move inside it?")}
 MATCH = {  # about being as asked or as drawn, where "how many times over" says nothing: the words round the number that was reached, and round what is allowed
@@ -223,7 +223,8 @@ def _check(c, job, unit, verb=None, asked=None):
         c["name"], c["question"] = PLAIN[c["id"]]
     if c["id"] == "at_rest":
         c.setdefault("recorded", {k: c[k] for k in ("value", "limit", "op", "unit")})
-        c["yes_no"] = True          # the drape runs on until the cloth moves less than this, so how near it came says nothing
+        c["yes_no"] = True          # the drape runs on until the cloth moves slower than this, so how near it came says nothing
+        speed = c["value"] / 0.025 if c["unit"] == "mm" else c["value"]          # older runs kept the millimetres moved in the last fortieth of a second
     if c["name"] in OLD or c["name"] in RULES or verb in FULL:          # runs made before the list changed are told by today's
         c.pop("rule", None) if c["name"] not in RULES else c.update(rule=True)
     restate(c)
@@ -235,6 +236,10 @@ def _check(c, job, unit, verb=None, asked=None):
     c["kind"] = "match" if said else "match" if c["name"] in MATCH and not c["yes_no"] and c["value"] is not None else "margin"
     c.pop("actual_text", None)
     c["short"] = short(c)
+    if c["id"] == "at_rest" and c["status"] == "pass":
+        c["short"] = f"{'almost still' if speed <= 10 else 'still settling'}, {max(speed, 1):.0f} mm/s"          # 10 mm/s: block_skin.STILL, which older runs were not held to
+    if c["yes_no"] and c["status"] == "pass" and c["name"].startswith("Doesn\u2019t buckle"):          # from 20 on it isn't worked out (judge.SLENDER), and that much is known
+        c["short"] = "over 20\u00d7 your load"
     if c["yes_no"] or c["value"] is None:
         c["value_text"], c["limit_text"] = c["short"], ""
     else:
@@ -261,7 +266,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
         c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = "meets the rule" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = f"{c['value_text']}, needs {c['limit_text'].removeprefix('at least ')}".replace(" x t,", "\u00d7 thickness,").replace(" x t", "\u00d7") if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -345,6 +350,8 @@ def closest(checks, verb=None, job=None):
         return None
     r, c = min(near, key=lambda q: q[0])
     if r >= 2:
+        if any(q["name"] in ("Key fits in the hub", "Fits the hole") and q["status"] == "pass" for q in checks):          # the fit stands right below, with less to spare
+            return {"id": c["id"], "text": "Every check of strength has at least twice what's needed.", "tight": False, "more": None}
         every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
     aside = ", rules of thumb aside" if any(q.get("rule") and q["status"] == "pass" and (room(q) or 9) < r for q in checks) else ""          # one of those stands below with less to spare
@@ -364,12 +371,39 @@ def group(c):
     return "yes" if c.get("yes_no") or c.get("back") and c["status"] == "pass" or c["status"] == "open" or room(c) is None else "asked" if c.get("kind") == "match" else "rule" if c.get("rule") else "limit"
 
 
+# the program's checks of its own work (is the file the part, is the sum fine enough): worth doing, but they say nothing of the part, so they stand apart and aren't counted with the checks that do
+SELF = re.compile(r"^(?:Files are the part that was checked|Drawing (?:matches the part|gives every size)|.* figure (?:is good enough to go by|can be trusted)|The (?:material|threads?) (?:is|are) the ones? you named)$")
+WORDED = {"material": ("The material is the one you named", "Is it the grade, temper and filling your words name?"), "threads": ("The threads are the ones you named", "Do the threads have the pitch your words name?")}
+
+
+def worded(v):
+    """the rows that hold the part against the request's own words, under a name; out with the ones of older runs whose words named nothing to look for"""
+    from ..request.words import names_grade, names_thread
+    out = []
+    for c in v.get("checks") or []:
+        k = next((k for k in WORDED if c["name"].endswith(f"request's own words: {k}") or c["name"].endswith(f"request\u2019s own words: {k}")), None)
+        if k and c["status"] == "pass" and not {"material": names_grade, "threads": names_thread}[k](str(v.get("request") or "")):
+            continue
+        if k:
+            c.update(name=WORDED[k][0], question=WORDED[k][1], yes_no=True)
+        out.append(c)
+    if "checks" in v:
+        v["checks"] = out
+
+
+def counted(checks):
+    """the checks a headline counts: those about the part, and any other that does not pass"""
+    return [c for c in checks if not SELF.search(c["name"]) or c["status"] != "pass"]
+
+
 def rank(checks):
     """the one order for the window and the report: what fails, then strength and function with the closest to its limit first, rules of thumb, what was asked for, and the yes or no. Says each one's `group`"""
     for c in checks:
         c["group"] = group(c)
+        if SELF.search(c["name"]):
+            c["self"] = True
     order = ("limit", "rule", "asked", "yes")
-    checks.sort(key=lambda c: (c["status"] != "fail", order.index(c["group"]), room(c) if c["group"] in ("limit", "rule") else 0))          # the sort keeps the record's own order among equals
+    checks.sort(key=lambda c: (c["status"] != "fail", bool(c.get("self")), order.index(c["group"]), room(c) if c["group"] in ("limit", "rule") else 0))          # the sort keeps the record's own order among equals
     return checks
 
 
@@ -773,14 +807,20 @@ def once(note, compare):
 
 
 def as_asked(s, v):
-    """a load of a requested part, said on its arrow in the unit it was asked in: 20 kg, and not the 196 N it comes to. Changes `s`"""
+    """a load of a requested part, said on its arrow in the unit it was asked in and in newtons or kilograms too: 20 kg (196 N). Changes `s`"""
+    if v.get("verb") == "pressure_vessel":          # the force is the whole cap's, and the arrow stands at one bolt
+        n = next((m[1] for r in v.get("results") or [] if r.get("label") == "Bolts per cap" and (m := re.match(r"(\d+) of ", str(r.get("value"))))), None)
+        for q in s.get("loads") or []:
+            if n and str(q.get("label")).startswith("Bolts pull, "):
+                q["label"] = f"{n} bolts pull, {q['label'].removeprefix('Bolts pull, ')} in all"
     for i in v.get("inputs") or []:
         u = i.get("show_unit") or i.get("unit")
-        if v.get("verb") == "make" and re.match(r"load\d*$", i.get("key") or "") and u in ("kg", "lb") and isinstance(i.get("value"), (int, float)):
+        if v.get("verb") == "make" and re.match(r"load\d*$", i.get("key") or "") and u in ("kg", "lb", "N") and isinstance(i.get("value"), (int, float)):
             n = i["value"] * {"kg": units.G0, "N": 1.0}.get(i["unit"], 0.0)
             for q in s.get("loads") or []:
                 if q.get("kind") is None and n and abs(math.hypot(*q["vec"]) - n) < 0.005 * n:
-                    q["label"] = f"{num(n / (units.G0 if u == 'kg' else units.LBF), 3)} {u}"
+                    newtons = f"{n:,.0f}\u202fN"          # the thin space keeps units.say from turning the newtons over as well
+                    q["label"] = f"{num(n, 4)} N ({num(n / units.G0, 2 if n < 981 else 3)}\u202fkg)" if u == "N" else f"{num(n / (units.G0 if u == 'kg' else units.LBF), 3)} {u} ({newtons})"
 
 
 def stress(s, unit):
@@ -791,7 +831,7 @@ def stress(s, unit):
         for k in keys:
             if isinstance(q, dict) and q.get(k):
                 q[k] = say(q[k])
-    said = re.search(r"[\d.,]+ (?:lb|kg|kN)$", (s.get("loads") or [{}])[0].get("label") or "")          # the load as it was typed: the case's own label was rounded before it was converted
+    said = re.search(r"^[\d.,]+ (?:lb|kg|kN)(?= \(|$)", (s.get("loads") or [{}])[0].get("label") or "")          # the load as it was typed: the case's own label was rounded before it was converted
     for c in s.get("cases") or []:
         if said and c.get("id") == "asked" and isinstance(unit, units.Units):
             c["label"] = f"Your {said[0]}"
@@ -835,7 +875,15 @@ def dress(v, root):
     a = _obj(os.path.join(root, "app.json"))
     verb, job = v.get("verb"), a.get("job") or {}
     unit = units.of_run({**a, "verb": verb, "request": v.get("request") or a.get("request")})
+    worded(v)
     _say_checks(v, job, unit)
+    for r in v.get("results") or []:          # a saved run's weight, rounded as in its files
+        if r.get("label") in ("Weight", "Frame weight") and r.get("unit") == "g" and isinstance(r.get("value"), float) and r["value"] >= 9.95:
+            r["value"] = round(r["value"])
+    arm = next((p["bbox"] for p in v.get("parts") or [] if p.get("id") == "handle_balls" and p.get("bbox")), None) if verb == "clamp" else None
+    for i in v.get("inputs") or []:          # how hard a hand pushes follows from the handle this clamp has: from the screw to the middle of a ball
+        if arm and i["key"] == "hand_torque_nm":
+            i["arm_mm"] = round((arm[1][0] - arm[0][0]) / 2 - (arm[1][2] - arm[0][2]) / 2, 1)
     v["held"] = held_sizes(job)
     for h in v["held"]:
         h["show_unit"] = units.pick(unit, "mm") or "mm"
@@ -861,7 +909,9 @@ def dress(v, root):
         for i in v.get("inputs") or []:
             if i["key"] == "torque_nm":
                 i["placed"] = bool(re.search(r"\b(?:small(?:er)?|large[r]?|big(?:ger)?|driv(?:ing|en)|input|output) (?:gear|shaft|wheel)|\bpinion\b", str(v.get("request") or a.get("request") or ""), re.I))
-    bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
+    bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(counted(v.get("checks") or []))
+    if v.get("status") == "verified" and n and not bad and all(c["status"] == "pass" for c in v["checks"]):
+        v["headline"] = ("The one check passes" if n == 1 else f"All {n} checks pass") + (f", {v['unchecked']} not checked" if v.get("unchecked") else "")
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
         v["headline"] = headline(bad, n, sum(c["status"] == "open" for c in v["checks"]))
     for q in v.get("notes") or []:

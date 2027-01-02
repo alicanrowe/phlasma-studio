@@ -175,6 +175,14 @@ def test_every_check_has_a_place_on_a_real_part(verb):
     assert all(np.isfinite(w["at"]).all() for w in where.values())
 
 
+def test_the_clamps_throat_is_measured_inside_its_mouth():
+    parts, _, n = whole("clamp")
+    dims, _ = anchors.clamp(JOB.get("clamp", {}), summary("clamp"), n, parts)[:2]
+    d = next(d for d in dims if d["id"] == "throat")
+    line = [d[e][1] + d["off"][1] for e in "ab"]
+    assert d["mouth"] and all(n["a"] < y < n["a"] + n["O"] for y in line)          # the line stands between the jaws, so it takes no room under the clamp
+
+
 def test_what_is_only_drawn_says_so(tmp_path):
     parts, joints, _ = whole("clamp")
     P, _ = view.write_parts(parts, joints, str(tmp_path))

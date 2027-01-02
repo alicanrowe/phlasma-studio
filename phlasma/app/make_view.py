@@ -58,7 +58,7 @@ class Names:
     """what the rows, holes and sizes of one spec are called, and the inputs that move them"""
 
     def __init__(self, spec, ins):
-        self.spec, self.ins = spec, ins
+        self.spec, self.ins, self.m = spec, ins, {}          # m: the run's own answer, for the rows that read more than their own text
         self.fs = {f["id"]: (n, f) for n, f in enumerate(spec.get("interfaces") or [])}
         self.axes = make_spec._axes(spec) if spec.get("size_mm") or self.fs else {"x": "Length", "y": "Width", "z": "Height"}
         self.keys = [i["key"] for i in ins]
@@ -251,6 +251,10 @@ def _face(r, N, iid, rest, yes):
         pull = re.search(r"([\d.]+) N (?:pull\b|on a)", r.get("method") or "") if rest in ("screw strength", "head pull-through") else None
         if pull:          # the same figure as the line above the checks and the report give, to the same two figures
             how += f" That pull is {_two(float(pull[1]))} N."
+            p, side = N.m.get("pull") or {}, re.search(r"and ([\d.]+) N shear", r.get("method") or "")
+            if p.get("by") == "balance" and float(pull[1]) > 1.05 * p["each_n"]:          # two figures for one screw: say which is which
+                how += (f" It is on the safe side: the calculation holds the rims of the holes fast, so the screws also work against each other. Balancing the load alone takes {_two(p['each_n'])} N"
+                        + (f", and the side push here, {_two(float(side[1]))} N, has the same cause" if side and float(side[1]) > 1.05 * p.get("side_n", 1e9) else "") + ". Choose wall plugs by that figure.")
         return {"name": n, "question": ask, "inputs": N.strong() + N.mine(iid, "screw", "count"), "say": how + " Worked out by hand, with the forces from the same calculation as the strength."}
     if rest == "screw withdrawal":
         kind, _ = timber.behind(N.spec)
@@ -275,13 +279,27 @@ def _face(r, N, iid, rest, yes):
     return {"name": make_spec._nice(rest), "question": r.get("plain") or "", "inputs": N.mine(iid), "say": say}
 
 
+def _took(r, t, N, took):
+    """`t`, in words that don't claim the person asked for a size this program assumed"""
+    ax, at = re.match(r"size (\w) error$", str(r["name"])), re.match(r"([\w.-]+): hole position error$", str(r["name"]))
+    if ax and f"size_mm.{ax[1]}" in took and t.get("size"):
+        lab, want = t.pop("size")
+        t.pop("one", None)
+        t.update(name=f"{lab} is as assumed", said={**t["said"], "asked": re.sub("^asked", "assumed", t["said"]["asked"])})
+    elif at and t.get("said") and any(k.startswith(f"interfaces.{at[1]}.{x}") for k in took for x in ("dx", "dy", "bcd_mm")):
+        t.update(question="Is every hole where the drawing has it?", said={**t["said"], "asked": re.sub("^as asked", "spacing assumed", t["said"]["asked"])}, say="The largest distance of any hole from its place in the design, on the finished model. You gave no spacing, so it was assumed.")
+    else:
+        return t
+    return {**t, "assumed": True}
+
+
 def checks(m, N, spots):
     """every row, in order, as the window's checks. `id` is the record's own number for it"""
-    out, used, sizes = [], {}, []
+    out, used, sizes, took = [], {}, [], {str(a.get("key")) for a in [*(m.get("assumed") or []), *(N.spec.get("assumed") or [])] if isinstance(a, dict)}
     for n, r in enumerate(m.get("rows") or [], 1):
         if _free(r) and r.get("ok"):
             continue
-        t = told(r, N)
+        t = _took(r, told(r, N), N, took)
         ok = None if str(r.get("method") or "").startswith("not run") else r.get("ok")          # not reached, because something before it failed: it is not a failure of its own
         if t.get("one") and t["name"] in used:          # the same said of each file: one line for all of them, which fails when one does
             c = next(c for c in out if c["name"] == t["name"])
@@ -292,7 +310,7 @@ def checks(m, N, spots):
         val, lim = t.get("value", r.get("value")), t.get("limit", r.get("limit"))
         num = isinstance(val, (int, float)) and isinstance(lim, (int, float)) and not isinstance(val, bool)
         c = {"id": f"R{n}", "name": nm, "question": t["question"], "status": "open" if ok is None else "pass" if ok else "fail", "value": val if num else None, "limit": lim if num else None, "op": r.get("op") or ">=", "unit": (t.get("unit") or r.get("unit") or "").replace("mm2", "mm\u00b2").replace("x need", "x").replace("x d", "hole widths"),
-             "margin": r.get("margin"), "yes_no": bool(t.get("yes_no")) or not num, "method": r.get("method") or "", "source": {"stated": "what you asked for", "fact": "what you asked for", "assumed": "assumed, not asked for", "rule": "a design rule"}.get(r.get("source"), ""), "assumes": r.get("assumes") or "",
+             "margin": r.get("margin"), "yes_no": bool(t.get("yes_no")) or not num, "method": r.get("method") or "", "source": "assumed, not asked for" if t.get("assumed") else {"stated": "what you asked for", "fact": "what you asked for", "assumed": "assumed, not asked for", "rule": "a design rule"}.get(r.get("source"), ""), "assumes": r.get("assumes") or "",
              "inputs": list(dict.fromkeys(k for k in t["inputs"] if k in N.keys or k in N.holds))}
         given = make_spec.plain(r.get("assumes") or "")
         c["told"] = {"method": t.get("say") or "", "sources": _sources(r), "assumes": given[:1].upper() + given[1:] + ("" if not given or given.endswith(".") else ".")}
@@ -337,6 +355,11 @@ def _sources(r):
     if m:
         u = m[1].rstrip(".")
         got.append({"title": re.sub(r"^www\.", "", u.split("/")[0]), "url": "https://" + u})
+    if not got:          # worked out by hand: the formula's own book, as the report names it
+        from ..assure.report import BASIS
+        said = next((s for rx, _, s in BASIS if re.search(rx, r.get("method") or "")), "")
+        if said and said != "our own limit":
+            got.append({"title": said[:1].upper() + said[1:], "url": None})
     return got
 
 
@@ -589,7 +612,7 @@ def dims(spec, design, params, box, N, holds):
                 a[k0] = 0.0
                 top = np.zeros(3)
                 top[2 if k0 != 2 else 1] = (hi[2] - at[2] if k0 != 2 else lo[1] - at[1]) + (0.8 * g if k0 != 2 else -0.8 * g)
-                out.append(D(f"{f['id']}_reach", "From the " + ("wall" if k0 == 0 else "base"), abs(at[k0]), a, b, top, f"i{n}_reach"))
+                out.append(D(f"{f['id']}_reach", "From the " + ("wall" if k0 == 0 else "top" if first["normal"] == "+z" else "base"), abs(at[k0]), a, b, top, f"i{n}_reach", **({"hangs": True} if first["normal"] == "+z" else {})))
     have = [round(d["value"], 2) for d in out if d["kind"] == "linear"]
     got = set()
     for b in boxes(design, params):
@@ -607,6 +630,9 @@ def dims(spec, design, params, box, N, holds):
                 a[z] = c[z] = bh[z]
                 off = [0.0, 0.0, 0.0]
                 off[z] = 0.6 * g
+                if nm == "t_fixed" and k != 2 and any(f.get("id") == "corner" for f in design.get("features") or []):          # the back is that thick at its foot alone: the corner above it is filled
+                    a[2] = c[2] = bl[2]
+                    off = [0.0, 0.0, -0.6 * g]
                 out.append(D(f"held_{nm}", make_spec.hold_label(nm), b["size"][k], a, c, off, pin=f"{make_spec.HOLD}{nm}", step=0.5))
     for i in N.ins:          # a wall someone asked for: the same wall, with its own input
         if re.match(r"dim_\d+$", i["key"]) and isinstance(i["value"], (int, float)) and round(i["value"], 2) not in have:
@@ -714,6 +740,7 @@ def build(root, a, run):
     spec, error, parts, ds, cs, results, sims = m.get("spec") or job.get("spec") or {}, None, [], [], [], [], []
     name = make_spec.title(spec or job.get("spec") or {})
     N, low = Names(spec, ins), False
+    N.m = m
     params = m.get("params") if status == "verified" else (m.get("diagnosis") or {}).get("params")
     if status in ("verified", "failed"):
         places, design, free = {}, {}, {}
@@ -726,8 +753,8 @@ def build(root, a, run):
                 spec = settle(spec, solid)
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
-                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6", "304_annealed", "316_annealed", "304L_annealed", "316L_annealed") else None
-                if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin", "POM_C"):
+                finish = "plate" if _process(m)[0] in ("laser", "sheet") and re.search("aluminium|stainless", view.MATERIAL[mat][0]) else None
+                if not finish and not m.get("flat") and _process(m)[0] == "cnc" and view.MATERIAL[mat][2] > 0.5:
                     finish = "milled"                          # cut from a block: the 3D view shows the cutter's passes, not the grain of a sheet
                 specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else _run_of(spec)))]
                 parts, _ = view.write_parts(specs, [], root)
@@ -799,7 +826,7 @@ def _results(m, spec, N, parts):
     if not mass and parts:
         from ..request.matdb import MATERIALS
         mass = parts[0]["volume_mm3"] * 1e-3 * MATERIALS[spec["material"]]["rho"] if spec.get("material") in MATERIALS else None
-    out = [R("Weight", mass / 1000 if mass >= 1000 else mass, "kg" if mass >= 1000 else "g")] if mass else []
+    out = [R("Weight", mass / 1000, "kg", 2) if mass >= 999.5 else R("Weight", mass, "g", 0 if mass >= 9.95 else 1)] if mass else []          # as deliver.weight writes it in the files
     for r in m.get("rows") or []:
         s = re.search(r"von Mises ([\d.]+) MPa", r.get("method") or "") if r["name"].startswith("strength (") else None
         if s and not any(x["label"] == "Highest stress" for x in out):
@@ -929,12 +956,21 @@ def caveat_more(m, spec):
     who = "The screw" if p["screws"] == 1 else "Each screw" if p["hardest"] >= p["screws"] else "The screw that works hardest"
     t, low = p.get("taller"), p.get("lever_n") or p["each_n"]
     wide = p["each_n"] >= 1.5 * low          # the two ends of what the wall may do: only the washer carries the bending, or the whole back leg leans on the wall
+    if p.get("by") == "balance":
+        two = [x for x in p.get("each") or [] if x > 0.1 * p["each_n"]]
+        sides = f" The wall pushes back {p['below_mm']:.0f} mm below {'it' if len(two) == 1 else 'them' if p['hardest'] >= p['screws'] else 'that screw'}, and {_two(p['push_n'])} N there balances the pull." if p.get("below_mm") and p.get("push_n") else ""
+        return (f"The load tips the bracket away from what it is screwed to, with a turning moment of {_two(p['moment_nmm'] / 1000)} N m. {who} is pulled out with about {_two(p['each_n'])} N to hold that.{sides}"
+                " This counts on a wall as firm as wood and screws that don\u2019t give; plastic plugs give a little, and that eases the pull. A metal anchor in concrete can be pulled up to twice as hard."
+                + (f" With a back leg {t['by_mm']:g} mm taller it is about {_two(t['each_n'])} N." if t else ""))
     return f"The load tips the bracket away from what it is screwed to, and the screws hold it back. {who} is pulled out with {'up to ' if wide else ''}about {_two(p['each_n'])} N." + (f" That counts on the wall giving no support below the screws. Where the back leg bears on it right down to its lower edge, the pull is nearer {_two(low)} N. Nobody can promise that of a real wall, so go by the higher figure." if wide else "") + (f" With a back leg {t['by_mm']:g} mm taller it is {'at most ' if wide else ''}about {_two(t['each_n'])} N." if t else "")
 
 
 def _two(x):
     """two figures: the pull is an estimate"""
     return f"{float(f'{x:.2g}'):,.0f}" if x >= 10 else f"{x:.2g}"
+
+
+HEAVY = 10                # mm: a bent part this thick says why it is no lighter. OUR CHOICE
 
 
 def notes(m, job):
@@ -971,9 +1007,15 @@ def notes(m, job):
         warn.append("You changed this part after it was read, so the second reading of your words no longer applies and wasn\u2019t checked against it.")
     if m.get("not_bent") and m.get("status") == "verified":
         warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
+    if m.get("status") == "verified" and str(m.get("winner") or "").startswith("angle") and (m.get("spec") or {}).get("process") == "sheet" and isinstance(t := (m.get("params") or {}).get("t"), (int, float)) and t >= HEAVY:          # bending strength goes with width times thickness squared
+        warn.append(f"This is one heavy bent bar, {_mm(t)} thick, because a thinner one weighs more: at half the thickness it would have to be four times as wide to be as strong. A rib welded into the corner would make it lighter, but welds can\u2019t be checked here, so that isn\u2019t offered.")
     p = m.get("pull") or {}
     if p.get("each_n"):
-        how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull" if p.get("by") == "washer" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
+        lever = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most"
+        how = {"leverage": lever, "balance": f"what balances the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, with the wall pushing back {p.get('below_mm') or 0:.0f} mm below the screw that works hardest",
+               "washer": "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull"}.get(p.get("by"), "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends")
+        if p.get("checked_n", 0) > 1.05 * p["each_n"]:
+            how += f". The screws and the part under their heads are checked for more, {_two(p['checked_n'])} N, because that calculation holds the rims of the holes fast"
         warn.append(f"Pull on the wall screws: up to {_two(p['each_n'])} N each. That is {how}. Tightening isn\u2019t counted.")
     if warn:
         out.append({"id": "warnings", "title": "Worth knowing", "items": list(dict.fromkeys(warn))})
@@ -989,6 +1031,11 @@ def record(out):
 def files(root, out, m):
     from . import view
     fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search|howto)/", f["path"])]
+    for f in fs:
+        if f["name"] in ("pattern-letter.pdf", "pattern-a4.pdf"):
+            with open(os.path.join(root, f["path"]), "rb") as fh:
+                n = re.search(rb"/Type /Pages .*?/Count (\d+)", fh.read(), re.S)
+            f.update(paper="letter" if "letter" in f["name"] else "A4", **({"sheets": int(n[1])} if n else {}))
     return fs
 
 
@@ -1146,6 +1193,8 @@ def cures(root, job, unit=None):
             now = m["spec"][k] if k in ("material", "grain") else w["from"]
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
+    if not note and make_spec.WOOD_MARGIN in str((by.get("limit_min_safety_factor") or {}).get("hint")) and any("strength" in r["name"] for r in bad):          # why it has to be so strong, once
+        note = make_spec.WOOD_MARGIN
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
@@ -1166,7 +1215,10 @@ def cures(root, job, unit=None):
     if wood:          # what nobody asked for gives way first, and the load last of all
         if bad and out and all(r["name"].startswith(("strength", "buckling")) or ": " in r["name"] for r in bad):
             note = (f"No shape sawn from one board of {material(m['spec']['material'])[:1].lower() + material(m['spec']['material'])[1:]} that was tried holds this as it is asked for. " + note).strip()
-        return sorted(out, key=lambda f: (not f["set"].keys() & {"material", "grain"}, bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
+        mine = lambda f: not f["set"].keys() & {*loads} and not any(by[k]["source"] == "stated" for k in f["set"] if k in by and k != "material")
+        if any(mine(f) for f in out):          # a change to our own guess or to the wood holds it: nobody is asked for less of what they wanted
+            out = [f for f in out if f.get("result") == "verified" and not f["set"].keys() & {*loads}]
+        return [{**f, "rank": n} for n, f in enumerate(sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])))], note
     return sorted(out, key=lambda f: f["change"]), note
 
 

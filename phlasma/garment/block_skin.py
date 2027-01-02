@@ -152,6 +152,21 @@ class Skin:
         wind = np.sign((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
         self.wind = np.sign(np.bincount(pid[F[:, 0]], wind, minlength=len(meshes)))[pid]
 
+    def near_seam(self, piece=None, uv=None, reach=0.012):
+        """how near each point (pattern metres, every drawn point when uv is None) is to a seam of its own piece: 1 on the stitched edge, 0 from `reach` inwards. An edge that is
+        sewn lies pressed into its seam and an edge that is turned stands free, so the picture lights the two differently"""
+        from scipy.spatial import cKDTree
+        out = np.zeros(self.N if uv is None else len(uv))
+        R = self.rim[self.sewn[self.rim].all(1)]
+        for i in range(len(self.meshes)) if piece is None else [piece]:
+            own = np.flatnonzero(self.pid == i) if uv is None else np.arange(len(uv))
+            r = R[self.pid[R[:, 0]] == i]
+            if len(r) and len(own):
+                a, b = self.uv[r[:, 0]], self.uv[r[:, 1]]
+                line = np.vstack([a + (b - a) * k for k in np.linspace(0, 1, 9)])
+                out[own] = np.clip(1.0 - cKDTree(line).query((self.uv if uv is None else uv)[own])[0] / reach, 0.0, 1.0)
+        return out
+
     def orient(self, X, centre_y=-0.005):
         P, N = self.S @ X, None
         N = self._normals(P)
@@ -313,15 +328,15 @@ def stitches(skin, P, N, rows, pitch=0.0042, on=0.0029, r=0.00048):
     return (np.vstack(Vs), np.vstack(Ns), np.vstack(Fs), np.concatenate(Ps), np.vstack(Qs)) if Vs else None
 
 
-def write_glb(path, V, F, VN=None, uv=None):
-    """a bare GLB, points in mm, in the order given (trimesh may reorder; the live frames must not)"""
+def write_glb(path, V, F, VN=None, uv=None, seam=None):
+    """a bare GLB, points in mm, in the order given (trimesh may reorder; the live frames must not). seam: one number a point (Skin.near_seam)"""
     V, F = np.asarray(V, np.float32), np.asarray(F, np.uint32)
     blobs = [(F.ravel().tobytes(), {"componentType": 5125, "count": int(F.size), "type": "SCALAR"}, 34963), (V.tobytes(), {"componentType": 5126, "count": len(V), "type": "VEC3", "min": V.min(0).tolist(), "max": V.max(0).tolist()}, 34962)]
     at = {"POSITION": 1}
-    for name, a in (("NORMAL", VN), ("TEXCOORD_0", uv)):
+    for name, a in (("NORMAL", VN), ("TEXCOORD_0", uv), ("_SEAM", seam)):
         if a is not None:
             at[name] = len(blobs)
-            blobs.append((np.asarray(a, np.float32).tobytes(), {"componentType": 5126, "count": len(V), "type": "VEC3" if name == "NORMAL" else "VEC2"}, 34962))
+            blobs.append((np.asarray(a, np.float32).tobytes(), {"componentType": 5126, "count": len(V), "type": {"NORMAL": "VEC3", "_SEAM": "SCALAR"}.get(name, "VEC2")}, 34962))
     off, views, acc = 0, [], []
     for i, (b, a, target) in enumerate(blobs):
         views.append({"buffer": 0, "byteOffset": off, "byteLength": len(b), "target": target})
@@ -359,7 +374,8 @@ def grain_map(path, kind="leather", n=1024, seed=3):
     Image.fromarray(np.uint8(N * 127.5 + 127.5)).save(path, quality=90)
 
 
-STILL = 1.0  # mm the fastest point may still move between the last two frames (1/40 s), and three times what 95 % of them may. Ours
+FRAME_S = 0.025  # seconds between two frames
+STILL = 10.0  # mm a second the fastest point of the cloth may still move, and twice what 95 % of its points may. Ours: left to run on, a vest and a skirt creep at 1 to 4 mm a second in the end (measured 2 Jan 2027), so this is about as still as the solver gets in a reasonable time
 
 
 class Live:
@@ -371,12 +387,16 @@ class Live:
         os.makedirs(root, exist_ok=True)
 
     def still(self):
-        return not self.moves or self.moves[-1] < STILL and self.most[-1] < STILL / 3
+        return not self.moves or self.speed() < STILL and self.most[-1] / FRAME_S < STILL / 2
+
+    def speed(self):
+        """mm a second, the fastest point over the last frame"""
+        return self.moves[-1] / FRAME_S if self.moves else 0.0
 
     def start(self, X, total, **_):
         self.skin.orient(X)
         P, N = self.skin.drawn(X)
-        write_glb(os.path.join(self.root, "cloth.glb"), P * 1000.0, self.skin.faces(), N, self.skin.uv * 1000.0)
+        write_glb(os.path.join(self.root, "cloth.glb"), P * 1000.0, self.skin.faces(), N, self.skin.uv * 1000.0, self.skin.near_seam())
         self.total, self.of, self.done = total, total // self.every + 2, 0
         self.log("drape_start", sim="drape", body=self.body_glb, glb=f"{self.rel}/cloth.glb", of=self.of)
 

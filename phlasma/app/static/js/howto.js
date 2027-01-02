@@ -14,7 +14,7 @@ export class Howto extends Pane {
     this.ask = h('button', { type: 'button', class: 'link', 'aria-haspopup': 'dialog', onclick: () => this.open() }); this.gist = h('span', { class: 'howto-gist' }); this.says = h('span', {});
     this.next = h('button', { type: 'button', class: 'link', text: 'Next place', onclick: () => this.point((this.spot.n + 1) % this.a.spots.length) });
     this.at = h('div', { class: 'howto-at', hidden: true }, h('p', { role: 'status' }, this.says), h('p', { class: 'dim-text', text: 'The mark shows through the part. Turn the part to see where it sits.' }), h('p', { class: 'howto-ways' }, this.next, h('button', { type: 'button', class: 'link', text: 'Take the mark away', onclick: () => { this.unmark(); this.ask.focus(); } })));
-    this.el = h('div', { class: 'howto' }, h('p', {}, this.ask, this.gist), this.at);
+    this.el = h('div', { class: 'howto' }, this.line = h('p', { hidden: true }, this.gist), this.at); // the button itself stands beside the files
     this.told = h('p', { class: 'sr', role: 'status' }); this.d.append(this.told); // the page's own voice is silent behind an open window
     this.d.addEventListener('close', () => { clearInterval(this.tick); this.tick = 0; });
   }
@@ -23,12 +23,13 @@ export class Howto extends Pane {
   /** a finished version comes on screen, with what is known of how to make it */
   take(v) {
     if (this.id === v.id && this.d.open) return; this.unmark(); if (this.d.open) this.d.close();
-    this.el.classList.remove('held'); this.id = v.id; this.v = v; this.set(v.howto || null);
+    this.id = v.id; this.v = v; this.set(v.howto || null);
   }
   set(a) {
     const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
-    if (on(a)) this.el.classList.add('held'); this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
-    this.gist.textContent = a.state === 'done' ? regroup(a.headline) : a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
+    this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
+    this.gist.textContent = a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
+    this.line.hidden = !this.gist.textContent;
     if (this.d.open) { this.draw(); if (done) this.told.textContent = a.state === 'done' ? regroup(a.headline) : a.why || ''; if (document.activeElement === document.body) this.d.querySelector('.dlg-head button').focus(); }
   }
   async look() {
@@ -66,6 +67,7 @@ export class Howto extends Pane {
   answer(a) {
     const sec = (t, ...kids) => h('section', {}, h('h2', { text: t }), ...kids), list = (l, tag = 'ul') => h(tag, { class: 'todo' }, l.map((x) => h('li', { text: regroup(x) }))), files = a.files.map((f) => ({ ...f, about: regroup(f.about), says: a.label })), { row } = shelf(this.id, a.given ? this.v.files || [] : files, !a.given), rows = (l) => h('ul', { class: 'files' }, l.map(row));
     const mine = (this.v.files || []).filter((f) => a.given && (['cut', 'print'].includes(f.group) || f.group === 'send' && /\.pdf$/.test(f.path))), own_ = mine.length > 4 ? mine.filter((f) => f.group !== 'send').slice(0, 4) : mine;
+    const sheets = (this.v.files || []).filter((f) => f.group === 'send' && /\.pdf$/.test(f.path));
     const main = files.filter((f) => f.group !== 'more'), more = files.filter((f) => f.group === 'more');
     const at = (q) => files.find((f) => f.group === 'cut' && f.label.startsWith(`${q.name}, `)), own = new Set(a.setups.map(at).filter(Boolean)), loose = main.filter((f) => !own.has(f)), shots = a.setups.map(() => h('div', { class: 'setup-pic' })); if (shots.length) shootSetups(this.v, a.setups, shots);
     const say = (k, x) => h('div', {}, h('dt', { text: k }), h('dd', {}, x)), same = new Map(); for (const t of a.tools) same.set(t.source, [...(same.get(t.source) || []), t.name]);
@@ -75,11 +77,12 @@ export class Howto extends Pane {
       a.spots.length ? sec(a.spots.length === 1 ? 'The place' : 'The places', h('ol', { class: 'f-rows howto-spots' }, a.spots.map((s, n) => h('li', {}, h('span', { text: regroup(s.text) }), h('button', { type: 'button', class: 'f-kind', onclick: () => this.point(n), 'aria-label': `Show on the part: ${s.text}`, text: 'Show on the part' })))), a.more_spots ? h('p', { class: 'f-say', text: `${plural(a.more_spots, 'more place')} like these ${a.more_spots === 1 ? 'isn’t' : 'aren’t'} listed.` }) : null) : null,
       a.suggest.length ? sec('What you can do', list(a.suggest)) : null,
       a.start?.length ? sec('Start from', ...[...a.start.reduce((m, s) => m.set(s.name, [...(m.get(s.name) || []), s]), new Map())].map(([name, l]) => h('div', { class: 'howto-start' }, h('p', { text: regroup(name) }), ...l.map((s) => h('p', { class: 'f-say', text: regroup(`${s.qty > 1 ? `${s.qty} × ` : ''}${s.spec}`) }))))) : null,
-      a.steps.length ? sec('What to do', list(a.steps, 'ol')) : null,
+      a.steps.length ? sec(this.v.module === 'garment' ? 'Sewing order' : 'What to do', list(a.steps, 'ol')) : null,
       a.machine ? sec('Machine', h('p', { text: regroup(a.machine.name) }), h('p', { class: 'f-say', text: regroup(a.machine.source) })) : null,
       own_.length ? sec('Files for this', rows(own_)) : null, a.given && !a.start?.length || a.result === 'parts' ? h('p', { class: 'f-say howto-label', text: 'The full shopping list is with the files.' }) : null,
       ...a.setups.map((q, n) => sec(a.setups.length > 1 ? `Setup ${n + 1}: ${q.name.toLowerCase()} up` : 'Setup', shots[n], h('dl', { class: 'setup' }, say('Stock', `${regroup(q.stock)}, left to right, front to back, height`), say('Zero', regroup(q.zero)), say('Side up', regroup(q.up)), say('Hold it', regroup(q.hold)), say('Cutters, in order', h('ol', {}, q.cutters.map((x) => h('li', { text: regroup(x) }))))), at(q) ? rows([at(q)]) : null)),
-      loose.length ? sec('Files to save', h('p', { class: 'f-say', text: a.label }), rows(loose)) : own.size ? h('p', { class: 'f-say howto-label', text: a.label }) : null,
+      a.result === 'turn' && !a.given && sheets.length ? sec('The drawing', h('ul', { class: 'files' }, sheets.map(shelf(this.id, this.v.files).row))) : null, // whoever turns it reads this first, and the program after it
+      loose.length ? sec(a.result === 'turn' && !a.given ? 'The lathe program' : 'Files to save', h('p', { class: 'f-say', text: a.label }), rows(loose)) : own.size ? h('p', { class: 'f-say howto-label', text: a.label }) : null,
       a.by_hand.length ? sec(a.setups.length ? 'After the machine' : 'Do by hand', list(a.by_hand, 'ol')) : null,
       a.tools.length && !a.setups.length ? sec('Cutters', ...[...same].map(([source, names]) => h('div', {}, h('p', { class: 'f-say', text: source === 'Yours' ? 'These are from your own list.' : 'The program was made for these. They are assumed, so check that you have them.' }), h('ul', { class: 'todo' }, names.map((n) => h('li', { text: n })))))) : null,
       a.also === 'cnc3' ? sec(a.result === 'mill' ? 'A program for the machine' : 'Another way', h('p', { class: 'f-say', text: `${a.result === 'mill' ? 'A computer-controlled mill needs one.' : 'It can be milled as well.'} Working out the program takes minutes, and its answer takes the place of this one.` }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true, 'cnc3'), text: 'Work out a milling program' }))) : a.also === 'turn' ? sec('A program for the lathe', h('p', { class: 'f-say', text: 'A computer-controlled lathe needs one. Working out the program can take a minute, and its answer takes the place of this one.' }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true, 'turn'), text: 'Work out a lathe program' }))) : a.also === 'p3' ? sec('A file for your laser', h('p', { class: 'f-say', text: 'With the width of the laser’s own cut allowed for, as the xTool P3 takes it.' }), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true, 'p3'), text: 'Work out the laser file' }))) : a.second ? sec('Another way', h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', onclick: () => this.begin(true), text: 'Go back to the first answer' }))) : null,

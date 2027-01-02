@@ -28,7 +28,9 @@ const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{\?\w+:[^}]+\}|\{
 export const inWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 /** what an amount feels like, said right after it in the sentence */
 const LOADS = ['force_n', 'radial_load_n', 'load_n'];
-export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 && /^lb/.test(as || '') ? ` (${num(Number((v / 4.448 / 0.1016).toPrecision(2)))}\u00a0lb on a 4\u00a0in handle)` : k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
+export const feel = (k, v, as, arm) => (k === 'hand_torque_nm' && v > 0 ? ` (${push(v, as, arm)})` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
+/** a turning force as a push: on the handle the part has (`arm` mm from the screw), or before there is one on a plain lever */
+const push = (v, as, arm) => { const lb = /^lb/.test(as || ''), m = (arm || (lb ? 101.6 : 100)) / 1000, f = v / m / (lb ? 4.448 : 9.81); return `${num(Number(f.toPrecision(f < 1 ? 1 : 2)))}\u00a0${lb ? 'lb' : 'kg'} ${arm ? 'on one end of its handle' : lb ? '4\u00a0in from the screw' : '10\u00a0cm from the screw'}`; };
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {
@@ -101,7 +103,7 @@ const MEANS = {
   n_frame: 'How many times the load the frame could take before it stays bent.', design_factor: 'How many times the torque the teeth, keys and shafts could take before they stay bent. Wear of the tooth faces has a margin of its own.', yield_factor: 'How many times the pressure it could take before it stays bent.', safety_factor: 'How many times the load it could take before it stays bent.', strength_factor: 'How many times the load the screw could take before it stays bent.', margin: 'How many times more turning force the motor must have than lifting needs.', required_margin: 'How many times more turning force the motors must have than the move needs.',
 };
 const FEEL = {
-  'N m': (v) => (v <= 8 ? `${num(v)} N m is ${v < 1 ? 'a fingertip twist' : v < 3 ? 'a light twist of the wrist' : 'a firm pull'}: ${num(Number((v / 9.81 / 0.1).toPrecision(2)))} kg on the end of a 10 cm handle.` : `${num(v)} N m is ${num(Number((v / 9.81 / 0.5).toPrecision(2)))} kg hanging from a half-metre spanner.`),
+  'N m': (v, arm) => (v <= 8 ? `${num(v)} N m is ${v < 1 ? 'a fingertip twist' : v < 3 ? 'a light twist of the wrist' : 'a firm pull'}: ${push(v, '', arm)}.` : `${num(v)} N m is ${num(Number((v / 9.81 / 0.5).toPrecision(2)))} kg hanging from a half-metre spanner.`),
   N: (v) => (v >= 5 ? `${num(v)} N is the weight of about ${num(Number((v / 9.81).toPrecision(2)))} kg.` : ''), MPa: (v) => (v ? `${num(v)} MPa is ${num(v * 10)} bar. A car tyre holds about 2.4.` : ''),
 };
-export const means = (i, v) => [i.hint || i.help || MEANS[i.key], typeof v === 'number' && i.type !== 'choice' && scaleOf(i) === 1 ? FEEL[i.unit]?.(v) : ''].filter(Boolean).join(' ');
+export const means = (i, v) => [i.hint || i.help || MEANS[i.key], typeof v === 'number' && i.type !== 'choice' && scaleOf(i) === 1 ? FEEL[i.unit]?.(v, i.arm_mm) : ''].filter(Boolean).join(' ');

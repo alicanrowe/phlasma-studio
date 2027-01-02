@@ -9,7 +9,7 @@ import math
 
 from ..grain import AXES, at_angle
 from ..matdb import MATERIALS
-from ._build import AX, arm_end, bar, BAR_T, bend, SHEET_T, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
+from ._build import AX, arm_end, bar, BAR_T, bend, SHEET_T, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, ruler, NEXT, BAR_W, BAR_W_IN, family, faces, process_ok, sheet_r, thick
 
 LEG_MIN = 3.0          # mm, the thinnest leg or rib of a milled bracket. MY CHOICE: two to four times what shops quote as the least they can cut in aluminium (0.8 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining), so it is clamped and milled without care
 WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about the thinnest board a joiner would screw through. MY CHOICE
@@ -93,6 +93,7 @@ def _stout(spec, mat, along, reach, width):
 
 
 def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
+    up = lambda x: UP(x, ruler(spec))          # an open size lands on a whole millimetre, or an eighth of an inch
     first, A, B = _legs(p, spec)
     a, b = A[0].k, B[0].k
     w = 3 - a - b
@@ -152,14 +153,14 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
         p.params[r] = pinned[0][1]["value_mm"]
     soft = not sheet and not pinned and not asked
     if soft:
-        p.let(r, MAX(3.0, MIN(WOOD_R if wood else FAR, UP(K(0.5, MAX(tA, tB))))))
+        p.let(r, MAX(3.0, MIN(WOOD_R if wood else FAR, up(K(0.5, MAX(tA, tB))))))
     inA = [f for f in A if f.coord(b) is not None]          # faces of leg A with a known height
     gap = S(K(2, r), K(2.5, tA), CLR) if sheet else S(r, CLR)          # a bend needs its holes further off
     if pb is None:          # the corner goes just past leg A's screws, on the side that leaves the inside of the L free
         if not inA:
             raise No("neither leg says where the other one is")
         side = MAX(*[S(sb * f.coord(b), max(f.span(b)[1], f.span(b)[0] * -1, max(abs(q[f.uv.index(b)]) for q in f.pts) + f.head / 2)) for f in inA])
-        pb = K(sb, UP(S(side, tB, gap)))
+        pb = K(sb, up(S(side, tB, gap)))
         for f in B:
             if f.f is None:
                 f.set(b, pb, "height of this face not stated; placed just clear of the screws on the fixed leg")
@@ -167,13 +168,13 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
         if f.f is None:
             f.set(a, pa, "plane not stated; on the fixed face")
         if f.coord(b) is None:
-            f.set(b, K(-sb, S(K(-sb, pb), UP(S(tB, gap, max(_out(g, b) for g in A if g.coord(b) is None))))), "height not stated; placed just clear of the other leg")
+            f.set(b, K(-sb, S(K(-sb, pb), up(S(tB, gap, max(_out(g, b) for g in A if g.coord(b) is None))))), "height not stated; placed just clear of the other leg")
     outA = max([_out(g, a) for g in B if g.coord(a) is None] or [0])          # faces that share an unknown place keep one centre
     for f in B:
         if f.f is None:
             f.set(b, pb, "plane not stated; on the same face as the rest of its leg")
         if f.coord(a) is None:
-            f.set(a, K(-sa, S(K(-sa, pa), UP(S(tA, gap, outA)))), "distance from the fixed face not stated; the nearest place its screws clear the corner")
+            f.set(a, K(-sa, S(K(-sa, pa), up(S(tA, gap, outA)))), "distance from the fixed face not stated; the nearest place its screws clear the corner")
     now = p.now
     for f in B:          # leg B must lie on the part's side of the fixed face
         if -sa * (now(f.coord(a)) - now(pa)) <= 0:
@@ -226,12 +227,14 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
         across = float(full["eq"])
         p.never(f"its stated size of {across:g} mm along {AX[w]}: what sits on it needs more", S(whi, N(wlo), -across))
     else:
-        across = MAX(S(UP(MAX(S(whi, N(wlo)), min(max(WIDE, UP(reach / SLIM)), full.get("max", FAR)))), ew), *([float(full["min"])] if "min" in full else []))
+        across = MAX(S(up(MAX(S(whi, N(wlo)), min(max(WIDE, up(reach / SLIM)), full.get("max", FAR)))), ew), *([float(full["min"])] if "min" in full else []))
+        if sheet and bar(spec):          # flat bar, in a width it is sold in
+            across = NEXT(across, BAR_W_IN if spec.get("grid") == "in" else BAR_W)
         if "max" in full:
             across = MIN(across, float(full["max"]))
             p.never(f"its largest size of {full['max']:g} mm along {AX[w]}: what sits on it needs more", S(whi, N(wlo), -float(full["max"])))
     wlo, whi = S(c, K(-0.5, across)), S(c, K(0.5, across))
-    even = lambda k: (lambda x: x) if {"eq", "max"} & set(size.get(AX[k], {})) or (arm and k == a) else UP          # a leg whose length is stated ends there: rounded up, 8 in would already be too long
+    even = lambda k: (lambda x: x) if {"eq", "max"} & set(size.get(AX[k], {})) or (arm and k == a) else up          # a leg whose length is stated ends there: rounded up, 8 in would already be too long
     far_a = S(pb, K(qa, S(even(b)(K(qa, S(_far(A, b, qa, 0.0), N(pb)))), eA)))          # both legs are whole from the outside of the corner
     far_b = S(pa, K(qb, even(a)(K(qb, S(_far(B, a, qb, 0.0), N(pa))))))
     if arm:          # the leg ends where the request says: measured from the fixed face
@@ -283,7 +286,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
     free += [S(K(qb, S(f.coord(a), N(pa))), N(_headroom(f, a)), N(tA) if qb == -sa else 0) for f in B if f.kind != "pad"]
     rr = r if not free or not soft else p.let("r_in", MAX(0, MIN(r, *free)))
     if ribs == 1 and milled and not wood and soft:          # beside one rib the cutter comes from the side, half the width deep
-        rr = p.let("r_in", MAX(0, MIN(MAX(r, UP(K(0.5 / CUTTER, S(whi, N(wlo))))), *free)))
+        rr = p.let("r_in", MAX(0, MIN(MAX(r, up(K(0.5 / CUTTER, S(whi, N(wlo))))), *free)))
     if not sheet and not soft and free:
         p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
     seat = None
@@ -310,7 +313,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
     if ribs:
         # legs measured from the outside of the corner, so what is seen of them beyond the other leg is whole too
         qx, qy = -sa if inside else qb, -sb if inside else qa
-        la_, lb_ = UP(K(g[0], K(qa, S(far_a, N(pb))))), UP(K(g[1], K(qb, S(far_b, N(pa)))))
+        la_, lb_ = up(K(g[0], K(qa, S(far_a, N(pb))))), up(K(g[1], K(qb, S(far_b, N(pa)))))
         midA, midB, inA_, inB_ = S(pa, K(qx / 2, tA)), S(pb, K(qy / 2, tB)), S(pa, K(qx, tA)), S(pb, K(qy, tB))
         tipA, tipB = S(pb, K(qa, la_)), S(pa, K(qb, lb_))
         pts = [[midA, midB], [midA, tipA], [inA_, tipA], [tipB, inB_], [tipB, midB]]
@@ -319,9 +322,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
             p.let(tg, MAX(tA, tB))
         elif milled and own:          # the height of the triangle over its long side
             x, y = S(lb_, N(tA)), S(la_, N(tB))
-            p.let(tg, MAX(least, UP(f"({x} * {y} / sqrt({x} * {x} + {y} * {y}) / {RIB_TALL})")))
+            p.let(tg, MAX(least, up(f"({x} * {y} / sqrt({x} * {x} + {y} * {y}) / {RIB_TALL})")))
         if cut:          # between two gussets the cutter comes from the front or from above, whichever is less deep
-            p.let("r_rib", MAX(3.0, UP(K(1 / CUTTER, MIN(S(lb_, N(tA)), S(la_, N(tB)))))))
+            p.let("r_rib", MAX(3.0, up(K(1 / CUTTER, MIN(S(lb_, N(tA)), S(la_, N(tB)))))))
         if ribs == 2:
             p.poly("gusset_1", w, tri, (wlo, S(wlo, tg)))
             p.poly("gusset_2", w, tri, (S(whi, N(tg)), whi))

@@ -226,6 +226,20 @@ def gauge(spec, i):
     return m[1] if m and (m[1] in SCREWS or m[1] in LAGS) else None
 
 
+def pilot(name):
+    """(mm, as a drill is sold) of the hole drilled into a softwood stud for a wood screw or a lag screw, or None. Wood Handbook, chapter 8 (treesearch/62253, read 2 Jan 2027): about 70 % of the core of the thread in
+    softwood, and the core averages two thirds of the shank; for a lag screw 60 % of the shank, which is in its ranges for both the light and the denser softwoods. To the nearest 1/64 in or half millimetre"""
+    d = 0.6 * LAGS[name][0] if name in LAGS else 0.7 * 2 / 3 * SCREWS[name] if name in SCREWS else None
+    if d is None:
+        return None
+    if name.endswith("mm"):
+        v = round(2 * d) / 2
+        return v, f"{v:g} mm"
+    n = round(d / 25.4 * 64)
+    k = math.gcd(n, 64)
+    return 25.4 * n / 64, f"{n // k}/{64 // k} in"
+
+
 def holds(name, length, grip, gap):
     """(N one screw of this length may carry pulled out of a softwood stud, mm of its thread that is in the stud), by the NDS. `grip` mm of it are in the part, `gap` in what stands before the stud"""
     lag = name in LAGS
@@ -337,6 +351,13 @@ def moves(spec, n):
         if up:
             out.append(("size_mm.y", t, up, put("size_mm.y", "size_mm.y", "context.board")))
     return out
+
+
+def tougher(spec):
+    """("white_oak",) when that is harder to pull apart across the grain than the wood that was asked for, by the same table: the one sold nearly everywhere. MY CHOICE of wood"""
+    from .matdb import MATERIALS
+    across = lambda k: MATERIALS[k]["grain"]["tension_across"]
+    return ("white_oak",) if solid(spec) and across("white_oak") > 1.1 * across(spec["material"]) else ()
 
 
 def unsettle(spec):

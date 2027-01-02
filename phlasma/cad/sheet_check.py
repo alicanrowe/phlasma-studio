@@ -53,7 +53,7 @@ def gather(notes):
         if "also" in n:          # "2\u00d7 5": the second place the same view shows that thickness
             ax, *c = n["also"].split()
             c = [float(x) for x in c]
-            if _says(t, c) and re.match(r"2\u00d7 ", t):
+            if _says(t, c) and ("sheet" in n or re.match(r"2\u00d7 ", t)):          # a bent sheet has one thickness and says it once
                 out["sizes"].append({"axis": AXES.index(ax), "at": c, "dia": False, "text": t})
             else:
                 out["wrong"].append(t)
@@ -68,13 +68,16 @@ def gather(notes):
         for k in ("holes", "arcs", "bevels"):
             if k in n:
                 P = [[float(x) for x in q.split()] for q in n[k].split(";")]
-                out[k].append({"axis": P[0], "at": P[1:], "text": t})
+                out[k].append({"axis": P[0], "at": P[1:], "text": t, **({"sheet": float(n["sheet"])} if k == "arcs" and "sheet" in n else {})})
         m = re.search(rf"equally spaced on \u00d8({NUM})", t)
         if "ring" in n and m:
             c = [float(x) for x in n["ring"].split()]
             if abs(float(m[1]) - c[3]) < NEAR:
                 out["rings"].append(c[:3])
         out["free"] |= "free" in n and "STEP" in t
+    for a in out["arcs"]:          # a bend names its inside radius: the outside is that and the thickness, when the sheet says the thickness
+        if "sheet" in a and any(len(q["at"]) == 2 and abs(abs(q["at"][1] - q["at"][0]) - a["sheet"]) < NEAR for q in out["sizes"]):
+            a["text"] += "".join(f" R{float(x) + a['sheet']:.3f}" for x in re.findall(rf"R({NUM})", a["text"]))
     return out
 
 
@@ -290,7 +293,7 @@ def _bottom(f, h, known, every):
     if not known or h["kind"] != "CYLINDER" or h["turn"] < 6.2 or h["out"] or abs(float(h["n"] @ f["n"])) < 0.9999:
         return False
     deep = h["ends"][1] - h["ends"][0]
-    return any(abs(float(x) - deep) < NEAR for q in every("holes", h) for x in re.findall(rf"({NUM}) deep", q["text"]))
+    return any(abs(float(x) - deep) < NEAR for q in every("holes", h) for x in re.findall(rf"({NUM})\]? (?:deep|of wood left)", q["text"]))
 
 
 def _apart(pts, n=None):

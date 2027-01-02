@@ -52,7 +52,8 @@ export class Pane {
 }
 
 export class Files extends Pane {
-  constructor() { super('files', 'Files for this part'); }
+  /** how(view): the window that says how to make this part, when there is one: the steps stand there and not here as well */
+  constructor(how = () => null) { super('files', 'Files for this part'); this.how = how; }
   open(view, saved = false, extra = 0) {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
     const { link, row } = shelf(view.id, view.files);
@@ -64,11 +65,12 @@ export class Files extends Pane {
     if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.', send.some((f) => /tooth outline/i.test(f.label)) && 'DXF is the tooth outline, for reference: have the teeth hobbed or wire cut.'].filter(Boolean).join(' '), byPart(send)));
     const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
+    const make = this.how(view);
     this.top.textContent = bad ? 'Files from a version that fails' : cloth ? 'Files for this garment' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
     this.body.replaceChildren(...[
       h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check, so don’t make it from these.') : null, h('a', { class: bad ? 'line' : 'solid', href: api.zip(view.id), download: '', autofocus: true, text: bad ? 'Save them to look at' : 'Save them all' }), h('p', { class: 'f-say', text: `${plural((view.packed || view.files.length) + extra, 'file')} in one folder${bad ? '. There is no cutting file in it, and nothing for a shop.' : extra || view.howto?.files?.length ? ', with the ones from “How to make it”.' : ', sorted as below.'}` }))),
       ...made, shop,
-      left.length && !bad ? sec(todo.length ? 'What to do' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
+      left.length && !bad && make ? h('section', {}, h('div', { class: 'f-head' }, h('h2', { text: 'How to make it' }), h('button', { type: 'button', class: 'link', 'aria-haspopup': 'dialog', onclick: () => { this.d.close(); make.open(); }, text: cloth ? 'Show the sewing order' : 'Show the steps' })), h('p', { class: 'f-say', text: cloth ? 'Which seam comes first, and what to do with each edge.' : regroup(make.a.headline || '') })) : left.length && !bad ? sec(todo.length ? 'What to do' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
       proof.length ? sec(bad ? 'What fails, and why' : 'Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
       more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More formats' }), h('p', { class: 'f-say', text: 'The same things again, for other programs.' }), byPart(more), h('p', { class: 'f-say' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')) : null].filter(Boolean));
     this.body.querySelector('.f-more')?.addEventListener('toggle', () => this.edge());
@@ -92,7 +94,7 @@ export function family(runs) {
 }
 export const familyOf = (runs, id) => [...family(runs).values()].find((l) => l.some((r) => r.id === id)) || [];
 /** what a version is: its number, where it came from when that isn't the one before, and what was changed */
-export const versionName = (r) => regroup(r.label);
+export const versionName = (r) => (r.label === 'First version' && r.fixed ? cap(regroup(r.fixed)) : regroup(r.label));
 export function versionFrom(l, r) { const n = l.indexOf(r), q = l.findIndex((x) => x.id === r.parent), p = q >= 0 ? q : (r.from_version || 0) - 1; return p >= 0 && p !== n - 1 ? `from version ${p + 1}` : ''; }
 
 const at = (r) => { const w = when(r.created); return w.day === 'Today' ? w.time : `${w.day === 'Yesterday' ? 'yesterday' : w.day} at ${w.time}`; };
@@ -128,8 +130,8 @@ export class Wall {
     this.el = h('main', { class: 'parts', id: 'main' }, h('div', { class: 'parts-head' }, h('h1', { text: 'Earlier parts' }), h('search', {}, this.q)), this.count, this.ul, this.cut);
     this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); this.show(e.target, e.target.run); } }, { rootMargin: '300px' });
   }
-  /** the photograph when there is one or one can be taken; the sketch when there is none, or while it is being taken */
-  show(el, { show, top }) { if (!show) { lines(el, top); return; } if (!show.thumb) lines(el, show); picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
+  /** the photograph when there is one or one can be taken, and nothing until it is there: lines would pass for the part. The sketch only when there is no photograph to take */
+  show(el, { show, top }) { if (!show) { lines(el, top); return; } picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
   open(runs) { this.q.value = ''; this.load(runs); this.q.focus({ preventScroll: true }); clearInterval(this.t); this.t = setInterval(() => { if (!this.el.isConnected) return clearInterval(this.t); api.runs().then((r) => this.load(r)).catch((e) => { this.count.textContent = e.message; }); }, 4000); }
   load(runs) { const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.label, r.unchecked, r.thumb])); if (sig === this.sig && this.ul.childNodes.length) return; this.sig = sig; this.runs = runs; this.list(); }
   list() {
@@ -142,7 +144,7 @@ export class Wall {
   }
   title(top) { return cap(regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', '))); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
-  apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
+  apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
     const pic = h('span', { class: 'pic' }); pic.run = { show, top }; if (show?.thumb) this.show(pic, pic.run); else this.see.observe(pic);

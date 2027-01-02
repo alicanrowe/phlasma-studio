@@ -16,7 +16,7 @@ ONE = {  # files with a name of their own -> (part, group, label, about)
     "pattern.dxf": ("Pattern pieces", "cut", "DXF pattern to cut", "Every piece at full size, in mm, for a laser or knife cutter. Cut lines, stitch lines and marks are on layers of their own."),
     "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "The same pieces at full size, black on white."),
     "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render."),
-    "assembly.step": ("Made parts, in place", "send", "STEP made parts in place", "Every part you make, named and in its place. Bought parts aren't in it."),
+    "assembly.step": ("Whole assembly", "send", "STEP made parts in place", "Every part you make, named and in its place. Bought parts aren't in it."),
     "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
     "sealed_record.json": ("Check data", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
 KIND = {  # ending -> (group, label, about)
@@ -70,12 +70,16 @@ def files(v):
         elif f["name"] in ("pattern.pdf", "pattern-letter.pdf", "pattern-a4.pdf"):
             n, size = f.get("sheets"), {"letter": "US Letter"}.get(f.get("paper"), f.get("paper") or "A4")
             part, group, label, about = "Pattern pieces", "print", f"PDF pattern to print at home, {n} {size} sheets" if n else "PDF pattern to print at home", f"Full size on {size} paper, to tape together. Print at 100%, then measure the square on the first sheet."
+            if v.get("verb") == "make":
+                part, about = v.get("title") or "Part", f"The outline at full size on {size} paper, to tape together and stick on the board. Print at 100%, then measure the square on the first sheet."
         elif f["name"] == "pattern-large.pdf":
             n = f.get("sheets") or 1
             part, group, label, about = "Pattern pieces", "print", f"PDF pattern for a copy shop, {n} {'sheet' if n == 1 else 'sheets'}", f"Full size on {f.get('paper') or 'A0'}, nothing to tape. Ask for it at 100%, then measure the square on it."
         elif v.get("verb") == "make":
             part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
             if ext == ".dxf" and not stem.endswith(".drawing"):
+                if v.get("way") == "turn":          # an older run wrote one: a laser can't make a part that is turned from bar
+                    continue
                 group, label, about = "cut", "DXF cutting file", "The flat sheet before bending, at full size, in mm, for a laser or waterjet. The bend lines are on a layer of their own: don\u2019t cut them." if any(str(t).startswith("Bend ") for t in v.get("todo") or []) else "The outline at full size, in mm, to print and stick on the board as a pattern to saw along. Crosses and dashed lines show the holes." if v.get("way") == "saw" or wooden(v) else "The outline at full size, in mm, to print and stick on the plate, or for a waterjet." if v.get("way") == "mill" else "The outline at full size, in mm, for a laser, waterjet or router."
                 label = "DXF pattern, full size" if v.get("way") == "saw" else label
             elif ext == ".stl" and now == "fdm":
@@ -97,7 +101,8 @@ def files(v):
         lacks = _lacks(v, part) if group == "cut" else ""
         out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "Check data", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
-    rank = lambda f: next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
+    first = {"PDF drawing": -1} if v.get("way") == "turn" else {}          # whoever stands at a lathe reads the drawing; the solid is for the program
+    rank = lambda f: first.get(f["label"]) or next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
     return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("Made parts, in place", "Proof", "Check data", "To buy"), order[f["part"]], rank(f)))
 
 
@@ -230,7 +235,7 @@ def report(root):
         found = found if isinstance(found, list) else found.get("findings") if isinstance(found, dict) else None
         page = R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), unchecked=v.get("unchecked"), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))
         bits = re.split(r"(<style.*?</style>|<script.*?</script>|<[^>]*>)", page, flags=re.S)          # an apostrophe is printed curly; what is inside a tag is left alone
-        return "".join(x if k % 2 else re.sub(r"(?<=[A-Za-z])(?:'|&#x27;|&#39;)(?=[a-z\s.,;:)]|$)", "\u2019", x) for k, x in enumerate(bits))
+        return "".join(x if k % 2 else R.readable(re.sub(r"(?<=[A-Za-z])(?:'|&#x27;|&#39;)(?=[a-z\s.,;:)]|$)", "\u2019", x)) for k, x in enumerate(bits))
     except (ImportError, KeyError, TypeError, ValueError, OSError, AttributeError) as e:
         import sys
         print(f"report of {os.path.basename(root)}: {e!r}", file=sys.stderr, flush=True)

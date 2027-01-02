@@ -9,11 +9,14 @@ phlasma.request.parse takes only what it knows and names the rest; it stays that
 A number is never left out. Nothing here guesses one: a value left open is None in the job, and make_spec.resolve refuses to build until it is filled."""
 import re
 
+from .looks import MORE
+
 UNIT = r"(?:mm|cm|m|in|inch(?:es)?|ft|\"|n|kn|kg|lbs?|pounds?|newtons?|kilos?)"
 # ---------------------------------------------------------------- words that don't change the part
 LOOKS = r"nice|nicer|cute|pretty|beautiful|lovely|elegant|sleek|modern|rustic|classy|fancy|handsome|attractive|cool|awesome|great|perfect|tidy|neat|stylish|minimalist|discreet|unobtrusive|cheap|inexpensive|affordable|funky|little|small|tiny|big|large"
 STRONG = r"very strong|really strong|strong|sturdy|heavy[- ]duty|heavy|robust|solid-looking|beefy|tough"
 COLOUR = r"black|white|grey|gray|red|blue|green|yellow|orange|purple|pink|brown|silver|matte|matt|glossy|shiny"
+WOODS = "oak, ash, walnut, maple, cherry, beech, birch, hickory, mahogany, teak, poplar, pine, fir, spruce, cedar and birch plywood"
 WOOD = r"wooden|wood|timber|solid oak|oak|walnut|pine|ash|birch|beech|cherry|maple|mahogany|teak|bamboo|cedar|spruce|poplar|elm|chestnut|plywood|ply|mdf|chipboard|glass|marble|granite|slate|stone|ceramic|porcelain|leather|wicker"
 THINGS = r"shel(?:f|ves)|shelving|table|tabletop|desk|bench|workbench|worktop|countertop|door|wall|post|beam|board|cabinet|cupboard|drawer|wardrobe|bookcase|bookshelf|furniture|frame|chair|stool|bed|fence|gate|mirror|picture|floor|panel|panelling|cladding|stud|joist|rail|handrail|pole|rod|dowel|handle|sign|box|unit|sideboard|mantel|mantelpiece|stair|stairs|lid|top"
 PLACES = r"garage|workshop|kitchen|bathroom|bedroom|living room|hallway|basement|cellar|attic|loft|studio|office|garden shed|shed|pantry|nursery"
@@ -150,9 +153,14 @@ def question(w, why, t):
     m = re.match(r"material (.+)", w)
     at = _find(m[1] if m else w, t)
     name = m[1] if m else w
-    if re.fullmatch(WOOD, name, re.I):
-        return ("Which wood should it be" if re.fullmatch("wooden|wood|timber", name, re.I) else f"Which material should it be? I have no figures for {_q(name)}. Of the woods") + ("? I have figures for oak, ash, walnut, maple, cherry, beech, pine and birch plywood." if re.fullmatch("wooden|wood|timber", name, re.I) else " I know oak, ash, walnut, maple, cherry, beech, pine and birch plywood.")
-    if m or at and MADE_OF.search(t[:at[0]]) and re.fullmatch(r"[A-Za-z][A-Za-z -]*", w) and not COULD.search(w):
+    of = sorted({v[0] for v in MORE.values() if re.search(rf"\b{re.escape(name)}\b", v[0], re.I)}) if m else []
+    if of:          # a maker's name for a family, such as Inconel: the grade is what is missing
+        name = re.search(re.escape(name), of[0], re.I)[0]
+        return f"Which {name} should it be? I have figures for {'; '.join(of[:-1]) + ' and ' + of[-1] if len(of) > 1 else of[0]}."
+    stuff = re.fullmatch("glass|marble|granite|slate|stone|ceramic|porcelain|leather|wicker", name, re.I)
+    if re.fullmatch(WOOD, name, re.I) and not stuff:
+        return ("Which wood should it be" if re.fullmatch("wooden|wood|timber", name, re.I) else f"Which material should it be? I have no figures for {_q(name)}. Of the woods") + (f"? I have figures for {WOODS}." if re.fullmatch("wooden|wood|timber", name, re.I) else f" I know {WOODS}.")
+    if m or stuff or at and MADE_OF.search(t[:at[0]]) and re.fullmatch(r"[A-Za-z][A-Za-z -]*", w) and not COULD.search(w):
         return f"Which material should it be? I have no figures for {_q(name)}, but I do for aluminium, steel, stainless, brass, oak, birch plywood and the plastics people print with."
     m = re.match(r"(\d+) holes on a ([\d.]+) x ([\d.]+) pattern", w)
     if m:

@@ -29,6 +29,9 @@ def drills(m):
 # (uk.rs-online.com 4243380 and its neighbours) and 15 from bmsteel.co.uk/15mm-bright-round-bar. Aluminium: the stock list at 1stchoicemetals.co.uk/category/aluminium/round-bar
 # (metric sizes, and the inch ones over 40). Read from those pages on 1 Jan 2027. Other metals: no list was read, so the size is given as "at least".
 BARS = {"steel": (6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 45, 50), "aluminium": (10, 12, 15, 20, 25, 30, 40, 44.45, 50.8, 57.15, 63.5, 69.85, 76.2, 82.55, 88.9, 101.6, 114.3, 127, 139.7, 152.4, 177.8, 203.2)}
+# The same for a part in inches, inches: sizes that stand both under "Aluminum Rounds, 6061-T6511" (page 6-20) and under "Cold Finished - Rounds", 1018 steel (pages 1-3 to 1-6), of the Alro Metals Guide
+# (alro.com/resources/webresources/alrocom/metalsguidecatalog/pdfs/Alro-Metals-Guide-FULL.pdf, read 2 Jan 2027). Its sixteenths and its sizes over 6 in are left out, OUR CHOICE
+BARS_IN = (0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2, 2.125, 2.25, 2.375, 2.5, 2.625, 2.75, 2.875, 3, 3.25, 3.5, 3.75, 4, 4.25, 4.5, 4.75, 5, 5.25, 5.5, 5.75, 6)
 FACING = 3.0          # mm added to a bar's length for sawing and facing both ends, and to each side of a block (ours)
 TURNING = 2.0          # mm added to a bar's diameter when the part's outside is turned true to its bore, 1 mm a side for the skin and the run-out in the chuck (ours)
 SPARE = 10.0          # mm of plate left all round a part that is cut from it, for the clamps and the lead-in of the cut (ours)
@@ -54,9 +57,9 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None, rho=None, turned=False, sold=None):
+def stock(shape, material, thickness=None, rho=None, turned=False, sold=None, inch=False):
     """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is round, else a block. `turned`: the outside is turned all over, so the bar is larger.
-    `sold`: the thickness of the plate to buy, where the caller knows the list it is on"""
+    `sold`: the thickness of the plate to buy, where the caller knows the list it is on. `inch`: bar comes in inch sizes, and is sawn to an eighth of an inch"""
     from .drawing import holes
     from .materials import MATERIALS
     from .sheet import _plain, look
@@ -77,9 +80,9 @@ def stock(shape, material, thickness=None, rho=None, turned=False, sold=None):
         D = max(ext[j] for j in o)
         if abs(ext[o[0]] - ext[o[1]]) < 0.01 * D and any(h["kind"] == "boss" and abs(h["axis"][i]) > 0.999 and abs(h["d"] - D) < 0.02 for h in hs):
             D += TURNING if turned else 0.0
-            got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
-            L = math.ceil(ext[i] + FACING)
-            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, "long": L, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
+            got = next((b for b in ([25.4 * x for x in BARS_IN] if inch and _metal(material) else BARS.get(_metal(material), ())) if b >= D - 0.01), None)
+            L = math.ceil((ext[i] + FACING) / 3.175 - 1e-6) * 3.175 if inch else math.ceil(ext[i] + FACING)
+            return {"shape": "round bar", "say": f"{_plain(got, 3 if inch else 2)} mm across, {_plain(L, 3)} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, "long": L, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
     return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
@@ -138,7 +141,8 @@ def lists(out, buy, todo):
 
 
 def weight(kg):
-    return f"{1000 * kg:.0f} g" if kg < 1 else f"{kg:.3g} kg" if kg < 1000 else f"{kg:.0f} kg"
+    """a part's weight, written one way on the page, the drawing and the shopping list"""
+    return f"{1000 * kg:.1f} g" if kg < 0.00995 else f"{1000 * kg:.0f} g" if kg < 0.9995 else f"{kg:.2f} kg" if kg < 100 else f"{kg:.0f} kg"
 
 
 # ---------------------------------------------------------------- STEP

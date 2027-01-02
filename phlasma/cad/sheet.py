@@ -63,6 +63,9 @@ def width(s, h=TEXT, bold=False):
 INCH = contextvars.ContextVar("inch", default=None)          # a sheet for someone who works in inches: every size in inches, its millimetres in brackets after it
 
 
+WOOD = contextvars.ContextVar("wood", default=False)          # a sheet for a wooden part: a screw head's recess is given by the wood that stays under it, because it may start from a slope
+
+
 def _inch():
     v = INCH.get()
     return os.environ.get(UNITS) == "in" if v is None else v
@@ -88,7 +91,8 @@ def _plain(v, n):
 def _in(v):
     """millimetres as inches: three decimals, or four where a sixteenth needs them"""
     i = float(v) / 25.4
-    return _plain(i, 4 if abs(i * 16 - round(i * 16)) < 1e-3 else 3)
+    n = round(i * 16) / 16
+    return _plain(n, 4) if abs(i - n) < 2.5e-4 else _plain(i, 3)          # 4.76 mm is 3/16 printed to a hundredth
 
 
 def _fraction(v):
@@ -123,7 +127,14 @@ def both(text):
     def one(m):
         v = [float(x) for x in re.split(r" ?[x\u00d7] ?", m[1])]
         return " x ".join(INCH.get() == "wood" and _fraction(x) or _in(x) for x in v) + f" in [{m[1]} mm]"
-    return re.sub(r"(?<![A-Za-z0-9_.\[])(\d+(?:\.\d+)?(?: ?[x\u00d7] ?\d+(?:\.\d+)?)*) mm\b(?![\u00b2\u00b3])", one, str(text))
+    text = re.sub(r"(?<![A-Za-z0-9_.\[])(\d+(?:\.\d+)?(?: ?[x\u00d7] ?\d+(?:\.\d+)?)*) mm\b(?![\u00b2\u00b3])", one, str(text))
+    return re.sub(r"(?<![A-Za-z0-9_.\[])(\d+(?:\.\d+)?) (k?g)\b(?!/)", lambda m: f"{pounds(float(m[1]) * (1 if m[2] == 'kg' else 0.001))} [{m[0]}]", text)
+
+
+def pounds(kg):
+    """a weight as an inch shop says it: pounds, or ounces under one"""
+    lb = kg / 0.45359237          # kg in one pound, exact by definition
+    return f"{lb:.3g} lb" if lb >= 1 else f"{16 * lb:.2g} oz" if lb < 1 / 16 else f"{16 * lb:.3g} oz"
 
 
 def scale_text(s):
@@ -319,6 +330,12 @@ def _project(shape, V, fast=False, hidden=True):
         return _prism_view(shape, V, prism)
     bb = shape.bounding_box()
     picture = not hidden and not fast and (len(shape.edges()) > 120 or any(_gt(f) == "TORUS" for f in shape.faces()))
+    if picture and not square(V) and len(shape.edges()) > CROWD:          # every flank of a gear's teeth is made of strips: only its real corners are drawn, or the lines run into a black rim
+        v, f = shape.tessellate(0.02, 0.2)
+        rims = [[tuple(e.position_at(t)) for t in np.linspace(0, 1, 181)] for e in shape.edges() if _gt(e) == "CIRCLE" and e.length > math.pi * e.radius]          # where a rounded floor begins: without it a recess looks flat
+        out, _, _, k = _strokes([([tuple(p) for p in v], f, False)], V["d"], V["u"], 2000.0, rims)
+        vis, hid = [[(a / k, -b / k), (c / k, -e / k)] for a, b, c, e in out[False]], []
+        return _lined_up(bb, V, vis, hid, [])
     if fast or prism or (picture and not square(V)):          # the small picture carries no size: a fine mesh draws it in a tenth of the time
         vis, hid = _project_poly_dir(shape, V["d"], V["u"], 0.4 if fast else 0.02)
     else:
@@ -327,14 +344,18 @@ def _project(shape, V, fast=False, hidden=True):
         o = V["d"] * 1e4 + np.array([c.X, c.Y, c.Z])
         vis, hid = shape.project_to_viewport(tuple(o), tuple(V["u"]), (c.X, c.Y, c.Z))
     lines, hid = _once([(_flatten(e), _gt(e) == "LINE") for e in vis]), [p for p, _ in _once([(_flatten(e), False) for e in hid])] if hidden else []
-    vis = [p for p, _ in lines]
+    return _lined_up(bb, V, [p for p, _ in lines], hid, [straight for _, straight in lines])
+
+
+def _lined_up(bb, V, vis, hid, straight):
+    """(seen lines, hidden lines, the straight ones of the first), in the part's own places"""
     # where the projector puts its origin is its own business: line the picture up with the solid's own corners
     C = np.array([[x, y, z] for x in (bb.min.X, bb.max.X) for y in (bb.min.Y, bb.max.Y) for z in (bb.min.Z, bb.max.Z)])
     b = _bounds(vis + hid)
     sx, sy = (C @ V["x"]).min() - b[0], (C @ V["u"]).min() - b[1]
     mv = lambda ps: [[(x + sx, y + sy) for x, y in p] for p in ps]
     vis = mv(vis)
-    return vis, mv(hid), [p for p, (_, straight) in zip(vis, lines) if straight]
+    return vis, mv(hid), [p for p, s in zip(vis, straight) if s]
 
 
 CROWD = 300          # edges: past this the exact projector takes a minute (a gear pair: 55 s), and every tooth flank would be a line
@@ -476,31 +497,59 @@ class View:
             return None
         return float(v.min() if side in ("bottom", "left") else v.max())
 
+    def _cost(self, d, n, own=True):
+        """how far this size's extension lines run over the part when it stands on side n"""
+        lo, hi = (self.b[1], self.b[3]) if d["way"] == "h" else (self.b[0], self.b[2])
+        far = 0.0
+        for c, p in ((d["a"], d["pa"]), (d["b"], d["pb"])):
+            r = p if p is not None and own else self.reach(d["way"], c, n)
+            r = (lo + hi) / 2 if r is None else r
+            far += (r - lo) if n in ("bottom", "left") else (hi - r)
+        return far
+
     def sides(self, d):
         """the sides this size could stand on, best first: the one whose extension lines cross least of the part"""
         names = ("bottom", "top") if d["way"] == "h" else ("left", "right")
-        lo, hi = (self.b[1], self.b[3]) if d["way"] == "h" else (self.b[0], self.b[2])
-        cost = []
-        for n in names:
-            far = 0.0
-            for c, p in ((d["a"], d["pa"]), (d["b"], d["pb"])):
-                r = p if p is not None else self.reach(d["way"], c, n)
-                r = (lo + hi) / 2 if r is None else r
-                far += (r - lo) if n in ("bottom", "left") else (hi - r)
-            cost.append(far)
+        if d.get("away"):
+            return [d["away"]]
+        cost = [self._cost(d, n) for n in names]
         order = [names[0], names[1]] if cost[0] <= cost[1] + 1e-6 else [names[1], names[0]]
         if d["side"] in names:
             order.sort(key=lambda n: n != d["side"])
         return order
 
     def plan(self, s, banned=()):
-        """give every size a side and a tier at this scale. -> room needed on each side, mm"""
+        """give every size a side and a tier at this scale, and move one whose text would stand on a longer size's extension line to the free side. -> room needed on each side, mm"""
+        for d in self.dims:
+            d["away"] = None
+        need = self._tiers(s, banned)
+        for d in [d for d in self.dims if d["way"] == "v" and not d["inside"] and self._struck(d)]:
+            was, d["away"] = self.need, {"left": "right", "right": "left"}[d["on"]]
+            if d["away"] in banned or abs(self._cost(d, "left", False) - self._cost(d, "right", False)) > 0.02:          # its own extension lines would run across the part
+                d["away"] = None
+                continue
+            need = self._tiers(s, banned)
+            if self._struck(d):
+                d["away"] = None
+                need = self._tiers(s, banned)
+        return need
+
+    def _struck(self, d):
+        """does a longer size's extension line run through this one's text, which stands past its end?"""
+        a, b = d["a"] * self.s, d["b"] * self.s
+        lo, hi = (b + 4, b + 4 + d["room"]) if d["tail"] > 0 else (a - 4 - d["room"], a - 4)
+        return any(o["on"] == d["on"] and o["way"] == d["way"] and o["tier"] > d["tier"] and any(lo < o[k] * self.s < hi for k in "ab") for o in self.dims if o is not d)
+
+    def _tiers(self, s, banned):
         self.s, used, need = s, {}, {"bottom": 4.0, "top": 5.0, "left": 4.0, "right": 4.0, **{k: v - 3.0 for k, v in self.off.items()}}
         for d in sorted(self.dims, key=lambda d: d["b"] - d["a"]):
             n = next((q for q in self.sides(d) if q not in banned), self.sides(d)[0])
             a, b = d["a"] * s, d["b"] * s
-            w = width(d["text"]) + (4.4 if d.get("basic") else 2.4)
+            pad = 4.4 if d.get("basic") else 2.4
+            w = width(d["text"]) + pad
             d["inside"] = w + 2 * HEAD <= b - a          # between the arrow heads, not over them
+            d["upright"] = d["way"] == "v" and not d["inside"] and width(d["text"]) <= UPRIGHT          # a lone 8 lying on its side reads as a sign
+            d["room"] = w = 0.96 * TEXT + pad if d["upright"] else w
             d["arrows_in"] = b - a >= 8.0
             first, last = ((self.b[0], self.b[2]) if d["way"] == "h" else (self.b[1], self.b[3]))
             inward = (1 if d["a"] + d["b"] < first + last else -1) * (-1 if d["way"] == "h" and getattr(self, "flip", False) else 1)          # short text goes towards the middle: past the corner stand the other direction's sizes
@@ -577,7 +626,7 @@ class View:
             edge = {"bottom": lambda: self.at(0, lo)[1] + off, "top": lambda: self.at(0, hi)[1] - off, "left": lambda: self.at(lo, 0)[0] - off, "right": lambda: self.at(hi, 0)[0] + off}[n]()
             ends = []
             for c, p in ((d["a"], d["pa"]), (d["b"], d["pb"])):
-                r = p if p is not None else self.reach(d["way"], c, n)
+                r = p if p is not None and not d.get("away") else self.reach(d["way"], c, n)
                 r = (lo if n in ("bottom", "left") else hi) if r is None else r
                 q = self.at(c, r) if h else self.at(r, c)
                 sg = 1 if edge > (q[1] if h else q[0]) else -1
@@ -587,7 +636,7 @@ class View:
             pt = (lambda t: (t, edge)) if h else (lambda t: (edge, t))
             u = (1, 0) if h else (0, 1)
             tail = d["tail"] if h else -d["tail"]          # y runs down the page
-            w = width(d["text"]) + (4.4 if d.get("basic") else 2.4)
+            w = d["room"]
             span = [a, b]
             if d["arrows_in"]:
                 arrow(pg, *pt(a), -u[0], -u[1]), arrow(pg, *pt(b), u[0], u[1])
@@ -603,15 +652,16 @@ class View:
         for d, h, edge, a, b, w, tail in texts:          # after every line is down, so that each text can keep clear of all of them
             spots = [a + (b - a) * k for k in (0.5, 0.4, 0.6, 0.33, 0.67, 0.25, 0.75)] + [a + w / 2, b - w / 2] if d["inside"] else [b + 4 + w / 2 if tail > 0 else a - 4 - w / 2]
             up = 2.1 if d.get("basic") else 1.5
-            spots = [(m, edge - up) if h else (edge - up, m) for m in spots if not d["inside"] or a + w / 2 - 0.01 <= m <= b - w / 2 + 0.01]
-            clear = [q for q in spots if not pg.hits(box(*q, d["text"], TEXT, "middle", not h), 0.15)]
+            spots = [(m, edge - up) if h else (edge - up, m + 0.26 * TEXT if d["upright"] else m) for m in spots if not d["inside"] or a + w / 2 - 0.01 <= m <= b - w / 2 + 0.01]
+            how = ("end", False) if d["upright"] else ("middle", not h)
+            clear = [q for q in spots if not pg.hits(box(*q, d["text"], TEXT, *how), 0.15)]
             E = np.asarray(lines, float).reshape(-1, 4)
-            best = next((q for q in clear if not cuts(E, *box(*q, d["text"], TEXT, "middle", not h)).any()), None)
+            best = next((q for q in clear if not cuts(E, *box(*q, d["text"], TEXT, *how)).any()), None)
             ok = ok and bool(clear)
-            pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, "middle", not h, tag=d["tag"])
+            pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, *how, tag=d["tag"])
             if d.get("basic"):          # an exact size in a box: the frame on the feature gives the tolerance (ASME Y14.5)
                 x0, y0, x1, y1 = pg.boxes[-1]
-                x0, y0, x1, y1 = (x0 - 0.9, edge - 5.6, x1 + 0.9, edge - 1.3) if h else (edge - 5.6, y0 - 0.9, edge - 1.3, y1 + 0.9)
+                x0, y0, x1, y1 = (x0 - 0.9, edge - 5.6, x1 + 0.9, edge - 1.3) if h else (x0 - 0.9, y0 - 0.7, edge - 1.3, y1 + 0.1) if d["upright"] else (edge - 5.6, y0 - 0.9, edge - 1.3, y1 + 0.9)
                 pg.line("f", [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
                 pg.boxes[-1] = (x0, y0, x1, y1)
             words.append(pg.boxes[-1])
@@ -687,6 +737,10 @@ def _stacks(hs, shape):
                     sunk = (2 * R_, 2 * math.degrees(math.atan2(R_ - r, deep)))
                     lo, hi = min(lo, float(Q @ ax)), max(hi, float(Q @ ax))
             out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, rs in sorted(steps.items()) for a, b in sorted(rs)]})
+    if WOOD.get():
+        for h in out:
+            if h["through"] and len(h["steps"]) == 2 and h["steps"][1][2]:
+                h["left"] = h["len"] - h["steps"][1][1]
     return out
 
 
@@ -694,7 +748,7 @@ def _groups(stacks):
     """equal holes, as one note each"""
     out = {}
     for h in stacks:
-        out.setdefault((h["through"], tuple(round(c, 1) for c in h["sunk"] or ()), *((round(d, 2), round(n, 1)) for d, n, _ in h["steps"])), []).append(h)
+        out.setdefault((h["through"], tuple(round(c, 1) for c in h["sunk"] or ()), *((round(d, 2), round(h["left"] if "left" in h else n, 1)) for d, n, _ in h["steps"])), []).append(h)
     return list(out.values())
 
 
@@ -795,6 +849,8 @@ def _hole_words(group, places, spec, tapped):
     tol = f"{' ' + spec['class'] if spec.get('class') else ''} {sign(hi)}/{sign(lo)}" if lo or hi else ""
     text = f"{n}\u00d8{size(h['d'])}{tol}{sep}{how}{both}"
     steps = h["steps"][1:]
+    if "left" in h:
+        return f"{text}\ncounterbore \u00d8{size(steps[0][0])},\n{size(h['left'])} of wood left under the head"
     if len(steps) == 1 and steps[0][2]:
         return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep"
     if len(steps) == 2 and steps[0][2] and steps[1][2] and steps[0][0] == steps[1][0] and abs(steps[0][1] - steps[1][1]) < 0.01:
@@ -820,7 +876,7 @@ def _arc_note(v, r, at):
     """(what a radius note says, what it stands on). Equal arcs whose middles stand evenly round a circle, as the finger scallops of a knob do, say so and need no places of their own"""
     mid = [c for n, (_, c, _) in enumerate(at) if not any(math.dist(c, q[1]) < 0.03 for q in at[:n])]
     ring = _ring_of(mid) if len(mid) not in (0, 4) else None          # four may be the corners of a square
-    tag = {"arcs": SC.tag(v.V["d"], [p for _, _, p in at])}
+    tag = {"arcs": SC.tag(v.V["d"], [p for _, _, p in at]), **({"sheet": f"{v.bent[r]:g}"} if r in getattr(v, "bent", {}) else {})}          # sheet: the other side of the bend is this much further out
     if not ring or ring[2] < 0.03:
         return f"R{size(r)}", tag
     c = ring[0] * v.V["x"] + ring[1] * v.V["u"] + np.dot(at[0][2], v.V["d"]) * v.V["d"]
@@ -883,8 +939,8 @@ class Note:
 
     def place(self, pg, area):
         """the nearest free spot whose leader crosses no leader and no dimension line, and as little else as can be"""
-        top = TEXT + 1.6 if self.text else 0.0
-        low = self.drop + 6.0 * len(self.frames) + (1.0 if self.frames else 0.6)
+        top = TEXT + 1.6 if self.text else 3.0          # frames alone hang half a frame over the leader
+        low = self.drop + 6.0 * len(self.frames) + ((1.0 if self.text else -3.0) if self.frames else 0.6)
         T = np.array(self.targets, float).reshape(-1, 4)
         ang = np.radians(np.arange(0, 360, 10.0))
         ang = ang[np.abs(np.cos(ang)) >= 0.17]
@@ -898,11 +954,12 @@ class Note:
         least = r + 4 * np.abs(np.abs(sa) - 0.7)          # what a place costs before its leader crosses anything
         S, B, L = pg.arr(), np.array(pg.boxes, float).reshape(-1, 4), np.asarray(pg.lead, float).reshape(-1, 4)
         best = None
+        near = np.array([-0.8, -0.8, 0.8, 0.8])          # a leader keeps this far from the words of another note
         for i in np.flatnonzero(ok)[np.argsort(least[ok], kind="stable")]:
             if best and least[i] >= best[0]:
                 break
             p, q = (tx[i], ty[i]), (ex[i], ey[i])
-            if crossing(L, p, q) or through(B, p, q):
+            if crossing(L, p, q) or through(B + near, p, q):
                 continue
             cost = least[i] + 2.0 * crossing(S, (tx[i] + ca[i], ty[i] + sa[i]), q)
             if best is None or cost < best[0]:
@@ -1391,7 +1448,7 @@ def _rounded(shape, views, fs=None):
     return arcs, bevels
 
 
-def _one_thickness(M, shape):
+def _one_thickness(M, shape, sheet=False):
     """an angle bent or cut from one thickness says it once: "2\u00d7 5" on one leg stands for the other, which the same view shows"""
     w, h = M.b[2] - M.b[0], M.b[3] - M.b[1]
     bb = shape.bounding_box()
@@ -1400,8 +1457,11 @@ def _one_thickness(M, shape):
         t = a["b"] - a["a"]
         b = next((d for d in M.dims if d["way"] == "h" and d["text"] == a["text"] == size(t) and abs(d["b"] - d["a"] - t) < 0.01), None)
         if b and t < 0.4 * min(w, h) and abs(shape.volume / deep - t * (w + h - t)) < 0.1 * t * (w + h - t):
-            a["text"] = f"2\u00d7 {a['text']}"
+            if not sheet:          # a bent sheet has one thickness, and everyone at a brake knows it
+                a["text"] = f"2\u00d7 {a['text']}"
             a["tag"]["also"] = b["tag"]["size"]
+            if sheet:
+                a["tag"]["sheet"] = "1"
             M.dims.remove(b)
             return
 
@@ -1551,6 +1611,14 @@ def picture(meshes, d=(0.55, -0.70, 0.45), up=(0.0, 0.0, 1.0), px=900.0):
     """a thing drawn in lines from one side, as one SVG in the colour of the text round it: for a page that has to print. meshes: [(points, triangles, fine)], all in their places;
     fine: draw its edges thin (a thread). d points from the thing to the eye. An edge is drawn where two faces meet at an angle or where a round wall turns away, and only where
     nothing nearer covers it, by a raster of depths"""
+    out, w, h, *_ = _strokes(meshes, d, up, px)
+    say = {fine: " ".join(dict.fromkeys(f"M{a:.1f} {b:.1f} {c:.1f} {e:.1f}" for a, b, c, e in out[fine])) for fine in out}
+    lines = "".join(f'<path stroke-width="{pen}" d="{say[fine]}"/>' for fine, pen in ((False, 1.3), (True, 0.5)) if out[fine])
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 {w + 6} {h + 6}" role="img" aria-label="The whole thing, drawn in lines" fill="none" stroke="currentColor" stroke-linecap="round">{lines}</svg>'
+
+
+def _strokes(meshes, d, up, px, rims=()):
+    """the lines of `picture`, and `rims`, rows of points that are lines too where nothing covers them: ({fine: [(x, y, x, y)]}, width, height, dots to a mm), in dots, y down"""
     d, up = np.array(d, float), np.array(up, float)
     d /= np.linalg.norm(d)
     x = np.cross(up, d)
@@ -1612,17 +1680,21 @@ def picture(meshes, d=(0.55, -0.70, 0.45), up=(0.0, 0.0, 1.0), px=900.0):
                     while e + 1 < len(q) and see[e + 1]:
                         e += 1
                     if e > r:
-                        out[fine].append(f"M{q[r][0]:.1f} {q[r][1]:.1f} {q[e][0]:.1f} {q[e][1]:.1f}")
+                        out[fine].append((*q[r][:2], *q[e][:2]))
                     r = e
                 r += 1
-    lines = "".join(f'<path stroke-width="{pen}" d="{" ".join(dict.fromkeys(out[fine]))}"/>' for fine, pen in ((False, 1.3), (True, 0.5)) if out[fine])
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 {w + 6} {h + 6}" role="img" aria-label="The whole thing, drawn in lines" fill="none" stroke="currentColor" stroke-linecap="round">{lines}</svg>'
+    for p in rims:
+        q = np.asarray(p, float) @ R.T
+        q = np.column_stack([(q[:, 0] - lo[0]) * k + 1, (hi[1] - q[:, 1]) * k + 1, q[:, 2] * k])
+        see = q[:, 2] >= near[np.clip(np.round(q[:, 1]).astype(int), 0, h - 1), np.clip(np.round(q[:, 0]).astype(int), 0, w - 1)] - 3.0          # a rim lies on a mesh that cuts its corners a little
+        out[False] += [(*q[i][:2], *q[i + 1][:2]) for i in np.flatnonzero(see[:-1] & see[1:])]
+    return out, w, h, k
 
 
 def _zone(x):
     """a tolerance zone in full: 0.005 must not be drawn as 0.01"""
     mm = _plain(x, 2) if abs(round(x, 2) - x) < 1e-9 else f"{x:g}"
-    return f"{_plain(x / 25.4, 4)} [{mm}]" if _inch() else mm
+    return f"{_plain(x / 25.4, 3 if x >= 0.1 else 4)} [{mm}]" if _inch() else mm          # thousandths, as every other size there; a finer zone keeps its last place
 
 
 FACES = ("-x", "+x", "-y", "+y", "-z", "+z")
@@ -1691,7 +1763,15 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
         kind = "plate"
     views, mid, notes, used, arcs, bevels = _plan(shape, hs, kind, V, ax, fast, gdt, driving, tapped, threads)
     if not fast and square(V):
-        _one_thickness(views[0], shape)
+        _one_thickness(views[0], shape, bool(blank))
+    if blank:          # a bend is made to its inside radius: the outer one only follows from it, and two numbers on one bend contradict each other on a press brake
+        for v, q in arcs.values():
+            for b in blank["bends"]:
+                inner = next((r for r in q if abs(r - b["r_inner"]) < 0.02), None)
+                outer = next((r for r in q if abs(r - b["r_inner"] - blank["thickness"]) < 0.02), None)
+                if inner is not None and outer is not None:
+                    q.pop(outer)
+                    v.bent = {**getattr(v, "bent", {}), inner: blank["thickness"]}
     lies = kind == "plate" and abs(V["d"][2]) > 0.999 and not any(h["kind"] == "hole" and abs(h["axis"][2]) < 0.9 for h in hs) and not (crowd or abs((views[0].b[2] - views[0].b[0]) - (views[0].b[3] - views[0].b[1])) < 1e-6 and not views[0].straight)
     if lies:          # a flat plate is seen from above, and its picture lies flat too
         for v in views:
@@ -2047,34 +2127,72 @@ def _letters(pg, v, s):
     return ok and at is not None
 
 
-FLAT = (120.0, 62.0)          # mm of paper the flat pattern of a bent part may take, beside its views. MY CHOICE
+FLAT = (150.0, 66.0)          # mm of paper the flat pattern of a bent part may take, beside its views. MY CHOICE
+FLAT_SCALES = [1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100], [1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32, 1 / 64]          # a pattern is read with a scale rule at the brake: the reductions of ISO 5455, and the halvings an inch rule has
+FLAT_ROWS = 4          # hole places across or along the pattern that get sizes of their own; with more, the cutting file has them. MY CHOICE
 
 
 def _laid(r):
-    """the flat pattern of unfold.py turned so that its bend lines stand upright, its scale, and the paper it needs with its sizes: {"s", "w", "h", "rings", "round", "bends", "size"}"""
+    """the flat pattern of unfold.py turned so that its bend lines stand upright, its scale, and the paper it needs with its sizes:
+    {"s", "w", "h", "rings", "round", "bends", "upright", "size", "along", "up"}; along: [(from, to)] sizes below it, up: the same at its left"""
     (a, b), (c, d) = r["bends"][0]["line"]
     turn = abs(c - a) > abs(d - b)
     x0, y0, x1, y1 = r["polygon"].bounds
     at = (lambda p: (y1 - p[1], p[0] - x0)) if turn else (lambda p: (p[0] - x0, p[1] - y0))          # a quarter turn, never a mirror: up stays up
     size_ = (y1 - y0, x1 - x0) if turn else (x1 - x0, y1 - y0)
-    s = next((s for s in SCALES if s <= 1 and size_[0] * s <= FLAT[0] and size_[1] * s <= FLAT[1]), SCALES[-1])
+    row = FLAT_SCALES[1 if _inch() else 0]
+    s = next((s for s in row if size_[0] * s <= FLAT[0] and size_[1] * s <= FLAT[1]), row[-1])
     bends = [{**b, "line": [at(p) for p in b["line"]]} for b in r["bends"]]
     round_ = [(*at((h["x"], h["y"])), h["d"] / 2) for h in r["holes"] if h["round"]]
     inner = [[at(p) for p in q.coords] for q in r["polygon"].interiors]
     inner = [q for q in inner if not any(math.hypot(np.mean([p[0] for p in q[:-1]]) - x, np.mean([p[1] for p in q[:-1]]) - y) < 0.1 for x, y, _ in round_)]
     up = sorted((b for b in bends if abs(b["line"][0][0] - b["line"][1][0]) < 0.01), key=lambda b: b["line"][0][0])
-    return {"s": s, "w": max(size_[0] * s + 24, 62.0), "h": size_[1] * s + 4.2 * len(bends) + 34, "rings": [[at(p) for p in r["polygon"].simplify(0.005).exterior.coords], *inner], "round": round_, "bends": bends, "upright": up, "size": size_}
+    L, B = size_
+    places = [sorted({_near(q[k]) for q in round_}) for k in (0, 1)]
+    along = [(0.0, b["line"][0][0]) for b in up]
+    if len(places[0]) <= FLAT_ROWS:          # each hole from the end it is nearer to, where no bend lies between: that size is true before the bend and after it
+        along += [(0.0, c) if c <= L / 2 else (c, L) for c in places[0]]
+    rise = [(0.0, c) for c in places[1]] if len(places[1]) <= FLAT_ROWS else []
+    out = {"s": s, "rings": [[at(p) for p in r["polygon"].simplify(0.005).exterior.coords], *inner], "round": round_, "bends": bends, "upright": up, "size": size_}
+    out["along"], out["up"] = _tiered([*along, (0.0, L)], s), _tiered(rise, s)
+    out["left"] = 7.0 * (max((t for *_, t in out["up"]), default=-1) + 1) + (5.0 if rise else 0.0)
+    return {**out, "w": max(L * s + 24 + out["left"], 62.0), "h": B * s + 4.2 * len(bends) + 20 + 7.0 * (max(t for *_, t in out["along"]) + 1)}
+
+
+def _near(c):
+    return round(float(c), 2)
+
+
+def _tiered(spans, s):
+    """[(from, to, middle of its text, tier)]: the short sizes nearest the part, two in one row only where they stay apart. A text too long for its size stands past the end of it,
+    inwards, or outside the part where another size's line would run through it"""
+    spans = sorted({(a, b) for a, b in spans if b - a > 0.01}, key=lambda q: q[1] - q[0])
+    ends, out = {c * s for q in spans for c in q}, []
+    for a, b in spans:
+        w, a_, b_ = width(size(b - a), SMALL + 0.5), a * s, b * s
+        m = (a_ + b_) / 2
+        if w + 2 > b_ - a_:
+            ways = [b_ + 5 + w / 2, a_ - 5 - w / 2]
+            m = next((m for m in (ways if a < 0.01 else ways[::-1]) if not any(m - w / 2 - 0.5 < c < m + w / 2 + 0.5 for c in ends)), ways[1 if a < 0.01 else 0])
+        lo, hi = min(a_, m - w / 2), max(b_, m + w / 2)
+        t = next(t for t in range(99) if not any(q[5] == t and lo < q[4] + 2 and q[3] - 2 < hi for q in out))
+        t = max([t, *(q[5] + 1 for q in out if a - 0.01 <= q[0] and q[1] <= b + 0.01)])          # a longer size stands outside the ones it holds
+        out.append((a, b, m, lo, hi, t))
+    return [(a, b, m, t) for a, b, m, _, _, t in out]
 
 
 def _flat_pattern(pg, q, x, y):
-    """the sheet before bending, with what the person at the brake needs: each bend line, which way it goes, how far and how tight, and where it lies from the left edge"""
+    """the sheet before bending, with what the person who marks it out and the one at the brake need: every hole from the edges, each bend line, which way it goes, how far and how tight"""
     s, (L, B) = q["s"], q["size"]
-    x0, top = x + (q["w"] - 12 - L * s) / 2, y + 4 + 4.2 * len(q["bends"])
+    x0, top = x + q["left"] + (q["w"] - q["left"] - 12 - L * s) / 2, y + 4 + 4.2 * len(q["bends"])
     at = lambda p: (x0 + p[0] * s, top + (B - p[1]) * s)
     for ring in q["rings"]:
         pg.line("v", [at(p) for p in ring])
     for a, b, r in q["round"]:
-        pg.circle("v", *at((a, b)), r * s)
+        cx, cy = at((a, b))
+        pg.circle("v", cx, cy, r * s)
+        n = r * s + 1.2
+        pg.line("c", [(cx - n, cy), (cx + n, cy)]), pg.line("c", [(cx, cy - n), (cx, cy + n)])
     for n, b in enumerate(q["bends"]):
         (ax, ay), (bx, by) = sorted((at(p) for p in b["line"]), key=lambda p: p[1])
         high = y + 4.2 * (n + 1)
@@ -2082,28 +2200,35 @@ def _flat_pattern(pg, q, x, y):
         words = f"Bend {b['dir']} {b['angle_deg']:.4g}\u00b0, R{size(b['r_inner'])} inside"
         half = width(words, SMALL + 0.3) / 2
         pg.text(min(max(ax, x + half), x + q["w"] - half), high if b in q["upright"] else ay - 1.2, words, SMALL + 0.3, "middle")
-    low = top + B * s
+    low, h_ = top + B * s, SMALL + 0.5
+    bent = {_near(b["line"][0][0]) for b in q["upright"]}
 
-    def along(a, b, yy):
-        pg.line("d", [(a, yy), (b, yy)]), arrow(pg, a, yy, -1, 0), arrow(pg, b, yy, 1, 0)
-    y_ = low
-    for b in q["upright"]:
-        y_ += 7
-        e = at(b["line"][0])[0]
-        pg.line("d", [(e, low + 2.5), (e, y_ + 1)])
-        along(x0, e, y_)
-        pg.text((x0 + e) / 2, y_ - 1, size(b["line"][0][0]), SMALL + 0.5, "middle")
-    y_ += 7
-    along(x0, x0 + L * s, y_)
-    pg.text(x0 + L * s / 2, y_ - 1, size(L), SMALL + 0.5, "middle")
-    for e in (x0, x0 + L * s):
-        pg.line("d", [(e, low + 1), (e, y_ + 1)])
+    def one(a, b, m, on, text, turn):          # a, b and on are on paper; a size too short for its arrows gets them from outside
+        pt = (lambda t: (on, t)) if turn else (lambda t: (t, on))
+        u, far = (0, 1) if turn else (1, 0), b - a >= 7.0
+        w = width(text, h_) / 2
+        pg.line("d", [pt(min(a - (0 if far else 4), m - w if m < a else a)), pt(max(b + (0 if far else 4), m + w if m > b else b))])
+        k = 1 if far else -1
+        arrow(pg, *pt(a), -u[0] * k, -u[1] * k), arrow(pg, *pt(b), u[0] * k, u[1] * k)
+        up_ = turn and width(text, h_) <= 5.0
+        pg.text(*((on - 1, m + (0.36 * h_ if up_ else 0)) if turn else (m, on - 1)), text, h_, "end" if up_ else "middle", turn=turn and not up_)
+    for a, b, m, t in q["along"]:
+        y_ = low + 7.0 * (t + 1)
+        for c in (a, b):
+            e = at((c, 0))[0]
+            hole = min((v for u, v, _ in q["round"] if abs(u - c) < 0.02), default=None) if _near(c) not in bent and 0.01 < c < L - 0.01 else None
+            pg.line("d", [(e, low + 2.5 if _near(c) in bent else low + 1 if hole is None else at((c, hole))[1] + 1.5), (e, y_ + 1)])
+        one(at((a, 0))[0], at((b, 0))[0], x0 + m, y_, size(b - a), False)
+    for a, b, m, t in q["up"]:
+        x_ = x0 - 7.0 * (t + 1)
+        first = min(u for u, v, _ in q["round"] if abs(v - b) < 0.02)
+        pg.line("d", [(x0 - 1, low), (x_ - 1, low)]), pg.line("d", [(at((first, b))[0] - 1.5, at((0, b))[1]), (x_ - 1, at((0, b))[1])])
+        one(at((0, b))[1], low, low - m, x_, size(b - a), True)
     e = x0 + L * s
-    pg.line("d", [(e + 6, top), (e + 6, low)]), arrow(pg, e + 6, top, 0, -1), arrow(pg, e + 6, low, 0, 1)
     for v in (top, low):
         pg.line("d", [(e + 1, v), (e + 7, v)])
-    pg.text(e + 5, (top + low) / 2, size(B), SMALL + 0.5, "middle", turn=True)
-    pg.text(x0 + L * s / 2, y_ + 5, f"Flat pattern, {scale_text(s)}", NAMED_H, "middle", grey=0.25)
+    one(top, low, (top + low) / 2, e + 6, size(B), True)
+    pg.text(x0 + L * s / 2, low + 7.0 * (max(t for *_, t in q["along"]) + 1) + 5, f"Flat pattern, {scale_text(s)}", NAMED_H, "middle", grey=0.25)
 
 
 def _table(pg, data, x, y):
@@ -2146,6 +2271,9 @@ def material(name):
     return text[:1].upper() + text[1:]
 
 
+# One system to a sheet: in millimetres ISO 2768-m with frames to ISO 1101, in inches an inch tolerance with frames to ASME Y14.5. The inch steps are ours: ISO 2768-m gives 0.1 mm
+# up to 6 mm, 0.2 to 30, 0.3 to 120 and 0.5 to 400 (nx.ISO2768_M), which is 0.004, 0.008, 0.012 and 0.020 in, and half a degree on an angle with a 10 to 50 mm leg
+INCH_TOL = "Sizes with no tolerance of their own: \u00b10.005 in up to 1/4 in, \u00b10.01 in up to 4 in, \u00b10.02 in above that, angles \u00b10.5\u00b0 (our choice)."
 ROUGH = "Ra 3.2 \u00b5m"          # what a machine shop gives unless asked for finer: "the standard as-machined Ra is 3.2 \u00b5m (125 \u00b5in)", hubs.com knowledge base, surface finishes for CNC machining (read 2 Jan 2027)
 SERIES = "PHLASMA_DRAWING"          # set by the app for a run: "PH-7D4E32 2", the drawing number every version of this design keeps, and the version
 
@@ -2164,6 +2292,7 @@ def number(shape, meta):
     return "PH-" + hashlib.sha256(repr(key).encode()).hexdigest()[:6].upper(), "1"
 
 
+UPRIGHT = 5.5          # mm, the widest text that stands upright beside an upright size line when it has no room between the arrows. MY CHOICE
 DEEP = 50.0, 42.0          # mm, the tallest the title block gets so that its notes stay readable: on a large sheet, on a small one. MY CHOICE
 
 
@@ -2180,13 +2309,13 @@ def _notes(meta, info, gdt, W):
         if how == "wood":          # what a hand-made wooden part is held to, and the last paper before oil or varnish (both ours)
             note.append("Keep every size within " + ("1/32 in." if inch else "1 mm.") + " Sand to 180 grit.")
         else:
-            note.append("General tolerance ISO 2768-m. No special fit unless a note says so." + ("" if how in ("cut", "profile") else " No surface finish asked for."))
+            note.append((INCH_TOL if inch else "General tolerance ISO 2768-m.") + " No special fit unless a note says so." + ("" if how in ("cut", "profile") else " No surface finish asked for."))
             if how == "cut":
                 note.append(f"Cut faces {rough}, faces of the stock as bought.")
             elif how == "profile":
                 note.append("Edges may stay as the laser or waterjet leaves them" + (f", except {fine}: {rough}." if fine else "."))
         if gdt:
-            note.append("Frames: ASME Y14.5." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else ""))
+            note.append(f"Frames: {'ASME Y14.5' if inch else 'ISO 1101'}." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else ""))
         note += units_ + ([FREE] if meta.get("free") else []) + ([both(info)] if info else [])
         said = (meta["note"] if meta.get("place") else both(meta["note"])) if meta.get("note") else ""
         note += re.split(r"(?<=[a-z\])\d]\.) (?=[A-Z])", said) if len(said) > 140 else [said] if said else []          # a long one is several jobs, and each gets its number

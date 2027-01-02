@@ -6,6 +6,7 @@ import re
 
 from . import anchors, assembly, catalog, charts, checks as CK, handover, nearest, sims
 from .hardware import volume
+from .looks import MORE
 from .runs import _read, _write
 
 MATERIAL = {  # what each material looks like (real metals, linear base colour) and what to call it
@@ -22,6 +23,7 @@ MATERIAL = {  # what each material looks like (real metals, linear base colour) 
     "ABS": ("ABS", [0.18, 0.18, 0.18], 0.0, 0.55), "ASA": ("ASA", [0.20, 0.20, 0.20], 0.0, 0.60), "nylon_PA6": ("PA6 nylon", [0.55, 0.54, 0.51], 0.0, 0.62), "birch_ply": ("birch plywood", [0.60, 0.44, 0.27], 0.0, 0.62), "white_oak": ("white oak", [0.46, 0.31, 0.17], 0.0, 0.58),
     "red_oak": ("red oak", [0.47, 0.29, 0.18], 0.0, 0.58), "ash": ("ash", [0.58, 0.44, 0.28], 0.0, 0.58), "walnut": ("walnut", [0.145, 0.075, 0.042], 0.0, 0.58), "hard_maple": ("hard maple", [0.62, 0.48, 0.32], 0.0, 0.58), "cherry": ("cherry", [0.38, 0.19, 0.09], 0.0, 0.58), "beech": ("beech", [0.53, 0.36, 0.22], 0.0, 0.58), "yellow_pine": ("southern yellow pine", [0.6, 0.4, 0.19], 0.0, 0.58), "white_pine": ("white pine", [0.64, 0.49, 0.3], 0.0, 0.58),
     "bronze": ("bronze", [0.62, 0.40, 0.20], 1.0, 0.30), "motor": ("stepper motor", [0.03, 0.03, 0.03], 0.6, 0.45)}
+MATERIAL.update(MORE)
 
 def _nice(s):
     s = re.sub(r"[_-]+", " ", str(s)).strip()

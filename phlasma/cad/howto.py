@@ -40,6 +40,12 @@ CUT = {"aluminium": (600, 250, 1.0, 1.0, UPENN), "plastic": (600, 250, 1.0, 1.0,
 GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "6082_T6": "aluminium", "6063_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "304L_annealed": "stainless steel", "316L_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
          "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic", "POM_C": "plastic",
          "acrylic_cast": "plastic", "birch_ply": "wood", **{k: "wood" for k in ("white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine")}}
+GROUP.update({k: g for g, ks in {
+    "aluminium": ("al_2024_t3_sheet", "al_2024_t351_plate", "al_7075_t651", "al_7075_t73", "al_6061_t651", "al_6061_t4", "al_5083_h111", "al_5083_h116", "al_5754_h22", "al_5754_h111", "al_3003_h14", "al_6060_t66", "al_6060_t6", "al_6005a_t6", "al_6026_t9", "al_2011_t3", "al_mic6", "al_5083_cast_plate"),
+    "stainless steel": ("303", "409", "410", "420", "430"), "mild steel": ("S275JR", "A572_50", "DC01", "1018_hot_rolled", "EN1A", "12L14", "S420MC", "Corten"), "medium steel": ("EN8", "1045", "4130", "8620", "51CrV4"), "brass": ("brass_c260_annealed", "brass_c260_half_hard", "brass_cw614n_soft", "brass_cw614n_r430", "brass_c353_annealed", "brass_c353_half_hard", "brass_c464_annealed", "brass_c464_half_hard"),
+    "bronze": ("bronze_c954", "bronze_c510_annealed", "bronze_c510_half_hard", "bronze_c544_annealed", "bronze_c544_hard", "bronze_cusn12_cc483k", "bronze_cusn8_annealed"), "titanium": ("ti_grade2", "ti_6al4v_eli_grade23"),
+    "plastic": ("pa6_extruded", "pa66_extruded", "pa6g_cast", "pa6g_oil", "nylon_mos2", "polycarbonate_sheet", "hdpe", "uhmwpe", "pp_homopolymer", "pvc_type1", "abs_sheet", "pet_p"),
+    "wood": ("yellow_poplar", "douglas_fir", "western_redcedar", "red_maple", "yellow_birch", "hickory", "basswood", "mahogany", "teak", "sitka_spruce", "western_hemlock", "black_locust")}.items() for k in ks})
 SHOP = {"6061_T6": "6061", "5052_H32": "5052", "304_annealed": "304", "A36": "A36"}          # material key -> name in buildable_rules.json
 # "From thick 20mm basswood and 25mm acrylic to fine fabrics": the maker's claim, xtool.com/pages/xtool-p3-the-flagship-80w-co2-laser-cutter (read 2 Jan 2027). The basswood figure is used for plywood, which xTool gives no figure for
 P3_MM = {"acrylic_cast": ("cast acrylic", 25.0), "birch_ply": ("birch plywood", 20.0)}
@@ -663,7 +669,7 @@ def on_a_lathe(p, out, solid, controller, minutes, log):
     step = os.path.join(out, "turn", "part.step")
     os.makedirs(os.path.dirname(step), exist_ok=True)
     shutil.copyfile(p["step"], step)
-    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART"}
+    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART", **({"bar_mm": p["bar_mm"]} if p.get("bar_mm") else {})}
     lathe.turn(job, os.path.join(out, "turn"), log)
     with open(os.path.join(out, "turn", "turn.json"), encoding="utf-8") as f:
         d = json.load(f)
@@ -715,7 +721,7 @@ def round_part(solid):
 
 def suggest(p, last, solid=None):
     """what to do instead of milling it"""
-    plastic = p["material"] in ("delrin", "POM_C", "acrylic_cast")
+    plastic = (GROUP.get(p["material"]) == "plastic")
     if GROUP.get(p["material"]) == "wood":
         return ["Ask for the part again in one thickness, with no pocket, so that it can be sawn from a board or a sheet.", "A joiner can make it from the drawing in several pieces, glued together. Each joint then has to be as strong as the wood round it, and that was not checked."]
     out = []
@@ -753,7 +759,7 @@ def howto(job, out, log, **opts):
         ways = [("laser", lambda: by_laser(p, out, solid)), ("cnc3", lambda: by_mill(p, out, solid, job.get("controller", "linuxcnc"), job.get("crib"), minutes, log))]
         def lathe(steps=False):
             """a program that passed its own replay, and beside it the part's own list of work; or the list alone where no program came out of it"""
-            r = on_a_lathe(p, out, solid, job.get("controller", "linuxcnc"), minutes, log) if round_part(solid) else {"ok": False, "why": ["It is not round all the way along."]}
+            r = on_a_lathe({**p, "bar_mm": workshop(p, solid)[1].get("d")} if round_part(solid) else p, out, solid, job.get("controller", "linuxcnc"), minutes, log) if round_part(solid) else {"ok": False, "why": ["It is not round all the way along."]}
             own = by_lathe(p, out, solid) if steps else {"ok": False}
             if not own["ok"] or job.get("way") == "turn" and not r["ok"]:
                 return r

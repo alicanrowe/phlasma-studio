@@ -404,7 +404,18 @@ class Measured:
             org.append(c.x * u + c.y * v + p["n"] * p["w"])
             dirs.append(-p["n"])
         d, _ = self.rays(org, dirs)
-        return sorted(({"t": float(t), "area": float(o.area), "n": p["n"]} for (t, o, p), x in zip(cand, d) if abs(x - t) < 0.02 + 1e-3 * t), key=lambda r: r["t"])
+        good = [abs(x - t) < 0.02 + 1e-3 * t for (t, _, _), x in zip(cand, d)]
+        for i, (t, o, p) in enumerate(cand):          # that one point may sit over a bore that runs along inside the wall: a dozen more places, largest pieces first
+            if good[i]:
+                continue
+            from shapely.ops import triangulate
+            g = max(_geoms(o), key=lambda g: g.area)
+            c = [x.centroid for x in sorted(triangulate(g), key=lambda x: -x.area) if g.contains(x.centroid)][:12]
+            if c:
+                u, v = basis(p["n"])
+                e, _ = self.rays([x.x * u + x.y * v + p["n"] * p["w"] for x in c], [-p["n"]] * len(c))
+                good[i] = any(abs(x - t) < 0.02 + 1e-3 * t for x in e)
+        return sorted(({"t": float(t), "area": float(o.area), "n": p["n"]} for (t, o, p), k in zip(cand, good) if k), key=lambda r: r["t"])
 
     def round_walls(self):
         """walls between a hole and an outside round on one axis (tubes, eyes, hubs): [{"t", "area" (of the hole's wall, where both run side by side), "n" None, "outer" (diameter)}]"""
@@ -414,7 +425,9 @@ class Measured:
                 if h["kind"] == "hole" and b["kind"] == "boss" and h["arc_deg"] > 90 and b["arc_deg"] > 90 and abs(h["axis"] @ b["axis"]) > 1 - 1e-6 and b["d"] > h["d"] and np.linalg.norm(h["at"] - b["at"]) < 0.02:
                     L = min(h["hi"], b["hi"]) - max(h["lo"], b["lo"])
                     t = (b["d"] - h["d"]) / 2
-                    if L > 0.05 and self.inside(h["at"] + h["axis"] * (max(h["lo"], b["lo"]) + L / 2) + b["mid"] * (h["d"] / 2 + t / 2)):
+                    u, v = basis(h["axis"])
+                    ring = [b["mid"]] + [math.cos(x) * u + math.sin(x) * v for x in np.linspace(0.13, 0.13 + 2 * math.pi, 16, endpoint=False)]          # openings in the wall: metal somewhere round it will do
+                    if L > 0.05 and any(self.inside(h["at"] + h["axis"] * (max(h["lo"], b["lo"]) + L / 2) + e * (h["d"] / 2 + t / 2)) for e in ring):
                         out.append({"t": float(t), "area": math.radians(min(h["arc_deg"], b["arc_deg"])) * h["d"] / 2 * L, "n": None, "outer": b["d"]})
         return sorted(out, key=lambda r: r["t"])
 

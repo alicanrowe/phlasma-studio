@@ -171,7 +171,7 @@ def test_every_default_is_listed():
 @pytest.mark.parametrize("text, word", [
     ("Box 100 x 60 x 40 mm outside with 2 mm walls and a lid", "lid"), ("Triangular gusset plate 80 x 80 x 4 mm", "Triangular"), ("Wall bracket with slots for M6, holds 10 kg, 100 mm out", "slots"), ("Plate 80x60x3, 2 deg draft", "draft"),
     ("Bracket with 50 N, 40 mm out from wall, tolerance ±0.1 mm", "±0.1"), ("A wall bracket, 150 mm reach, 25 kg, temperature 120°C", "120"), ("Bracket to carry 200 N at 45 degrees, 50 mm out", "45 degrees"), ("Lever with splined bore 10 mm", "splined"),
-    ("A bushing with 12 mm bore H7, 18 mm outside diameter and 20 mm length, copper", "copper"), ("Make a hinge 50 mm long", "hinge"), ("Simple cable clip for a 6 mm cable", "clip"), ("Plate 100 x 50 x 5 mm in steel and aluminium", "two materials"),
+    ("A bushing with 12 mm bore H7, 18 mm outside diameter and 20 mm length, silver", "silver"), ("Make a hinge 50 mm long", "hinge"), ("Simple cable clip for a 6 mm cable", "clip"), ("Plate 100 x 50 x 5 mm in steel and aluminium", "two materials"),
     ("Bushing 25 mm OD 16 mm ID 30 mm long with a flange", "flange"), ("bracket for my motor, the usual one, you know the size", "usual"), ("Shelf bracket for two shelves, 10 kg each, 200 mm deep", "two")])
 def test_what_cannot_be_read_is_refused_by_name(text, word):
     assert word in parse(text)["refused"]
@@ -246,3 +246,21 @@ def test_dev_set_verdicts():
 @pytest.mark.parametrize("text, hole", [("Standoff tapped M5, 20 mm long, 10 mm OD", "tapped"), ("M6 spacer, tapped, 12 mm OD 10 mm long aluminium", "tapped"), ("M3 standoff, 20 mm long, 8 mm OD, threaded", "tapped"), ("M6 spacer 12 mm OD 10 mm long aluminium", "clearance")])
 def test_threaded_or_clear(text, hole):
     assert spec(text)["interfaces"][0]["hole"] == hole
+
+
+@pytest.mark.parametrize("text, key", [("A turned brass leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "brass_C360"), ("A brass leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "brass_C360"), ("a steel leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "A36"),
+                                       ("A spacer for a brass tube, 30 mm outside, 25 mm bore, 40 mm long", None)])
+def test_a_metal_inside_the_name_of_the_part_is_kept(text, key):
+    assert spec(text)["material"] == key
+
+
+@pytest.mark.parametrize("text, key", [
+    ("A teak shelf bracket 150 mm deep that holds 10 kg", "teak"),
+    ("a douglas fir shelf bracket 150 mm deep that holds 10 kg", "douglas_fir"),
+    ("a birch plywood shelf bracket 150 mm deep that holds 10 kg", "birch_ply"),
+    ("a grade 2 titanium plate 80 by 60 by 4 mm with two 5 mm holes", "ti_grade2"),
+    ("a magnesium plate 80 by 60 by 4 mm with two 5 mm holes", "mg_az31b_h24_plate"),
+])
+def test_the_longer_list_of_materials_is_understood_by_name(text, key):
+    r = parse(text)
+    assert not r.get("refused") and r["job"]["spec"]["material"] == key

@@ -16,11 +16,12 @@ import re
 from ..core.jobs import BadJob
 from ..request.matdb import MATERIALS
 from ..request import timber
+from .looks import COMMON, MORE
 from ..request.units import G0, SCREWS
 
 METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6": "7075-T6 aluminium", "6082_T6": "6082-T6 aluminium", "6063_T6": "6063-T6 aluminium", "304_annealed": "304 stainless", "304L_annealed": "304L stainless", "316L_annealed": "316L stainless", "316_annealed": "316 stainless", "1018_cold_drawn": "1018 steel, cold drawn", "A36": "A36 steel",
          "A1008_CS": "cold-rolled sheet steel", "4140_annealed": "4140 steel, annealed", "brass_C360": "C360 brass", "Ti_6Al_4V": "Ti-6Al-4V titanium", "S235": "S235 steel", "S355": "S355 steel", "C45": "C45 steel", "galvanised_CS": "galvanised sheet steel",
-         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "POM_C": "POM-C acetal", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine"}
+         "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "POM_C": "POM-C acetal", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine", **{k: v[0] for k, v in MORE.items()}}
 PROCESS = {"cnc": "machined", "laser": "laser cut", "sheet": "bent from sheet", "fdm": "3D printed"}
 FORM = r"(?:(?:(?:made|cut|bent|folded|saw|cut it|make it|bend it|sawn|milled|machined) )*(?:from|out of|of|use|using|as) (?:a |an |one |some |piece of )*)"          # "cut it from", before the form of metal a part starts from
 SAWN = {"cnc": "sawn and sanded", "laser": "laser cut"}          # what the same ways of making it are called in solid wood; a laser is offered there only when it was asked for, because these are boards and not thin sheets (MY CHOICE)
@@ -86,7 +87,7 @@ def plain(why):
     w = re.sub(r"^(?:no material stated: |the request names no material).*", "you didn\u2019t name one, so it is picked while the part is worked out", w)
     w = re.sub(r"'(\w+)' is taken as (\w+), the commonest grade \(matdb\.py\)", lambda m: f"you said \u201c{m[1]}\u201d, and {material(m[2])} is the commonest grade", w, count=1)
     w = re.sub(r"\((?:\w+\.py|[a-z]+/[\w/]+\.(?:py|json))\)|, (?:cad|request)/[\w/]+\.(?:json|py)\b", "", w)
-    w = re.sub("|".join(rf"\b{re.escape(k)}\b(?! steel)" for k in MATERIALS), lambda m: material(m[0]), w)
+    w = re.sub("|".join(rf"\b{re.escape(k)}\b(?! steel)" for k in MATERIALS if not k.isdigit()), lambda m: material(m[0]), w)
     w = w.replace("the judge", "the checks").replace("the generator chooses", "chosen here").replace("the generator", "Phlasma").replace("the spec has no key for the lip, so ", "").replace("fdm", "3D printing").replace("cnc", "machining")
     return re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s{2,}", " ", w)).strip()
 
@@ -351,7 +352,7 @@ def _fields(spec, like=None):
                     f = s["loads"][n]["force_n"]
                     s["loads"][n]["force_n"] = _turn(math.hypot(*f), v, fixed and fixed["normal"], f)
                 flat = fixed and fixed["normal"][1] == "z"
-                add(_choice(f"load{n}_dir", f"Load{more} direction", word, [(q, {"in": "straight down onto it", "out": "straight up off it"}.get(q, t) if flat else t) for q, t in DIRS.items() if not (flat and q in ("down", "up"))], plain_default=kg), put_dir, f"loads.{n}.direction")
+                add(_choice(f"load{n}_dir", f"Load{more} direction", word, [(q, ({"in": "straight up against it", "out": "hanging straight down"} if fixed["normal"][0] == "+" else {"in": "straight down onto it", "out": "straight up off it"}).get(q, t) if flat else t) for q, t in DIRS.items() if not (flat and q in ("down", "up"))], plain_default=kg), put_dir, f"loads.{n}.direction")
         elif num(w.get("pressure_mpa")):
             add(_num(f"load{n}", "Pressure" + more, "MPa", w["pressure_mpa"], 0.001, _hi(w["pressure_mpa"], 1), 0.01), at("loads", n, "pressure_mpa"), f"loads.{n}.pressure_mpa")
         elif w.get("moment_nmm"):
@@ -370,13 +371,13 @@ def _fields(spec, like=None):
 
                 def put_reach(s, v, j=fs.index(on), k=k, sg=sg):
                     s["interfaces"][j]["at"][k] = sg * v
-                add(_length(f"i{fs.index(on)}_reach", "Distance from the " + ("wall" if fixed["normal"][1] == "x" else "base"), abs(v), "From the mounting face to the middle of the load."), put_reach, f"interfaces.{on['id']}.at", f"interfaces.{on['id']}.at.{k}")
+                add(_length(f"i{fs.index(on)}_reach", "Distance from the " + ("wall" if fixed["normal"][1] == "x" else "top" if fixed["normal"] == "+z" else "base"), abs(v), "From the mounting face to the middle of the load."), put_reach, f"interfaces.{on['id']}.at", f"interfaces.{on['id']}.at.{k}")
     for n, f in enumerate(spec.get("features") or []):
         if num(f.get("value_mm")) and not described:
             add(_length(f"feature_{n}", {"fillet": "Inside corner radius", "chamfer": "Chamfer", "rib": "Rib thickness", "cutout": "Cutout", "corner_radius": "Corner radius"}[f["kind"]], f["value_mm"]), at("features", n, "value_mm"), f"features.{n}")
 
     # ---- made of, made how, how strong
-    mats = [(k, material(k)) for k in MATERIALS]
+    mats = [(k, material(k)) for k in MATERIALS if k not in MORE or k in COMMON or k == spec.get("material")]
     add(_choice("material", "Material", spec.get("material"), mats, unsaid="any material"), at("material"), "material", "context.material")
     sawn = timber.solid(spec) and not described
     if sawn:
@@ -392,8 +393,12 @@ def _fields(spec, like=None):
             add(i, at("limits", q), f"limits.{q}", q)
         elif q == "min_safety_factor" and spec.get("loads"):
             base = MATERIALS.get(spec.get("material") or ("PLA" if spec.get("process") == "fdm" else "6061_T6"), {}).get("sf", 2.0)
-            add(_num(f"limit_{q}", label, u, base, 1, 10, 0.1, _breaks(sawn), own=True), at("limits", q), f"limits.{q}")
+            add(_num(f"limit_{q}", label, u, base, 1, 10, 0.1, _breaks(sawn) + (" " + WOOD_MARGIN if sawn and base == 3 else ""), own=True), at("limits", q), f"limits.{q}")
     return out
+
+
+# Wood Handbook (FPL-GTR-282), table 5-6: coefficient of variation 16 % in bending, 25 % in tension across the grain. The 3 itself is our choice (matdb.py)
+WOOD_MARGIN = "Wood is held to 3 times the load, our choice: strength varies from board to board by about 16% in bending and 25% across the grain (USDA Wood Handbook, table 5-6)."
 
 
 def _breaks(sawn):
@@ -1023,6 +1028,35 @@ def near(text):
     if re.fullmatch(r"(?:\s*(?:i|we|need|want|a|an|some|make|me|something|anything|thing|part|piece|metal|plastic|steel)\b)*\s*", head, re.I):          # "something for a 25 mm pipe": what it is for is all there is
         head = t
     return list(dict.fromkeys(x for pat, xs in NEAR if re.search(rf"\b(?:{pat})", head, re.I) for x in xs))[:3]
+
+
+TURNED = r"(?:door |drawer |cabinet |cupboard |control |ball |pull )?(?:knobs?|handles?|finials?|pommels?|pulls?|balls?|bobbins?|spools?|cones?|feet|foot|buttons?|pulleys?)"
+
+
+def turned(text, read):
+    """what to say, and what to offer, when a round part with a curved outline is asked for: a spacer, or a standoff when a thread is named, of the same material and sizes. Offered only when `read` says it can be made; None for anything else"""
+    t = re.sub(r"\s+", " ", str(text or "")).strip(" .")
+    head = re.split(r"\b(?:for|to|that|which|with|from|in|on|of|holding)\b|[,.;:\d]", t, maxsplit=1)[0]
+    m = re.search(rf"\b({TURNED})\s*$", head, re.I)
+    if not m or not re.search(r"\bturned\b|\bround\b|\bdia(?:meter|\.)?\b|\bknobs?\b|\u00d8|\blathe\b", t, re.I):
+        return None
+    k, _ = _material_in(t.lower())
+    if timber.solid({"material": k}) or re.search(r"\bwood(?:en)?\b", t, re.I):
+        return None
+    say = f"I can\u2019t make {'an' if m[1][0].lower() in 'aeiou' else 'a'} {m[1].lower()} yet: I don\u2019t draw curved outlines. The round parts I can make on a lathe are spacers, threaded standoffs, bushings, rings and round plates."
+    new = "standoff" if re.search(r"\bM\d|\bthread|\btapped|\bUN[CF]\b|\d-\d\d\b", t) else "spacer"
+    bare = re.sub(r",?\s*(?:\b(?:and|with)\s+)?(?:\ban?\s+)?\d+/\d+\s?-\s?\d+\b(?:\s+(?:UNC|UNF|threaded|tapped|threads?|holes?)\b)*", "", t[m.end(1):], flags=re.I)          # inch threads aren't made here yet
+    for noun, tail, note in ((new, t[m.end(1):], ""), ("spacer", bare, ", without the thread")):
+        front = re.sub(r"\bturned\s+", "", t[:m.start(1)], flags=re.I)
+        front = re.sub(r"\b(an?)(?=\s+(\w))", lambda a: ("an" if a[2].lower() in "aeiou" else "a") if a[1].islower() else ("An" if a[2].lower() in "aeiou" else "A"), front, flags=re.I)
+        said = front + noun + tail
+        got = read(said)
+        if got.get("verb") == "make" and not got.get("refused"):
+            what = "".join(front.split(" ", 1)[1:]) if re.match(r"an?\s", front, re.I) else front
+            what = re.sub(r"^(?:.*\b(?:an?|me|make|need|want)\s)?", "", what, flags=re.I).strip()
+            full = f"{what} {noun}".strip()
+            return {"say": say, "rest": {"text": said, "say": f"Make {'an' if full[0].lower() in 'aeiou' else 'a'} {full} " + ("with the same sizes" + note if re.search(r"\d", said) else "instead")}}
+    return {"say": say, "rest": None}
 
 
 def unread(r, text):

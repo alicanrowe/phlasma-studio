@@ -66,6 +66,21 @@ def UP(x, step=1.0):
     return _f(step * math.ceil(x / step - 1e-6))
 
 
+EIGHTH = 3.175          # mm, an eighth of an inch: what an open overall size of a part asked for in inches is rounded up to, as others go to the whole millimetre. OUR CHOICE
+
+
+def ruler(spec):
+    """the step an open overall size is rounded up to"""
+    return EIGHTH if spec.get("grid") == "in" else 1.0
+
+
+def NEXT(x, row):
+    """the next size of a list (ascending), as a number or a formula; over the last of them, the size itself"""
+    if not isinstance(x, str):
+        return next((_f(w) for w in row if w >= x - 1e-3), x)
+    return MAX(x, S(*[row[0]], *[K(b - a, f"min(1, max(0, ceil(({x} - {_f(a)}) / 1000 - 1e-06)))") for a, b in zip(row, row[1:])]))
+
+
 @functools.lru_cache(20000)
 def _code(e):
     return compile(e, "expr", "eval")
@@ -383,7 +398,7 @@ class Part:
             if "eq" in c or k in self.exact:
                 continue
             own = [self._reach(p, k) for p in self.adds if p["id"] in self.stretch[k][1]]
-            v = UP(S(MAX(*[r[1] for r in own]), N(MIN(*[r[0] for r in own]))))
+            v = UP(S(MAX(*[r[1] for r in own]), N(MIN(*[r[0] for r in own]))), ruler(self.spec))
             self._set_size(AX[k], {"round": MIN(v, c["max"]) if "max" in c else v})
 
     def _set_size(self, a, c):
@@ -708,6 +723,11 @@ class Face:
 # ---------------------------------------------------------------- bent sheet
 SHEET_T = 6.0          # mm: about the thickest plate a job shop bends. MY CHOICE
 BAR_T = {"A36": 12.0}          # mm: flat bar and plate bent cold past that, for a load no sheet holds. The thickest on the A36 list in cad/buildable_rules.json; the AISI bending table that judge.BAR_BEND reads goes on to 3/4 in
+
+
+# widths flat bar half an inch thick is sold in, mm: themetalstore.co.uk/products/3-metre-lengths-12mm-flat-bar, and for a part in inches A36 flats 1/2 in thick, Alro Metals Guide, page 1-18 (both read 2 Jan 2027)
+BAR_W = (25, 30, 40, 50, 60, 65, 70, 75, 80, 90, 100, 130, 150)
+BAR_W_IN = tuple(25.4 * x for x in (0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 4.5, 5, 5.5, 6))
 
 
 def bar(spec):

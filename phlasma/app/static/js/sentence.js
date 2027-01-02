@@ -50,7 +50,7 @@ export class Sentence {
     this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, this.wear(i)]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
-    for (const el of this.el.querySelectorAll('.feel[data-feel]')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
+    for (const el of this.el.querySelectorAll('.feel[data-feel]')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit, this.by.get(el.dataset.feel)?.arm_mm);
     const assumed = model.inputs.some((i) => (['assumed', 'default'].includes(i.source) || i.type === 'choice' && inPart(i, choiceLabel(i, i.value))) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
@@ -105,6 +105,9 @@ export class Sentence {
     const text = i.type === 'choice' ? choiceLabel(i, v) : i.count && inWords[v] && document.activeElement !== b.input ? inWords[v] : said(i, v), none = offWord(i, v);
     if (i.type !== 'choice') b.el.dataset.hint = means(i, v);
     b.el.classList.toggle('none', !!none && document.activeElement !== b.input); b.unit.textContent = (bad || b.typing) && /[a-z"']\s*$/i.test(b.input.value) ? '' : none && document.activeElement !== b.input ? none : unitText(i);
+    if (i.type === 'choice') { // a finished run can call a choice by another name than the request did ("bent from flat bar"): the list says what the room for it was measured from
+      const o = (i.choices || []).map((q) => [q.value ?? '', choiceLabel(i, q.value)]), sig = JSON.stringify(o); if (b.list !== sig) { b.list = sig; b.input.replaceChildren(...o.map(([value, t]) => h('option', { value, text: t }))); }
+    }
     if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     b.typed.textContent = i.typed && !bad ? `\u00a0(${regroup(i.typed)})` : '';

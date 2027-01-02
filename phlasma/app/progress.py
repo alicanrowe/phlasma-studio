@@ -93,7 +93,7 @@ class Progress:
                 self.best = min(m, self.best or m)
             if self.relaxing:
                 return say("Looking for what would make it pass", f"{self.tried} designs tried", tried=self.tried)
-            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"lightest passing {_weight(self.best, self.unit)}" if self.best else "none passes yet"), at, tried=self.tried, **trial)
+            return say("Trying sizes", f"{self.tried} tried in {len(self.shapes)} shape{'s' if len(self.shapes) != 1 else ''}, " + (f"the lightest that passed the quick check is {_weight(self.best, self.unit)}" if self.best else "none passes yet"), at, tried=self.tried, **trial)
         if ev == "grade" and not e.get("passes"):
             self.best = None
             return say("Trying a stronger grade", "The more common one doesn't hold")

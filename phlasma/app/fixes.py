@@ -336,7 +336,7 @@ def search(root):
     found, note, tried, far, other = [], "", 0, [], ""
 
     def save(state):
-        found.sort(key=lambda f: (f["change"], f["text"]))
+        found.sort(key=lambda f: (f.get("rank", 0), f["change"], f["text"]))
         _write(_path(root), {"state": state, "fixes": found[:SHOW], "tried": tried, "note": note, "others": other, "seconds": round(time.time() - t0, 1)})
     save("searching")
     if app["verb"] == "make":          # the run itself tried changes that cure it, each through the full check

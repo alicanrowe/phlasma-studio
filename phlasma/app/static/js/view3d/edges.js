@@ -32,13 +32,19 @@ export function bevels(lines, stub = 0) {
   // stub: a run of edge shorter than this is where a curve only just counts as sharp, and would show as a stray white speck
   const up = new Map(), top = (k) => { while (up.has(k) && up.get(k) !== k) k = up.get(k); return k; }, key = (o) => `${Math.round(P[o] * 1e3)},${Math.round(P[o + 1] * 1e3)},${Math.round(P[o + 2] * 1e3)}`, long = new Map();
   if (stub) { for (let i = 0; i < n; i++) { const a = top(key(6 * i)), b = top(key(6 * i + 3)); up.set(a, a); up.set(b, a); } for (let i = 0; i < n; i++) { const k = top(key(6 * i)); long.set(k, (long.get(k) || 0) + Math.hypot(P[6 * i + 3] - P[6 * i], P[6 * i + 4] - P[6 * i + 1], P[6 * i + 5] - P[6 * i + 2])); } }
+  // where short pieces run on into one another (a rim is a few dozen of them) they share one direction at each joint, so the light slides along the edge instead of stepping from piece to piece
+  const met = new Map(), face = [], dir = []; for (let i = 0; i < n; i++) {
+    const d = [0, 1, 2].map((k) => P[6 * i + 3 + k] - P[6 * i + k]), l = Math.hypot(...d) || 1, q = [0, 1, 2].map((k) => one[3 * i + k] + two[3 * i + k]), m = Math.hypot(...q) || 1; dir.push(d.map((x) => x / l)); face.push(q.map((x) => x / m));
+    for (const o of [6 * i, 6 * i + 3]) { const k = key(o); if (!met.has(k)) met.set(k, []); met.get(k).push(i); }
+  }
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], shared = (i, o) => { const s = [0, 0, 0], t = [0, 0, 0]; for (const j of met.get(key(o))) { const c = dot(dir[i], dir[j]); if (Math.abs(c) < 0.8 || dot(face[i], face[j]) < 0.8) continue; for (let k = 0; k < 3; k++) { s[k] += face[j][k]; t[k] += dir[j][k] * Math.sign(c); } } return [s, t].map((v) => { const m = Math.hypot(...v) || 1; return v.map((x) => x / m); }); };
   for (let i = 0; i < n; i++) {
     if (stub && long.get(top(key(6 * i))) < stub) continue;
     const a = [P[6 * i], P[6 * i + 1], P[6 * i + 2]], b = [P[6 * i + 3], P[6 * i + 4], P[6 * i + 5]], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d); if (l < 1e-6) continue; d.forEach((x, k) => { d[k] = x / l; });
     const n1 = one.slice(3 * i, 3 * i + 3), n2 = two.slice(3 * i, 3 * i + 3), x = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], t1 = x(n1, d);
     if (n2[0] * t1[0] + n2[1] * t1[1] + n2[2] * t1[2] > 0.02) continue; // an inside corner has no edge to break
-    const at = pos.length / 3, mid = n1.map((q, k) => q + n2[k]), m = Math.hypot(...mid) || 1, N = mid.map((y) => y / m);
-    for (const p of [a, b]) for (const s of [-1, 1]) { pos.push(...p); nor.push(...N); along.push(...d); side.push(s); f1.push(...n1); f2.push(...n2); }
+    const at = pos.length / 3;
+    for (const [p, o] of [[a, 6 * i], [b, 6 * i + 3]]) { const [N, D] = shared(i, o); for (const s of [-1, 1]) { pos.push(...p); nor.push(...N); along.push(...D); side.push(s); f1.push(...n1); f2.push(...n2); } }
     ix.push(at, at + 1, at + 2, at + 2, at + 1, at + 3);
   }
   const g = new BufferGeometry(); for (const [k, v, z] of [['position', pos, 3], ['normal', nor, 3], ['along', along, 3], ['side', side, 1], ['f1', f1, 3], ['f2', f2, 3]]) g.setAttribute(k, new Float32BufferAttribute(v, z)); g.setIndex(ix); return g;
