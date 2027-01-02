@@ -828,7 +828,7 @@ def unread(r, text):
     named = _asked_for(_clean(text))
     if not part:
         if named and (no or not re.search(r"\b(?:part|thing|piece|design|object|component|model)$", named)):
-            return {"part": False, "say": f"I can\u2019t make {named} yet" + (f": it is {why}." if "more than one" in why else ". I can make brackets, plates, spacers, boxes and holders out of one piece of material.")}
+            return {"part": False, "say": f"I can\u2019t make {named} yet" + (f": it is {why}." if "more than one" in why else ".")}
         return {"part": False, "say": "Name the part, its main sizes and what it has to hold."}
     say = f"I don\u2019t know what to do with {_said(no)}{': ' + plain(why) if why else ''}. Say it another way, or leave it out." if no else ""
     return {"part": True, "say": " ".join([*([say] if say else []), *ask[:2]])}

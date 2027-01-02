@@ -769,9 +769,13 @@ def dress(v, root):
             have = {s["id"] for s in v.get("sims") or []}
             f["chart"] = f["chart"] if f["chart"] in have else None
     if isinstance(unit, units.Units):
-        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v.get("roomier") or {}, "text"), (v, "context_note"), *((i, k) for i in v.get("inputs") or [] for k in ("why", "hint")), *((d, "text") for d in v.get("dims") or []), *((c, k) for c in v.get("checks") or [] for k in ("method", "assumes") if "=" not in str(c.get(k))), *((c, "reason") for c in v.get("checks") or [])]:
+        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v.get("roomier") or {}, "text"), (v, "context_note"), *((i, k) for i in v.get("inputs") or [] for k in ("why", "hint")), *((c, k) for c in v.get("checks") or [] for k in ("method", "assumes") if "=" not in str(c.get(k))), *((c, "reason") for c in v.get("checks") or [])]:
             if o.get(k):
                 o[k] = units.say(o[k], unit)
+        for d in v.get("dims") or []:
+            if d.get("text"):
+                n, by, size = d["text"].rpartition(" \u00d7 ") if d.get("kind") == "diameter" else ("", "", d["text"])          # "4 \u00d7 6.35 mm" is four holes, not a size by a size
+                d["text"] = n + by + units.say(size, unit)
         for q in v.get("sims") or []:
             for l in q.get("loads") or []:
                 l["label"] = units.say(l.get("label"), unit)
@@ -790,5 +794,5 @@ def dress(v, root):
         for c in v["checks"]:          # what it was, said in the units this version is said in
             b = was.get(c["name"])
             if b:
-                c["was"] = {k: b.get(k) for k in ("short", "actual_text", "kind", "yes_no", "status")}
+                c["was"] = {k: b.get(k) for k in ("short", "actual_text", "value_text", "kind", "yes_no", "status")}
     return v

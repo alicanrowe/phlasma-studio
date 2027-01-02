@@ -218,6 +218,7 @@ def work(text, unit, up=False):
         if len(got) == 1 and SOLD.match(text, m.end()) and not parts(got[0] / 25.4):
             return f"{length(got[0], 'in')} ({m[0]})"
         return re.sub(r" ?[\u00d7x] ?", " \u00d7 ", FIGURE.sub(lambda x: length(float(x[0].replace(",", "")), "in", up=up and len(got) > 1, bare=True), m[1])) + " in"
+    text = re.sub(r"(\d[\d.]*) mm to spare", lambda m: f"at least {length(math.floor(float(m[1]) / 25.4 * 16) / 16 * 25.4, 'in')} to spare", text)          # a size of stock goes up to the next sixteenth, so the room round it is never less
     return NUMBER.sub(one, text)
 
 

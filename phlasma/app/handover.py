@@ -40,12 +40,12 @@ def _nice(s):
 def _lacks(v, part):
     """what a cutting file leaves out, in a sentence. A clamp's or a stage's outline holds no holes at all; a plate's holds every hole that goes straight through, and what it can't is a step of its own in the list of work"""
     if v.get("verb") in ("clamp", "stage"):
-        return "The holes aren't in it: drill them from the drawing."
+        return "The holes aren\u2019t in it: drill them from the drawing."
     if v.get("verb") != "make":
         return ""
     got = [m for m in (re.match(r"(?:Drill|Bore) (?:(\d+) holes? |the )", str(t)) for t in v.get("todo") or [] if "right through, and tap" not in str(t)) if m]          # older lists say that of a hole the file does make
     n = sum(int(m[1] or 1) for m in got)
-    return "" if not n else "One hole isn't in it: drill it from the drawing." if n == 1 else f"{n} holes aren't in it: drill them from the drawing."
+    return "" if not n else "One hole isn\u2019t in it: drill it from the drawing." if n == 1 else f"{n} holes aren\u2019t in it: drill them from the drawing."
 
 
 def files(v):
