@@ -3,7 +3,8 @@
 job: {"image": "sheet.png"}                              first run: crops, cards and everything found in the pixels. Nothing has been read yet, and the run says so
      {"image": ..., "dimensions": [...], "measure": [...]}  second run: your readings checked against the drawing itself
 Optional: "page" (PDF, from 1), "dpi" (PDF, 300), "views": {"A": [x0, y0, x1, y1], ...} (px; replaces the automatic split), "ignore": {"s12": "why"} (a span that is not a dimension),
-"tile_px" (width of the piece of sheet on one crop, 480).
+"sums": [{"total": id, "parts": [ids]}, {"equal": [ids]}] (what you know belongs together although no drawn line joins it: lengths in two views that make up a third, a size printed twice. They must add
+up or agree within rounding; this is the one way to catch a wrong last digit across views), "tile_px" (width of the piece of sheet on one crop, 480).
 
 A dimension is {"id", "value", "kind", and where it is}:
   kind       length | diameter | radius | angle
@@ -27,7 +28,7 @@ import numpy as np
 
 from phlasma.core.jobs import BadJob
 
-KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "tile_px", "name", "note"}
+KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "name", "note"}
 DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note"}
 KINDS = ("length", "diameter", "radius", "angle")
 SNAP = 8.0
@@ -324,7 +325,31 @@ def consensus(L, V, tol):
     return best[1], best[2]
 
 
-def check(F, dims, ignore, ink):
+def apart(G, ok, rest, ok2):
+    """(0 | 1, px): an upright or level line with the readings of one scale on one side and those of the other on the other side, or None"""
+    a = [R for R, o in zip(G, ok) if o]
+    b = [R for R, o in zip([R for R, r in zip(G, rest) if r], ok2) if o]
+    best = None
+    for ax in (0, 1):
+        span = lambda S: (min(min(R["a"][ax], R["b"][ax]) for R in S), max(max(R["a"][ax], R["b"][ax]) for R in S))
+        (p, q), (r, t) = sorted((span(a), span(b)))
+        if r > q and (best is None or r - q > best[0]):
+            best = (r - q, ax, (q + r) / 2)
+    return best[1:] if best else None
+
+
+def longer(F, R, k, tol):
+    """another arrow on the dimension's own straight line that would make the reading right: [x, y] or None"""
+    u = (R["b"] - R["a"]) / max(1e-9, R["px"])
+    for p, q in ((R["a"], R["b"]), (R["b"], R["a"])):
+        for h in F["trace"]["heads"]:
+            v = h["tip"] - p
+            if abs(v[0] * u[1] - v[1] * u[0]) < 2.0 and abs(h["dir"] @ u) > 0.99 and np.hypot(*(h["tip"] - q)) > 3 and abs(np.hypot(*v) / k - R["len"]) <= tol:
+                return [round(float(p[0]), 1), round(float(p[1]), 1)], [round(float(c), 1) for c in h["tip"]]
+    return None
+
+
+def check(F, dims, ignore, ink, job_views=(), sums=()):
     from .sheet_trace import tables
     tab = tables(F["trace"]["lines"], F["trace"]["arcs"])
     arcs, rows, used, ids = F["trace"]["arcs"], [], set(), set()
@@ -380,6 +405,7 @@ def check(F, dims, ignore, ink):
             R["px"] = float(np.hypot(*(R["b"] - R["a"])))
             # what the two ends are worth, in px: a tip on a drawn line, a bare tip, a crossing, or a place read off the rulers
             R["tol"] = 0.7 + sum({"arrow tip": 0.5 if t else 1.3, "crossing": 1.0, "as given": 3.5}[h] for h, t in zip(R["hold"], R["lines"]))
+            R["alts"] = [[q for h in F["trace"]["heads"] if np.hypot(*(h["tip"] - p)) < 0.5 for q in h.get("others", [])] if not d.get("exact") else [] for p in (R["a"], R["b"])]
         rows.append(R)
 
     near = lambda p, r=4: ink[max(0, int(p[1]) - r):int(p[1]) + r + 1, max(0, int(p[0]) - r):int(p[0]) + r + 1]
@@ -395,8 +421,9 @@ def check(F, dims, ignore, ink):
         if R["kind"] != "angle" and "a" in R and not R["nts"]:
             R["len"] = R["value"] * (1.0 if R["kind"] != "radius" else 1.0)
             views.setdefault(R["view"], []).append(R)
-    thin = []
-    for v, G in views.items():
+    thin, split_, todo = [], {}, list(views.items())
+    while todo:
+        v, G = todo.pop(0)
         L, V, T = (np.array([R[k] for R in G]) for k in ("px", "len", "tol"))
         T = T + 0.003 * L
         k, ok = consensus(L, V, T)
@@ -405,6 +432,19 @@ def check(F, dims, ignore, ink):
             rest = ~ok
             if rest.sum() >= 3:
                 k2, ok2 = consensus(L[rest], V[rest], T[rest])
+                cut = apart(G, ok, rest, ok2) if ok2.sum() >= 3 and v not in job_views else None
+                if cut:                        # two views taken for one, and a straight line between them: they are checked as two
+                    del scales[v]
+                    A, B = ([R for R in G if (R["place"][cut[0]] < cut[1]) == side] for side in (True, False))
+                    for w, H in ((v + "a", A), (v + "b", B)):
+                        for R in H:
+                            R["view"] = readings[R["id"]]["view"] = w
+                        split_[w] = {"of": v, "axis": cut[0], "at": cut[1], "first": w[-1] == "a"}
+                        todo.append((w, H))
+                    for R in rows:             # angles and leaders go with the side they lie on
+                        if R["view"] == v:
+                            R["view"] = readings[R["id"]]["view"] = v + ("a" if R["place"][cut[0]] < cut[1] else "b")
+                    continue
                 if ok2.sum() >= 3:
                     scales[v]["second_scale"] = {"px_per_unit": round(k2, 4), "ids": [R["id"] for R, r in zip(np.array(G, object)[rest], ok2) if r],
                                                  "why": "these agree among themselves on another scale: a detail or a second view inside this box. Give the boxes in 'views'"}
@@ -454,6 +494,15 @@ def check(F, dims, ignore, ink):
                 for name, g in (("half: a radius read as a diameter, or the other way", got * 2), ("double: a diameter read as a radius, or the other way", got / 2), ("ten times out: the decimal point", got * 10), ("ten times out: the decimal point", got / 10)):
                     if abs(g - R["len"]) <= tol * g / got:
                         hint = f" ({name})"
+                far = longer(F, R, k, tol)
+                # an arrow between two lines a few pixels apart may have been put on the wrong one of them
+                alt = [(a, b) for a in [R["a"]] + R["alts"][0] for b in [R["b"]] + R["alts"][1] if abs(np.hypot(*(b - a)) / k - R["len"]) <= 0.7 * tol]
+                if alt:
+                    moved = max(np.hypot(*(a - b)) for a, b in zip(alt[0], (R["a"], R["b"])))
+                    out.update(measures=round(float(np.hypot(*(alt[0][1] - alt[0][0]))) / k, 3), took=f"the other of two drawn lines {moved:.1f} px apart at one arrow")
+                    continue
+                if far:
+                    hint += f" (but it fits from {far[0]} to the arrow at {far[1]} on the same line: if that is the one meant, give from and to with exact)"
                 wrong.append({"id": R["id"], "read": R["value"], "drawn": round(got, 2), "say": f"{R['value']:g} here measures {got:.4g} at this view's scale{hint}: reread"})
             elif R["kind"] in ("diameter", "radius"):
                 c = (R["a"] + R["b"]) / 2 if R["kind"] == "diameter" else None
@@ -481,12 +530,62 @@ def check(F, dims, ignore, ink):
                 wrong.append({"id": R["id"], "read": R["value"], "drawn": round(half, 2), "say": f"{R['kind']} {R['value']:g}: the circle at the arrow tip measures {half:.4g}{hint}: reread, or the arrow belongs to another circle"})
     checks["readings_fit_the_drawing"] = {"pass": not wrong, "wrong": wrong}
     checks["sums_close"] = chains(rows, scales)
+    told(rows, sums, checks["sums_close"])
+    twice = look_again(rows, scales)
+    if twice:
+        not_checked.append({"check": "last digits", "why": "these measure the same and are printed differently; they may be two features, or one misread: " + "; ".join(twice[:12])})
     left = {k: s for k, s in F["spans"].items() if k not in used and k not in ignore}
+    # arrows of two readings on one straight line: the piece between them is not a third dimension
+    inner = {}
+    for k, s in left.items():
+        if s["kind"] != "length":
+            continue
+        u = (s["to"] - s["from"]) / max(1e-9, s["px"])
+        own = [[R["id"] for R in rows if "a" in R and R["kind"] != "angle" and min(np.hypot(*(R["a"] - p)), np.hypot(*(R["b"] - p))) < 4 and max(abs((R[e] - p)[0] * u[1] - (R[e] - p)[1] * u[0]) for e in "ab") < 2.5]
+               for p in (s["from"], s["to"])]
+        if all(own) and len(set(own[0]) | set(own[1])) > 1:
+            inner[k] = sorted(set(own[0]) | set(own[1]))
+    left = {k: s for k, s in left.items() if k not in inner}
     say = {k: (f"{s['px'] / scales[s['view']]['px_per_unit']:.4g}" if s["kind"] == "length" and s["view"] in scales else f"{s['deg']:.1f} deg" if s["deg"] is not None else "?") for k, s in left.items()}
-    checks["spans_read"] = {"pass": not left, "found": len(F["spans"]), "read": len(used), "ignored": len(ignore), "not_read": {k: {"view": left[k]["view"], "measures_about": say[k]} for k in left}}
+    checks["spans_read"] = {"pass": not left, "found": len(F["spans"]), "read": len(used), "ignored": len(ignore), "between_two_readings": inner, "not_read": {k: {"view": left[k]["view"], "measures_about": say[k]} for k in left}}
     for s in scales.values():
         s["px_per_unit"] = round(s["px_per_unit"], 5)
+    F["split"] = split_
     return checks, not_checked, readings, scales, rows
+
+
+def told(rows, sums, out):
+    """the sums and repeats the reader stated: they must hold within the rounding of the printed digits"""
+    by = {R["id"]: R for R in rows}
+    for n, s in enumerate(sums):
+        ids = ([s["total"]] + list(s["parts"]) if isinstance(s, dict) and set(s) == {"total", "parts"} and isinstance(s["parts"], list) else list(s["equal"]) if isinstance(s, dict) and set(s) == {"equal"} and isinstance(s["equal"], list) else None)
+        if not ids or len(ids) < 2 or any(i not in by for i in ids):
+            raise BadJob(f"sums: {{'total': id, 'parts': [ids]}} or {{'equal': [ids]}}, with ids of your dimensions; got {s!r}")
+        out["loops"] += 1
+        if "total" in s:
+            off, room = by[ids[0]]["value"] - sum(by[i]["value"] for i in ids[1:]), sum(by[i]["half"] for i in ids)
+            what = f"{ids[0]} = {by[ids[0]]['value']:g} but {' + '.join(ids[1:])} make {by[ids[0]]['value'] - off:.6g}"
+        else:
+            v = [by[i]["value"] for i in ids]
+            off, room = max(v) - min(v), sum(sorted(by[i]["half"] for i in ids)[-2:])
+            what = f"{', '.join(ids)} were said to be one size and read {sorted(set(v))}"
+        if abs(off) > room + 1e-9:
+            out["pass"] = False
+            out["wrong"].append({"ids": ids, "off_by": round(abs(off), 4), "rounding_allows": round(room, 4), "say": what + ": reread these"})
+        elif abs(off) > 1e-6:
+            out["closes_only_by_rounding"].append({"ids": ids, "off_by": round(abs(off), 4)})
+
+
+def look_again(rows, scales):
+    """pairs that the pixels cannot tell apart but whose printed numbers differ by a few units of the last digit"""
+    G, out = [R for R in rows if "a" in R and R["kind"] != "angle" and R["view"] in scales and not R["nts"]], []
+    for i, R in enumerate(G):
+        for Q in G[:i]:
+            d = abs(R["value"] - Q["value"])
+            k = [scales[q["view"]]["px_per_unit"] for q in (R, Q)]
+            if R["kind"] == Q["kind"] and 1e-9 < d <= 12 * max(R["half"], Q["half"]) and d < 0.02 * R["value"] and abs(R["px"] / k[0] - Q["px"] / k[1]) * min(k) < 0.4 + 0.001 * R["px"]:
+                out.append(f"{Q['id']} = {Q['value']:g} and {R['id']} = {R['value']:g}")
+    return out
 
 
 def chains(rows, scales):
@@ -598,7 +697,15 @@ def read_sheet(job, out, log, **opts):
     not_checked = [{"check": "text", "why": "this verb does not read text: notes, symbols and tolerances are yours to read and are not checked"}]
     readings, scales, res = {}, {}, {}
     if dims:
-        c, n, readings, scales, _ = check(F, dims, ignore, ink)
+        c, n, readings, scales, _ = check(F, dims, ignore, ink, job.get("views") or {}, job.get("sums") or [])
+        whole = {}
+        for w, c_ in F["split"].items():            # the two halves of a view that was two
+            p = whole.setdefault(c_["of"], F["views"].pop(c_["of"], None) or whole.get(c_["of"]))
+            b = list(p["box"])
+            b[(2 if c_["first"] else 0) + c_["axis"]] = int(c_["at"])
+            F["views"][w] = {"box": b, "kind": p["kind"], "split": f"{c_['of']} held two scales"}
+        for s in [*F["spans"].values(), *F["leaders"].values()] if F["split"] else []:
+            s["view"] = view_of(F["views"], s.get("mid", s.get("tip")))
         checks.update(c)
         not_checked += n
     else:

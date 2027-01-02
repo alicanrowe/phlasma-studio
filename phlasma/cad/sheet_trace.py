@@ -270,9 +270,12 @@ def pool_arcs(pr, ink, cs):
         rms = math.sqrt(float(np.mean((np.hypot(*v.T) - r) ** 2))) + 0.05
         J = np.c_[-v / r, -np.ones(len(v))]
         try:
-            sd = rms * math.sqrt(np.linalg.inv(J.T @ J / 3)[2, 2])           # neighbouring samples share pixels: a third of them count
+            var = np.linalg.inv(J.T @ J / 3)[2, 2]           # neighbouring samples share pixels: a third of them count
         except np.linalg.LinAlgError:
             continue
+        if not 0 <= var < np.inf:                            # so short a piece of so large a circle that its radius means nothing: inverting gives rubbish, even below zero
+            continue
+        sd = rms * math.sqrt(var)
         a = np.sort(np.degrees(t) % 360)
         g = np.diff(np.r_[a, a[0] + 360])
         k = int(np.argmax(g))
@@ -479,7 +482,7 @@ def crossings(p, d, lines, arcs, back, ahead):
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (w[:, 0] * U[:, 1] - w[:, 1] * U[:, 0]) / den
             s = (w[:, 0] * d[1] - w[:, 1] * d[0]) / den
-        for i in np.nonzero((np.abs(den) > 0.34) & (t > -back) & (t < ahead) & (s > -3) & (s < lines["len"] + 3))[0]:
+        for i in np.nonzero((np.abs(den) > 0.34) & (t > -back) & (t < ahead) & (s > -4.5) & (s < lines["len"] + 4.5))[0]:
             out.append((float(t[i]), ("line", int(i))))
     for i in np.nonzero(np.abs(np.hypot(*(arcs["c"] - p).T) - arcs["r"]) < max(back, ahead))[0] if len(arcs["r"]) else []:
         c, r = arcs["c"][i], arcs["r"][i]
@@ -512,6 +515,7 @@ def settle(hs, lines, arcs):
         if c:
             _, t, w = min(c)
             h["touches"], h["taper_tip"] = w, h["tip"]
+            h["others"] = [h["taper_tip"] + o * h["dir"] for _, o, _w in c if abs(o - t) > 1.0]           # a second line close by: which one is meant, the pixels do not say
             h["tip"] = h["tip"] + t * h["dir"]
             h["s"] += t * (1 if h["on"][0] == "arc" and h["dir"] @ _tangent(arcs[h["on"][1]], h["tip"]) > 0 or h["on"][0] == "line" and h["dir"] @ lines[h["on"][1]]["u"] > 0 else -1)
     return hs
