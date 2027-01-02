@@ -156,6 +156,33 @@ def test_cleanup_takes_the_fillet_of_the_ball_out_with_the_flat_cutter(tmp_path)
     assert _run(_boss_job(tmp_path, ops=[{"op": "finish", "tool": 2, "scallop": 0.02, "leave": 0.1}]))[0]["stats"][-1]["op"] == "finish"      # stock kept on purpose stays
 
 
+def test_cleanup_sinks_a_thin_neck_into_a_slot_deeper_than_its_flutes(tmp_path, monkeypatch):
+    """slot 0.58 mm wide, 2.5 deep, full of stock: cutter 0.5 with 0.75 mm of flutes and a 0.47 neck. Walls that stand closer than any shank clearance do not stop
+    a neck that is thinner than its cutter; a plunge in one go would bury the flutes, and a neck as wide as the cutter must not get in"""
+    import trimesh
+    a, b = trimesh.creation.box((6, 5, 4)), trimesh.creation.box((3.0, 0.58, 4))
+    a.apply_translation([0, 0, -2.0])
+    b.apply_translation([0.02, 0.03, -0.5])
+    trimesh.boolean.difference([a, b], engine="manifold").export(tmp_path / "slot.stl")
+    t = {"flutes": 2, "kind": "flat", "vc_m_min": 60.0, "fz_mm": 0.01, "max_rpm": 24000}
+    thin = {**t, "id": 2, "d": 0.5, "flute_len": 0.75, "shank_d": 0.47, "holder": [[5.0, 30.0, 3.0]]}
+    job = {"_dir": str(tmp_path), "mesh": "slot.stl", "stock": {"margin_mm": 0.0, "top_mm": 0.3}, "floor_mm": -4.0, "sim": {"px_mm": 0.05},
+           "tools": [{**t, "id": 1, "d": 3.0, "flute_len": 8.0}, thin], "ops": [{"op": "finish", "tool": 1, "scallop": 0.02}]}
+    deep = lambda pl: min([m["end"][2] for m in M._with_tools(pl["prog"], 0, None)[0] if m["tool"] == 2] or [0.0])
+    pl, r = _run(job)
+    assert r["checks"]["flute"] == r["checks"]["shank"] == r["checks"]["gouge"] == "pass", r["checks"]
+    assert deep(pl) == pytest.approx(-2.5, abs=0.01)
+    assert r["checks"]["leftover_reachable"] == "pass", r["leftover_reachable"]      # (the sharp ends of the slot stay: no round cutter makes them)
+    go = M.F.touch_up
+    with monkeypatch.context() as m:
+        m.setattr(M.F, "touch_up", lambda *a, standing=None, **k: go(*a, **k))       # without the pecks
+        assert _run(job)[1]["checks"]["flute"] == "FAIL"
+    pl, r = _run({**job, "tools": [job["tools"][0], {**thin, "kind": "ball"}]})
+    assert deep(pl) == pytest.approx(-2.5, abs=0.01) and r["checks"]["flute"] == "pass", r["checks"]
+    pl, _ = _run({**job, "tools": [job["tools"][0], {**thin, "shank_d": 0.5}]})
+    assert deep(pl) > -0.76
+
+
 @pytest.mark.parametrize("gap,fits", [(3.03, True), (2.98, False)])
 def test_reach_knows_a_slot_from_one_that_is_too_narrow(gap, fits):
     """flat 3 mm cutter, slot 2 mm deep, off the nodes: free centres are a strip gap - 3 wide, or none"""

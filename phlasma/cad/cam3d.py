@@ -269,6 +269,12 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
             P, h, zt = np.column_stack([X[on], Y[on]]), hf.z[on], target.T[on]
             ok, _, lift = _holder_region(mesh, tool, hf, top, bx, ppx, floor, 0.0, px)
 
+            neck = tool.center_cutting and tool.body()[0][1] < tool.r - 0.01    # thinner than the cutter: straight down it stays in the hole that the cutter makes
+
+            def sink(p):
+                """clear() for a plunge with such a neck: only what is wider than the cutter counts, touch_up() goes down in steps of a flute length"""
+                return _sample(lift[1], p[:, 0], p[:, 1], -1e5)
+
             def clear(p):
                 """lowest tip height for shank and holder; the grid's (generous) answer, and for a shank as wide as the cutter pixel by pixel where that is lower"""
                 z, w = [_sample(q, p[:, 0], p[:, 1], -1e5) for q in lift]
@@ -280,16 +286,18 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
             def bound(p, d, top=np.inf):
                 """no clear(q) with q up to d from p is lower: what squeeze() needs to drop places that stock keeps the shank from"""
                 from scipy.ndimage import minimum_filter
-                z = lift[0]
+                z = lift[1 if neck else 0]
                 n = 2 * (int(d / z.px) + 1) + 1
                 z = _sample(z.like(minimum_filter(z.z, n, mode="constant", cval=-1e5)), p[:, 0], p[:, 1], -1e5)
                 r = tool.r + max(px, 0.05) + 0.71 * hf.px + 0.005 - d
                 k = np.flatnonzero(z > floor)
-                if len(k):
+                if len(k) and not neck:
                     z[k] = np.minimum(z[k], F.highest(hf, p[k], r) - tool.flute_len if r > 0 else -1e5)
                 return np.minimum(z, top)
-            clear.low = bound
-            lifted = lift and clear
+            clear.low = sink.low = bound
+            lifted = links = lift and clear
+            if lift and neck:
+                lifted = sink
             if only is not None:
                 import shapely
                 free = _centres(only, tool)
@@ -297,9 +305,10 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 if free.is_empty:
                     continue
 
-                def lifted(p, lo=lift and clear):
+                def fenced(lo):
                     """outside the region: higher than all stock"""
-                    return np.where(shapely.contains_xy(free, p[:, 0], p[:, 1]), lo(p) if lo else -1e5, top + 1.0)
+                    return lambda p: np.where(shapely.contains_xy(free, p[:, 0], p[:, 1]), lo(p) if lo else -1e5, top + 1.0)
+                lifted, links = fenced(lifted), fenced(links)
                 if lift:
                     lifted.low = lambda p, d: bound(p, d, top + 1.0)
 
@@ -316,7 +325,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
                 i, j = int((p[0] - hf.x0) / hf.px), int((p[1] - hf.y0) / hf.px)
                 w = hf.z[max(0, j - n):max(0, j + n + 1), max(0, i - n):max(0, i + n + 1)]
                 return float(w.max()) if w.size else floor
-            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lifted, **opt.get(t, {}))
+            st = F.touch_up(prog, mesh, tool, C, floor, stock_top, lifted, links=links, standing=lambda p: float(F.highest(hf, p, tool.r + hf.px)[0]), **opt.get(t, {}))
             stats["rounds"].append({"round": r + 1, "tool": t, "stock_mm2": round(float((after < h - 0.01).sum()) * hf.px ** 2, 3), **st})
             replayed()
             did = True

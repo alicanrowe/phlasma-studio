@@ -1660,13 +1660,15 @@ def reach(mesh, tool, P, h, z_part, z_floor, off, lim, lift=None, node=0.1, most
     return np.vstack(C) if C else np.zeros((0, 2)), h
 
 
-def touch_up(prog, mesh, tool, C, z_floor, stock_top, lift=None, tol=0.005, feed=None, plunge=None, max_link=None, tag="finish_cleanup"):
+def touch_up(prog, mesh, tool, C, z_floor, stock_top, lift=None, tol=0.005, feed=None, plunge=None, max_link=None, tag="finish_cleanup", links=None, standing=None):
     """go to every tool centre in C (n, 2) at its drop-cutter height, or at lift(xy) where shank or holder would hit: nearest next, on the surface where the straight link between two stays over lift, else
-    up and over. stock_top(xy) -> highest stock under the cutter: rapids end 0.5 mm above it. A cutter that cannot plunge ramps down beside the place."""
+    up and over. stock_top(xy) -> highest stock under the cutter: rapids end 0.5 mm above it. A cutter that cannot plunge ramps down beside the place.
+    links(xy): lift for the sideways moves, where that is higher than for a plunge. standing(xy (1, 2)) -> highest stock that the cutter itself meets: a plunge deeper
+    into it than the flutes are long goes in pecks, out of the hole after each."""
     sf = Surface(mesh, tool, 0.0, z_floor)
     o = _Out(prog, sf, tool, tol, feed, plunge, 0.0, tag, 1.5 * tool.d if max_link is None else max_link)
     left, P = np.ones(len(C), bool), np.column_stack([C, sf.z(C) if lift is None else np.maximum(sf.z(C), lift(C))])
-    down = False
+    down, lift = False, links or lift
 
     def free(p):
         """every 0.05 mm of a path"""
@@ -1698,6 +1700,12 @@ def touch_up(prog, mesh, tool, C, z_floor, stock_top, lift=None, tol=0.005, feed
         o.p.rapid(z=o.p.safe_z)
         o.p.rapid(*R[0, :2])
         o.p.rapid(z=min(o.p.safe_z, max(float(stock_top(R[0, :2])) + 0.5, R[0, 2])))
+        if standing is not None and tool.center_cutting:
+            up, top = o.p.pos[2], standing(R[:1, :2])
+            step = max(0.9 * tool.flute_len - tool.corner_r, 0.2 * tool.flute_len)   # a round tip leaves a rim corner_r high for the next peck
+            for z in np.linspace(top, R[0, 2], int(math.ceil((top - R[0, 2]) / step - 1e-9)) + 1)[1:-1] if top - R[0, 2] > tool.flute_len else ():
+                o.p.line(*R[0, :2], z, o.plunge, "plunge")
+                o.p.rapid(z=up)
         o.p.line(*R[0], o.plunge, "plunge")
         for r in R[1:]:
             o.line(r, "entry")
