@@ -111,7 +111,7 @@ export class Stage {
       if (ok === false || this.view !== view || this.tab !== id) return;
       this.shown = view.id;
     }
-    this.spot(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
+    this.v.setting(this.wall(view)); this.spot(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
     if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
     const turned = keep && solid && this.v.orbit.moved; this.frame(turned || keep || (solid && was !== id), turned);
@@ -121,6 +121,13 @@ export class Stage {
       if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
       this.old.hidden = !(this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
     }
+  }
+
+  /** a bracket on its own says little about its job: the wall it is screwed to, and the screws, from the sizes the run already has. Nothing here is checked, so it is only hinted at */
+  wall(view) {
+    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0], at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!p?.bbox || !at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return null;
+    const of = (k) => view.inputs?.find((i) => i.key === k)?.value, d = Number(/M(\d+(?:\.\d+)?)/.exec(view.dims?.find((x) => x.id === 'mount_d')?.text || '')?.[1]), t = view.dims?.find((x) => x.id === 'held_t_fixed')?.value;
+    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [] };
   }
 
   // ---- sizes on the part

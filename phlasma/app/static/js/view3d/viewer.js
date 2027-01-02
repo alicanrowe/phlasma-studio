@@ -1,6 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
-  InstancedMesh,
+  PlaneGeometry, InstancedMesh,
   ACESFilmicToneMapping, LatheGeometry, Vector2, ConeGeometry, CylinderGeometry, MeshBasicMaterial, RepeatWrapping, ShapeGeometry, SphereGeometry, TextureLoader, TorusGeometry, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineSegments, LineBasicMaterial, Matrix4, Mesh, PCFShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
@@ -8,7 +8,7 @@ import { bevels, creases } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, onto, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
-import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
+import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, patch, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
 /** the metal or cloth itself, not the light on its edges */
 const solid = (x) => x.isMesh && !x.userData.edge;
@@ -107,7 +107,7 @@ export class Viewer {
     this.glass = null; this.spotted = null;
     this.dressed = false; this.flat = false; this.strain = null;
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
-    this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.peak = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
+    this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.peak = null; this.trim = []; this.wipe('arrows'); this.wipe('setting'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
   }
 
   add(id, geos, material, pose, { edges = 1 } = {}) {
@@ -152,6 +152,14 @@ export class Viewer {
     this.turns = new Map();
     this.solid = true; this.move(); this.measure(); if (from) { this.framed = true; this.gather(); this.rebase(); this.orbit.easeFrom(from); } this.draw();
     return geos.some(Boolean);
+  }
+  /** what the part is fixed to, only hinted at: a patch of wall that fades out, seen from the front only, and the screws (washer and socket head, ISO 7089 and ISO 4762 to the nearest round figure). Not measured, not part of any check */
+  setting(o) {
+    this.wipe('setting'); const p = o && this.parts.get(o.part); if (!p) { this.draw(); return; } const g = new Group(), [lo, hi] = o.bbox, r = 0.95 * Math.max(hi[1] - lo[1], hi[2] - lo[2]); g.name = 'setting'; g.matrixAutoUpdate = false; g.matrix.copy(p.matrix);
+    const put = (geo, mat, k, x, y, z) => { const m = new Mesh(geo, mat); m.rotation.y = Math.PI / 2; m.position.set(x, y, z); m.renderOrder = k; m.userData.noShadow = true; g.add(m); };
+    put(new PlaneGeometry(2 * r, 2 * r), patch(), 1, lo[0] - 0.05, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+    for (const { at: [x, y, z], d, t } of o.screws) { const w = d * 0.18, turned = (pts) => { const q = new LatheGeometry(pts.map(([a, b]) => new Vector2(a, b)), 48); q.rotateX(Math.PI / 2); return q; }, b = 0.06 * d, body = turned([[0, 0], [d, 0], [d, w], [0.77 * d, w], [0.77 * d, w + d - b], [0.77 * d - b, w + d], [0.45 * d, w + d], [0.45 * d, w + d / 2], [0, w + d / 2]]); put(body, mask(), 2, x + t, y, z); put(body, veil(0.13, 0.5), 3, x + t, y, z); }
+    this.extra.add(g); this.draw();
   }
   /** turn a part into a faint solid shape: its nearest skin only, no wire */
   faint(g, face, rim) {
