@@ -7,13 +7,15 @@ Drawn as a maker would: both legs one thickness unless the request says otherwis
 or a pair at the edges, never one to the side."""
 import math
 
+from ..matdb import MATERIALS
 from ._build import AX, arm_end, bend, CLR, FAR, hole_to_bend, THICK, K, MAX, MIN, N, No, Part, S, UP, family, faces, process_ok, sheet_r, thick
 
 LEG_MIN = 3.0          # mm, the thinnest leg or rib of a milled bracket. MY CHOICE: two to four times what shops quote as the least they can cut in aluminium (0.8 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining), so it is clamped and milled without care
+WOOD_MIN = 12.0        # mm, the thinnest leg or rib of a wooden bracket: about the thinnest board a joiner would screw through. MY CHOICE
 RIB_TALL = 10.0        # a milled rib stands at most this many times its thickness. xometry.com/resources/machining/cnc-machining-thin-walls (search extract, 2 Jan 2027: no larger than 10:1 to keep the cost down); rapiddirect.com/blog/cnc-thin-wall-machining-guide (read) gives 15:1 as the limit for any wall
 SLIM = 6.0             # a bracket is at least its reach over this wide, and WIDE mm, so that it does not twist on its screws or look like a strip. MY CHOICE
 WIDE = 20.0
-DROP = 1 / 3           # the leg on the wall is at least about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
 
 
@@ -87,7 +89,8 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     p.effort = EFFORT[ribs] if milled else 1.0
     hi = thick(spec, reach, width, p.tmin)
     idA, idB = [f.id for f in A], [f.id for f in B]
-    least = max(p.tmin, LEG_MIN) if milled else p.tmin
+    wood = (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood"
+    least = max(p.tmin, WOOD_MIN if wood else LEG_MIN) if milled else p.tmin
     lowA, lowB = (max([least] + [f.tneed for f in L]) for L in (A, B))
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]
     if sheet:
@@ -153,7 +156,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     stands = abs(now(_far(A, b, qa, 0.0)) - now(pb))
     eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", 0.0, max(6.0, 0.6 * reach))
     ew = 0.0 if "eq" in size.get(AX[w], {}) else p.var("e_width", 0.0, max(20.0, width, 2 * hi))
-    p.lean = {"e_fixed": max(0.0, math.ceil(DROP * reach - stands)), "e_width": 0.0}
+    p.lean = {"e_fixed": max(0.0, math.ceil(DROP * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
     tg = None
     if ribs:
         if not inside:
@@ -238,7 +241,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         tipA, tipB = S(pb, K(qa, la_)), S(pa, K(qb, lb_))
         pts = [[midA, midB], [midA, tipA], [inA_, tipA], [tipB, inB_], [tipB, midB]]
         tri = pts if a < b else [[y, x] for x, y in pts]
-        if milled and own:          # the height of the triangle over its long side
+        if wood and own:          # sawn from the same board as the legs
+            p.let(tg, MAX(tA, tB))
+        elif milled and own:          # the height of the triangle over its long side
             x, y = S(lb_, N(tA)), S(la_, N(tB))
             p.let(tg, MAX(least, UP(f"({x} * {y} / sqrt({x} * {x} + {y} * {y}) / {RIB_TALL})")))
         if ribs == 2:

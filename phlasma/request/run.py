@@ -28,6 +28,7 @@ from concurrent.futures import TimeoutError as Late
 from concurrent.futures.process import BrokenProcessPool
 
 from ..core.jobs import BadJob
+from .units import G0
 
 LABEL = "simulation only, nothing built"
 # the search settings below are MY CHOICE: sized so that a request with a 1 to 2 s coarse judge ends within about a minute on four processors
@@ -47,6 +48,7 @@ RETRY_BUDGET = 14        # coarse judge calls after a design failed the final ju
 MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 1.0            # MY CHOICE: whole millimetres are what a drawing for hand or CNC work normally uses, half ones where a size has few whole ones to choose from
+HOPE = 0.6               # a shape whose largest design holds less than this share of its load is not searched between: sizes in between came within a tenth of the largest in the shapes measured here. MY CHOICE
 FEW = 8                  # fewer whole steps than this in a range, and it is stepped in halves. MY CHOICE
 STEEP = 1.8              # how fast a margin grows with the thickness, as a power, before two designs have shown it: 2 in bending, 1 in tension. Only chooses what to judge next
 DEAR = 1.2               # from this effort on (synth: how dear a shape is to make beside a plain one) a shape waits for what the plain ones weigh
@@ -630,6 +632,11 @@ def named_shape(spec, cands):
 
 # ------------------------------------------------------------------------------------------------------------- search
 
+def _wooden(spec):
+    from .matdb import MATERIALS
+    return (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood"
+
+
 class Topology:
     """one candidate, its grid, and every design of it judged so far"""
 
@@ -641,6 +648,8 @@ class Topology:
         self.seen, self.masses, self.floors, self.finals, self.barred = {}, {}, {}, 0, set()
         self.why, self.stop_at, self.fast, self.known, self.climbed, self.skipped = None, 0, [], [], False, False
         self.corner = CORNER if "r" in (cand.get("free") or {}) or "r_in" in ((cand.get("design") or {}).get("params") or {}) else 1.0
+        if _wooden(spec) and spec.get("loads"):
+            self.corner = WOOD_LOW
         self.effort = float(cand.get("effort") or 1.0)
         self.lean = {s["name"]: self._value(s, min(s["_bins"] - 1, max(0, self._index(s, cand["lean"][s["name"]])))) for s in (self.space.specs if self.space else []) if s["name"] in (cand.get("lean") or {})}
         self.round = 0.0                                          # the smallest inside radius to offer, once the final judge has shown that the quick mesh cannot be trusted at a smaller one
@@ -810,6 +819,23 @@ class Topology:
                 return []
         return sorted(same)
 
+    def hopeless(self, beat=math.inf):
+        """does even the strongest design seen, with one of the largest this shape can be among them, hold less than HOPE of its load? Then the sizes between will not do it either, and the time goes into what would"""
+        if self.rank(self.best())[0] == 0:
+            return False
+        held = lambda most: max((min(v.values()) for r in self.seen.values() if "error" not in r and r["mass_g"] <= most for v in [_loaded(r["rows"])] if v), default=1.0)
+        light = held(beat) if beat < math.inf else 1.0
+        if light < HOPE:                                          # another shape holds already, and none of this one's as light as that comes near
+            self.why = f"not searched further: as light as the {beat:.4g} g of the best part by then, it holds {light:.2f} of what is needed"
+            return True
+        self.ahead([self.point(1.0), {s["name"]: self._value(s, s["_bins"] - 1) for s in self.space.specs}])
+        self.ev(self.point(1.0))
+        self.ev({s["name"]: self._value(s, s["_bins"] - 1) for s in self.space.specs})
+        top = held(math.inf)
+        if top < HOPE:
+            self.why = f"not searched further: the strongest of its designs, the largest among them, holds {top:.2f} of what is needed"
+        return top < HOPE
+
     def out_of_reach(self):
         """names of facts that fail in every design judged and stay unmet when each free value in turn goes to the end of its range that helps, and then all together. These designs are only
         built and measured, so this is cheap beside a search that cannot end well. Not a proof: a fact met only inside the box, by values at neither end, is missed by it, so the middle designs count too"""
@@ -853,6 +879,8 @@ class Topology:
         self.fast = self.out_of_reach()
         if self.fast:
             self.why = f"not searched further: {', '.join(self.fast)} is not met at either end of any free dimension, nor at all the better ends together"
+            return
+        if self.hopeless(beat):
             return
         start = len(self.seen)
         self.stop_at = start + budget
@@ -1139,6 +1167,7 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
 
 
 CORNER = 1.12            # what a shape with a free inside corner is asked for in the search from the start, for the same reason: most first choices then pass the final judge, which saves a second search. MY CHOICE
+WOOD_LOW = 1.35          # the same for wood, whose peak sits beside a washer: on an oak bracket the quick mesh read 1.30 and 1.41 where the final one read 0.98 and 1.08 (2 Jan 2027). MY CHOICE
 QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
@@ -1275,6 +1304,102 @@ def _try_spec(spec, stages, judge, log, seed, tag, budget=RELAX_BUDGET, keep=1):
     return None if t is None else {"candidate": t.cand["id"], "params": rec["params"], "mass_g": fin["mass_g"], "rows": fin["rows"]}
 
 
+SPARE = 1.1              # a change that is offered leaves each strength this much over what it needs: the same as the fixes of the ten generators (app/fixes.py, ROOM). MY CHOICE
+MOST_MOVE = 2.0          # and no number is moved to less than half or more than twice what was asked: that would be another part (app/fixes.py, FAR). MY CHOICE
+LOAD_MOVE = 5.0          # what the part does hold is worth knowing even when it is far less: a shelf for a fifth of the weight is still a shelf. MY CHOICE
+
+
+def _moves(spec, tops):
+    """([(name, from, [to, and further], change(spec, to))], (margin, topology, design)) of single changes that should let the strongest design carry its load, in the material that was asked for: less load,
+    larger screws, a shorter reach, a thicker or taller part where that was stated. How far each has to go is a hand rule from that design's own margin (stress goes with the load and the reach, falls with the
+    square of a thickness and of a washer); every one is then judged like any other request"""
+    from .synth._build import THICK
+    from .synth._shared import SCREWS as tab
+    near = [(min(_loaded(r["rows"]).values()), t, r) for t in tops for r in t.seen.values() if "error" not in r and _loaded(r.get("rows") or [])
+            and all(LOADED.match(w["name"]) or w["name"].startswith("mesh convergence") for w in r["rows"] if not w["ok"])]
+    if not near:
+        return [], None
+    share, t, r = max(near, key=lambda x: (x[0], -x[2]["mass_g"]))
+    share = min(share, 0.95)                                      # the quick mesh may have passed what the final one did not
+    lack, out, up, down = SPARE / share, [], lambda v, s: round(math.ceil(v / s - 1e-9) * s, 6), lambda v, s: round(math.floor(v / s + 1e-9) * s, 6)
+    extra = t.need("strength (main)")                             # how much lower the final mesh may read this kind of part
+
+    def put(name, was, tos, change, most=MOST_MOVE):
+        tos = [v for v in dict.fromkeys(tos) if v > 0 and v != was and 1 / most <= v / was <= most]
+        if tos:
+            out.append((name, was, tos, change))
+    assumed = {str(a.get("key")): str(a.get("why")) for a in spec.get("assumed") or [] if isinstance(a, dict)}
+    loads = spec.get("loads") or []
+    f = loads[0].get("force_n") if len(loads) == 1 else None
+    if f:
+        was = math.hypot(*f)
+        unit = G0 if any(str(d.get("key")) == "loads.0.force_n" for d in spec.get("derived") or []) else 1.0          # asked for in kilograms: a round number of them
+
+        def round_(v):
+            p = 10 ** math.floor(math.log10(v / unit))
+            return down(v / unit, p * (0.5 if v / unit >= 5 * p else 0.1)) * unit
+        put("loads.0.force_n", was, [round_(was / lack), round_(was / lack / extra)], lambda s, to: s["loads"][0].update(force_n=[round(x * to / was, 6) for x in f]), LOAD_MOVE)
+    for n, i in enumerate(spec.get("interfaces") or []):
+        if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and i.get("screw") in tab and i.get("hole") != "tapped" and any("washer" in str(w.get("method")) or "bolt" in w["name"] or "head" in w["name"] for w in r["rows"] if not w["ok"]):
+            a = tab[i["screw"]]
+            rows = [q for q in ("dx", "dy") if i.get(q) == 8 * a["d"] and "screw diameters" in assumed.get(f"interfaces.{i['id']}.{q}", "")]          # a spacing that only follows from the screw
+            big = [k for k in ("M5", "M6", "M8", "M10", "M12", "M16") if a["d"] < tab[k]["d"] <= 2.5 * a["d"]]
+            first = next((m for m, k in enumerate(big) if (tab[k]["washer"] / a["washer"]) ** 2 * (tab[k]["d"] / a["d"] if rows else 1) >= lack), len(big) - 1)
+            if big:
+                out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
+    for n, d in enumerate(spec.get("stated_dims") or []):
+        if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
+            put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, 1.0), up(d["value"] * (lack * extra) ** 0.5, 1.0)], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
+    held = next((i for i in spec.get("interfaces") or [] if i.get("role") == "fixed" and i.get("normal")), None)
+    on = next((i for i in spec.get("interfaces") or [] if f and i["id"] == loads[0]["on"]), None)
+    if held and on:
+        k = "xyz".index(held["normal"][1])
+        at, full = (on.get("at") or [None] * 3)[k], (spec.get("size_mm") or {}).get("xyz"[k], {})
+        if isinstance(at, (int, float)) and abs(at) > 1 and abs(f[k]) < 1e-9:
+            have = full.get("eq") or full.get("max")
+            tip = have - abs(at) if have else 0.0                 # the load stays as far from the end of the arm as it is
+
+            def shorter(s, to):
+                next(i for i in s["interfaces"] if i["id"] == on["id"])["at"][k] = round(math.copysign(to - tip, at), 6)
+                if have:
+                    s["size_mm"]["xyz"[k]] = {q: (to if q in ("eq", "max") else v) for q, v in full.items()}
+            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, 5.0), down(abs(at) / lack / extra + tip, 5.0)], shorter)
+        high = {"x": "z", "z": "x", "y": "z"}["xyz"[k]]
+        tall = (spec.get("size_mm") or {}).get(high, {})
+        if tall.get("eq") or tall.get("max"):
+            was_h = tall.get("eq") or tall.get("max")
+            put(f"size_mm.{high}", was_h, [up(was_h * lack, 5.0), up(was_h * lack * extra, 5.0)], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
+    return out, (share, t, r)
+
+
+def _moved(spec, top, move, stages, judge, log):
+    """one change, judged on the strongest design there is: the quick check, and the final one when that leaves what this kind of part needs -> would_pass_with entry or None"""
+    name, was, tos, change, *also = move
+    _, t, r = top
+    for to in tos:
+        if judge.late():
+            return None
+        s2 = copy.deepcopy(spec)
+        change(s2, to)
+        try:
+            c = None if contradictions(s2) else next((c for c in stages["candidates"](s2) if c["id"] == t.cand["id"]), None)
+            if c is None:
+                continue
+            new = Topology(c, s2, judge, log)
+            free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" else new.point(1.0)[s["name"]] for s in new.space.specs}
+            rec = new.ev(free)
+            if new.rank(rec)[0]:
+                continue
+            fin = judge(s2, c, rec["params"], "final")
+        except Exception as e:  # noqa: BLE001 - a change that can't be drawn is no cure
+            log("relax_error", "warn", tried=name, error=f"{type(e).__name__}: {e}")
+            continue
+        if "error" not in fin and all(w["ok"] for w in fin["rows"]):
+            say = lambda v: v if isinstance(v, str) else f"{v:.4g}"
+            return {"change": name, "from": was, "to": to, "candidate": c["id"], "params": rec["params"], "mass_g": fin["mass_g"], "plain": f"{name} of {say(to)} instead of {say(was)}" + (f" and {also[0][0]} of {say(also[0][2])} instead of {say(also[0][1])}" if also else ""), **({"also": dict(zip(("change", "from", "to"), also[0]))} if also else {})}
+    return None
+
+
 def relaxations(spec, tops, stages, judge, log, seed):
     """one change at a time that gives a design which passes the FINAL judge: a stated limit, the envelope, or the material. Only judged results are returned"""
     out = []
@@ -1306,8 +1431,19 @@ def relaxations(spec, tops, stages, judge, log, seed):
                 out.append({"change": key, "from": spec["limits"][key], "to": s2["limits"][key], "candidate": t.cand["id"], "params": r["params"], "mass_g": fin["mass_g"],
                             "plain": f"{key.replace('_', ' ')} of {s2['limits'][key]:g} instead of {float(spec['limits'][key]):g}"})
                 break
+    if not out and spec.get("loads") and not spec.get("solid"):
+        moves, top = _moves(spec, tops)
+        for m in moves:
+            if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log)):
+                out.append(got)
+        by = {m[0].split(".")[0]: m for m in moves}
+        if moves and {"interfaces", "stated_dims"} <= set(by) and not any(o["change"] != "loads.0.force_n" for o in out):          # neither is enough alone: larger screws in a thicker part
+            (a, wa, ta, ca), (b, wb, tb, cb) = by["interfaces"], by["stated_dims"]
+            if a.endswith(".screw") and (got := _moved(spec, top, (b, wb, tb, lambda s, to: (ca(s, ta[-1]), cb(s, to)), (a, wa, ta[-1])), stages, judge, log)):
+                out.append(got)
     size = spec.get("size_mm") or {}
-    if any(k in s for s in size.values() for k in ("max", "eq")):
+    weak = bool(spec.get("loads")) and max((min(v.values()) for t in tops for r in t.seen.values() if "error" not in r for v in [_loaded(r.get("rows") or [])] if v), default=1.0) < HOPE          # a size half as large again mends no such lack
+    if not out and not weak and any(k in s for s in size.values() for k in ("max", "eq")):
         for f in (1.25, 1.5):
             s2 = copy.deepcopy(spec)
             for s in s2["size_mm"].values():
@@ -1697,43 +1833,55 @@ def _held(cands, hold):
     return [{**c, "free": {**c["free"], **{n: [float(v), float(v)] for n, v in hold.items()}}} for c in keep]
 
 
-MILL_OFF = 2.0           # mm to cut from each face of a sawn block. MY CHOICE
-
-
-def stock_of(cand, fin):
-    """the piece of material a part is cut from: {"form", "size_mm" longest first, "text"}, or None for a printed one"""
-    d = fin.get("detail") or {}
-    box, how = (d.get("geometry") or {}).get("bbox_mm"), d.get("process")
-    if not box or how not in ("cnc", "laser", "sheet"):
+def stock_of(out):
+    """{"text"} of the piece of material the part starts from, as the shopping list has it: one size everywhere. None for a printed part or when there is no list"""
+    try:
+        with open(os.path.join(out, "buy.json"), encoding="utf-8") as f:
+            r = next(iter(json.load(f)), None)
+    except (OSError, ValueError):
         return None
-    size = [b - a for a, b in zip(*box)]
-    say = lambda v: " \u00d7 ".join(f"{x:g}" for x in v) + " mm"
-    if how == "sheet":
-        return None                                               # its blank is the unfolded outline, which the files give
-    if cand.get("flat"):
-        k = "xyz".index(cand["flat"]["normal"])
-        t, rest = round(size[k], 3), sorted((math.ceil(s - 1e-6) for i, s in enumerate(size) if i != k), reverse=True)
-        return {"form": "plate", "size_mm": [*rest, t], "text": f"plate {t:g} mm thick, {say(rest)} or larger"}
-    v = sorted((math.ceil(s + 2 * MILL_OFF - 1e-6) for s in size), reverse=True)
-    return {"form": "block", "size_mm": v, "text": f"a block at least {say(v)}, which leaves {MILL_OFF:g} mm to mill off each face"}
+    if not isinstance(r, dict) or not r.get("spec") or str(r.get("name")).startswith(("Filament", "Screw")):
+        return None
+    return {"form": str(r["name"]).split(",")[0].lower(), "text": f"{r['name']}: {r['spec']}"}
 
 
-def _make(spec, doc, out, log, stages, judge, opts):
-    spec = defaults(spec)
-    doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
-    bad = contradictions(spec)
-    if bad:
-        raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
-    cands = stages["candidates"](spec)
-    log("candidates", ids=[c["id"] for c in cands])
-    if not cands:
-        why = stages["why_none"](spec)
-        raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
-    cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
-    cands = _held(cands, opts.get("hold") or {})
-    left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
-    budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
-    search_s, grade_s, judge.watch, judge.show, judge.plan = more * SEARCH_S, more * GRADE_S, bool(opts.get("watch")), opts.get("show"), budget
+SHEET_BUDGET = 16         # designs a bent version may take before a milled one is looked for. MY CHOICE
+BENT = ("A36", "S235", "A1008_CS", "galvanised_CS", "5052_H32", "304_annealed", "316_annealed")          # metals a job shop bends at a radius of about their thickness (judge.BEND_T)
+
+
+def _bent(spec, stages, opts):
+    """(spec, candidates) of the same request bent from sheet, or None when its shape or its metal is no sheet part. `spec` is the request as read, with its process left open. An L of one thickness milled from
+    a block turns five sixths of it into chips; a shop bends it"""
+    from . import matdb
+    key = spec.get("material")
+    given = not key or any(isinstance(a, dict) and a.get("key") == "material" for a in spec.get("assumed") or [])          # "aluminium" alone names no grade
+    if given and (not key or matdb.MATERIALS[key]["family"] == "metal" and key in matdb.GROUPS["aluminium"]):
+        key = matdb.default_for("sheet")
+    if key not in BENT or any(f["kind"] in ("rib", "fillet", "chamfer", "cutout") for f in spec.get("features") or []) or any(i.get("counterbored") or i.get("countersunk") for i in spec.get("interfaces") or []):
+        return None
+    s = copy.deepcopy(spec)
+    was = next((a for a in s.get("assumed") or [] if isinstance(a, dict) and a.get("key") == "material"), None)
+    if key != spec.get("material"):
+        why = f"{was['why']}; of the common grades {key} is the one that is bent" if was and was.get("why") and spec.get("material") else "the request names no material; MY CHOICE: the sheet aluminium shops bend"
+        s["assumed"] = [a for a in s.get("assumed") or [] if a is not was] + [{"key": "material", "value": key, "why": why}]
+    s.update(material=key, process="sheet")
+    s["assumed"] = (s.get("assumed") or []) + [{"key": "process", "value": "sheet", "why": "the request names no process; this shape is one thickness throughout, so it is bent from sheet and not milled from a block"}]
+    try:
+        if contradictions(s):
+            return None
+        cands = named_shape(s, stages["candidates"](s))[0]
+        cands = [c for c in cands if c.get("family") == "angle"]
+        cands = _held(cands, opts.get("hold") or {}) if cands else []
+    except (Refused, BadJob):
+        return None
+    return (s, cands) if cands else None
+
+
+def _hunt(spec, cands, doc, stages, judge, opts, log, budget, seed, more, way=None):
+    """search, final check and, when the grade is open, the next grade -> (spec, topologies, winner, its record, its final result or the failures, grades tried)"""
+    if way == "sheet":
+        budget = min(budget, SHEET_BUDGET)
+    search_s, grade_s = more * SEARCH_S, more * GRADE_S
     t0, grades, others = time.time(), [], open_grades(spec)
     while True:
         judge.stop_at = time.time() + (search_s if not grades else max(0.0, t0 + search_s + grade_s - time.time()))
@@ -1760,7 +1908,39 @@ def _make(spec, doc, out, log, stages, judge, opts):
         doc["grades"] = grades
         why = f"the request names no grade; the grades are tried from the most common up, and {' and '.join(g['material'] for g in grades[:-1])} did not pass ({grades[-2]['why']}). Yield {tab[spec['material']]['sy']:g} MPa: {tab[spec['material']]['source']}"
         spec["assumed"] = [x for x in spec.get("assumed") or [] if not (isinstance(x, dict) and x.get("key") == "material")] + [{"key": "material", "value": spec["material"], "why": why}]
-    if grades[1:]:
+    return spec, tops, win, rec, fin, grades
+
+
+def _make(spec, doc, out, log, stages, judge, opts):
+    open_way = None if spec.get("process") or "candidates" in (opts.get("stages") or {}) else spec
+    spec = defaults(spec)
+    doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
+    bad = contradictions(spec)
+    if bad:
+        raise Refused("the request contradicts itself: " + "; ".join(bad), feedback=[_sentence(f"with the numbers as read, {x}; check that reading against the words") for x in bad])
+    cands = stages["candidates"](spec)
+    log("candidates", ids=[c["id"] for c in cands])
+    if not cands:
+        why = stages["why_none"](spec)
+        raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
+    cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
+    cands = _held(cands, opts.get("hold") or {})
+    left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
+    budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
+    judge.watch, judge.show, judge.plan = bool(opts.get("watch")), opts.get("show"), budget
+    got, flat = None, None if open_way is None or spec.get("solid") else _bent(open_way, stages, opts)
+    if flat is not None:                                          # one thickness all over and no process named: bent from sheet, when that holds
+        got = _hunt(flat[0], flat[1], doc, stages, judge, opts, log, budget, seed, more, "sheet")
+        if got[2] is None:
+            log("sheet", passes=False)
+            got, judge.top = None, None
+            doc.pop("grades", None)
+    if got is not None:
+        cands, out_of_shape, left_out = flat[1], [], []
+    else:
+        got = _hunt(spec, cands, doc, stages, judge, opts, log, budget, seed, more)
+    spec, tops, win, rec, fin, grades = got
+    if spec is not doc["spec"]:
         doc.update(spec=spec, requirements=requirements(spec), assumed=list(spec.get("assumed") or []))
     left_out += [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": "not judged: the time limit was reached, or it could not be set up (see the log)", "best_mass_g": None, "designs_judged": 0} for c in cands if c["id"] not in {t.cand["id"] for t in tops}]
     judge.show = None
@@ -1802,7 +1982,6 @@ def _make(spec, doc, out, log, stages, judge, opts):
     _warned(doc, fin)
     _made_by(doc, fin)
     doc.update(winner=win.cand["id"], params=rec["params"], mass_g=fin["mass_g"], rows=fin["rows"], candidates=summaries(tops, win) + left_out)
-    doc["stock"] = stock_of(win.cand, fin)
     doc["assumed"] += [_valued(a, win.cand, rec["params"]) for a in win.cand.get("assumed") or [] if a not in doc["assumed"]] + [{"key": n.split(" ")[0].rstrip(":"), "value": rec["params"].get(n.split(" ")[0].rstrip(":")), "why": n} for n in win.notes]
     try:
         files, extra = F.write_all(spec, win.cand, rec["params"], fin, out, log)

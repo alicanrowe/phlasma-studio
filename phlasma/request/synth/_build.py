@@ -734,7 +734,7 @@ def hole_to_bend(p, f, a, face, t, r):
 def thick(spec, span, width, tmin):
     """upper end for a plate's thickness: 2.5 times what a cantilever of this span and width needs for the loads at a third of yield and, when a deflection limit is given, for stiffness.
     Only sets how far the optimizer may look; the judge decides. Never below 4 x the thinnest wall or 10 mm, never above 0.6 of the span or 60 mm."""
-    from ...cad.materials import MATERIALS
+    from ..matdb import MATERIALS
     m = MATERIALS.get(spec.get("material") or "6061_T6") or MATERIALS["6061_T6"]
     F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
     M = F * span + sum(math.hypot(*w["moment_nmm"]) for w in spec.get("loads") or [] if w.get("moment_nmm"))
@@ -742,7 +742,7 @@ def thick(spec, span, width, tmin):
     t = math.sqrt(6 * M / (b * m["sy"] / 3.0)) if M else 0.0
     dl = (spec.get("limits") or {}).get("max_deflection_mm")
     if dl and M:
-        t = max(t, (4 * M * span ** 2 / (m["E"] * 1e3 * b * dl)) ** (1 / 3))
+        t = max(t, (4 * M * span ** 2 / (m["E"] * b * dl)) ** (1 / 3))
     return max(4 * tmin, 10.0, min(2.5 * t, 0.6 * span, 60.0))
 
 

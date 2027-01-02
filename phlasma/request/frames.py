@@ -9,6 +9,7 @@ from .units import G0, LBF, SCREWS
 
 AX = {"x": 0, "y": 1, "z": 2}
 UV = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}
+WOODS = ("oak", "white oak", "birch ply", "birch plywood", "plywood", "ply", "wood")
 TIP = 12.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for a lip or an edge. MY CHOICE
 
 
@@ -109,7 +110,7 @@ class Frame:
         if default is None:
             p.ask(f"interfaces.{iid}.screw", "What screw size or hole diameter?")
             return {**out, "hole": "clearance", "screw": "M5"}, 5.0
-        p.assume(f"interfaces.{iid}.screw", default, f"no screw size stated: {default} is MY CHOICE")
+        p.assume(f"interfaces.{iid}.screw", default, f"no screw size stated: {default} is MY CHOICE" + ("" if default == "M5" or not any(x["word"].lower() in WOODS for x in p.find("material")) else ", the smallest whose washer spreads the pull of this load enough for wood"))
         return {**out, "screw": default, "hole": "tapped" if f["tap"] else "clearance"}, float(default[1:])
 
     def bolts(self, f, iid, role, normal, at, host=None, bcd=None, direction=None, default=None):
@@ -805,6 +806,33 @@ def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
     return reach
 
 
+RIM = 3.2              # in wood: the peak stress beside a washer, over the hand-worked pull on its screw divided by the washer's width squared. Fitted to the judge on an oak bracket (40 kg, 191 mm out, three screws):
+# M5 to M10 came out at 0.9 to 2.1, and the final mesh reads up to 1.4 times the quick one. MY CHOICE, and it only chooses the screw the search starts from; the judge decides whether it holds
+
+
+def wall_screw(fr, f, R, side):
+    """the screw for a request that names none: M5, and in a wooden part the smallest whose washer spreads the pull enough, because wood gives way across the grain beside a small washer"""
+    from .matdb import MATERIALS, resolve
+    p = fr.p
+    try:
+        m = MATERIALS[resolve(p.find("material")[0]["word"])]
+    except (IndexError, KeyError):
+        return "M5"
+    ld = [x for x in p.find("load") if x["kind"] in ("F", "K")]
+    if m["family"] != "wood" or not ld or any(f.get(k) for k in ("screw", "usc", "nominal", "d")):
+        return "M5"
+    from .synth._shared import SCREWS as tab
+    F, arm, n = sum(x["v"] if x["kind"] == "F" else x["v"] / 1000 * G0 for x in ld), max((x.get("reach") or 0 for x in ld), default=0) or (R - TIP if R else 0), max(1, f.get("n") or 2)
+    pat = f.get("pat") or {}
+    for s in ("M5", "M6", "M8", "M10", "M12"):
+        d = tab[s]["d"]
+        up = [3 * d + i * (pat.get("d") or 8 * d) for i in range(n)]          # of each screw over the lower edge the part turns about: one above the other, the lowest three diameters in
+        pull = F * arm * up[-1] / sum(y * y for y in up) if side == "wall" else F / n
+        if RIM * pull / tab[s]["washer"] ** 2 <= m["sy"] / m["sf"]:
+            break
+    return s
+
+
 def legs(fr):
     """outer sizes of an angle: (out from the fixed face, along it, width, thickness)"""
     p = fr.p
@@ -896,7 +924,7 @@ def bracket(fr):
     del base
     direction = {"wall": "dx" if two or both else "dy", "floor": "dy", "ceiling": "dy"}[side]
     iid = "mount"
-    dflt = "M5"
+    dflt = wall_screw(fr, main, R, side)
     fr.bolts(main, iid, "fixed", normal, [0, 0, 0], direction=direction, default=dflt)
     # what the other side carries
     up = "+z" if side == "wall" else "+x"
@@ -1148,8 +1176,8 @@ def hook(fr):
     normal, out, side = mount_of(fr, "wall")
     main = fixed_group(fr) or type(p.head)("holes", n=None, tap=False, csk=False, cbore=False)
     b = fr.take("bore")
-    fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], direction="dy", default="M5")
     R = fr.dim("reach", "length", "depth", of=(None, "arm"))
+    fr.bolts(main, "mount", "fixed", normal, [0, 0, 0], direction="dy", default=wall_screw(fr, main, R["v"] if R else None, side))
     o = fr.dim("gap") or b and {"v": b["d"], "a": "gap", "op": "eq"}
     ld = p.find("load")
     if not ld:

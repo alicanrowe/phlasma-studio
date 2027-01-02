@@ -28,6 +28,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"\.layout$", r"one above the other", lambda v, m, k: "Screws: one above the other, because that holds a load on the front best."),
     (r"\.layout$", r"direction of the row", lambda v, m, k: "Row of holes: along the longer side, because you didn\u2019t say which way."),
     (r"\.layout$", r"square", lambda v, m, k: "Four holes: in a square, because you gave one spacing."),
+    (r"\.screw$", r"washer spreads the pull", lambda v, m, k: f"Screws: {v}, because you didn\u2019t name a size, and in wood a smaller screw\u2019s washer would press and pull too hard on the grain."),
     (r"\.screw$", r"no screw size", lambda v, m, k: f"Screws: {v}, because you didn\u2019t name a size."),
     (r"\.count$", r"not stated", lambda v, m, k: f"Number of screws: {v}, because you didn\u2019t say."),
     (r"\.count$", r"", lambda v, m, k: ""),
