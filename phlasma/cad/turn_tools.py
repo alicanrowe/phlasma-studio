@@ -78,13 +78,13 @@ def crib(group, d_max=100.0):
             bar = [[max(0.35, 0.3 * e), -side - 0.15 * d], [max(1.0, e), -side], [long, -side], [long, -side - d], [max(0.35, 0.3 * e), -side - d]]
             add("bore", f"boring bar {d} mm, {R:g} mm corner", c, [bar, [[long, 15], [long + 40, 15], [long + 40, -45], [long, -45]]], min(ap, 0.08 * d + 0.06 if d < 8 else 1.0 if R > 0.3 else 0.5), (min(f0, 0.03), max(f0, min(f1, 0.4 * R))), vf, src + "; " + SANDVIK, R=R, tail=32, most=max(0.4, 0.12 * d) if d < 8 else min(deep, 2.0) if R > 0.3 else FINE,
                 d_bar=d, d_min=dmin, long=long, over=4.0)
-    for w, t in ((0.8, 1.6), (1.0, 2.5), (1.5, 5.0), (2.0, 12.0), (3.0, 20.0), (2.0, 20.0), (3.0, 32.0)):
+    for w, t in ((0.8, 2.0), (1.0, 3.5), (1.5, 5.0), (2.0, 12.0), (3.0, 20.0), (2.0, 20.0), (3.0, 32.0)):
         R = 0.1
         c = _hull(*[_c(R, 16) + [x, y] for x in (R, w - R) for y in (R, max(1.0, 0.8 * w))])
         b = [[[0.06 * w, 0.8 * w], [0.94 * w, 0.8 * w], [0.94 * w, t], [0.06 * w, t]], [[-0.5, t], [22, t], [22, 80], [-0.5, 80]]]
         add("groove", f"grooving blade {w:g} mm, {t:g} mm deep", c, b, w, (0.02, 0.10), groove, PARTING, R=R, w=w, reach=t)
-        if w >= 1.5 and t in (5.0, 12.0, 20.0) and (w, t) != (2.0, 20.0):
-            add("groove_face", f"face grooving blade {w:g} mm, {min(t, 8):g} mm deep", c[:, ::-1], [np.array(b[0])[:, ::-1] * [min(t, 8) / t, 1], [[min(t, 8), -0.5], [80, -0.5], [80, 22], [min(t, 8), 22]]], w, (0.02, 0.08), groove, PARTING, R=R, w=w, reach=min(t, 8))
+        if w >= 1.5 and (w, t) in ((1.5, 5.0), (2.0, 12.0), (3.0, 20.0)):
+            add("groove_face", f"face grooving blade {w:g} mm, {min(t, 6 * w):g} mm deep", c[:, ::-1], [np.array(b[0])[:, ::-1] * [min(t, 6 * w) / t, 1], [[min(t, 6 * w), -0.5], [80, -0.5], [80, 22], [min(t, 6 * w), 22]]], w, (0.02, 0.08), groove, PARTING, R=R, w=w, reach=min(t, 6 * w))
     for d, dmin, t in ((6, 8, 1.5), (8, 11, 2.5), (12, 16, 3.5), (16, 21, 4.5), (25, 32, 6.0)):
         for w in ((1.0, 1.5) if d < 12 else (1.0, 2.0, 3.0)):
             R, tt = 0.1, min(t, 2.5 * w)
@@ -121,7 +121,7 @@ def drill_tool(i, d, point, vc, hss=True):
     h, long = (d / 2) / math.tan(math.radians(point / 2)) if point < 180 else 0.0, max(8.0 * d, 20.0)
     cut = [[0, 0], [h, d / 2], [h + d, d / 2], [h + d, -d / 2], [h, -d / 2]] if h else [[0, d / 2], [d, d / 2], [d, -d / 2], [0, -d / 2]]
     f = max(0.02, min(0.016 * d, 0.25))
-    name = f"drill {d:g} mm, " + ("flat end" if point == 180 else f"{point:g} degree point") if point > 90 else f"countersink 90 degrees, {d:g} mm"
+    name = f"drill {d:g} mm, " + ("flat end" if point == 180 else f"{point:g} degree point") if point > 120 or point == 118 else f"countersink {point:g} degrees, {d:g} mm"
     return {"id": i, "kind": "drill", "name": name, "cut": np.array(cut, float), "body": [np.array([[h, d / 2], [long, d / 2], [long, -d / 2], [h, -d / 2]]), np.array([[long, d / 2 + 6], [long + 60, d / 2 + 6], [long + 60, -d / 2 - 6], [long, -d / 2 - 6]])],
             "ap": d / 2, "f": (round(0.5 * f, 4), round(f, 4)), "vc": round(vc, 1), "max_rpm": MACHINE["max_rpm"], "d": d, "long": long, "point": point, "source": UFL}
 

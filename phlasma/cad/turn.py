@@ -28,7 +28,7 @@ FACE, BACK = 1.0, 0.3                                               # stock in f
 AIM = 0.004                                                         # tools are led this far inside the nominal outline, so a slot as wide as the blade still takes it
 ROUGH = 0.2                                                         # left on for finishing
 CLEAR = 1.0
-MIN_GRIP = 1.5
+MIN_GRIP, SHARE = 1.0, 0.15                                        # plain surface the jaws need: mm, and a share of what stands out of them. OURS
 DEBUG = False
 
 
@@ -88,18 +88,27 @@ def find_axis(solid):
 
 
 def exact_outline(solid, o, w, tol=4e-4):
+    for k, t in ((1.0, 0.7317), (1.31, 0.7317), (1.0, 1.9), (1.7, 2.6), (2.3, 4.1)):      # the kernel now and then finds nothing for one size of sheet: another size or angle does
+        g = _outline_at(solid, o, w, tol, k, t)
+        if g is not None:
+            return g
+    raise No("planner", "The modelling kernel can't cut this part through its axis.")
+
+
+def _outline_at(solid, o, w, tol, size, t):
     """the part cut by a half plane through its axis, from the exact faces -> polygon in (z from o, r)"""
     from build123d import Face, Plane, Vector, Wire
     u = np.cross(w, [1.0, 0, 0] if abs(w[0]) < 0.9 else [0, 1.0, 0])
     u /= np.linalg.norm(u)
-    t = 0.7317
     u = math.cos(t) * u + math.sin(t) * np.cross(w, u)
     bb = solid.bounding_box()
-    far = 2 * max(bb.size.X, bb.size.Y, bb.size.Z) + 2 * max(np.abs([*bb.min, *bb.max]).max(), np.abs(o).max()) + 10
+    far = size * 2 * max(bb.size.X, bb.size.Y, bb.size.Z) + 2 * max(np.abs([*bb.min, *bb.max]).max(), np.abs(o).max()) + 10
     P = lambda z, r: Vector(*(o + z * w + r * u))
     sheet = Face(Wire.make_polygon([P(-far, 0), P(far, 0), P(far, far), P(-far, far)], close=True))
     got = solid.intersect(sheet)
     faces = [f for g in (got if isinstance(got, (list, tuple)) or hasattr(got, "__iter__") else [got]) if g is not None for f in g.faces()]
+    if not faces:
+        return None
     out = []
     for f in faces:
         rings = []
@@ -114,6 +123,8 @@ def exact_outline(solid, o, w, tol=4e-4):
                     n = max(4, math.ceil(math.sqrt(bend / tol)))
                 q = np.array([tuple(e.position_at(x)) for x in np.linspace(0, 1, n + 1)]) - o
                 left.append(np.column_stack([q @ w, np.maximum(0, q @ u)]).round(6))
+            if len(left) > 1 and min(math.dist(left[0][-1], q[k]) for q in left[1:] for k in (0, -1)) > min(math.dist(left[0][0], q[k]) for q in left[1:] for k in (0, -1)):
+                left[0] = left[0][::-1]
             ring = list(left.pop(0))                                # end to end, each edge the way round that fits: ends of a spline meet to 1e-5 only
             while left:
                 k, turn = min(((k, t) for k in range(len(left)) for t in (1, -1)), key=lambda c: math.dist(left[c[0]][::c[1]][0], ring[-1]))
@@ -122,12 +133,46 @@ def exact_outline(solid, o, w, tol=4e-4):
         out.append(Polygon(rings[0], rings[1:]).buffer(0))
     g = shapely.unary_union(out).buffer(0)
     g = shapely.simplify(g, 2e-5)
+    if g.is_empty:
+        return None
     if g.geom_type != "Polygon":
         g = max(sim.polys(g), key=lambda p: p.area)
     return g
 
 
 # ---------------------------------------------------------------- where a tool may be
+
+def probe(solid, o, w, part, n=90, angles=(0.4, 2.1, 4.3)):
+    """lines shot across and along the exact solid at other angles than the outline's: the farthest hit from it, mm; 9 when the outline has an edge no line met"""
+    from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    u = across(w)
+    v = np.cross(w, u)
+    z0, _, z1, r1 = part.bounds
+    worst, H, edge = 0.0, [], shapely.boundary(part)
+    for a in angles:
+        d = math.cos(a) * u + math.sin(a) * v
+        L = [(o + z * w, d) for z in np.linspace(z0, z1, n + 2)[1:-1] + 1e-4] + [(o + (z0 - 1) * w + r * d, w) for r in np.linspace(0, r1, n + 2)[1:-1] + 1e-4]
+        for p, q in L:
+            it = BRepIntCurveSurface_Inter()
+            it.Init(solid.wrapped, gp_Lin(gp_Pnt(*map(float, p)), gp_Dir(*map(float, q))), 1e-7)
+            while it.More():
+                x = it.Pnt()
+                y = np.array([x.X(), x.Y(), x.Z()]) - o
+                if (q is w) or it.W() > 0:
+                    H.append((y @ w, np.linalg.norm(y - (y @ w) * w)))
+                it.Next()
+    if not H:
+        return 9.0
+    P = shapely.points(np.array(H))
+    worst = float(shapely.distance(P, edge).max())
+    step = 2.5 * max(z1 - z0, r1) / n                               # and no long stretch of the outline without a hit
+    walk = shapely.line_interpolate_point(edge, np.linspace(0, edge.length, 400)) if edge.geom_type == "LineString" else shapely.points([c for g in getattr(edge, "geoms", [edge]) for c in g.coords])
+    walk = [p for p in walk if p.y > 0.05]
+    tree = shapely.STRtree(P)
+    gap = float(tree.query_nearest(walk, return_distance=True, all_matches=False)[1].max())
+    return worst if gap < 3 * step else 9.0
+
 
 def _rings(g):
     return [np.array(r.coords) for p in sim.polys(g) for r in (p.exterior, *p.interiors)]
@@ -407,7 +452,7 @@ class Setup:
         b.tidy()
 
     # -- levels: rough passes along the axis
-    def levels(self, t, where, a=ROUGH):
+    def levels(self, t, where, a=ROUGH, again=True):
         b, s = self.b, -1 if where == "in" else 1
         F = self.free(t, a)
         todo = shapely.intersection(shapely.difference(b.stock, self.T.buffer(a + 0.02)), self.side(where))
@@ -420,7 +465,7 @@ class Setup:
         lo, hi = min(y), max(y)
         top, end = (hi, max(lo, F.bounds[1])) if s > 0 else (lo, min(hi, F.bounds[3]))
         n = max(1, math.ceil(abs(top - end) / ap - 1e-9))
-        done, edge = False, shapely.boundary(F)
+        done, edge, cut_off = False, shapely.boundary(F), False
         for k in range(1, n + 1):
             lev, prev = top + (end - top) * k / n, top + (end - top) * (k - 1) / n
             if k == n:
@@ -458,15 +503,19 @@ class Setup:
                         if b.hits((start, lev), (start, lev)):
                             continue
                         b.go((start, lev), lanes)
-                    for short in (0.0, 0.5, 1.5, 4.0, 10.0):        # where the holder meets metal still standing, the pass ends before it
+                    shorts = [0.0, 0.5, 1.5, 4.0, 10.0]             # where the holder meets metal still standing, the pass ends before it
+                    if t["kind"] == "bore" and 0.5 - t["long"] - stop > 10.0:       # the thick end of the bar stays outside until the mouth is open
+                        shorts.append(0.5 - t["long"] - stop)
+                    for short in shorts:
                         e = stop + (short if not lh else -short)
                         if (e > start - 0.3) != lh:
                             raise Stuck(f"no room for a pass at r {lev:.2f}")
                         try:
                             b.cut((e, lev), f)
+                            cut_off |= short > 10.0
                             break
                         except Stuck:
-                            if short == 10.0:
+                            if short == shorts[-1]:
                                 raise
                     self.leave(t, s, f)
                     done = True
@@ -474,6 +523,8 @@ class Setup:
                     b.notes.append(f"{t['name']}: {e}")
             shapely.prepare(b.stock)
         b.tidy()
+        if cut_off and again:                                       # the mouth is open now: once more, all the way in
+            self.levels(t, where, a, False)
         return done
 
     def reach_from(self, t, F, todo):
@@ -681,7 +732,7 @@ class Setup:
         """the lowest place on the centre line the drill may stand"""
         hi = self.b.stock.bounds[2] + 3
         lo = hi - 3 - t["long"] + 0.5                               # the chuck stays in front of the face
-        bad = lambda z: not shapely.intersection(shapely.union_all([sim.hull(c, np.array([hi, 0.0]), np.array([z, 0.0])) for c in (t["cut"], *t["body"])]), solid2).buffer(-0.001).is_empty
+        bad = lambda z: not shapely.intersection(shapely.union_all([sim.hull(c, np.array([hi, 0.0]), np.array([z, 0.0])) for c in (t["cut"], *t["body"])]), solid2).area < 1e-6
         if bad(hi):
             return None
         if not bad(lo):
@@ -726,7 +777,7 @@ class Setup:
                     z = max(z, L.bounds[0] - t["cut"][1][0] * (pt < 180) - 0.3)
                     G = sim.folded(sim.hull(t["cut"], np.array([self.b.stock.bounds[2] + 3, 0]), np.array([z, 0])))
                     gain = shapely.intersection(G, L).area
-                    if gain < 0.02:
+                    if gain < (0.02 if pt != 180 else 0.001):
                         continue
                     k = gain * (0.97 if pt == 118 else 0.9 if pt == 180 else 1.0) * (0.85 if d > 8 and abs(d / 2 - min(R, key=lambda r: abs(r - d / 2), default=0)) < 0.06 else 1.0)      # wide holes are bored to size
                     if best is None or k > best[0]:
@@ -755,8 +806,8 @@ class Setup:
         target = mirrored(self.T).buffer(-0.012, join_style="mitre")
         if any(self.reach(x, L).area > 0.995 * L.area for x in self.tools if x["kind"] == "bore"):
             return
-        for d in (6.0, 10.0, 16.0, 20.0):
-            t = tt.drill_tool(ids, d, 90, self.drill_vc)
+        for d, pt in [(d, pt) for pt in (90, 60, 120) for d in (6.0, 10.0, 16.0, 20.0)]:
+            t = tt.drill_tool(ids, d, pt, self.drill_vc)
             z = self.bottom(t, target)
             if z is None or z < self.b.stock.bounds[2] - d:
                 continue
@@ -824,7 +875,10 @@ class Setup:
                 thick = not L.buffer(-0.5 * t["step"] - 0.05).is_empty
                 if thick and self.levels(t, where, 0.1):
                     self.trace(t, where, 0.1, True)
+                n = len(b.notes)
                 self.trace(t, where)
+                if any("too wide" in x for x in b.notes[n:]) and self.levels(t, where, 0.04):   # a thin layer across the tool's way: short passes, then the edge again
+                    self.trace(t, where)
             if not b.unused():
                 b.off(self.lanes(t, where))
             if before - self.left(where).area < 0.2 * R[t["id"]].area:      # it did not do what its shape promised: twice, and the place is given up
@@ -862,7 +916,10 @@ def read_threads(job_threads, part, o, w, length):
     out = []
     E = [(r[i], r[i + 1]) for r in _rings(part) for i in range(len(r) - 1)]
     for t in job_threads or []:
-        d, P = pitch_of(t["thread"])
+        try:
+            d, P = pitch_of(t["thread"])
+        except BadJob:
+            raise No("thread", f"{t['thread']}: this planner cuts 60 degree metric and inch threads, named like M20x1.5 or 1/2-20") from None
         q = np.asarray(t["at"], float) - o
         z, r = float(q @ w), float(np.linalg.norm(q - (q @ w) * w))
         C = [(min(p[0], e[0]), max(p[0], e[0]), p[1]) for p, e in E if abs(p[1] - e[1]) < 1e-4 and abs(p[0] - e[0]) > 1e-3 and abs(p[1] - r) < 0.3 and min(p[0], e[0]) - 0.5 < z < max(p[0], e[0]) + 0.5]
@@ -968,8 +1025,9 @@ def outer(part, z):
 def soft_jaws(back, part, threads, zcut, chuck_r):
     """jaws bored to the part's outside, for the second chucking (front face z = 0, the finished front at -L). zcut: nothing below it needs a tool any more -> (outline, contact length, widest contact radius) or None"""
     L = -part.bounds[0]
-    zj = min(zcut - 1.0, -max(1.0, min(2.0, 0.25 * L)))
-    if zj < -L + MIN_GRIP:
+    zj = min(zcut - 0.4, -max(0.6, min(2.0, 0.25 * L)))
+    least = max(MIN_GRIP, SHARE * -zj)
+    if zj < -L + least:
         return None
     Z = np.unique(np.r_[np.arange(-L + 1e-3, zj, max(0.05, L / 2000)), [v[0] + e for r in _rings(part) for v in r for e in (-1e-3, 1e-3) if -L < v[0] + e < zj], zj])
     R = np.array([outer(part, z) for z in Z])
@@ -984,9 +1042,9 @@ def soft_jaws(back, part, threads, zcut, chuck_r):
     dz = np.r_[np.diff(Z), 0]
     for m in np.unique(M[flat].round(3)):
         best[m] = float(dz[flat & (np.abs(M - m) < 2e-3)].sum())
-    if not best or max(best.values()) < MIN_GRIP:
+    if not best or sum(best.values()) < least:
         return None
-    r = max((m for m in best if best[m] >= MIN_GRIP))
+    r = max(best, key=lambda m: (best[m] >= min(1.0, max(best.values())), m))
     pts = [(-L - 20, M[0] + 0.0)] + [(float(z), float(m)) for z, m in zip(Z, M)]
     g = Polygon([*pts, (zj, chuck_r), (-L - 20, chuck_r)]).buffer(0)
     g = shapely.difference(g, part.buffer(1e-3, join_style="mitre"))
@@ -998,6 +1056,30 @@ def soft_jaws(back, part, threads, zcut, chuck_r):
 def made_as(d):
     """drills are taken to come in steps of 0.1 mm to 13 mm and 0.5 mm to 32 mm"""
     return 0.5 <= d <= 13.0 or d <= 32.0 and abs(2 * d - round(2 * d)) < 1e-6
+
+
+def mandrel(back, part, zcut, threads):
+    """an expanding mandrel in the finished bore, for a part with no outside to hold: the same answer as soft_jaws, r the bore's"""
+    L = -part.bounds[0]
+    zj = min(zcut - 0.4, -0.6)
+    inner = lambda g, z: shapely.intersection(g, LineString([(z, 0), (z, 1e4)])).bounds[1]
+    Z = np.unique(np.r_[np.arange(-L + 1e-3, zj, max(0.05, L / 2000)), zj])
+    if len(Z) < 3:
+        return None
+    R, S = np.array([inner(part, z) for z in Z]), np.array([inner(back, z) for z in Z])
+    M = np.minimum.accumulate(np.minimum(R, S))                     # it goes in from the finished end
+    flat = np.r_[np.abs(np.diff(M)) < 1e-4, False] & (np.abs(R - M) < 2e-3)
+    for t in threads:
+        if not t["outside"]:
+            flat &= ~((Z > t["z1"] - 0.1) & (Z < t["z0"] + 0.1))
+    best, dz = {}, np.r_[np.diff(Z), 0]
+    for m in np.unique(M[flat].round(3)):
+        best[m] = float(dz[flat & (np.abs(M - m) < 2e-3)].sum())
+    if not best or sum(best.values()) < max(MIN_GRIP, SHARE * -zj) or max(best) < 5.0:
+        return None
+    r = max(best, key=lambda m: (best[m] >= min(1.0, max(best.values())), m))
+    g = Polygon([(-L - 20, 0), (zj, 0), *[(float(z), float(m)) for z, m in zip(Z[::-1], M[::-1])], (-L - 0.5, float(M[0])), (-L - 0.5, float(part.bounds[3])), (-L - 20, float(part.bounds[3]))]).buffer(0)
+    return shapely.simplify(shapely.difference(g, part.buffer(1e-3, join_style="mitre")), 1e-3), sum(best.values()), r
 
 
 def bar_for(d):
@@ -1023,7 +1105,7 @@ def unreachable(part, tools, drill_vc):
         p = sim.turned_over(part, L) if turned else part
         S = Setup(p, p, box(-L, 0, FACE, D / 2 + 1), None, list(tools), drill_vc, -L - 1)
         M = sim.turned_over(lost, L) if turned else lost
-        for where, kinds in (("out", ("turn", "turn_left", "groove")), ("in", ("bore", "groove_in")), ("face", ("groove_face", "turn"))):
+        for where, kinds in (("out", ("turn", "turn_left", "groove")), ("in", ("bore", "groove_in")), ("face", ("groove_face", "bore"))):
             for t in S.tools:
                 m = shapely.intersection(M, S.side(where).buffer(1e-3)) if where != "out" else shapely.difference(M, S.side("in").buffer(-1e-3))
                 if t["kind"] in kinds and not m.is_empty:
@@ -1034,10 +1116,10 @@ def unreachable(part, tools, drill_vc):
         if not shapely.intersection(M, S.side("in")).is_empty:
             wide = {round(float(v), 3) for r in _rings(shapely.intersection(S.side("in"), box(-L, 0, 0, 1e4))) for v in r[:, 1] if v > 0.25}
             for d in {math.floor((2 * v + 0.03) * 10 + 1e-6) / 10 for v in wide}:
-                for pt in (140, 118, 180, 90):
-                    if not made_as(d) and pt != 90:
+                for pt in (140, 118, 180, 90, 60, 120):
+                    if not made_as(d) and pt not in (90, 60, 120):
                         continue
-                    t = tt.drill_tool(999, d if pt != 90 else 20.0, pt, drill_vc)
+                    t = tt.drill_tool(999, d if pt not in (90, 60, 120) else 20.0, pt, drill_vc)
                     z = S.bottom(t, target)
                     if z is not None:
                         M = shapely.difference(M, sim.folded(sim.hull(t["cut"], np.array([4.0, 0]), np.array([z, 0]))).buffer(1e-4))
@@ -1072,7 +1154,7 @@ def sentence(s, L, name="one end"):
     return f"{-s['z']:.1f} mm behind {name}, {2 * s['r']:.1f} mm across: {s['why']}."
 
 
-def plan(part, threads, group, log=None, wait=True):
+def plan(part, threads, group, log=None, wait=True, single=False):
     """one way round: part outline with its front face at z = 0 -> {"setups", "tools", "stock", ...}; raises No"""
     say = log or (lambda *_, **__: None)
     L, D = -part.bounds[0], 2 * part.bounds[3]
@@ -1087,7 +1169,9 @@ def plan(part, threads, group, log=None, wait=True):
     rb = max(back_r[3] if back_r else 0, 0.5 * D / 2)
     saw = bar > tt.MACHINE["bar_mm"] or D / 2 - (hole if through else 0) > part_tool["reach"] - 2
     w = part_tool["w"]
-    zpart = -L - BACK - w if not saw else -L - 3.0
+    if single and (not through or saw):
+        raise No("holding", "a part without a hole through it can't be parted off clean in one chucking")
+    zpart = -L - BACK * (not single) - w if not saw else -L - 3.0
     zend = zpart - 0.6
     zj = zend - 1.5
     stick = (FACE - zj) / bar
@@ -1112,7 +1196,7 @@ def plan(part, threads, group, log=None, wait=True):
     S.rough("in", "bore")
     S.work("out", ("turn",))
     S.work("in", ("bore",))
-    for where, kinds in (("out", ("groove", "turn_left")), ("in", ("groove_in",)), ("face", ("groove_face",))):
+    for where, kinds in (("out", ("groove", "turn_left")), ("in", ("groove_in",)), ("face", ("groove_face", "bore"))):
         S.work(where, kinds)
     first, rest = [], []
     for t in threads:
@@ -1137,13 +1221,22 @@ def plan(part, threads, group, log=None, wait=True):
         b.off()
         piece = max(sim.polys(shapely.intersection(b.stock, box(zpart, 0, 1e4, 1e4))), key=lambda p: p.area)
     one = {"moves": b.moves, "jaws": jaws, "stock": stock, "saw": zpart if saw else None, "notes": b.notes}
+    want = [{**t, "setup": 1} for t, _ in first]
+    if single:
+        if rest:
+            raise No("thread", f"{rest[0][0]['name']}: no room for it in one chucking")
+        used = {m["tool"] for m in one["moves"] if m["type"] == "tool"}
+        return {"setups": [one], "tools": {t["id"]: t for t in tools if t["id"] in used}, "want": want, "bar": bar, "length": round(FACE - zpart, 1), "saw": False, "contact_mm": None, "grip_d": None, "how": "single", "stick": [round(stick, 2)], "L": L, "D": D, "jaw_mm": round(-zj, 1)}
     # ---- second chucking
     P2, st = sim.turned_over(part, L), sim.turned_over(piece, L)
     todo = shapely.union_all([p for p in sim.polys(shapely.difference(st, P2.buffer(0.03))) if p.area > 1e-4] or [Polygon()])
     I2, _ = sides(P2)
     out_ = [p for p in sim.polys(shapely.difference(todo, I2)) if p.area > 1e-4 and p.bounds[1] < st.bounds[3]]
     zc = min([p.bounds[0] for p in out_] + [t["z1"] - t["pitch"] for t in flipped if t["outside"]] + [0.0])
-    held = soft_jaws(st, P2, flip_threads(threads, L), zc, max(D / 2 + 25, 60))
+    inner_ = [p.bounds[0] for p in sim.polys(shapely.intersection(todo, I2)) if p.area > 1e-4]
+    held, how = soft_jaws(st, P2, flip_threads(threads, L), zc, max(D / 2 + 25, 60)), "jaws"
+    if held is None and through:
+        held, how = mandrel(st, P2, min(inner_ + [t["z1"] - t["pitch"] for t in flipped if not t["outside"]] + [0.0]), flip_threads(threads, L)), "mandrel"
     if held is None:
         raise No("holding", "after the first chucking too little plain outside is left to hold the part by while the other end is turned")
     jaws2, contact, rc = held
@@ -1160,7 +1253,7 @@ def plan(part, threads, group, log=None, wait=True):
     S2.rough("in", "bore")
     S2.work("out", ("turn", "turn_left", "groove"))
     S2.work("in", ("bore", "groove_in"))
-    S2.work("face", ("groove_face",))
+    S2.work("face", ("groove_face", "bore"))
     for t in flipped:
         got = thread_tool(S2, t)
         if got is None:
@@ -1169,11 +1262,11 @@ def plan(part, threads, group, log=None, wait=True):
         cut_thread(S2, t, got, group)
     S2.b.off()
     two = {"moves": S2.b.moves, "jaws": jaws2, "stock": None, "saw": None, "notes": S2.b.notes}
-    want = [{**t, "setup": 1} for t, _ in first] + [{**t, "setup": 2} for t in flipped]
+    want += [{**t, "setup": 2} for t in flipped]
     for t in want:
         t["z1"] = t["z1"] if t["length"] is None else max(t["z1"], t["z0"] - t["length"])
     used = {m["tool"] for s in (one, two) for m in s["moves"] if m["type"] == "tool"}
-    return {"setups": [one, two], "tools": {t["id"]: t for t in tools if t["id"] in used}, "want": want, "bar": bar, "length": round(FACE - stock.bounds[0], 1) if saw else round(FACE - zpart, 1), "saw": saw, "contact_mm": round(contact, 2), "grip_d": round(2 * rc, 3), "stick": [round(stick, 2), round(stick2, 2)],
+    return {"setups": [one, two], "tools": {t["id"]: t for t in tools if t["id"] in used}, "want": want, "bar": bar, "length": round(FACE - stock.bounds[0], 1) if saw else round(FACE - zpart, 1), "saw": saw, "contact_mm": round(contact, 2), "grip_d": round(2 * rc, 3), "how": how, "stick": [round(stick, 2), round(stick2, 2)],
             "planned_left": sim.left_over(S2.b.stock, P2)[:5], "L": L, "D": D, "jaw_mm": round(-zj, 1)}
 
 
@@ -1198,19 +1291,19 @@ def solve(part, threads, group, mesh, log=None, minutes=10.0):
         raise No("unreachable", "No tool of the set gets at " + ("one place" if len(lost) == 1 else f"{len(lost)} places") + ". " + sentence(lost[0], L)[0].upper() + sentence(lost[0], L)[1:], lost)
     hand, whole = [], []
     for t in threads:
-        if not t["outside"] and 2 * t["r"] < min(x["d_min"] for x in tt.crib(group, D)[0] if x["kind"] == "thread_id"):
+        if not t["outside"] and not any(x["d_min"] <= 2 * t["r"] + 0.05 and t["pitch"] <= x["pmax"] + 1e-9 for x in tt.crib(group, D)[0] if x["kind"] == "thread_id"):
             hand.append(f"Tap {t['name']} on the centre line: the hole is too small for a threading bar.")
         else:
             whole.append(t)
     fails, tried = [], []
     for turned in (False, True):
-        for wait in (True, False):
+        for wait, single in ((True, False), (False, False), (False, True)):
             if time.time() > end:
                 break
             g, m = (sim.turned_over(part, L), sim.turned_over(mesh, L)) if turned else (part, mesh)
             T = flip_threads(whole, L) if turned else whole
             try:
-                P = plan(g, T, group, say, wait)
+                P = plan(g, T, group, say, wait, single)
             except (No, Stuck) as e:
                 tried.append((e.because, e.text) if isinstance(e, No) else ("planner", str(e)))
                 say("turn_try", turned=turned, wait=wait, ok=False, why=str(e))
@@ -1225,6 +1318,7 @@ def solve(part, threads, group, mesh, log=None, minutes=10.0):
                 return P, R, turned
             fails.append((P, R, turned))
     if fails:
+        fails.sort(key=lambda f: (sum(not c["pass"] for c in f[1]["checks"].values()), f[1]["checks"]["leftover"]["deepest_mm"]))      # the nearest miss is the one to report
         e = No("planner", "A program was written, but it did not pass its own replay: " + "; ".join(bad_words(fails[0][1])) + ".")
         e.fails = fails
         raise e
@@ -1263,7 +1357,7 @@ def check(P, mesh, post=None):
 def notes_for(P, k):
     if k == 0:
         return [f"SETUP 1: ROUND BAR {P['bar']:g} MM, {P['length']:g} MM OUT OF THE JAWS PLUS GRIP", "Z0 IS 1 MM BEHIND THE END OF THE BAR"]
-    return [f"SETUP 2: TURNED OVER, SOFT JAWS BORED TO {P['grip_d']:g} MM", f"JAW FRONT AT Z{P['setups'][1]['jaws'].bounds[2]:.2f}"]
+    return [f"SETUP 2: TURNED OVER, {'SOFT JAWS BORED TO' if P['how'] == 'jaws' else 'EXPANDING MANDREL IN THE BORE,'} {P['grip_d']:g} MM", f"JAW FRONT AT Z{P['setups'][1]['jaws'].bounds[2]:.2f}"]
 
 
 # ---------------------------------------------------------------- the verb
@@ -1286,15 +1380,14 @@ def prepare(step):
     from shapely import affinity
     x = part.bounds[2]
     part, o = affinity.translate(part, -x, 0), o + x * w
-    R = part.bounds[3]
-    ang = min(0.1, 2 * math.acos(max(0.9, 1 - 0.002 / max(R, 0.01))))
-    v, t = solid.tessellate(0.001, ang)
+    v, t = solid.tessellate(0.003, 0.1)
     mesh, off_mm2 = sim.roundness(np.array([tuple(q) for q in v])[np.array(t)], o, w)
-    if off_mm2 > 0.02:
-        raise No("not_round", "Cut at different angles it shows different outlines, so it is not round all the way.")
-    d = max((p for a, b in ((part, mesh), (mesh, part)) for p in [shapely.difference(a, b.buffer(0.01)).area]))
-    if d > 1e-3:
-        raise No("planner", "The outline from the exact faces and the one from the mesh differ, so neither is trusted.")
+    if off_mm2 > 0.02 or max(shapely.difference(a, b.buffer(0.004)).area for a, b in ((part, mesh), (mesh, part))) > 1e-3:
+        # the kernel's mesh is off by more than it promises on some crowned faces: straight lines shot through the exact solid decide instead
+        far = probe(solid, o, w, part)
+        if far > 0.005:
+            raise No("planner", f"Lines shot through the part meet its faces up to {far:.3f} mm away from the outline found, so the outline is not trusted.")
+        mesh = part
     return solid, o, w, part, mesh
 
 
@@ -1332,7 +1425,7 @@ def turn(job, out, log, **opts):
             raise No("no_data", f"No source here gives turning speeds for {job.get('material')}.")
         solid, o, w, part, mesh = prepare(job["step"])
         L, D = -part.bounds[0], 2 * part.bounds[3]
-        doc.update(length_mm=round(L, 3), diameter_mm=round(D, 3))
+        doc.update(length_mm=round(L, 3), diameter_mm=round(D, 3), outline_checked_by="straight lines shot through the exact solid" if mesh is part else "the mesh of the STEP file")
         T = read_threads(job.get("threads"), part, o, w, L)
         P, R, turned = solve(part, T, group, mesh, say, minutes)
     except No as e:
@@ -1359,12 +1452,12 @@ def turn(job, out, log, **opts):
         facing = w if not turned else -w
         saw = P["saw"]
         one = f"Chuck a {P['bar']:g} mm round bar with {P['length']:g} mm standing out" + (", plus what the jaws grip. " if not saw else f" in all, of which the jaws grip {P['length'] - P['jaw_mm'] - 1:.0f} mm. ") + "Z0 is 1 mm behind its end."
-        two = (f"Saw the part off {-P['setups'][0]['saw']:.1f} mm behind the finished face. " if saw else "The blade cuts the part off 0.3 mm long. ") + f"Turn it over, hold it in soft jaws bored to {P['grip_d']:g} mm with their front {-P['setups'][1]['jaws'].bounds[2]:.1f} mm behind the finished end, and run the second program. They hold {P['contact_mm']:g} mm of plain outside."
-        doc.update(result="turn", headline=f"A 2-axis lathe makes it from {P['bar']:g} mm round bar in two chuckings.", why=["Both programs passed a replay of their own text against the part."], bar_mm=P["bar"], setups=[{"text": one}, {"text": two}], minutes_cutting=round(mins, 1),
+        two = "" if P["how"] == "single" else (f"Saw the part off {-P['setups'][0]['saw']:.1f} mm behind the finished face. " if saw else "The blade cuts the part off 0.3 mm long. ") + f"Turn it over, hold it " + (f"in soft jaws bored to {P['grip_d']:g} mm with their front" if P["how"] == "jaws" else f"on an expanding mandrel in the {P['grip_d']:g} mm bore, its front") + f" {-P['setups'][1]['jaws'].bounds[2]:.1f} mm behind the finished end, and run the second program. {'They hold' if P['how'] == 'jaws' else 'It holds'} {P['contact_mm']:g} mm of plain {'outside' if P['how'] == 'jaws' else 'bore'}."
+        doc.update(result="turn", headline=f"A 2-axis lathe makes it from {P['bar']:g} mm round bar in {'two chuckings' if two else 'one chucking'}.", why=[("Both programs" if two else "The program") + " passed a replay of " + ("their" if two else "its") + " own text against the part."], bar_mm=P["bar"], setups=[{"text": x} for x in (one, two) if x], minutes_cutting=round(mins, 1),
                    machine={k: tt.MACHINE[k] for k in ("name", "source")}, front={"at": [round(float(x), 4) for x in front], "outward": [round(float(x), 6) for x in facing]},
                    tools=[{"no": t["no"], "name": t["name"], "vc_m_min": t["vc"], "source": "assumed; cutting data: " + t["source"]} for t in tools], threads=R["checks"]["threads"]["threads"], stick_out_d=P["stick"], by_hand=P["by_hand"], spots=[], files=files,
                    sources=sorted({t["source"] for t in tools} | {tt.HAAS, tt.CADEM}),
-                   assumes=["Machine, tools, holders and cutting data are assumed. Check them against your own before you cut.", "Clamping force, vibration, bending of thin walls and tool wear are not simulated.", *([f"{len(tools)} tools are more than a turret of 12 takes at once."] if len(tools) > 12 else []),
+                   assumes=["Machine, tools, holders and cutting data are assumed. Check them against your own before you cut.", *(["The back face is the one the parting blade leaves. Blades wander a little, so check it is flat."] if not two else []), "Clamping force, vibration, bending of thin walls and tool wear are not simulated.", *([f"{len(tools)} tools are more than a turret of 12 takes at once."] if len(tools) > 12 else []),
                             *([f"The bar stands out {max(P['stick']):.1f} diameters, so cuts are halved there."] if max(P["stick"]) > tt.EASY else [])])
         R.pop("stock", None)
         _dump(rep, {k: v for k, v in R.items()})

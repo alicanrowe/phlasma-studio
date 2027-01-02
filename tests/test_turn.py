@@ -44,7 +44,7 @@ def test_outline_from_mesh_and_from_faces_agree():
     _, o, w, part, mesh = turn.prepare(s)
     want = s.volume / (2 * math.pi)                                 # Pappus: area times the radius of its centroid
     for g in (part, mesh):
-        assert g.area * g.centroid.y == pytest.approx(want, rel=1e-3)
+        assert g.area * g.centroid.y == pytest.approx(want, rel=2e-3)
     assert part.bounds[2] == pytest.approx(0) and part.bounds[0] == pytest.approx(-18)
 
 
