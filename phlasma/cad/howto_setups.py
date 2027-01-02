@@ -23,11 +23,13 @@ def stock_for(got, solid, flat):
 
 
 def plug(solid, which):
-    """(the solid with these holes filled, the ones that were). A hole is filled only when that gives back exactly its own metal, so a hole with a sloped mouth stays"""
+    """(the solid with these holes filled, the ones that were). A hole is filled only when that gives back exactly its own metal, so a hole with a sloped mouth stays,
+    and only when a drill can come in to make it"""
     from build123d import Cylinder, Plane, Vector
-    done = []
+    from .blank import open_to_drill
+    done, part = [], solid
     for h in which:
-        if h.get("sunk") or len(h["steps"]) > 1:
+        if h.get("sunk") or len(h["steps"]) > 1 or not open_to_drill(h, part):
             continue
         add = Plane(origin=Vector(*map(float, h["at"])), z_dir=Vector(*map(float, h["axis"]))) * Cylinder(h["d"] / 2, h["len"])
         now = solid + add

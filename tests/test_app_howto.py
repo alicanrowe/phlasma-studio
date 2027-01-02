@@ -102,7 +102,7 @@ def test_it_is_made_on_a_click_and_kept_with_the_run(app):
     a = answered(app, rid)
     assert a["state"] == "done" and a["result"] == "laser" and a["headline"] == "Laser cut it from 6.35 mm A36 steel."
     assert a["label"] == "Simulation only: nothing has been cut." and a["machine"]["source"] == "Assumed; bed size from its maker." and a["tools"] == [{"name": "flat 6", "source": "Yours"}]
-    assert a["instead"] == ["A 3-axis mill was ruled out. 2 holes too narrow at 20 mm."] and a["assumes"] == ["The outline is the finished size."]
+    assert a["instead"] == [] and a["assumes"] == ["The outline is the finished size."]
     assert untouched(root) == was and runs.info(rid) == info
     until(lambda: not app.maker.live)
     made = os.stat(os.path.join(root, "howto", "howto.json")).st_mtime_ns

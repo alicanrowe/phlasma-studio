@@ -78,8 +78,22 @@ def of(solid, axes=None, share=4e-3):
             left = sum(x.volume for x in rest.solids()) if rest is not None else 0.0
             if left > share * vol:
                 continue
-        return {"axis": a, "t": size[a], "holes": hs}
+        return {"axis": a, "t": size[a], "holes": hs} if all(open_to_drill(h, solid) for h in hs) else None
     return None
+
+
+def open_to_drill(h, solid):
+    """can a straight drill come in along the hole's own axis, from one end or the other, with no metal of the part in its way? A closed void, or a hole behind another wall, says no"""
+    from build123d import Vector
+    ax, at, far = Vector(*map(float, h["axis"])), Vector(*map(float, h["at"])), solid.bounding_box().diagonal
+    return any(_clear(solid, at, a, h, far) for a in (ax, -ax))
+
+
+def _clear(solid, at, ax, h, far):
+    from build123d import Cylinder, Plane
+    way = Plane(origin=at + ax * (h["len"] / 2 + 0.05 + far / 2), z_dir=ax) * Cylinder(h["d"] / 2 * 0.98, far)
+    got = way & solid
+    return got is None or sum(s.volume for s in got.solids()) < 1e-3 * h["d"] ** 3
 
 
 def along(h, axis):
