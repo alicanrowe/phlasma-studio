@@ -149,6 +149,59 @@ def inches(v):
     return " ".join(x for x in (str(w) if w or not r else "", f"{r // g}/{16 // g}" if r else "") if x)
 
 
+# ---------------------------------------------------------------- one way to write a length, for the page, the report, the files and the drawings
+def parts(v, deepest=64):
+    """inches as a fraction down to a 64th, "17/64", or None: what drills and plates are sold in"""
+    d = 16
+    while d <= deepest:
+        n = round(v * d)
+        if n and abs(v * d - n) <= 0.02:
+            g = math.gcd(n, d)
+            w, r = divmod(n // g, d // g)
+            return " ".join(x for x in (str(w) if w or not r else "", f"{r}/{d // g}" if r else "") if x)
+        d *= 2
+    return None
+
+
+def length(mm, unit="mm", places=3, up=False, bare=False):
+    """a length in mm as it is written for someone who works in `unit`: "9.53 mm", "3/8 in", "1.083 in". `up`: to the next sixteenth of an inch or whole mm, for stock
+    that has to be large enough. `bare`: without the unit"""
+    if unit == "in":
+        v = math.ceil(mm / 25.4 * 16 - 0.02) / 16 if up else mm / 25.4
+        t = parts(v) or f"{v:.{places}f}".rstrip("0").rstrip(".")
+    else:
+        unit = unit if unit in SCALE["mm"] else "mm"
+        v = mm / SCALE["mm"][unit]
+        t = f"{math.ceil(v - 1e-6) if up and unit == 'mm' else math.floor(v * 100 + 0.5 + 1e-7) / 100:.2f}".rstrip("0").rstrip(".")          # a half goes up, so 9.525 is 9.53 wherever it stands
+    return t if bare else f"{t} {unit}"
+
+
+def both(mm, unit="mm"):
+    """a length for a drawing: in the person's inches with the millimetres in brackets, else in millimetres alone. 3/8 in [9.53 mm]"""
+    return f"{length(mm, 'in')} [{length(mm)}]" if unit == "in" else length(mm)
+
+
+def length_of(unit):
+    """the one unit a run's lengths are written in: "mm", "in", "cm", from what of_run gives"""
+    return pick(unit, "mm") or "mm"
+
+
+def work(text, unit, up=False):
+    """a sentence for the workshop in the person's units: like `say`, but to a thousandth of an inch, and a size that is sold in millimetres (a drill, a plate) keeps them beside it.
+    What a standard names (ISO, DIN) stays as it is sold"""
+    u = length_of(unit)
+    if not text or u != "in" or re.search(r"\b(?:ISO|DIN|NSK)\b", text):
+        return text if u == "in" else say(text, unit)
+
+    def one(m):
+        got = [float(x.replace(",", "")) for x in re.split(r" ?[\u00d7x] ?", m[1])]
+        if m[2] != "mm":
+            return m[0]
+        sold = len(got) == 1 and re.match(r" (?:thick|plate|sheet|round bar|across)\b", text[m.end():]) and not parts(got[0] / 25.4)
+        return f"{m[0]} ({length(got[0], 'in')})" if sold else " \u00d7 ".join(length(v, "in", up=up and len(got) > 1, bare=True) for v in got) + " in"
+    return say(NUMBER.sub(one, text), unit)
+
+
 def say(text, unit):
     """a sentence with its numbers in the person's units. Only for sentences about the part: a thread, a stock size or a catalogue figure keeps its own"""
     if not text or not isinstance(unit, Units):
