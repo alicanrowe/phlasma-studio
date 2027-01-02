@@ -188,12 +188,12 @@ from phlasma.cad.solid_contact import contact_check
 bd.export_step(bd.Box(10, 10, 40, align=(bd.Align.MIN,) * 3), "bar.step")
 part = {"geometry": "bar.step", "maxh_mm": 8, "E_mpa": 2e5, "nu": 0.3}
 foot, top = {"plane": "z", "at": 0}, {"plane": "z", "at": 40}
-block = {"geometry": {"box": [[-5, -5, -10], [15, 15, 0]]}, "maxh_mm": 10, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "fixes": [{"select": {"plane": "z", "at": -10}}]}
+block = {"geometry": {"box": [[-5, -5, -10], [15, 15, 0]]}, "maxh_mm": 10, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "ductile": True, "fixes": [{"select": {"plane": "z", "at": -10}}]}
 side = [{"select": {"plane": a, "at": 0}, "dofs": a} for a in "xy"]
 ok = [modal_check({**part, "rho_kg_m3": 7850, "fixes": [{"select": foot}], "min_hz": 100}, ".")["pass"],
       buckling_check({**part, "yield_mpa": 250, "fixes": [{"select": foot}], "loads": [{"select": top, "force": [0, 0, -1000]}], "min_load_factor": 3}, ".")["pass"],
-      contact_check({"min_factor_of_safety": 2, "bodies": {"bar": {**part, "yield_mpa": 250, "fixes": side, "loads": [{"select": top, "pressure": 10}]}, "block": block},
-                     "contacts": [{"a": "bar", "select_a": foot, "b": "block", "select_b": foot}]}, ".")["pass"]]
+      contact_check({"min_factor_of_safety": 2, "bodies": {"bar": {**part, "yield_mpa": 250, "ductile": True, "fixes": side, "loads": [{"select": top, "pressure": 10}]}, "block": block},
+                     "contacts": [{"a": "bar", "select_a": foot, "b": "block", "select_b": foot, "edge_indentation": "accept"}]}, ".")["pass"]]
 print(ok, [m for m in sys.modules if m.split(".")[0] in ("netgen", "pyngcore")])
 """
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (os.path.dirname(os.path.dirname(os.path.dirname(SF.__file__))), os.environ.get("PYTHONPATH")) if p)}

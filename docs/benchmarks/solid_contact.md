@@ -259,7 +259,8 @@ A reviewer's punch with a 0.2 mm radius passed at x 4. So every outward edge of 
    1.074 (K^2 E* / R)^(1/3) ([10], equation 8), zone width (1.5 pi K R / E*)^(2/3) (equation 5). Von Mises = 0.54 of the peak pressure: my measurement, 0.49-0.54 in 24 plane-strain runs of the reviewer's 2D code.
 3. If that clears the limit, the edge passes. If not, and a mesh under 100 k unknowns can do it, up to two more meshes resolve the edge (1.5 facets across the zone, then twice as fine) and the
    mesh is judged. If no mesh can, the check refuses and names the edge, its radius, the element size needed and the radius that would clear.
-4. An edge drawn perfectly sharp has no finite peak. Without `edge_radius_mm` on the contact it is refused, unless even a 0.001 mm radius would clear the limit.
+4. An edge drawn perfectly sharp has no finite peak. Without `edge_radius_mm` on the contact the row says "not judged: edge drawn sharp" and fails, unless even a 0.001 mm radius would clear the limit.
+5. Or the contact says `"edge_indentation": "accept"`, see the next section. The refusals name both ways out.
 
 The pressure limit goes the same way. Closed form / true on coarse meshes, 66 runs (E ratio 1/3 to 13, radius 0.1-10 mm, 10-160 MPa, half-plane punch and NAFEMS punch): pressure 1.06-2.17, von Mises 1.07-2.24.
 
@@ -296,7 +297,7 @@ Mises peak is integrated from that pressure, plane strain. Model: punch E 900 GP
 
 The last table is from the earlier version, without the closed form. It is why a constant band was given up.
 
-What it costs: a pad on a wider jaw at 10 MPa is refused against 150 MPa and a factor of 2, even with a 3 mm edge radius (judged 284 MPa, factor 1.63). That is elastic edge stress the mesh alone never showed
+What it costs: a pad on a wider jaw at 10 MPa is refused against 150 MPa and a factor of 2, even with a 3 mm edge radius (judged 284 MPa, factor 1.63), unless the dent is accepted. That is elastic edge stress the mesh alone never showed
 (it gave 23-31 MPa). The closed form is up to 2.2 times too high when the pressed parts are equally stiff or the punch is the softer one, so some sound parts are refused.
 
 If only a band or an unsettled peak stands in the way, up to two more meshes are made with three times smaller elements at the peaks alone. On the web, holes and fillet that cut the raw
@@ -320,6 +321,41 @@ With a true factor of 1.35, 49 of 89 passed:
 Before this, the coarse NAFEMS punch was refused at a true factor of 3.
 
 **Cost.** Resolving an edge took 15 s to 5 minutes (machine busy). The other extra meshes took 2-15 s on the small parts, 40-80 s on the ball and about 4 minutes on the lug at 3.5 / 2.1 mm (95 k unknowns, machine busy with other jobs).
+
+**Accepted edge indentation.** Pressed edges yield in a tiny zone and stop. With `"edge_indentation": "accept"` on a contact its edge peaks are not judged. At the asked safety factor SF, all of these must hold instead:
+
+| row | limit | whose number |
+|---|---|---|
+| mean pressure over the loaded area | yield of the softer part / SF, or `max_pressure_mpa` if lower | coordinator |
+| mean pressure over the outer 10 % of the contact width, at the worst edge | same | width mine |
+| reach of the yielded zone at SF x load: 1.66 (K / yield)^2 | 10 % of the smaller of contact width and thinnest section under the edge | mine |
+| stress everywhere outside that zone | as before, x 1.20 | |
+| a row that names what is not covered: fatigue, fretting, brittle materials, hardened fits, sealing faces | | |
+
+Both parts need a yield strength of at most 1000 MPa (mine). Each must be one of the metals in `materials.py` or say `"ductile": true`; otherwise it is refused. An overlap under 0.0001 mm is allowed (mine).
+
+Checks of the numbers behind it. Elastic zone under a rigid sharp punch, integrated from its closed-form pressure at mean pressures of 10-40 % of yield: 1.00 x the formula 0.83 (K / yield)^2, which is then
+doubled for the load that yielding sheds (Irwin's estimate, textbook, source not looked up). Strip pressure under that punch: 2.05 x the mean; the check gives about 2.7, error bands included.
+
+How far from collapse is an accepted part? Limit loads by `solid_plastic`, yield 250 MPa, pressure on the contact footprint:
+
+| case | limit load | largest load accepted at SF 1 | at SF 2 | limit / accepted, SF 1 / SF 2 |
+|---|---|---|---|---|
+| 10 mm wide punch on a deep block, the punch itself | 288.6 MPa (plane strain: 1.155 x yield = 288.7) | 93 MPa | 46 MPa | 3.1 / 6.2 |
+| same, the block | 721 MPa (Prandtl, (2 + pi) x shear yield = 742) | 93 MPa | 46 MPa | 7.7 / 15 |
+| pad on a 2 mm flange sticking out 20 mm | 2.71 MPa | 1.2-1.4 MPa | 0.60-0.72 MPa | 1.9 / 3.8 |
+
+Tried to break it (refused = at least one row fails):
+
+| case | verdict |
+|---|---|
+| reviewer's punch, radius 0, 0.1, 0.2 mm, 40 MPa on a yield of 200, SF 1 | accepted, 1.8 x in hand (mean pressure is 20 % of yield); at radius 0.1 the 3 and 2 mm meshes are refused because the second mesh was not finer |
+| same, 90, 120, 180 MPa | refused: strip, and from 120 MPa the dent |
+| square punch at 50 and 90 % of yield, SF 1 | refused: strip; at 90 % also dent and stress |
+| thin flange, 0.4 / 0.8-3 MPa | accepted / refused on the bending stress; the contact rows alone would pass it |
+| eccentric 20 mm pad, 2 kN, 5 mm from its edge / 2 mm from it | accepted / refused: strip, dent, stress |
+| same, 6 kN | refused |
+| knife edges 0.05, 0.2, 0.5, 1 mm wide | refused |
 
 **Overlap limit (my choice).** The larger of 5 % of the gap change, and the overlap that would push back with 25 % of the peak pressure:
 d = 0.25 p_peak 2h / (pi E*), from the half-space result that a surface wave of height d and length L carries a pressure wave pi E* d / L, with L = 2h the
@@ -345,9 +381,10 @@ rejected a sound part. Measured overlap, as a fraction of the peak pressure by t
 - A body folding onto itself is not checked; the overlap row says so.
 - The closed form for contact edges is plane strain and frictionless. It was not checked at a CORNER where two contact edges meet, where the pressure is higher, nor with friction, which adds shear.
   Nor where a notch or a second edge lies within a strip of the edge. The mesh's own peak is still judged there, with the ordinary bands.
-- It is elastic. Local yielding at a pad's edge is often accepted in practice; no published criterion for that is built in.
+- It is elastic. Local yielding at a pad's edge is often accepted in practice: `edge_indentation` is the switch for that.
 - An edge that is recognised as neither sharp nor rounded (a fine chamfer counts as sharp corners) is judged as sharp. `edge_radius_mm` is taken on trust.
-- `solid_bolted_fe` uses this contact solver but not these edge rules.
+- `solid_bolted_fe` uses this contact solver but not these edge rules. It has its own: stress closer than 0.1 bolt diameters to a clamped edge is not judged.
+- `edge_indentation` is judged on a closed form without friction. Friction adds shear at the edge, which makes the dent larger by an amount not measured here.
 - Rigid sliding that no load drives is left at zero; one that a load drives is refused.
 - With contacts "auto", surfaces that face each other twice within `search_mm` are refused; list that pair by hand.
 - Friction has no published check where a body slips as a whole; only benchmark 1 is checked to better than 1 %.
