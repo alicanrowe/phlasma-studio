@@ -1,7 +1,7 @@
 """16 everyday bolted joints for solid_bolted: 8 sound ones and 8 with one fault each. Simulation only, nothing built.
 
-  python tests/breakit/cases_bolted_everyday.py            truths and derivations, nothing run
-  python tests/breakit/cases_bolted_everyday.py run [id]   through the public command line, out/blind_solid/<id>/
+  python tests/breakit/bolted_everyday.py            truths and derivations, nothing run
+  python tests/breakit/bolted_everyday.py run [id]   through the public command line, out/blind_solid/<id>/
 
 NOT blind: written by the author of solid_bolted_fe. The truths were derived by hand and committed before the first run. "truth" = how many times the load (or the preload, where tightening is the fault) fits into
 what the joint can take, over what the check asks (slip 1.3, proof 1.1, 10 % clamp left), for the mode that governs; above 1 the joint is sound."""

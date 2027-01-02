@@ -176,7 +176,7 @@ edges of lapped plates that are in fact open.
   judged). A threaded hole whose wall a coarse mesh does not show is meshed finer by itself, up to three times.
 - An open joint reported a change of "nan %".
 
-**Second set, NOT blind** (`tests/breakit/cases_bolted_everyday.py`, written by the author of the solver): truths derived by hand and committed (c54c41d3) before the first run; each case ran once as written.
+**Second set, NOT blind** (`tests/breakit/bolted_everyday.py`, written by the author of the solver): truths derived by hand and committed (c54c41d3) before the first run; each case ran once as written.
 8 of 8 sound joints passed, 8 of 8 faulty ones failed, each on the intended fault.
 
 | case | truth / asked | verdict | deciding row | s |
