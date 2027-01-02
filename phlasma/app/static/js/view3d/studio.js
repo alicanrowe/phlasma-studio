@@ -188,21 +188,28 @@ vec3 ph_tilt(vec3 p, vec3 n, vec2 dh, float face){ vec3 sx = dFdx(p), sy = dFdy(
 function hide(mat, wear = 1) {
   mat.defines.USE_UV = ''; mat.roughness = 0.40; mat.sheen = 0; mat.specularIntensity = 0.6; mat.clearcoat = 0.22; mat.clearcoatRoughness = 0.24; // a waxed face over a soft one
   const u = { uWear: { value: wear } };
-  mat.customProgramCacheKey = () => 'phlasma-hide';
+  mat.userData.hide = true; mat.customProgramCacheKey = () => 'phlasma-hide';
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR); soften(sh);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; uniform vec3 uMidW; uniform float uInv;').replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''));
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float rim; varying float vRim; varying vec3 vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRim = rim; vPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPhW; varying float vRim; uniform vec3 uMidW; uniform float uInv;').replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''));
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uWear;${GRAIN}${BUMP}
       float hd_cell(vec2 p){ vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(ph_h(i + g), ph_h(i + g + 37.3)) * 0.85, r = g + o - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a)); }
       float hd_fold(vec2 p){ float n = ph_n(p) * 0.65 + ph_n(p * 2.13 + 5.7) * 0.35; return 1.0 - smoothstep(0.0, 0.10, abs(n - 0.5)); }
       float hd_h(vec2 p, vec3 on){ vec2 q = p + 7.0 * vec2(ph_n(p * 0.035) - 0.5, ph_n(p * 0.035 + 19.0) - 0.5);
-        float h = on.x > 0.0 ? 0.085 * on.x * hd_cell(q * 0.95) + 0.02 * on.x * ph_n(q * 3.1) : 0.0;             // pebbles, a millimetre across
-        if (on.y > 0.0) h += on.y * (0.10 * hd_cell(q * 0.34) - 0.035 * hd_fold(q * vec2(0.11, 0.08)) * ph_n(q * 0.03)); // the larger grain and its fine creases
-        return h * uWear; }`)
+        float h = on.x > 0.0 ? 0.15 * on.x * hd_cell(q * 0.95) + 0.02 * on.x * ph_n(q * 3.1) : 0.0;             // pebbles, a millimetre across
+        if (on.y > 0.0) h += on.y * (0.20 * hd_cell(q * 0.34) - 0.08 * hd_fold(q * vec2(0.11, 0.08)) * ph_n(q * 0.03)); // the larger grain and its fine creases
+        return h * uWear; }
+      // what sewing and wear do to it, in mm of height: d is how far this place is from the edge of its piece
+      float hd_worn(vec2 p, float d){
+        float roll = -0.9 * exp(-d * d / 5.0), groove = -0.35 * exp(-pow((d - 5.5) / 2.2, 2.0));                                       // the edge turned under, and the row of stitches pulled down into it
+        float pull = exp(-d / 13.0) * smoothstep(0.5, 5.0, d) * (ph_n(p * 0.16 + 3.0) + 0.6 * ph_n(p * 0.33 + 11.0) - 0.8) * 1.5;      // the seam draws up
+        float slack = exp(-d / 42.0) * (ph_n(p * vec2(0.022, 0.075) + 4.0) + 0.5 * ph_n(p * vec2(0.05, 0.14) + 8.0) - 0.75) * 2.6;       // creases that run in from armholes, waist and side seams
+        float body = (ph_n(p * 0.026 + 21.0) - 0.5) * 2.4 + (ph_n(p * vec2(0.05, 0.065) + 31.0) - 0.5) * 0.9;                            // a skin is never flat
+        return (roll + groove + pull + slack + body) * uWear; }`)
       .replace('#include <roughnessmap_fragment>', `vec2 hp = vUv; float hw = max(length(dFdx(hp)), length(dFdy(hp))); vec3 hon = vec3(1.0 - smoothstep(0.22, 0.60, hw), 1.0 - smoothstep(0.7, 2.0, hw), 1.0);
-        float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y), 0.2, 1.0);`)
-      .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))), faceDirection); }`);
+        float roughnessFactor = clamp(roughness + 0.03 * (1.0 - hon.y) + 0.16 * (ph_n(hp * 0.045 + 2.0) - 0.5) + 0.10 * (ph_n(hp * 0.4) - 0.5) * hon.y, 0.2, 1.0);`)
+      .replace('#include <normal_fragment_maps>', `{ float h0 = hd_h(hp, hon), he = max(0.12, hw * 0.8); vec2 hg = vec2(hd_h(hp + vec2(he, 0.0), hon) - h0, hd_h(hp + vec2(0.0, he), hon) - h0) / he; float hb = hd_worn(hp, (1.0 - vRim) * 80.0), turn = smoothstep(0.12, 0.55, abs(dot(normalize(vViewPosition), normal))); vec2 wb = vec2(dFdx(hb), dFdy(hb)) * turn; wb /= 1.0 + length(wb) / (0.55 * hw); hg *= 0.4 + 0.6 * turn; /* seen edge on, a relief finer than the picture would only glitter */ normal = ph_tilt(-vViewPosition, normal, vec2(dot(hg, dFdx(hp)), dot(hg, dFdy(hp))) + wb, faceDirection); }`);
   };
   return mat;
 }

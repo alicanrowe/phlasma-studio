@@ -4,7 +4,7 @@ import {
   ACESFilmicToneMapping, LatheGeometry, Vector2, ConeGeometry, CylinderGeometry, MeshBasicMaterial, RepeatWrapping, ShapeGeometry, SphereGeometry, TextureLoader, TorusGeometry, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineSegments, LineBasicMaterial, Matrix4, Mesh, PCFShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
-import { bevels, creases } from './edges.js';
+import { bevels, creases, rims } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, onto, smoothAt, smoothStress } from './smooth.js';
 import { bindTrim } from './trim.js';
@@ -111,6 +111,7 @@ export class Viewer {
   }
 
   add(id, geos, material, pose, { edges = 1 } = {}) {
+    if (material.userData.hide) geos.forEach((q) => rims(q));
     const g = new Group();
     g.userData.base = pose ? new Matrix4().set(...pose) : new Matrix4();
     g.matrixAutoUpdate = false;

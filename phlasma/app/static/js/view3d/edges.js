@@ -43,3 +43,14 @@ export function bevels(lines, stub = 0) {
   }
   const g = new BufferGeometry(); for (const [k, v, z] of [['position', pos, 3], ['normal', nor, 3], ['along', along, 3], ['side', side, 1], ['f1', f1, 3], ['f2', f2, 3]]) g.setAttribute(k, new Float32BufferAttribute(v, z)); g.setIndex(ix); return g;
 }
+
+/** how near each point of a cut piece is to the piece's own edge, measured flat on the hide: 1 on the edge, 0 from `reach` mm inwards. Found by handing the nearest edge point on from neighbour to neighbour */
+export function rims(geo, reach = 80) {
+  const uv = geo.getAttribute('uv')?.array, ix = geo.index?.array; if (!uv || !ix || geo.getAttribute('rim')) return geo;
+  const n = uv.length / 2, E = new Map(), from = new Int32Array(n).fill(-1), D = new Float32Array(n).fill(Infinity), pairs = [];
+  for (let t = 0; t < ix.length; t += 3) for (let k = 0; k < 3; k++) { const a = ix[t + k], b = ix[t + ((k + 1) % 3)], q = a < b ? a * n + b : b * n + a; E.set(q, (E.get(q) || 0) + 1); }
+  for (const [q, c] of E) { const a = Math.floor(q / n), b = q % n; pairs.push(a, b); if (c === 1) { from[a] = a; from[b] = b; D[a] = D[b] = 0; } }
+  const try_ = (v, s) => { if (s < 0) return false; const d = Math.hypot(uv[2 * v] - uv[2 * s], uv[2 * v + 1] - uv[2 * s + 1]); if (d >= D[v] || d > reach) return false; D[v] = d; from[v] = s; return true; };
+  for (let pass = 0, go = true; go && pass < 40; pass++) { go = false; for (let i = 0; i < pairs.length; i += 2) { const a = pairs[i], b = pairs[i + 1]; if (try_(a, from[b])) go = true; if (try_(b, from[a])) go = true; } }
+  geo.setAttribute('rim', new Float32BufferAttribute(D.map((d) => Math.max(0, 1 - d / reach)), 1)); return geo;
+}
