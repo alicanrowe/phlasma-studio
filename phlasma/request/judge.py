@@ -692,6 +692,9 @@ def _make_rows(M, mat, spec, cand):
 
 
 # ---------------------------------------------------------------- FEA
+SHANK = 4.0          # a wood screw presses sideways on this many shank diameters of its hole, hardest at the wall and not at all at the end of them: farther in it bends instead. MY CHOICE
+
+
 def washer_d(w, hole_d):
     if w.get("wood_screw"):
         return WOOD_HEAD * WOOD_SCREWS[w["wood_screw"]]
@@ -740,6 +743,16 @@ class _Parts:
         R = washer_d(w, h["d"]) / 2
         r = self.f.flat(-w["n"], float(-s @ w["n"]), lambda x: np.linalg.norm(np.cross(x - h["at"], w["n"]), axis=1) < R, tol=TOL)
         return r.taper(lambda x: 1.0 - (np.linalg.norm(np.cross(x - h["at"], w["n"]), axis=1) / R) ** 2) if len(r.w) else None
+
+    def shank(self, w, h):
+        """the wall of a wood screw's hole next to the face it is screwed to, SHANK shank diameters deep, or None when the mesh has none of it"""
+        from .fem import Region
+        g = self.f.round(h["at"], h["axis"], h["d"], h["lo"], h["hi"])
+        if not len(g.w):
+            return None
+        plane, deep = float(w["at"] @ w["n"]), SHANK * h["d"]
+        r = Region(self.f, g.facets, lambda x: x @ w["n"] > plane - deep)
+        return r.taper(lambda x: 1.0 - (plane - x @ w["n"]) / deep) if len(r.w) else None
 
     def whole(self, iid, pull=None):
         """the one region that takes a force or a moment (bolt rings together, pad outline, round wall, slot ring, cavity floor)"""
@@ -1029,7 +1042,8 @@ def _hold(f, R, W, found, mat, fixed, open_, free):
                 elif w.get("wood_screw") and (head := R.under_head(w, hl)) is not None:          # its head presses the wood from the far side, and its shank stops it sideways where it leaves the wall
                     f.support(head, k / head.area, (iid, i), w["n"])
                     for e in basis(w["n"]):
-                        f.support(R.ring(w, hl)[0], k / r.area, (iid, i), e)
+                        side = R.shank(w, hl) or R.ring(w, hl)[0]
+                        f.support(side, k / side.area, (iid, i), e)
                 else:
                     f.support(r, k / r.area, (iid, i))
         else:

@@ -130,6 +130,7 @@ class Region:
     """quadrature points of a loaded or held part of the surface: x (N, 3), n (N, 3), w (N,) areas, nodes (N, 6), N (N, 6) shape values"""
 
     def __init__(self, fem, facets, mask=None):
+        self.facets = facets
         f = fem.bf[facets]
         p = fem.p[f]
         cr = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
