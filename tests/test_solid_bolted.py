@@ -231,6 +231,82 @@ def test_only_a_real_slide_is_called_a_slide(monkeypatch):
     assert not r["converged"] and "still changing" in r["why"] and "slides" not in r["why"]
 
 
+# ---------------------------------------------------------------- metal inside the bolt zones, pressed edges
+def standoff(D, H, sy, **part):
+    """M12 tapped through a steel post D x 48 held at its foot, a plate on top pushed sideways 68 mm above the foot"""
+    m = {"E_mpa": 205e3, "nu": 0.3, "ductile": True, **part}
+    return {"bodies": {"arm": {"geometry": box(-15, -15, 0, 15, 15, 20) - cyl(6.5, -1, 21), "maxh_mm": 8, **m, "yield_mpa": 640, "loads": [{"select": at("z", 20), "force": [0, H, 0]}]},
+                       "stand": {"geometry": cyl(D / 2, -48, 0) - cyl(5.1, -49, 1), "maxh_mm": 5, **m, "yield_mpa": sy, "fixes": [{"select": at("z", -48)}]}},
+            "contacts": [{"name": "joint", "a": "arm", "select_a": at("z", 0), "b": "stand", "select_b": at("z", 0), "friction": 0.2}],
+            "bolts": [{"name": "b", "size": "M12", "class": "8.8", "head": {"body": "arm", "at": [0, 0, 20]}, "thread": {"body": "stand", "at": [0, 0, 0], "length_mm": 48}, "preload_n": 18000}]}
+
+
+def row_of(res, text):
+    return next(r for r in res["rows"] if text in r["text"])
+
+
+@pytest.mark.parametrize("D", [17.8, 20, 24])
+def test_tapped_standoff_section_stress(D):
+    """bending at the foot 32 M D / (pi (D^4 - d^4)) with the thread cut out to d = 12: 263, 169 and 91 MPa for 1700 N. The smallest post lies in the thread's zone altogether"""
+    b = one(standoff(D, 1700.0, 400))[1]["bodies"]["stand"]
+    want = 32 * 1700 * 68 * D / (math.pi * (D ** 4 - 12 ** 4))
+    assert b["section"]["mpa"] == pytest.approx(want, rel=0.05)
+    assert (b["section_in_bolt_zone"] or {"mpa": 0})["mpa"] == (b["section"]["mpa"] if D < 18 else pytest.approx(0, abs=0.4 * want))
+    assert b["von_mises_mpa"] > 0.9 * want   # the peak is looked for on the post's outside as well, not read from mesh node 0
+
+
+def test_standoffs_pass_and_fail_by_name():
+    bad = SB.bolted_fe_check(standoff(17.8, 1700.0, 150))
+    for t in ("factor of safety against yield", "flat cuts"):
+        r = row_of(bad, t)
+        assert not r["pass"] and r["value"] < 0.75 and "'stand' 0." in r["text"] and "'arm' " in r["text"]
+    good = SB.bolted_fe_check(standoff(17.8, 800.0, 355))
+    assert good["pass"] and "Whole sections lie in metal round a bolt" in row_of(good, "flat cuts")["text"]
+
+
+def test_one_swallowed_section_of_a_bar():
+    """a 17 x 20 bar pulled by 12 kN across its tapped hole: every node of the section through the hole lies in the thread's zone. Net stress 88 MPa, peak about 2.1 x that (Peterson, d / w = 0.6),
+    above a yield of 150; the nodes outside the zone show less than 130"""
+    m = {"E_mpa": 205e3, "nu": 0.3, "ductile": True}
+    res = SB.bolted_fe_check({
+        "bodies": {"pad": {"geometry": box(-8.4, -8.4, 0, 8.4, 8.4, 12) - cyl(6.5, -1, 13), "maxh_mm": 6, **m, "yield_mpa": 355, "loads": [{"select": at("z", 12), "force": [0, 0, 150]}]},
+                   "bar": {"geometry": box(-60, -8.5, -20, 60, 8.5, 0) - cyl(5.1, -21, 1), "maxh_mm": 7, **m, "yield_mpa": 150, "fixes": [{"select": at("x", -60)}], "loads": [{"select": at("x", 60), "force": [12000, 0, 0]}]}},
+        "contacts": [{"name": "joint", "a": "pad", "select_a": at("z", 0), "b": "bar", "select_b": at("z", 0), "friction": 0.2}], "bolt_mesh_mm": 3,
+        "bolts": [{"name": "b", "size": "M12", "class": "8.8", "bearing_d_mm": 16.5, "head": {"body": "pad", "at": [0, 0, 12]}, "thread": {"body": "bar", "at": [0, 0, 0], "length_mm": 20}, "preload_n": 9000}]})
+    b = res["result"]["fine"]["bodies"]["bar"]
+    assert b["von_mises_mpa"] < 130 and 150 < b["section_in_bolt_zone"]["mpa"] < 2.2 * 88.2 and abs(b["section"]["normal"][0]) > 0.9
+    assert not row_of(res, "flat cuts")["pass"]
+
+
+def test_pressed_edge_is_named_and_needs_a_ductile_part():
+    s = standoff(24, 800.0, 355)
+    del s["bodies"]["stand"]["ductile"]
+    res = SB.bolted_fe_check(s)
+    r = row_of(res, "LEFT OUT")
+    assert r["pass"] and "within 1.2 mm" in r["text"] and 60 < r["value"] < 250
+    assert [q["text"] for q in res["rows"] if not q["pass"]] == [row_of(res, "a dent at a pressed edge")["text"]] and "body 'stand' has to say" in row_of(res, "a dent at")["text"]
+    with pytest.raises(BadJob, match="brittle part is not covered"):
+        SB.bolted_fe_check(standoff(24, 800.0, 355, ductile=False))
+    for k, v in (("edge_indentation", "accept"), ("edge_radius_mm", 0.2), ("may_stay_open", True)):
+        s = standoff(24, 800.0, 355)
+        s["contacts"][0][k] = v
+        with pytest.raises(BadJob, match=f"{k} is not read by this check"):
+            SB.bolted_fe_check(s)
+
+
+def test_contact_away_from_the_bolts_is_judged():
+    """a 10 x 10 prop under the free end of a bolted arm takes some 36 kN: 353 MPa on a yield of 235"""
+    m = {"E_mpa": 205e3, "nu": 0.3, "ductile": True}
+    res = SB.bolted_fe_check({
+        "bodies": {"arm": {"geometry": box(-20, -15, 0, 90, 15, 12) - cyl(6.75, -1, 13), "maxh_mm": 9, **m, "yield_mpa": 355, "loads": [{"select": at("x", 90), "force": [0, 0, -30000]}]},
+                   "base": {"geometry": box(-20, -20, -20, 30, 20, 0) - cyl(6.75, -21, 1), "maxh_mm": 12, **m, "yield_mpa": 355, "fixes": [{"select": at("z", -20)}]},
+                   "prop": {"geometry": box(75, -5, -20, 85, 5, 0), "maxh_mm": 5, **m, "yield_mpa": 235, "fixes": [{"select": at("z", -20)}]}},
+        "contacts": [{"name": n, "a": "arm", "select_a": at("z", 0), "b": n2, "select_b": at("z", 0), "friction": 0.15} for n, n2 in (("joint", "base"), ("prop", "prop"))],
+        "bolts": [{"name": "b", "size": "M12", "class": "8.8", "head": {"body": "arm", "at": [0, 0, 12]}, "nut": {"body": "base", "at": [0, 0, -20]}, "preload_n": 25000}]})
+    r = row_of(res, "no bolt crosses this contact")
+    assert not r["pass"] and r["value"] > 300 and "'prop'" in row_of(res, "factor of safety against yield")["text"]
+
+
 # ---------------------------------------------------------------- the check, through the CLI and the manifest
 def plates(**bolt):
     """M12 8.8 through two 60 x 60 x 16 plates as plain JSON (STEP files are written by the fixture), 4 kN pulling the upper one off"""

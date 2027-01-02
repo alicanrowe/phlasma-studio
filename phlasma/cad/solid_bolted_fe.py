@@ -15,7 +15,9 @@ F_max = alpha_A F_min (VDI 2230 R1, as printed in CERN-THESIS-2018-006 eq. 15; l
 
 Judged. At F_min: closed share of the clamped face in the pressure cone around each bolt, clamp force left, slip, and friction demand against capacity. At F_max:
 axial stress against proof / 1.1, axial + bending + half the tightening torsion against yield, pressure under head and nut (mean plus the bending part)
-against the bearing limit, thread stripping of a tapped part, von Mises of every part against its yield. Every judged number is the finer mesh's, moved to the unsafe side by the change between the meshes.
+against the bearing limit, thread stripping of a tapped part. In both cases: von Mises of every part against its yield outside the metal right under heads, nuts and round threads; through that metal
+the section stress on flat cuts (`Sections`), so a standoff or strap no wider than the bolt's own zone is judged too; the mean pressure beside edges that press into a face, where a sharp edge has no finite
+stress (ductile parts only); the mean pressure of contacts that no bolt crosses. Every judged number is the finer mesh's, moved to the unsafe side by the change between the meshes.
 
 Refused outright (BadJob): a bolt with no metal to hold it. The metal is probed in the real mesh: no hole, a hole too tight for the bolt, no flat face
 under the head or nut, a bearing ring that runs over an edge or into a slot, no room for the head or nut, a thread without full metal round it, too little thread in the
@@ -36,7 +38,7 @@ Spec = a solid_contact spec ("bodies", "contacts" with "friction", loads on the 
  "min_closed_fraction" (0.6), "min_clamp_left" (0.1 of F_min), "max_slip_mm" (0.01), "min_slip_factor" (1.3), "min_proof_factor" (1.1), "min_bolt_yield_factor" (1.0), "min_factor_of_safety" (1.0, parts),
  "min_bearing_ring" (0.95), "bolt_mesh_mm" (element size round the bolts, 0.4 d), "tightening_only": true (no service load on purpose),
  "refine_factor", "max_mesh_change", "load_steps" (service steps with friction, 4).
-Every part needs a yield strength. mm, N, MPa."""
+Every part needs a yield strength. A part with a pressed edge needs "ductile": true, unless a known metal is named as material; "ductile": false is refused. mm, N, MPa."""
 import json
 import math
 import os
@@ -63,7 +65,13 @@ CLASS = {"4.6": (225, 240), "4.8": (310, 340), "5.6": (280, 300), "5.8": (380, 4
 EMBED_UM = (3.0, 3.0, 2.0)   # thread, each bearing face, each clamped interface. VDI 2230-1 table 5 for Rz 16 um as used by J. Apeland, CERN-THESIS-2018-006, appendix C-2b, R4
 NUT_ROOM = 1.0               # MY CHOICE: free height a nut needs, in d (ISO nuts are 0.8 to 0.9 d high)
 CONE = math.tan(math.radians(30))   # pressure cone half-angle (Shigley ch. 8; lifecycle.bolted_joint)
-MIN_WALL = 0.7               # MY CHOICE: full metal round a tapped hole out to this radius, in d (a hex nut has 0.75 d at its flats)
+MIN_WALL = 0.7               # full metal round a tapped hole out to this radius, in d: an outside diameter of 1.4 d, where VDI 2230's widening factor C1 for stripping starts (1.4 <= s / d < 1.9, printed in
+#                              CERN-THESIS-2018-006 appendices D and F). It is about the thread only; whether the thin wall carries the service load is judged by `sections`
+THREAD_ZONE = 0.75           # MY CHOICE, in d: metal closer than this to the axis of an engaged thread carries the thread's own stress, judged by the stripping row
+SECTION_STEP = 0.25          # MY CHOICE, in d: distance between the cuts through a bolt zone; they also run at 45 and 90 degrees to the bolt, every 15 degrees round it
+SECTION_MIN = 6              # MY CHOICE: a cut through fewer elements than this, or less than SECTION_AREA d^2 of metal, is a sliver whose section stress means nothing
+SECTION_AREA = 0.05
+SWALLOWED = 0.10             # MY CHOICE: with less than this share of a section outside the bolt zones, no stress peak of that section is seen: it is judged by its section stress alone
 MIN_ENGAGE = 0.5             # MY CHOICE: engaged thread under half a diameter is refused; above that the stripping row decides
 SEARCH_TOL = 0.02            # mm: how exactly "at" must lie on the bearing face
 DEFAULTS = {"min_closed_fraction": 0.6, "min_clamp_left": 0.1, "max_slip_mm": 0.01, "min_slip_factor": 1.3, "min_proof_factor": 1.1, "min_bolt_yield_factor": 1.0,
@@ -78,6 +86,7 @@ LITTLE_LOAD = 0.01           # MY CHOICE: a service load under this share of the
 EDGE_DENT = 0.1              # MY CHOICE, in d: a CAD-sharp edge pressing on a clamped face has endless elastic stress; what happens closer than this to it is a local dent, not judged
 OPEN_GAP = 3e-4              # mm, MY CHOICE: faces further apart than this count as open. Small against the 2 um of roughness that one interface flattens. Nine meshes of one joint read 0.76 to 0.81;
 #                              "pressure > 1 % of the mean" read 0.73 to 0.83 there. The reading depends on this number (0.1 um: 0.59 to 0.68, 1 um: 0.94 to 0.98), so it belongs with the limit of 0.6
+EDGE_MATCH = 0.05            # MY CHOICE, in d: a part that goes on by less than this beyond another's edge ends with it (two equal holes meshed differently differ by a few hundredths of a mm)
 EDGE_DROP = 0.45             # MY CHOICE: "edge" = near the peak the contact pressure falls by this much from one node to the next. Clamped holes 0.10 to 0.37, a part hanging over an edge 0.52 to 0.56,
 #                              the punch edges of docs/benchmarks/solid_contact.md 0.59 to 1
 EDGE_NEED = 1.1              # so its error band is this x sqrt(element size / EDGE_DENT d), at most solid_contact's x 8: in the 27 punch runs of docs/benchmarks/solid_contact.md the
@@ -449,7 +458,7 @@ class Tie:
         self.area = W = float(w.sum())
         self.hole_d = 2 * math.sqrt(max(0.25 * b.dw ** 2 - W / math.pi, 0.0)) if flat else 2 * float(w @ rr / W)
         if not flat and W < 0.95 * math.pi * self.hole_d * b.Le:
-            raise ValueError(f"{b.where}: the thread finds only {100 * W / (math.pi * self.hole_d * b.Le):.0f} % of its hole wall in {body.name!r}: the engaged length {b.Le:g} mm is longer than the hole")
+            raise ValueError(f"{b.where}: the thread finds only {100 * W / (math.pi * self.hole_d * b.Le):.0f} % of its hole wall in {body.name!r}: the engaged length {b.Le:g} mm is longer than the hole, or the mesh round the hole is too coarse (give a smaller bolt_mesh_mm)")
         xm = w @ x / W
         r = x - xm
         Ji = np.linalg.inv(np.sum(w * np.sum(r * r, axis=1)) * np.eye(3) - (r * w[:, None]).T @ r)
@@ -876,6 +885,10 @@ def _normalise(spec):
         for k in ("max_pressure_mpa", "must_stay_closed"):
             if k in c:
                 raise ValueError(f"contact {c.get('name', i + 1)!r}: {k} is not judged here; the clamped faces are judged round each bolt (min_closed_fraction)")
+        for k in ("edge_radius_mm", "edge_indentation", "may_stay_open"):
+            if k in c:
+                raise ValueError(f"contact {c.get('name', i + 1)!r}: {k} is not read by this check. " + ("Every clamped pair must touch" if k == "may_stay_open" else
+                                 f"Pressed edges are always judged by their mean pressure over {EDGE_DENT:g} d, in ductile parts only: say \"ductile\": true on the bodies"))
     for k in ("pressure_error_band", "max_penetration_mm"):
         if k in con:
             raise ValueError(f"{k} is not read by this check: the clamped faces are judged round each bolt, overlap by solid_contact's default limit")
@@ -897,6 +910,8 @@ def _normalise(spec):
     for k in limits:
         SC._num(limits, k, "bearing_limit_mpa", above=0, hi=3000)
     for bn, b in con["bodies"].items():
+        if b.get("ductile") is False:
+            raise ValueError(f"body {bn!r}: a brittle part is not covered: this check goes by yielding, and leaves the stress under heads, round threads and at pressed edges to limits that need a ductile metal")
         if isinstance(b.get("geometry"), dict) and "slab" in b["geometry"]:
             raise ValueError(f"body {bn!r}: a slab is one element thick and cannot hold a bolt")
         if b.get("yield_mpa") is None:
@@ -1023,6 +1038,8 @@ def build(con, own, bolts, base, scale=1.0, hot=None, most=math.inf):
     src += notes
     own_bodies = {b.body for b in bolts if b.solid}
     probes = {bn: Probe(b) for bn, b in bodies.items() if bn not in own_bodies}
+    for bn, q in probes.items():
+        bodies[bn].probe = q
     owner = {}
     for b in bolts:
         probe_bolt(b, probes, float(own.get("min_bearing_ring", DEFAULTS["min_bearing_ring"])))
@@ -1071,9 +1088,171 @@ def _interface(p, st, bolts):
     return Q, T, N, use
 
 
+def _bolt_zone(b, k, X):
+    """points X of the part at end k of bolt b (0 head, 1 nut or thread) whose stress is the bolt's own: under the head or nut, or round the engaged thread."""
+    p, s = (b.ph, -1) if k == 0 else (b.pn, 1)
+    z = (X - p) @ b.a * s   # depth into the part under the head, or above the nut
+    r = np.linalg.norm((X - p) - ((X - p) @ b.a)[:, None] * b.a, axis=1)
+    if k == 1 and b.tapped:
+        return (z < 0.1 * b.d) & (z > -b.Le - 0.1 * b.d) & (r < THREAD_ZONE * b.d)
+    return (z > -1e-6) & (z <= min(0.5 * b.dw, 0.25 * b.grip)) & (r <= 0.5 * b.dw + 0.25 * b.d)
+
+
+def _outer(body, ends):
+    """corner nodes on the outside of a tapped part beside its thread: surface outside the widest the drawn hole can be, not square to the bolt (the mouth's face carries the clamping pressure)."""
+    fac = body.bfacets
+    P, n, _ = body.facet_geometry(fac)
+    pick = np.zeros(len(fac), dtype=bool)
+    for b, k in ends:
+        if k == 1 and b.tapped:
+            v = P - b.pn
+            z = v @ b.a
+            r = np.linalg.norm(v - z[..., None] * b.a, axis=2)
+            pick |= (r.min(axis=1) > 0.6 * b.d) & (r.min(axis=1) < THREAD_ZONE * b.d) & (np.abs(n @ b.a) < 0.7)
+    return np.unique(body.mesh.facets[:, fac[pick]])
+
+
+class Sections:
+    """section stress of a part on plane cuts through its bolt zones, where a stress peak is left to the bolt's own limits. The force and moment that pass a cut are summed from the element
+    nodal forces along it, so they hold whatever the mesh makes of the peaks; the section is the metal the cut meets (the hole open), one piece at a time."""
+
+    EIGHT = np.array([[0, 4, 6, 7], [4, 1, 5, 8], [6, 5, 2, 9], [7, 8, 9, 3], [4, 5, 6, 8], [4, 6, 7, 8], [6, 5, 9, 8], [6, 7, 8, 9]])  # a 10-node tetrahedron as 8 flat ones (nodes as in _tet10)
+
+    def __init__(self, body, bolts):
+        B, self.body = body.basis, body
+        self.nodes = B.element_dofs[::3] // 3                       # (10, elements)
+        self.X = B.doflocs[:, ::3].T
+        self.dphi = np.stack([B.basis[3 * k][0].grad[0] for k in range(10)])   # (10, 3, elements, points)
+        self.cen = self.X[self.nodes].mean(axis=0)
+        self.sub = self.nodes[self.EIGHT.T].reshape(4, -1)          # (4, 8 x elements)
+        self.parent = np.tile(np.arange(self.nodes.shape[1]), (8, 1)).ravel()
+        self.ends = [(b, k) for b in bolts for k in (0, 1) if b.bodies[k] == body.name]
+        self.cuts = [c for b, k in self.ends for c in self._planes(b, k)]
+
+    def _zone(self, x):
+        out = np.zeros(len(x), dtype=bool)
+        for b, k in self.ends:
+            out |= _bolt_zone(b, k, x)
+        return out
+
+    def _planes(self, b, k):
+        """[(bolt, normal, point, does it cut the thread squarely)]"""
+        z0, z1 = (b.grip / 2 - min(0.5 * b.dw, 0.25 * b.grip), b.grip / 2) if k == 0 else (-b.grip / 2 - b.Le, -b.grip / 2) if b.tapped else (-b.grip / 2, -b.grip / 2 + min(0.5 * b.dw, 0.25 * b.grip))
+        n = max(int(math.ceil((z1 - z0) / (SECTION_STEP * b.d))), 2)
+        zs = z0 + (z1 - z0) * np.clip(np.linspace(0, 1, n + 1), 0.02, 0.98)
+        t = np.radians(np.arange(0, 180, 15))
+        side = np.cos(t)[:, None] * b.Q[1] + np.sin(t)[:, None] * b.Q[2]
+        out = [(b, b.a, b.c + z * b.a, k == 1 and b.tapped) for z in zs]
+        out += [(b, v, b.c + 0.5 * (z0 + z1) * b.a + o * b.d * v, False) for v in side for o in (-0.5, 0.0, 0.5)]
+        return out + [(b, (b.a + s * v) / math.sqrt(2), b.c + z * b.a, False) for v in side[::2] for s in (1, -1) for z in zs[:: 2]]
+
+    def forces(self, u):
+        """(10, elements, 3): nodal forces of every element."""
+        G, b = self.body.basis.interpolate(u).grad, self.body
+        e = 0.5 * (G + np.transpose(G, (1, 0, 2, 3)))
+        s = 2 * b.mu * e
+        for i in range(3):
+            s[i, i] += b.lam * (e[0, 0] + e[1, 1] + e[2, 2])
+        return np.einsum("ijeq,kjeq,eq->kei", s, self.dphi, b.basis.dx, optimize=True)
+
+    def worst(self, us):
+        """{"all" and "swallowed": the largest section stress, and the one of sections that lie in the bolt zones altogether, or None}: over the displacement fields us."""
+        F, out = [self.forces(u) for u in us], {"all": None, "swallowed": None}
+        for cut in self.cuts:
+            for d in self._cut(F, *cut):
+                for key in ("all", "swallowed") if d["outside"] < SWALLOWED else ("all",):
+                    if out[key] is None or d["mpa"] > out[key]["mpa"]:
+                        out[key] = d
+        return out
+
+    def _cut(self, F, bolt, n, x0, square):
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        h = (self.X - x0) @ n
+        h = np.where(np.abs(h) < 1e-9 * self.body.scale, 1e-9 * self.body.scale, h)
+        H = h[self.sub]
+        k = np.nonzero((H.min(axis=0) < 0) & (H.max(axis=0) > 0))[0]
+        if not len(k):
+            return
+        t, H = self.sub[:, k], H[:, k]
+        e1 = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(n, e1)
+        pairs = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+        P, on, key = np.zeros((6, len(k), 2)), np.zeros((6, len(k)), dtype=bool), np.zeros((6, len(k)), dtype=np.int64)
+        for i, (a, c) in enumerate(pairs):
+            on[i] = H[a] * H[c] < 0
+            w = np.where(on[i], H[a] / np.where(on[i], H[a] - H[c], 1.0), 0.0)
+            x = self.X[t[a]] * (1 - w)[:, None] + self.X[t[c]] * w[:, None] - x0
+            P[i] = np.stack([x @ e1, x @ e2], -1)
+            key[i] = np.minimum(t[a], t[c]) * len(self.X) + np.maximum(t[a], t[c])
+        # pieces of metal: small tetrahedra that share a cut edge
+        i, j = np.nonzero(on)
+        ids = np.unique(key[i, j], return_inverse=True)[1].ravel()
+        lab = connected_components(coo_matrix((np.ones(len(ids)), (j, len(k) + ids)), shape=(len(k) + ids.max() + 1,) * 2), directed=False)[1][: len(k)]
+        # each cut is a triangle or a quadrilateral: fan round its middle, corners in order of angle
+        m = on.sum(axis=0)
+        mid = (P * on[..., None]).sum(axis=0) / m[:, None]
+        ang = np.where(on, np.arctan2(P[..., 1] - mid[:, 1], P[..., 0] - mid[:, 0]), np.inf)
+        o = np.argsort(ang, axis=0)
+        C = np.take_along_axis(P, o[..., None], axis=0)
+        plus = self.cen @ n > x0 @ n
+        both = np.zeros((2, len(self.X)), dtype=bool)
+        for g in (0, 1):
+            both[g, self.nodes[:, plus == bool(g)].ravel()] = True
+        edge = both[0] & both[1]
+        for q in np.unique(lab):
+            mine = lab == q
+            tri = [np.stack([mid[v], C[c, v], C[np.where(c + 1 < m[v], c + 1, 0), v]], 1) for c in range(4) for v in [np.nonzero(mine & (c < m))[0]]]
+            tri = np.concatenate(tri)
+            A = 0.5 * np.abs((tri[:, 1, 0] - tri[:, 0, 0]) * (tri[:, 2, 1] - tri[:, 0, 1]) - (tri[:, 1, 1] - tri[:, 0, 1]) * (tri[:, 2, 0] - tri[:, 0, 0]))
+            W, par = float(A.sum()), np.unique(self.parent[k[mine]])
+            if W < SECTION_AREA * bolt.d ** 2 or len(par) < SECTION_MIN:
+                continue
+            g = tri.mean(axis=1)
+            inz = self._zone(x0 + g[:, :1] * e1 + g[:, 1:] * e2)
+            if not inz.any():
+                continue
+            c = A @ g / W
+            second = lambda T, A, c: np.einsum("t,tia,tib->ab", A / 12, T - c, T - c) + np.einsum("t,ta,tb->ab", 9 * A / 12, T.mean(axis=1) - c, T.mean(axis=1) - c)  # noqa: E731
+            J = second(tri, A, c)
+            if square:   # the thread's grooves reach out to d: take the ring between the drawn hole and d out of the section
+                r = np.linalg.norm(g - (bolt.c - x0) @ np.stack([e1, e2], 1), axis=1)
+                h0, full = bolt.ties[1].hole_d, math.pi / 4 * (bolt.d ** 2 - bolt.ties[1].hole_d ** 2)
+                if A[r < 0.5 * bolt.d].sum() > 0.5 * full:   # not where the cut passes below the hole
+                    o2 = (bolt.c - x0) @ np.stack([e1, e2], 1)
+                    c1 = (W * c - full * o2) / (W - full)
+                    J = J + W * np.outer(c - c1, c - c1) - math.pi / 64 * (bolt.d ** 4 - h0 ** 4) * np.eye(2) - full * np.outer(o2 - c1, o2 - c1)
+                    W, c = W - full, c1
+            near = np.zeros(len(self.X), dtype=bool)
+            near[self.nodes[:, par].ravel()] = True
+            nd = near & edge
+            if nd.sum() < SECTION_MIN:
+                continue    # the cut runs along the end of the part: nothing of it lies beyond
+            out = None
+            x = self.X - (x0 + c[0] * e1 + c[1] * e2)
+            V, rr = tri.reshape(-1, 2) - c, np.linalg.norm(tri.reshape(-1, 2) - c, axis=1)
+            el = np.nonzero(plus & nd[self.nodes].any(axis=0))[0]
+            i, use = self.nodes[:, el], nd[self.nodes[:, el]]
+            for f in F:
+                ff = f[:, el][use]
+                N, M = ff.sum(axis=0), np.cross(x[i[use]], ff).sum(axis=0)
+                mv, mu = M @ e2, M @ e1     # moment about e1 bends along e2
+                grad = np.linalg.solve(J, np.array([-mv, mu]))
+                sig = N @ n / W + V @ grad
+                tau = np.linalg.norm(N - (N @ n) * n) / W + abs(M @ n) * rr / np.trace(J)
+                vm = np.sqrt(sig ** 2 + 3 * tau ** 2)
+                j = int(np.argmax(vm))
+                if out is None or vm[j] > out["mpa"]:
+                    w = x0 + (V[j] + c)[0] * e1 + (V[j] + c)[1] * e2
+                    out = {"mpa": float(vm[j]), "area_mm2": W, "force_n": float(np.linalg.norm(N)), "moment_nmm": float(np.linalg.norm(M)), "outside": float(1 - A[inz].sum() / A.sum()),
+                           "normal": n.tolist(), "at": w.tolist(), "bolt": bolt.name}
+            yield out
+
+
 def measure(bm, bolts, own, owner, lo, hi, limits):
     """the numbers judged, from the two preload cases: each a pair of snapshots (tightened, in service)."""
-    out = {"bolts": {}, "pairs": {}, "bodies": {}}
+    out = {"bolts": {}, "pairs": {}, "bodies": {}, "edges": {}, "loose_pairs": {}}
     for b in bolts:
         d = {"F_min_n": b.Fmin, "F_max_n": b.Fmax, "embedding_mm": b.fz, "crossed": [c[0].name for c in b.cross]}
         q1, q2 = hi[0]["bolts"][b.name], hi[1]["bolts"][b.name]
@@ -1124,31 +1303,80 @@ def measure(bm, bolts, own, owner, lo, hi, limits):
         if p.name in owner:
             Q, T, N, use = _interface(p, lo[1], bolts)
             out["pairs"][p.name] = {"shear_n": Q, "twist_nmm": T, "normal_n": N, "friction_use": use, "friction": p.mu}
+    judged = (*hi, lo[1])   # a joint that opens at the smallest preload can bend its parts more than the largest one does
+    dent, own_pairs = EDGE_DENT * min(b.d for b in bolts), {f"{b.body}/{k}" for b in bolts if b.solid for k in ("head", "nut")}
+    for p in bm.pairs:   # edges that press into a face which goes on: pressure K / sqrt(s) at the distance s, K from a strip that the mesh does resolve
+        if p.name in own_pairs:
+            continue     # a solid bolt's own head and nut: bearing limit
+        for q in judged:
+            qp = q["pairs"][p.name]["p"]
+            for v in _pressed_edges(p, qp, min(b.d for b in bolts), dent):
+                if v["body"] not in out["edges"].setdefault(p.name, {}) or v["mean_pressure_mpa"] > out["edges"][p.name][v["body"]]["mean_pressure_mpa"]:
+                    out["edges"][p.name][v["body"]] = v
+            if p.name not in owner and (p.qw * qp > 0).any():
+                v = float((p.qw * qp).sum() / p.qw[p.qw * qp > 0].sum())
+                out["loose_pairs"][p.name] = max(v, out["loose_pairs"].get(p.name, 0.0))
+        if p.name not in owner:
+            out["loose_pairs"].setdefault(p.name, 0.0)
+    out["edges"] = {f"{k}/{bn}": v for k, q in out["edges"].items() for bn, v in q.items()}
     bm.seen = {}
     for bn, body in bm.bodies.items():
         X = body.mesh.p[:, : body.mesh.nvertices].T if hasattr(body.mesh, "nvertices") else body.mesh.p.T
         zone = np.zeros(len(hi[1]["bodies"][bn]["vm"]), dtype=bool)
         X = X[: len(zone)]
-        for b in bolts:
-            for k, (p, s) in enumerate(((b.ph, -1), (b.pn, 1))):
-                if b.bodies[k] != bn:
-                    continue
-                z = (X - p) @ b.a * s   # depth into the part under the head, or above the nut
-                r = np.linalg.norm((X - p) - ((X - p) @ b.a)[:, None] * b.a, axis=1)
-                if k == 1 and b.tapped:
-                    zone |= (z < 0.1 * b.d) & (z > -b.Le - 0.1 * b.d) & (r < 0.75 * b.d)
-                else:
-                    zone |= (z > -1e-6) & (z <= min(0.5 * b.dw, 0.25 * b.grip)) & (r <= 0.5 * b.dw + 0.25 * b.d)
-        vm = np.maximum(hi[1]["bodies"][bn]["vm"], hi[0]["bodies"][bn]["vm"])
-        vc = np.maximum(hi[1]["bodies"][bn]["vc"], hi[0]["bodies"][bn]["vc"])
-        rough, beside, size = _rough(bm, body, zone, vm, vc, hi)
+        ends = [(b, k) for b in bolts for k in (0, 1) if b.bodies[k] == bn]
+        for b, k in ends:
+            zone |= _bolt_zone(b, k, X)
+        if any(k == 1 and b.tapped for b, k in ends):   # the outside of a thin standoff is not the thread's own metal
+            zone[_outer(body, ends)] = False
+        vm, vc = (np.max([q["bodies"][bn][k] for q in judged], axis=0) for k in ("vm", "vc"))
+        rough, beside, size = _rough(bm, body, zone, vm, vc, judged)
         bm.seen[bn] = (zone, vm, vc)
-        k = int(np.argmax(np.where(zone, -1, vm)))
-        out["bodies"][bn] = {"element_at_peak_mm": size, "stress_roughness": rough, "peak_beside_contact": beside, "von_mises_mpa": float(vm[k]), "von_mises_at": X[k].tolist(), "von_mises_bolt_zone_mpa": float(vm[zone].max()) if zone.any() else 0.0,
+        cut = Sections(body, bolts).worst([q["bodies"][bn]["u"] for q in judged]) if ends else {"all": None, "swallowed": None}
+        if zone.all():   # no metal outside the bolt zones: the section stress is all there is
+            if cut["all"] is None:
+                raise ValueError(f"body {bn!r} lies entirely in the metal round its bolts and no cut through it could be judged: give it a smaller maxh_mm")
+            peak, where = cut["all"]["mpa"], cut["all"]["at"]
+        else:
+            k = int(np.argmax(np.where(zone, -1, vm)))
+            peak, where = float(vm[k]), X[k].tolist()
+        out["bodies"][bn] = {"element_at_peak_mm": size, "stress_roughness": rough, "peak_beside_contact": beside, "von_mises_mpa": peak, "von_mises_at": where, "only_by_section": bool(zone.all()),
+                             "section": cut["all"], "section_in_bolt_zone": cut["swallowed"], "von_mises_bolt_zone_mpa": float(vm[zone].max()) if zone.any() else 0.0,
                              "max_von_mises_anywhere_mpa": float(vm.max()), "yield_mpa": body.sy, "dofs": int(body.basis.N),
                              "service_displacement_mm": float(np.linalg.norm((hi[1]["bodies"][bn]["u"] - hi[0]["bodies"][bn]["u"]).reshape(-1, 3), axis=1).max()),
                              **{q: max(float(s["bodies"][bn][q]) for s in (*lo, *hi)) for q in ("max_displacement_mm", "max_strain", "max_rotation_rad")}}
     return out
+
+
+def _pressed_edges(p, qp, d, dent):
+    """the sharp edges of contact pair p that, under the pressures qp at its points, press into a face which goes on beyond them, with their mean pressure over `dent`: pressure is K / sqrt(s) at the distance s from such an edge, K from a
+    strip of EDGE_STRIP facets or half the contact's width (more would count the far edge too). Found by asking for the other part's metal just beyond the edge: solid_contact's contact_edges takes the
+    far side of a small ring for a flush end on a coarse mesh."""
+    load, sides = p.qw * qp, [b for b in (p.S, p.M) if b is not None]
+    sy, soft = min((b.sy, b.name) for b in sides)
+    if p.M is None and "plane" in p.rigid and p.mu == 0:
+        return   # a square edge on a smooth rigid plane has no peak
+    for b, other in zip(sides, sides[::-1] if p.M is not None else [None]):
+        for e in SC._convex_edges(b, np.unique(p.qf[b.name])):
+            at, along, inward, n = (np.asarray(e[k], float) for k in ("at", "along", "inward", "normal"))
+            v = p.qx - at
+            s = v @ inward
+            on = (np.abs(v @ along) <= max(0.5 * e["length"], e["facet"])) & (np.abs(v @ n) < p.search + e["facet"]) & (s >= -2 * e["radius"] - 1e-9)
+            x = np.sort(s[on & (load > 0)])
+            if not len(x) or x[0] > 0.5 * e["facet"] or other is not None and not other.probe.inside(at - EDGE_MATCH * d * inward + np.outer((-1, 1), 0.02 * d * n)).any():
+                continue
+            gap = np.nonzero(np.diff(x) > 1.5 * e["facet"])[0]   # the contact's width ends at the first opening
+            t = np.arange(1, 1 + math.ceil(2 * SC.EDGE_STRIP * e["facet"] / (0.05 * d))) * 0.05 * d   # or where the metal of either part ends, which coarse facets may step over
+            ray = at + t[:, None] * inward
+            metal = np.all([q.probe.inside(ray + 0.02 * d * n) | q.probe.inside(ray - 0.02 * d * n) for q in sides], axis=0)
+            far = float(t[int(np.argmin(metal))]) if not metal.all() else math.inf
+            w = min(0.5 * float(x[gap[0]] if len(gap) else x[-1]), 0.5 * far, SC.EDGE_STRIP * e["facet"])
+            on &= s <= w
+            if w <= 0 or not p.qw[on].sum() > 0:
+                continue
+            K = 0.5 * float(load[on].sum() / p.qw[on].sum()) * math.sqrt(w)
+            yield {"pair": p.name, "body": b.name, "at": at.tolist(), "bodies": [q.name for q in sides], "left_out_mm": dent, "mean_pressure_mpa": 2 * K / math.sqrt(dent), "yield_mpa": sy, "softer": soft,
+                   "reach_mm": SC._dent_zone(K, sy), "strip_mm": w}
 
 
 def _rough(bm, b, zone, vm, vc, hi):
@@ -1408,7 +1636,7 @@ def _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut=None):
             "Does the load really go through this joint?", solved and (moved or v >= MIN_THROUGH), 1.0 if math.isnan(v) else v, MIN_THROUGH, ">=", "fraction")
     # parts
     lim = L["min_factor_of_safety"]
-    fos, plain, mul, edge, dent = {}, {}, {}, {}, EDGE_DENT * min(b.d for b in bolts)
+    cut_fos, fos, plain, mul, edge, dent = {}, {}, {}, {}, {}, EDGE_DENT * min(b.d for b in bolts)
     for bn, d in r2["bodies"].items():
         a = r1["bodies"][bn]
         if bn in {b.body for b in bm.solids}:
@@ -1421,18 +1649,65 @@ def _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut=None):
         fos[bn] = plain[bn] / mul[bn]
         track.append((f"{bn} max von Mises", a["von_mises_mpa"], d["von_mises_mpa"], far(a["von_mises_mpa"], d["von_mises_mpa"], lambda q, y=d["yield_mpa"], m=mul[bn]: q * m * lim <= y)
                       or _edge_grows(a, d, mul[bn] * lim)))
-    bn = min(fos, key=fos.get)
+        c, e = a["section"], d["section"]
+        if c and e:   # no error band: the force through a cut is a balance of forces, and flat-sided slices of a round section make it a little small
+            cut_fos[bn] = d["yield_mpa"] / max(U(c["mpa"], e["mpa"], 1), 1e-300)
+            track.append((f"{bn} section stress", c["mpa"], e["mpa"], far(c["mpa"], e["mpa"], lambda q, y=d["yield_mpa"]: q * lim <= y)))
+        elif bn in {k for b in bolts for k in b.bodies}:
+            cut_fos[bn] = math.nan   # no cut that could be judged
+    low = lambda q: -1.0 if math.isnan(q) else q  # noqa: E731  a number that is none must come first, not get lost in min()
+    bn = min(fos, key=lambda k: low(fos[k]))
     d = r2["bodies"][bn]
     zone = max((r2["bodies"][k]["von_mises_bolt_zone_mpa"], k) for k in fos)
     if solved and fos[bn] < lim <= min(plain.values()):
         inside[len(rows)] = ("stress", bn)
     held = len(rows) in inside
-    beside = (f", for a peak beside a clamped face that the mesh does not resolve: {d['element_at_peak_mm']:.2g} mm elements, stress wanted {dent:.2g} mm from a sharp edge; a dent smaller than that is not judged"
+    beside = (f", for a peak beside a clamped face that the mesh does not resolve: {d['element_at_peak_mm']:.2g} mm elements, stress wanted {dent:.2g} mm from a sharp edge"
               if edge[bn] else "")
     row(f"{name}: factor of safety against yield {fos[bn]:.3g} in {bn!r} ({plain[bn]:.3g} before the known error band / {mul[bn]:.3g}{beside}; von Mises {d['von_mises_mpa']:.4g} MPa on the finer mesh at ({', '.join(f'{v:.4g}' for v in d['von_mises_at'])}), raised by the mesh change) must be at least {lim:g}. "
         + (f"INSIDE the known error band: {plain[bn]:.3g} clears the limit, but it is not proven. What would clear it: smaller elements (refine_at) there, or a factor of at least {lim * mul[bn]:.3g} before the band. " if held else "") +
-        f"Metal right under heads and nuts and round threads (up to {zone[0]:.4g} MPa in {zone[1]!r}) is left to the pressure and stripping limits.",
+        f"Every part: {', '.join(f'{k!r} {v:.3g}' + (' (all of it is metal round a bolt: section stress only, next row)' if r2['bodies'][k]['only_by_section'] else '') for k, v in fos.items())}. "
+        f"Metal right under heads and nuts and round threads (up to {zone[0]:.4g} MPa in {zone[1]!r}) is left to the pressure and stripping limits and to the section stress in the next row.",
         "Are the clamped parts far enough from permanent denting or bending?", solved and not math.isnan(fos[bn]) and fos[bn] >= lim, fos[bn], lim, ">=", "")
+    bn = min(cut_fos, key=lambda k: low(cut_fos[k]))
+    v, d = cut_fos[bn], r2["bodies"][bn]
+    gone = {k: r2["bodies"][k]["section_in_bolt_zone"] for k in cut_fos if r2["bodies"][k]["section_in_bolt_zone"]}
+    c = d["section"]
+    row(f"{name}: on flat cuts through the metal round the bolts the section stress (force, bending, shear and twist over the metal that the cut meets, hole left open) leaves a factor against yield of {v:.3g} in {bn!r}"
+        + (f" ({c['mpa']:.4g} MPa at ({', '.join(f'{q:.4g}' for q in c['at'])}), {c['force_n']:.4g} N and {c['moment_nmm'] / 1000:.4g} Nm over {c['area_mm2']:.4g} mm2)" if c else " (no cut could be judged)")
+        + f"; at least {lim:g} is required. Every part with a bolt: {', '.join(f'{k!r} {q:.3g}' for k, q in cut_fos.items())}. "
+        + ("Whole sections lie in metal round a bolt, where no peak stress is judged, in " + ", ".join(f"{k!r} (up to {q['mpa']:.4g} MPa)" for k, q in gone.items()) + ": notches there are not seen." if gone else
+           "No whole section lies in the metal round a bolt."),
+        "Is enough metal left round the bolts to carry the load?", solved and not math.isnan(v) and v >= lim, v, lim, ">=", "")
+    for pn, v in r2["loose_pairs"].items():
+        p = next(q for q in bm.pairs if q.name == pn)
+        soft = min((b for b in (p.S, p.M) if b is not None), key=lambda b: b.sy)
+        v, top = U(r1["loose_pairs"].get(pn, v), v, 1) * (1 + SC.PRESSURE_BAND), soft.sy / lim
+        track.append((f"{pn} mean pressure", r1["loose_pairs"].get(pn, v), r2["loose_pairs"][pn], v <= 0.5 * top))
+        row(f"{name}/{pn}: no bolt crosses this contact, so its slip and opening are NOT judged here (solid_contact does that); the mean pressure over its loaded area is {v:.4g} MPa, at most {top:.4g} MPa, the yield strength of {soft.name!r} / {lim:g}.",
+            "Is the pressure low where parts touch away from the bolts?", solved and fin(v) and v <= top, v, top, "<=", "MPa")
+    left = r2["edges"]
+    if left:
+        p1 = {k: r1["edges"].get(k, {}).get("mean_pressure_mpa", q["mean_pressure_mpa"]) for k, q in left.items()}
+        up = {k: U(p1[k], q["mean_pressure_mpa"], 1) * (1 + SC.PRESSURE_BAND) for k, q in left.items()}
+        k = max(left, key=lambda q: up[q] / left[q]["yield_mpa"])
+        q, v, top = left[k], up[k], left[k]["yield_mpa"] / lim
+        for k2, q2 in left.items():
+            track.append((f"{k2} edge pressure", p1[k2], q2["mean_pressure_mpa"], far(p1[k2], q2["mean_pressure_mpa"], lambda x, y=q2["yield_mpa"]: x * (1 + SC.PRESSURE_BAND) * lim <= y)))
+        row(f"{name}: LEFT OUT of the stress above: metal within {q['left_out_mm']:.3g} mm ({EDGE_DENT:g} d, our own choice) of the edges that press into a clamped face ({', '.join(left)}), where a sharp edge has no finite elastic stress. "
+            f"Worst at the edge of {q['body']!r} at ({', '.join(f'{x:.4g}' for x in q['at'])}) in {k}: mean pressure over those {q['left_out_mm']:.3g} mm {v:.4g} MPa, yielding reaches about {q['reach_mm']:.2g} mm; "
+            f"the pressure must be at most {top:.4g} MPa, the yield strength of {q['softer']!r} / {lim:g}. Not for fatigue, fretting or sealing faces.",
+            "Does only the very edge of a clamped part dent, and not the metal behind it?", solved and fin(v) and v <= top, v, top, "<=", "MPa")
+    need = list(dict.fromkeys([bn for q in left.values() for bn in q["bodies"]]))
+    bad = []
+    for bn in need:
+        try:
+            SC._may_dent(con["bodies"][bn], f"body {bn!r} has")
+        except ValueError as e:
+            bad.append(str(e))
+    if need:
+        row(f"{name}: a dent at a pressed edge is acceptable in a ductile metal only: {'; '.join(bad) if bad else ', '.join(repr(k) for k in need) + ' taken as ductile'}.",
+            "Will the metal at the pressed edge give a little instead of cracking?", not bad, len(bad), 0, "<=", "parts")
     # is the method allowed to answer
     for key, word, text, plain in (("worst_overlap", "overlap", "faces overlap by {1:.2e} mm in {3}; at most {2:.2e} mm", "Do the parts stay out of each other?"),
                                    ("wide", "gap change", "a gap changes by {1:.3g} mm in {3}; the contact search reaches {2:.3g} mm", "Was the contact search wide enough?")):
@@ -1447,7 +1722,7 @@ def _rows(con, own, bolts, bm, r1, r2, facets1, fac, moved, only, cut=None):
     deep, dl, what = bm.collisions()
     row(f"{name}: {what + '; declare that contact' if what else 'no part ends up inside another away from the declared contacts'}.", "Do the parts run into each other anywhere else?", deep <= dl, deep, dl, "<=", "mm")
     for key, lm, unit in (("max_strain", SC.MAX_STRAIN, "strain"), ("max_rotation_rad", SC.MAX_ROTATION, "rad")):
-        w = max(r2["bodies"], key=lambda q: r2["bodies"][q][key])
+        w = max(r2["bodies"], key=lambda q: math.inf if math.isnan(r2["bodies"][q][key]) else r2["bodies"][q][key])
         v = r2["bodies"][w][key]
         row(f"{name}: largest {unit if unit == 'strain' else 'rotation'} {v:.3g} in {w!r} must stay under {lm:g}, or this small-deformation answer does not hold.", "Are the deformations small enough for this kind of calculation?",
             fin(v) and v <= lm, v, lm, "<=", unit)
