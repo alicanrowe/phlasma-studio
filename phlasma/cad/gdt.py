@@ -65,6 +65,8 @@ def chain_stack(spec):
         raise BadJob(f"stack-up '{spec.get('name', 'chain')}': needs at least one link and one of limit, min_gap or max_gap; without them nothing is checked")
     if not all(math.isfinite(float(v)) for v in lims.values()):
         raise BadJob(f"stack-up '{spec.get('name', 'chain')}': limits must be finite numbers")
+    if len(links) > 1 and set(lims) - {"limit"} and not any("sign" in l or float(l.get("nominal", 0.0)) < 0 for l in links):
+        raise BadJob(f"stack-up '{spec.get('name', 'chain')}': no link says its sign, so the gap would be the sum of every length. Give sign +1 to what opens the gap and -1 to what fills it (all +1 for an overall length)")
     gap = 0.0
     for l in links:
         t = _link(l)

@@ -5,11 +5,12 @@ A hole `select` is {"d_mm", "at": [x, y, z] (a point anywhere on its axis), "axi
   {"op": "resize_hole", "select", "d_mm"}                          open up or close down; its mouth and floor must be flat
   {"op": "move_hole", "select", "by": [dx, dy, dz]}                same hole, axis moved
   {"op": "remove_hole", "select"}                                  filled, with its chamfer and drill point
-  {"op": "add_hole", "at": mouth, "axis": "-z" (into the part), "d_mm", "depth_mm" | "through": true}
+  {"op": "add_hole", "at": mouth, "axis": "-z" (into the part), "d_mm", "depth_mm" | "through": true}   a counterbore may sit over an existing hole
   {"op": "add" | "cut", "tree": {...}}                             a brep.py tree (box, cylinder, cone, extrude, revolve ...) fused on or cut away
-  {"op": "move_face", "select": {"normal", "offset_mm", "at"}, "by_mm"}   a flat face moved along its normal (+ adds, - removes); every face it matches must be wanted: "count"
+  {"op": "move_face", "select": {"normal", "offset_mm", "at"}, "by_mm"}   a flat face moved along its normal (+ adds, - removes); every face it matches must be wanted: "count".
+      Only that face moves. Where a neighbour does not run straight on (a fillet, chamfer or drafted wall) a step is left, and the check fails unless "allow_step": true says it is wanted
   {"op": "remove_faces", "select": {...} | [{...}, ...]}           delete a fillet, chamfer, groove or boss and heal: the neighbours are extended to meet
-  {"op": "fillet" | "chamfer", "select": {"d_mm", "at": centre, "axis"}, "r_mm"}   full circular edges
+  {"op": "fillet" | "chamfer", "select": {"d_mm", "at": centre, "axis"}, "r_mm"}   full circular edges, or the outline of a face: "select": {"face": {...}, "loop": "outer" | "inner" | "all"}
 A face `select` is {"kind": "plane"|"cylinder"|"cone"|"torus", "r_mm" (cylinder or torus tube), "R_mm" (torus), "axis"/"normal", "offset_mm", "at" (on the axis, or for a plane
 on the face), "within": [[min], [max]] (the whole face lies in this box), "count"}. count defaults to 1; any other number of matches is refused with the candidates listed.
 Checks on the re-read file: each operation left the feature it says (`op_1` ...), valid solid, same number of bodies, volume accounted for, and everything outside the operations'
@@ -21,11 +22,13 @@ import numpy as np
 
 from phlasma.core.jobs import BadJob
 from ._occ import occ
+from . import edges_ext as X
 from . import part_check as PC
+from .volume import volume, volume_change
 
 KEYS = {"resize_hole": {"select", "d_mm"}, "move_hole": {"select", "by"}, "remove_hole": {"select"}, "add_hole": {"at", "axis", "d_mm", "depth_mm", "through"}, "add": {"tree"}, "cut": {"tree"},
         "move_face": {"select", "by_mm"}, "remove_faces": {"select"}, "fillet": {"select", "r_mm"}, "chamfer": {"select", "r_mm"}}
-SEL = {"hole": {"d_mm", "at", "axis"}, "face": {"kind", "r_mm", "R_mm", "axis", "normal", "offset_mm", "at", "within", "count"}, "edge": {"d_mm", "at", "axis", "count"}}
+SEL = {"hole": {"d_mm", "at", "axis"}, "face": {"kind", "r_mm", "R_mm", "axis", "normal", "offset_mm", "at", "within", "count"}, "edge": {"d_mm", "at", "axis", "count", "face", "loop"}}
 PAD = 0.01
 NOISE = 3e-6        # OpenCascade's volume integral of a whole part is good to about 1e-6 of it (0.26 mm3 seen on a 297162 mm3 casting), which a small edit has to be read through
 
@@ -35,6 +38,12 @@ def _sel(op, kind, tag):
     odd = sorted(set(s) - SEL[kind]) if isinstance(s, dict) else ["not an object"]
     if odd or not s:
         raise BadJob(f"{tag}: select has unknown keys {odd}; a {kind} is selected by {sorted(SEL[kind])}")
+    for k in ("at", "axis", "normal"):
+        v = s.get(k)
+        if v is not None and not isinstance(v, str) and (not isinstance(v, (list, tuple)) or len(v) != 3 or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in v)):
+            raise BadJob(f"{tag}: select {k} needs three numbers [x, y, z], got {v!r}")
+    if isinstance(s.get("at"), str):
+        raise BadJob(f"{tag}: select at needs three numbers [x, y, z], got {s['at']!r}")
     return s
 
 
@@ -99,6 +108,14 @@ def _faces(shape, op, tag):
 
 def _edges(shape, op, tag):
     s = _sel(op, "edge", tag)
+    if "face" in s or "loop" in s:
+        if set(s) != {"face", "loop"} or s["loop"] not in ("outer", "inner", "all") or not isinstance(s["face"], dict) or s["face"].get("count", 1) != 1:
+            raise BadJob(f"{tag}: an outline is selected by face (one face) and loop ('outer', 'inner' or 'all'), got {s}")
+        f = _faces(shape, {"op": "move_face", "select": s["face"]}, tag)[0]["face"]
+        got = X.loop_edges(shape, f, s["loop"])
+        if not got or any(x["phi"] is None or x["phi"] > np.pi - 1e-3 for x in got):
+            raise BadJob(f"{tag}: that face has no such outline, or part of it is not a corner (the face next to it runs on smoothly)")
+        return got
     pool = []
     for e in shape.edges():
         if e.geom_type.name == "CIRCLE" and e.is_closed:
@@ -156,7 +173,7 @@ def apply(shape, op, tag):
     k = op.get("op")
     if k not in KEYS:
         raise BadJob(f"{tag}: unknown operation {k!r}; known: {sorted(KEYS)}")
-    odd, need = sorted(set(op) - KEYS[k] - {"op", "note"}), sorted(KEYS[k] - set(op) - {"depth_mm", "through"})
+    odd, need = sorted(set(op) - KEYS[k] - {"op", "note"} - ({"allow_step"} if k == "move_face" else set())), sorted(KEYS[k] - set(op) - {"depth_mm", "through"})
     if odd or need:
         raise BadJob(f"{tag} ({k}): unknown keys {odd}, missing keys {need}")
     v0 = shape.volume
@@ -203,7 +220,10 @@ def apply(shape, op, tag):
         if ("depth_mm" in op) == bool(op.get("through")) or not d > 0:
             raise BadJob(f"{tag}: give a positive d_mm and either depth_mm or through: true")
         inside = PC.Inside(shape)
-        if inside(at - ax * 0.01) or not inside(at + ax * 0.01):
+        u, w = PC._ring(ax)
+        rim = [at + 0.485 * d * (np.cos(a) * u + np.sin(a) * w) for a in np.arange(12) * np.pi / 6]
+        over = all(inside(p + ax * 0.01) and not inside(p - ax * 0.01) for p in rim)            # a counterbore over a hole that is there: nothing on the axis, metal all round the rim
+        if inside(at - ax * 0.01) or not (inside(at + ax * 0.01) or over):
             raise BadJob(f"{tag}: {op['at']} is not on the surface with material ahead of it along the axis (at is the mouth, axis points into the part)")
         lo, hi = _box(shape)
         depth = float(op["depth_mm"]) if "depth_mm" in op else float(np.linalg.norm(hi - lo))
@@ -230,22 +250,24 @@ def apply(shape, op, tag):
         if abs(by) < 1e-6:
             raise BadJob(f"{tag}: by_mm is zero")
         from build123d import Vector, extrude
-        out, boxes, want, hit = shape, [], 0.0, 0.0
+        out, boxes, want, hit, ledge = shape, [], 0.0, 0.0, []
         for x in fs:
+            ledge += X.walls_beside(shape, x["face"], x["axis"])
             tool = extrude(x["face"], amount=abs(by), dir=Vector(*(x["axis"] * np.sign(by))))
             boxes.append(_box(tool))
             want += x["area"] * by
             both = shape & tool
             over = sum(s.volume for s in both.solids()) if both else 0.0
             hit += over if by > 0 else tool.volume - over
-            out = out + tool if by > 0 else out - tool
-        row = {"pass": hit <= 1e-3 * abs(want) and abs(out.volume - v0 - want) <= 1e-3 * abs(want) + NOISE * v0, "delta_mm3": round(out.volume - v0, 4), "area_x_distance_mm3": round(want, 4),
-               "ran_into_mm3": round(hit, 4), "faces": len(fs), "note": "the walls round the face are carried on straight, and the space moved through must be empty (or, moving in, solid)"}
+            out = X.join(out, tool, [x["face"]], by > 0)
+        dv, err = volume_change(shape, out)
+        row = {"pass": (not ledge or bool(op.get("allow_step"))) and hit <= 1e-3 * abs(want) and abs(dv - want) <= 1e-3 * abs(want) + min(err, NOISE * v0), "delta_mm3": round(dv, 4), "area_x_distance_mm3": round(want, 4),
+               "ran_into_mm3": round(hit, 4), "faces": len(fs), "step_left_beside": ledge[:12], "steps": len(ledge), "note": "the walls round the face are carried on straight, and the space moved through must be empty (or, moving in, solid)"}
         return out, boxes, lambda s: row
     if k == "remove_faces":
         fs = [x for s in (op["select"] if isinstance(op["select"], list) else [op["select"]]) for x in _faces(shape, {**op, "select": s}, tag)]
         out = _defeature(shape, [x["face"] for x in fs], tag)
-        row = {"pass": True, "faces_removed": len(fs), "delta_mm3": round(out.volume - v0, 4)}
+        row = {"pass": True, "faces_removed": len(fs), "delta_mm3": round(volume_change(shape, out)[0], 4)}
         return out, [_box(x["face"]) for x in fs], lambda s: row
     es, r = _edges(shape, op, tag), float(op["r_mm"])
     from build123d import chamfer, fillet
@@ -253,6 +275,13 @@ def apply(shape, op, tag):
         out = (fillet if k == "fillet" else chamfer)([x["edge"] for x in es], r)
     except Exception as e:
         raise BadJob(f"{tag}: OpenCascade cannot {k} this edge at {r}: {str(e)[:80]}")
+
+    if "p" in es[0]:                # an outline: the new surface must lie where a ball (or a flat) of that size leaves it, seen from the middle of every old edge
+        def outline(s):
+            d = [(_dist(s, e["p"]), X.blend_gap(k, r, e["phi"])) for e in es]
+            bad = [e["p"].round(3).tolist() for e, (a, b) in zip(es, d) if abs(a - b) > 0.02 * b + 1e-3]
+            return {"pass": not bad, "edges": len(es), "edge_length_mm": round(sum(e["edge"].length for e in es), 4), "not_as_stated_at": bad[:6]}
+        return out, [b for e in es for b in X.boxes_along(e["edge"], r / np.tan(e["phi"] / 2) + PAD, 2 * r)], outline
 
     def blended(s):
         n = sum(1 for x in PC.measure(s)["radii"] if abs(x["r_mm"] - r) <= PC.TOL_D and any(np.linalg.norm(x["point"] - e["c"]) <= 1.5 * r for e in es)) if k == "fillet" else len(es)
@@ -390,9 +419,10 @@ def step_edit(job, out, log, **opts):
     export_step(cur, path)
     new = PC.read_step(path)                          # everything below is measured on the file, not on the shape in memory
     export_step(start, path + ".in")                  # the input written and read the same way: a STEP round trip alone moves some B-spline parts by a few 1e-5 of their volume
-    base = PC.read_step(path + ".in").volume
+    was = PC.read_step(path + ".in")
     os.remove(path + ".in")
-    dv = new.volume - base
+    dv, dv_err = volume_change(was, new)          # only the faces that differ are integrated, and to a known error: `.volume` of the whole is off by up to 7 % on B-spline parts
+    base = volume(was)[0]
     checks = {}
     for i, (n, chk, b, then) in enumerate(after):       # an operation that a later one works over again is judged as it left the part; the rest on the re-read file
         over = any(np.all(a0 <= b1) and np.all(a1 >= b0) for a0, a1 in b for x in after[i + 1:] for b0, b1 in x[2])
@@ -410,5 +440,5 @@ def step_edit(job, out, log, **opts):
     rep = os.path.join(out, "step_edit.json")
     with open(rep, "w") as f:
         json.dump({"ops": job["ops"], "checks": checks, "may_change_inside_mm": [[a.round(3).tolist(), b.round(3).tolist()] for a, b in boxes]}, f, indent=1, default=str)
-    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(base, 4), "volume_after_mm3": round(new.volume, 4), "volume_delta_mm3": round(dv, 4),
+    return {"outputs": {"step": path, "report": rep}, "checks": checks, "metrics": {"volume_before_mm3": round(base, 4), "volume_after_mm3": round(base + dv, 4), "volume_delta_mm3": round(dv, 4), "volume_delta_error_mm3": round(dv_err, 6),
                                                                                   "result_stated": bool(ex or "requirements" in job)}}

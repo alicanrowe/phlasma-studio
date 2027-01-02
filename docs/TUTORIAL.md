@@ -1,6 +1,6 @@
 # Tutorial: one requirement to a checked part, a sealed record and a cut file
 
-Simulation only; nothing here was built. This walks the C-clamp generator end to end. Every number below is from a real run on 13 Dec 2026 (about 33 s).
+Simulation only; nothing here was built. This walks the C-clamp generator end to end. Every number below is from a real run on 1 Jan 2027 (about 10 s).
 
 ## 1. Set up
 
@@ -28,9 +28,9 @@ PYTHONPATH=../../.. python -m phlasma --out /tmp/clamp cad clamp clamp.req.json
 
 What it does, in order (details and sources in `docs/ALGORITHMS.md`):
 
-1. Picks the smallest ISO coarse screw that makes the force with the stated hand torque (T = K F d, K = 0.2) and a 1.5 times proof margin: **M6**.
+1. Picks the smallest ISO coarse screw that makes the force with the stated hand torque (T = K F d, K = 0.2), holds the pull and the twist of that torque together at its thread root with 1.5 times to spare, and does not bow at twice that force: **M8** (an M6 has only 1.37).
 2. Builds the C frame as a constrained sketch plus a feature history (`features.py`).
-3. Searches arm width and plate thickness for the least mass with every check passing (differential evolution, `optimize.py`): 171 evaluations, optimum a 23.27 mm, t 12.38 mm, rounded up to **23.5 and 12.5 mm**, frame **0.2605 kg** in 6061-T6.
+3. Searches arm width (every 0.5 mm) and plate thickness (the thicknesses plate is sold in) for the least mass with every check passing, and with 1.1 times what is needed where the frame's strength is concerned: 13 evaluations, **27.5 and 16 mm**, frame **0.373 kg** in 6061-T6.
 4. Runs `phlasma verify` on the result (below).
 5. Writes STEP, drawings with GD&T, and a DXF.
 
@@ -43,7 +43,7 @@ What it does, in order (details and sources in `docs/ALGORITHMS.md`):
 | `frame.svg`, `screw.svg` | drawings with datums and feature control frames (design intent, not engineer-reviewed) |
 | `cut/profile.dxf` | the frame outline for a laser or waterjet, with no hand edits |
 | `c_clamp.verify.json` | the manifest the generator wrote: every requirement as data |
-| `verify/explain.md` | the plain-English account: 17 requirements, each as a question, the number against its limit, how it was checked, what it assumes |
+| `verify/explain.md` | the plain-English account: 24 requirements, each as a question, the number against its limit, how it was checked, what it assumes |
 | `verify/seal/sealed_record.json` | the sealed evidence record (hash of the manifest, the results and the code) |
 | `search/optimize_free.md` | what the search tried and what breaks just below the optimum |
 
@@ -51,11 +51,11 @@ Open `verify/explain.md` first. Anything marked recorded was not re-run; anythin
 
 ## 5. Change a requirement and look again
 
-Raise the force to 3000 N and run again: the generator now picks an M8 (M6 passes proof but its fatigue factor over 20,000 tightenings is 1.49 against 1.5; an earlier version picked the M6 and the run failed its own record, which is why the pick now also tests fatigue) and the frame mass rises from 0.26 to 0.38 kg. Ask for something that cannot be done, for example 20,000 N from 5 N m, and the generator stops with `no M6-M12 screw makes 20000.0 N from 5.0 N m and survives the hand overload at 1.5x proof`; it does not return a part.
+Raise the force to 3000 N and run again: the screw stays M8 and the frame goes from 0.37 to 0.51 kg. Ask for something that cannot be done, for example 20,000 N from 5 N m, and the generator stops with `no M6-M12 screw makes 20000.0 N from 5.0 N m and survives the hand overload at 1.5x yield without bowing over 80 mm`; it does not return a part.
 
 ## 6. Re-check by hand
 
-The checks are plain formulas. For the screw: proof load = 0.9 x yield x tensile stress area. The test `tests/test_verify.py` recomputes the screw pick and the spine bending stress independently. If your own calculation disagrees with a row, the row's `source` field says which formula and which constants it used.
+The checks are plain formulas. For the screw: the pull F / A and the twist 16 T / (pi d3^3) at the thread root d3 = d - 1.2269 P, together as von Mises. The test `tests/test_verify.py` recomputes the screw pick and the spine bending stress independently. If your own calculation disagrees with a row, the row's `source` field says which formula and which constants it used.
 
 ## 7. Where to go next
 

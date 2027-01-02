@@ -128,7 +128,7 @@ def honing_guide(job, out, log, **opts):
     for k in ("roller_radius_mm", "projection_table_mm"):
         if k not in req:
             raise BadJob(f"honing_guide: requirements need {k!r}")
-    GC.check_requirements("honing_guide", req, positive=("roller_radius_mm", "cheek_thickness_mm", "roller_width_mm", "blade_width_mm", "blade_thickness_mm", "angle_tol_deg"), zero_ok=("stone_clearance_mm",))
+    GC.check_requirements("honing_guide", req, positive=("roller_radius_mm", "cheek_thickness_mm", "roller_width_mm", "blade_width_mm", "blade_thickness_mm", "angle_tol_deg"), zero_ok=("stone_clearance_mm",), known=("projection_table_mm", "setup_angle_deg", "reference_fit",))
     GC.check_requirements("honing_guide", {f"projection at {k} deg": v for k, v in req["projection_table_mm"].items()}, positive=[f"projection at {k} deg" for k in req["projection_table_mm"]])
     if len(req["projection_table_mm"]) < 2:
         raise BadJob("honing_guide: projection_table_mm needs at least two angles to place the roller")

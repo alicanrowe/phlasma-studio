@@ -7,7 +7,10 @@ ties[j] = {a, la, a0, a1, b, pts}: the same part of an edge sewn to a line drawn
 first point), such as a front edge zipped to a zip set into the other front. The line becomes mesh vertices of b.
 patterns[i].inner_lines = [[[x_mm, y_mm], ...], ...] (optional): lines inside the piece that the mesh must follow, such as a
 fold: vertices every h along them, so the fold sits on mesh edges instead of zigzagging across triangles.
+start_file (optional): an npz with the pieces' start shapes, for a job file that must stay small (with_starts, split_starts).
 """
+import os
+
 import numpy as np
 from ..cad.mesh2d import mesh_ring
 
@@ -42,6 +45,27 @@ class Piece:
 
     def line_len(self, k):
         return _arclen(self.lines[k])[-1]
+
+
+def with_starts(job, folder="."):
+    """The job with its pieces' start shapes read in from the npz named in job["start_file"] (relative to folder). Start shapes are most of
+    a fine coat's job file (2.7 of 2.8 MB), and a job queue may limit that file. split_starts writes the pair."""
+    if not job.get("start_file"):
+        return job
+    with np.load(os.path.join(folder, job["start_file"]), allow_pickle=False) as z:
+        names = {k.rsplit("/", 1)[0] for k in z.files if "/" in k}   # other arrays, such as a drape to start from, may share the file
+        lost = names - {p["name"] for p in job["patterns"]}
+        if lost:
+            raise ValueError(f"start_file has shapes for pieces the job doesn't have: {sorted(lost)}")
+        ps = [{**p, "start": {k: z[f"{p['name']}/{k}"].tolist() for k in ("uv", "xyz", "tris")}} if p["name"] in names else p for p in job["patterns"]]
+    return {**{k: v for k, v in job.items() if k != "start_file"}, "patterns": ps}
+
+
+def split_starts(job, path, name=None):
+    """Write the pieces' start shapes to an npz at path and return the job without them, naming that file (or name) as its start_file."""
+    d = {f"{p['name']}/{k}": np.asarray(p["start"][k]) for p in job["patterns"] if p.get("start") for k in ("uv", "xyz", "tris")}
+    np.savez_compressed(path, **d)
+    return {**job, "start_file": name or os.path.basename(path), "patterns": [{k: v for k, v in p.items() if k != "start"} for p in job["patterns"]]}
 
 
 def build(job, h=0.012, log=print):

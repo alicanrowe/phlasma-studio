@@ -1,0 +1,297 @@
+{
+ "spec": {
+  "schema": "phlasma.request/1",
+  "name": "l-bracket",
+  "text": "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts",
+  "material": "6061_T6",
+  "process": "cnc",
+  "interfaces": [
+   {
+    "id": "mount",
+    "role": "fixed",
+    "kind": "bolt_pattern",
+    "normal": "-x",
+    "at": [
+     0,
+     0,
+     0
+    ],
+    "screw": "M6",
+    "hole": "clearance",
+    "d_mm": null,
+    "count": 2,
+    "layout": "line",
+    "dx": 48.0,
+    "dy": null,
+    "bcd_mm": null,
+    "points": null,
+    "countersunk": false,
+    "counterbored": false,
+    "backed": true
+   },
+   {
+    "id": "load",
+    "role": "load",
+    "kind": "pad",
+    "normal": "+z",
+    "at": [
+     80.0,
+     0,
+     null
+    ],
+    "w_mm": null,
+    "h_mm": null,
+    "d_mm": null,
+    "backed": null
+   }
+  ],
+  "loads": [
+   {
+    "on": "load",
+    "force_n": [
+     0.0,
+     0.0,
+     -200.0
+    ],
+    "case": "main"
+   }
+  ],
+  "size_mm": {},
+  "features": [],
+  "limits": {},
+  "stated_dims": [],
+  "keepouts": [],
+  "assumed": [
+   {
+    "key": "interfaces.mount.dx",
+    "value": 48.0,
+    "why": "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE"
+   },
+   {
+    "key": "loads.0.direction",
+    "value": "down",
+    "why": "the direction of 200 N is not stated: straight down"
+   },
+   {
+    "key": "process",
+    "value": "cnc",
+    "why": "the request names no process; MY CHOICE: printed for a filament material, else CNC machining"
+   }
+  ],
+  "missing": [],
+  "derived": [],
+  "unsupported": []
+ },
+ "design": {
+  "candidate": "angle_rib",
+  "family": "angle",
+  "params": {
+   "t_fixed": 3.0,
+   "t_load": 3.0,
+   "r": 2.0,
+   "e_fixed": 9.5,
+   "e_load": 0.0,
+   "e_width": 0.0,
+   "t_rib": 7.0,
+   "g_fixed": 0.6,
+   "g_load": 0.7
+  },
+  "design": {
+   "params": {
+    "t_fixed": 6.106,
+    "t_load": 6.106,
+    "r": 6.5,
+    "e_fixed": 27.0,
+    "e_load": 3.0,
+    "e_width": 15.985,
+    "t_rib": 8.7425,
+    "r_in": "max(min(r, ((t_load + (r + 0.5) + 7.97) + (-1.0 * t_load) + -6.5)), 0.0)",
+    "g_fixed": 0.65,
+    "g_load": 0.65
+   },
+   "features": [
+    {
+     "id": "leg_fixed",
+     "type": "box",
+     "min": [
+      0,
+      "((-1.0 * e_width) + -31.97)",
+      "((-1.0 * e_fixed) + -7.97)"
+     ],
+     "size": [
+      "t_fixed",
+      "((e_width + 31.97) + (-1.0 * ((-1.0 * e_width) + -31.97)))",
+      "((t_load + (r + 0.5) + 7.97) + (-1.0 * ((-1.0 * e_fixed) + -7.97)))"
+     ]
+    },
+    {
+     "id": "leg_load",
+     "type": "box",
+     "min": [
+      0,
+      "((-1.0 * e_width) + -31.97)",
+      "((t_load + (r + 0.5) + 7.97) + (-1.0 * t_load))"
+     ],
+     "size": [
+      "(e_load + 90.0)",
+      "((e_width + 31.97) + (-1.0 * ((-1.0 * e_width) + -31.97)))",
+      "((t_load + (r + 0.5) + 7.97) + (-1.0 * ((t_load + (r + 0.5) + 7.97) + (-1.0 * t_load))))"
+     ],
+     "allow_overlap": true
+    },
+    {
+     "id": "blend0",
+     "type": "fillet",
+     "r": "r_in",
+     "edges": {
+      "between": [
+       "leg_fixed",
+       "leg_load"
+      ]
+     },
+     "optional": true
+    },
+    {
+     "id": "rib",
+     "type": "prism",
+     "normal": "y",
+     "points": [
+      [
+       "(0.5 * t_fixed)",
+       "((t_load + (r + 0.5) + 7.97) + (-0.5 * t_load))"
+      ],
+      [
+       "(0.5 * t_fixed)",
+       "(((t_load + (r + 0.5) + 7.97) + (-0.5 * t_load)) + g_fixed * (((-1.0 * e_fixed) + -7.97) + (-1.0 * ((t_load + (r + 0.5) + 7.97) + (-0.5 * t_load)))))"
+      ],
+      [
+       "((0.5 * t_fixed) + g_load * ((e_load + 90.0) + (-1.0 * (0.5 * t_fixed))))",
+       "((t_load + (r + 0.5) + 7.97) + (-0.5 * t_load))"
+      ]
+     ],
+     "from": "(-0.5 * t_rib)",
+     "depth": "((0.5 * t_rib) + (-1.0 * (-0.5 * t_rib)))",
+     "allow_overlap": true
+    },
+    {
+     "id": "cut0",
+     "type": "hole_at",
+     "at": [
+      "t_fixed",
+      -24.0,
+      0.0
+     ],
+     "axis": "-x",
+     "d": 6.6,
+     "depth": "(t_fixed + 1.0)"
+    },
+    {
+     "id": "cut1",
+     "type": "hole_at",
+     "at": [
+      "t_fixed",
+      24.0,
+      0.0
+     ],
+     "axis": "-x",
+     "d": 6.6,
+     "depth": "(t_fixed + 1.0)"
+    }
+   ]
+  },
+  "interfaces": {
+   "mount": {
+    "at": [
+     0,
+     0,
+     0
+    ],
+    "backed": true,
+    "bcd_mm": null,
+    "count": 2,
+    "counterbored": false,
+    "countersunk": false,
+    "d_mm": 6.6,
+    "dx": 48.0,
+    "dy": null,
+    "hole": "clearance",
+    "id": "mount",
+    "kind": "bolt_pattern",
+    "layout": "line",
+    "normal": "-x",
+    "points": [
+     [
+      -24.0,
+      0.0
+     ],
+     [
+      24.0,
+      0.0
+     ]
+    ],
+    "role": "fixed",
+    "screw": "M6"
+   },
+   "load": {
+    "at": [
+     80.0,
+     0,
+     "(t_load + (r + 0.5) + 7.97)"
+    ],
+    "backed": null,
+    "d_mm": null,
+    "h_mm": 20.0,
+    "id": "load",
+    "kind": "pad",
+    "normal": "+z",
+    "role": "load",
+    "w_mm": 20.0
+   }
+  }
+ },
+ "mass_g": 68.8676,
+ "rows": [
+  {
+   "name": "one valid body",
+   "value": 1.0,
+   "limit": 1.0,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "1 bodies, OpenCascade validity True",
+   "assumes": "",
+   "plain": "Is it one solid piece?"
+  },
+  {
+   "name": "mount: holes found",
+   "value": 2.0,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "round holes that open on the contact face, read from the solid",
+   "assumes": "",
+   "plain": "Are all 2 holes there?"
+  },
+  {
+   "name": "mount: hole diameter error",
+   "value": 0.0,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 1000.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "measured 6.6 against M6 clearance, ISO 273 fine 6.4 to coarse 7, medium 6.6",
+   "assumes": "",
+   "plain": "Are the holes the right size?"
+  }
+ ]
+}

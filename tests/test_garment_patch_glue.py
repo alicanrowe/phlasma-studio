@@ -69,3 +69,30 @@ def test_a_patch_that_is_not_on_its_host_is_refused():
     cl, meshes, X, n = setup(glue_to=["sleeve"])
     with pytest.raises(ValueError, match="glue_to"):
         PatchGlue(cl, meshes, X)
+
+
+def test_held_at_the_start_keeps_each_points_own_height():
+    """glue_exact "start": no shared pattern frame is needed, and a lip that stands open stays open"""
+    cl, meshes, X, n = setup(glue_exact="start")
+    meshes[1]["uv"] = meshes[1]["uv"] + 5.0
+    X = X.copy()
+    X[n:, 1] = -1.002 - 0.05 * (X[n:, 0] - X[n:, 0].min())      # 2 mm up at one side, 4.5 mm at the other
+    g = PatchGlue(cl, meshes, X, log=lambda *a, **k: None)
+    assert g.n == len(X) - n
+    off = np.random.default_rng(0).normal(0, 1e-3, X.shape)
+    cl.x.assign((X + off).astype(np.float32))
+    for _ in range(600):
+        g.project()
+    P = cl.positions()
+    t, b = g.t.numpy(), g.b.numpy()[..., None]
+    N = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
+    N /= np.linalg.norm(N, axis=1)[:, None]
+    up = ((P[g.v.numpy()] - (P[t] * b).sum(1)) * N).sum(1)
+    assert np.allclose(np.abs(up), -1.0 - X[n:, 1], atol=1e-4)
+    assert np.allclose((X[t] * b).sum(1)[:, [0, 2]], X[n:, [0, 2]], atol=1e-6)   # over its own spot, not the nearest vertex
+    loose = X.copy()
+    loose[n:n + 10, 1] -= 0.05                                   # a few points far off the host are left free, not refused
+    assert PatchGlue(cl, meshes, loose, log=lambda *a, **k: None).n == len(X) - n - 10
+    X[n:, 1] -= 0.05
+    with pytest.raises(ValueError, match="at the start"):
+        PatchGlue(cl, meshes, X)

@@ -36,11 +36,38 @@ def surface_metrics(mesh, box=None):
             "r95_mm": (1.0 / k95) if k95 > 1e-12 else math.inf, "r_min_mm": (1.0 / float(kappa.max())) if kappa.max() > 1e-12 else math.inf}
 
 
+def rippled(mesh, box, r_mm):
+    """(percent of the area, its centre) where the surface bends both ways tighter than radius r_mm within r_mm: a ripple, pucker or dent does, a single
+    fold or the edges of a box do not. None where nothing does."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    sub = _submesh(mesh, box)
+    if not sub.is_winding_consistent:                     # convex and concave mean nothing until neighbours agree which side is out
+        sub = sub.copy()
+        trimesh.repair.fix_winding(sub)
+    adj, c = sub.face_adjacency, sub.triangles_center
+    if not len(adj):
+        return None
+    a, b = c[adj[:, 0]], c[adj[:, 1]]
+    tight = sub.face_adjacency_angles * r_mm > np.maximum(np.linalg.norm(a - b, axis=1), 1e-9)
+    mid, out = (a + b) / 2, sub.face_adjacency_convex
+    ups, downs = np.flatnonzero(tight & out), np.flatnonzero(tight & ~out)
+    if not len(ups) or not len(downs):
+        return None
+    hit = np.r_[ups[cKDTree(mid[downs]).query(mid[ups])[0] <= r_mm], downs[cKDTree(mid[ups]).query(mid[downs])[0] <= r_mm]]
+    if not len(hit):
+        return None
+    f = np.unique(adj[hit])
+    return 100.0 * float(sub.area_faces[f].sum() / sub.area), [round(float(x), 1) for x in np.median(c[f], axis=0)]
+
+
 def shape_check(spec, base="."):
     """spec: name, mesh, optional region box, and any of
     min_r95_mm (absolute, default 20 when no other limit is given),
     min_r95_over_spacing (R95 / mean distance between centroids of neighbouring faces (about 0.65 of a regular mesh edge): a limit that moves with the mesh; a ruffle shorter than about 2 spacings cannot be seen at all),
-    reference_region + min_ratio_to_reference (R95 of the region divided by R95 of a reference region of the same mesh, e.g. the collar against the body panels)"""
+    reference_region + min_ratio_to_reference (R95 of the region divided by R95 of a reference region of the same mesh, e.g. the collar against the body panels),
+    max_rippled_pct (percent of the area allowed to bend both ways, within the limit radius, tighter than that radius: see rippled()). R95 cannot see a
+    crumple on under 5 % of the edges, and no limit for it is calibrated on photographs, so without this key such a patch is measured and listed under "not_checked"."""
     import os
     import trimesh
     p = spec["mesh"] if os.path.isabs(spec["mesh"]) else os.path.join(base, spec["mesh"])
@@ -69,5 +96,17 @@ def shape_check(spec, base="."):
         out["ratio_to_reference"] = r95 / ref["r95_mm"] if ref["r95_mm"] not in (0, math.inf) else math.inf
         out["limits"]["ratio_to_reference"] = float(spec["min_ratio_to_reference"])
         out["pass"] &= bool(out["ratio_to_reference"] >= float(spec["min_ratio_to_reference"]))
+    r = max([x for x in (out["limits"].get("r95_mm", 0.0), out["limits"].get("r95_over_spacing", 0.0) * m["mean_spacing_mm"],
+                         out["limits"].get("ratio_to_reference", 0.0) * out.get("reference_r95_mm", 0.0)) if math.isfinite(x)], default=0.0)
+    both = rippled(mesh, spec.get("region"), r) if r > 0 else None
+    out["rippled_pct"] = round(both[0], 3) if both else 0.0
+    if both:
+        out["rippled_at"] = both[1]
+    out["r95_pass"] = bool(out["pass"])
+    if "max_rippled_pct" in spec:
+        out["limits"]["rippled_pct"] = float(spec["max_rippled_pct"])
+        out["pass"] &= bool((both[0] if both else 0.0) <= float(spec["max_rippled_pct"]))
+    elif both and out["pass"]:
+        out["not_checked"] = f"{both[0]:.2g} % of the surface, round {both[1]}, bends both ways tighter than {r:.3g} mm: a crumple or a wanted pleat, not judged; state max_rippled_pct"
     out["pass"] = bool(out["pass"])
     return out

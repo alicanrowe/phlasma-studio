@@ -53,9 +53,9 @@ KEYS = {
     "bearing": _T("name kind C_n C0_n Fr_n Fa_n X Y X0 Y0 rpm required_h reliability_pct"),
     "bolted": _T("name d_mm pitch_mm grade_sp_mpa grade_sy_mpa E_bolt_gpa E_plate_gpa grip_mm washer_d_mm torque_nm K tightening_scatter axial_n shear_n mu_slip interfaces embedding_um required"),
     "formulas": _T("name expr limit op source unit as"),
-    "shape": _T("name mesh region min_r95_mm min_r95_over_spacing reference_region min_ratio_to_reference"),
+    "shape": _T("name mesh region min_r95_mm min_r95_over_spacing reference_region min_ratio_to_reference max_rippled_pct"),
     "fatigue": _T("name material sut_mpa sy_mpa se_prime_mpa se_corrected_mpa se_source finish diameter_mm area_mm2 kc kd ke kf kt q loading criterion required_n loads"),
-    "thermal": _T("name kind motor current_a phases_energised h_w_m2k ambient_c alpha length_mm dT_k limit_mm alpha_a alpha_b E_mpa limit_mpa alpha_hole alpha_pin radius_mm gap_mm min_gap_mm power_w area_m2 limit_c"),
+    "thermal": _T("name kind material material_class motor current_a phases_energised h_w_m2k ambient_c alpha length_mm dT_k limit_mm alpha_a alpha_b E_mpa limit_mpa alpha_hole alpha_pin radius_mm gap_mm min_gap_mm power_w area_m2 limit_c"),
     "run": _T("name module verb job set open method assumes"),
 }
 SUB = {("clash", "fits"): _T("shaft bore lo hi axis nearest"), ("clash", "function"): _T("name kind at part from to axis expect"), ("clash", "allow"): _T("a b max_mm3"),
@@ -71,7 +71,7 @@ DEFAULTS = {
     "fatigue": {"finish": "machined", "loading": "axial (kc 0.85)", "criterion": "goodman", "required_n": 1.5, "kt": "1, no stress concentration", "sy_mpa": "not given, first-cycle yield not checked"},
     "bolted": {"K": 0.2, "tightening_scatter": 1.6, "mu_slip": 0.15, "E_bolt_gpa": 207, "E_plate_gpa": 207, "washer_d_mm": "1.5 d", "embedding_um": 0},
     "bearing": {"C0_n": "not given, static rating (denting at low speed) not checked", "reliability_pct": 90},
-    "section": {"required_n": 2.0},
+    "section": {"required_n": 2.0, "bend_about": "u, the first of the two axes the section lies in"},
     "thermal": {"ambient_c": "30 C for a motor winding, 25 C otherwise", "h_w_m2k": "10 W/m2K for a motor winding", "phases_energised": 2, "min_gap_mm": 0},
     "drives": {"margin": 1.5},
 }
@@ -127,6 +127,17 @@ def _validate(job):
                         _known(d, SUB[st, k], f"{where} {k}")
                 if k in PLAUSIBLE and isinstance(v, (int, float)) and abs(v) > PLAUSIBLE[k]:
                     raise BadJob(f"verify: {where}: {k} = {v:g} is past anything real ({PLAUSIBLE[k]:g}); the unit is in the key's name")
+    for what, need in (("recorded", ("text", "from", "value", "limit")), ("requirements", ("text",))):
+        rows = job.get(what, [])
+        if not isinstance(rows, list):
+            raise BadJob(f"verify: '{what}' must be a list of rows")
+        for i, row in enumerate(rows):
+            gone = [k for k in need if not isinstance(row, dict) or row.get(k) in (None, "")]
+            if gone:
+                raise BadJob(f"verify: {what} [{i}] has no {' and no '.join(map(repr, gone))}; a row needs {', '.join(need)}")
+            odd = [k for k in ("value", "limit") if what == "recorded" and (isinstance(row[k], bool) or not isinstance(row[k], (int, float)))]
+            if odd or (what == "recorded" and row.get("op", "<=") not in ("<=", ">=")):
+                raise BadJob(f"verify: {what} [{i}] {row['text']!r}: value and limit are numbers and op is <= or >=, got {[row.get(k) for k in ('value', 'op', 'limit')]}")
     if not any(not _comment(k) for k in stages) and not job.get("recorded") and not job.get("requirements"):
         raise BadJob("verify: no stages, recorded results or requirements: nothing would be checked")
 
@@ -299,6 +310,7 @@ def _declare_function(mech, spec):
     other two extents), cast a ray toward the other direction (min: toward -axis) onto part `to` and measure the distance to its first surface. A clamp's opening, for example,
     is the distance from the screw tip to the lower jaw with the screw fully retracted."""
     import numpy as np
+    from .mech import _ray_hits
 
     def fn(m):
         W = m.pose(spec.get("at"))
@@ -309,10 +321,10 @@ def _declare_function(mech, spec):
         o[ax] = a.bounds[0][ax] if lo_side else a.bounds[1][ax]
         d = np.zeros(3)
         d[ax] = -1.0 if lo_side else 1.0
-        loc, _, _ = b.ray.intersects_location([o - 1e-6 * d], [d], multiple_hits=False)
+        loc, _ = _ray_hits(b, np.array([o - 1e-6 * d]), np.array([d]))
         if not len(loc):
             return False, {"error": "the ray hit nothing"}
-        dist = float(np.linalg.norm(loc[0] - o))
+        dist = float(np.linalg.norm(loc - o, axis=1).min())
         lo, hi = spec["expect"]
         return bool(lo <= dist <= hi), {"measured_mm": round(dist, 3), "expect_mm": [lo, hi], "at": spec.get("at")}
     mech.expect(spec["name"], fn)
@@ -526,6 +538,8 @@ def verify(job, out, log, **opts):
         openby = _open(cfg, rep["checks"], "clash", not_covered)
         failed = [k for k in rep.get("failed", []) if k not in openby]
         summary["clash"] = {"failed": failed, "open_by_design": sorted(openby & set(rep.get("failed", [])))}
+        for x in not_checked(rep):
+            not_covered.append(f"Not checked by 'clash' ({x['check']}): {x['why']}")
         for name, c in rep["checks"].items():
             if name in openby:
                 continue
@@ -722,10 +736,15 @@ def verify(job, out, log, **opts):
         files.append("shape.json")
         for r in sres:
             lim = r["limits"]
+            if r.get("not_checked"):
+                not_covered.append(f"Not checked by shape '{r['name']}': {r['not_checked']}")
             txt = ", ".join([f"R95 {r['r95_mm']:.1f} mm"] + ([f"{r['r95_over_spacing']:.1f} spacings" ] if "r95_over_spacing" in r else []) + ([f"{r['ratio_to_reference']:.2f} x the reference" ] if "ratio_to_reference" in r else []))
-            lims = ", ".join(f"{k} >= {v:g}" for k, v in lim.items())
+            lims = ", ".join(f"{k} >= {v:g}" for k, v in lim.items() if k != "rippled_pct")
+            if "rippled_pct" in lim:
+                _row(rows, f"Shape '{r['name']}': {r['rippled_pct']:.3g} % of the surface bends both ways tighter than its limit radius (at most {lim['rippled_pct']:g} %)", "Is there a small crumpled patch?", r["rippled_pct"] <= lim["rippled_pct"],
+                     "work/shape.json (this run)", "two-way tight curvature per mesh edge (shape.rippled)", "the allowed share is the manifest's, not calibrated on real garments", value=float(r["rippled_pct"]), limit=float(lim["rippled_pct"]), op="<=", unit="%")
             _row(rows, f"Shape '{r['name']}': {txt} (limits: {lims})",
-                 "Is the surface free of crumpled or ruffled patches?", r["pass"], "work/shape.json (this run)",
+                 "Is the surface free of crumpled or ruffled patches?", r.get("r95_pass", r["pass"]), "work/shape.json (this run)",
                  "discrete curvature per interior mesh edge: face-normal angle / centroid distance, 95th percentile",
                  "limits are manifest choices, not calibrated on real garments; absolute R95 depends on mesh edge length, so prefer r95_over_spacing or a reference region",
                  value=float(r["r95_mm"]), limit=float(lim.get("r95_mm", 0.0)), op=">=", unit="mm")
@@ -872,7 +891,9 @@ def verify(job, out, log, **opts):
     clk("evidence_seal_report", t0)
     _dump(os.path.join(out, "verify_timing.json"), {"seconds": timing, "total": round(sum(timing.values()), 2), "from_cache": CK.hits})
     failed_reqs = [r["id"] for r in rec["requirements"] if r["status"] == "failed"]
-    return {"outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
+    open_reqs = [{"check": "requirements", "why": f"{r['id']} {r['text']!r}: stated, and nothing here measures it"} for r in rec["requirements"] if r["status"] == "unverified"]
+    return {"not_checked": [{"check": "stages", "why": x} for x in not_covered if x.startswith("Not checked by")] + open_reqs, "must_check": ["requirements"],
+            "outputs": {"sealed_record": sealed, "report": os.path.join(out, "report", "report.html"), "timing": os.path.join(out, "verify_timing.json"), "explain": os.path.join(out, "explain.md")},
             "checks": {"no_requirement_failed": {"pass": not failed_reqs, "failed": [(r["id"], r["text"]) for r in rec["requirements"] if r["status"] == "failed"]},
                        "sealed_and_accepted": {"pass": s1["status"] == "ok" and v1["status"] == "ok" and r1["status"] == "ok"}},
             "metrics": {"requirements": len(rows), "counts": rec["counts"], "record_status": rec["status"], "stage_seconds": timing, "summary": summary}}

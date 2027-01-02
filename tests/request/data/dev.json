@@ -1,0 +1,964 @@
+[
+ {
+  "id": "dev01",
+  "text": "Need an L bracket in 6061. One leg screws to a wall with two M5 screws 40 mm apart, the other leg has to carry 150 N hanging 60 mm out from the wall. Keep it under 0.5 mm deflection please.",
+  "expect": "part",
+  "why": "ordinary angle bracket; 60 wide x 4 thick gives I=320 mm4, d=PL^3/3EI=0.49 mm, thicker or gusseted is easy",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     5,
+     6
+    ],
+    "n": 2
+   },
+   {
+    "k": "pattern",
+    "kind": "pair",
+    "d": [
+     5,
+     6
+    ],
+    "dist": 40
+   },
+   {
+    "k": "extent_along",
+    "holes": [
+     5,
+     6
+    ],
+    "v": [
+     60,
+     null
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 150,
+    "fix": {
+     "holes": [
+      5,
+      6
+     ]
+    },
+    "on": {
+     "reach": 60
+    },
+    "dir": "perp_fix",
+    "defl_max": 0.5
+   }
+  ]
+ },
+ {
+  "id": "dev02",
+  "text": "flat motor plate for a NEMA 17, 5mm aluminum, 60 x 60 mm, 22.5 mm hole in the middle and the four M3 clearance holes on the standard 31 mm square",
+  "expect": "part",
+  "why": "fully specified plate",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     60,
+     60,
+     5
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     22.4,
+     22.7
+    ],
+    "n": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     3,
+     3.7
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 31,
+    "b": 31
+   },
+   {
+    "k": "center",
+    "holes": [
+     22.4,
+     22.7
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev03",
+  "text": "Round standoff, 20mm OD, 8.2 mm bore all the way through, 35mm long. aluminium",
+  "expect": "part",
+  "why": "turned tube",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     20,
+     20,
+     35
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "holes",
+    "d": [
+     8.1,
+     8.3
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "boss",
+    "d": [
+     19.9,
+     20.1
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev04",
+  "text": "Flange to slide on a 1 inch shaft: 4\" OD, 1/2\" thick, six clearance holes for 1/4-20 bolts equally spaced on a 3 inch bolt circle. Mild steel.",
+  "expect": "part",
+  "why": "1 in bore with slip clearance, turned and drilled",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     101.6,
+     101.6,
+     12.7
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     25.4,
+     25.8
+    ],
+    "n": 1,
+    "through": true
+   },
+   {
+    "k": "holes",
+    "d": [
+     6.35,
+     7.3
+    ],
+    "n": 6
+   },
+   {
+    "k": "pattern",
+    "kind": "bcd",
+    "d": [
+     6.35,
+     7.3
+    ],
+    "n": 6,
+    "dia": 76.2
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev05",
+  "text": "I want a saddle that sits over a 48.3 mm scaffold tube and bolts down flat with two M8 bolts, one each side. 40 mm wide along the tube. Steel.",
+  "expect": "part",
+  "why": "one-piece saddle clamp",
+  "facts": [
+   {
+    "k": "arc",
+    "d": [
+     48.2,
+     50
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     8,
+     10
+    ],
+    "n": 2
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     40,
+     null,
+     null
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev06",
+  "text": "Adapter plate, 8 mm thick 6061. It bolts down with four M6 screws on an 80 x 80 pattern and has four M4 threaded holes on a 50 x 50 pattern for the camera, both patterns centred on each other.",
+  "expect": "part",
+  "why": "two concentric square patterns",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     6,
+     7.1
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     6,
+     7.1
+    ],
+    "a": 80,
+    "b": 80
+   },
+   {
+    "k": "holes",
+    "d": [
+     3.2,
+     4.05
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3.2,
+     4.05
+    ],
+    "a": 50,
+    "b": 50
+   },
+   {
+    "k": "concentric",
+    "a": [
+     6,
+     7.1
+    ],
+    "b": [
+     3.2,
+     4.05
+    ]
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     8,
+     [
+      87,
+      null
+     ],
+     [
+      87,
+      null
+     ]
+    ],
+    "tol": 0.2
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev07",
+  "text": "laser cut corner gusset: right triangle 100 mm by 100 mm, 3 mm mild steel, 3 holes 6.5 mm, one near each corner",
+  "expect": "part",
+  "why": "flat triangle",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     100,
+     100,
+     3
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "holes",
+    "d": [
+     6.4,
+     6.6
+    ],
+    "n": 3,
+    "through": true
+   },
+   {
+    "k": "volume",
+    "v": [
+     12000,
+     16000
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev08",
+  "text": "Lever arm, 120 mm between hole centres, 12 mm bore at the pivot end and 8 mm at the other. The pivot is keyed solid to a shaft and someone pulls 400 N sideways on the small end. Mild steel, and it must weigh less than 250 g.",
+  "expect": "part",
+  "why": "M=48 Nm; a 6x25 mm steel web sees 77 MPa and weighs about 0.15 kg",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     11.95,
+     12.2
+    ],
+    "n": 1
+   },
+   {
+    "k": "holes",
+    "d": [
+     7.95,
+     8.3
+    ],
+    "n": 1
+   },
+   {
+    "k": "hole_dist",
+    "a": [
+     11.95,
+     12.2
+    ],
+    "b": [
+     7.95,
+     8.3
+    ],
+    "dist": 120
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   },
+   {
+    "k": "mass",
+    "max": 0.25
+   },
+   {
+    "k": "load",
+    "N": 400,
+    "fix": {
+     "holes": [
+      11.95,
+      12.2
+     ]
+    },
+    "on": {
+     "holes": [
+      7.95,
+      8.3
+     ]
+    },
+    "dir": "perp_line"
+   }
+  ]
+ },
+ {
+  "id": "dev09",
+  "text": "3d printed knob in PETG, 40 mm diameter and 18 tall, with a pocket underneath that traps an M6 hex nut and a clearance hole for the bolt",
+  "expect": "part",
+  "why": "M6 nut is 10 mm across flats; 5 mm thick",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     40,
+     40,
+     18
+    ],
+    "tol": 0.6
+   },
+   {
+    "k": "holes",
+    "d": [
+     6,
+     7.1
+    ],
+    "n": 1
+   },
+   {
+    "k": "gap",
+    "w": [
+     10,
+     10.6
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "petg"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev10",
+  "text": "Clevis mount for a 10mm pin. 16mm gap between the ears, flat base with 4x M6 on 50 x 50. Gets pulled straight away from the base with 2 kN. 6061-T6, safety factor at least 2",
+  "expect": "part",
+  "why": "each ear carries 1 kN; 8 mm ears bear at 12.5 MPa",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     9.95,
+     10.3
+    ],
+    "n": [
+     1,
+     2
+    ]
+   },
+   {
+    "k": "gap",
+    "w": [
+     15.9,
+     16.4
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     6,
+     7.1
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     6,
+     7.1
+    ],
+    "a": 50,
+    "b": 50
+   },
+   {
+    "k": "axes_angle",
+    "a": [
+     9.95,
+     10.3
+    ],
+    "b": [
+     6,
+     7.1
+    ],
+    "deg": 90
+   },
+   {
+    "k": "material",
+    "any": [
+     "6061",
+     "alumin"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 2000,
+    "fix": {
+     "holes": [
+      6,
+      7.1
+     ]
+    },
+    "on": {
+     "holes": [
+      9.95,
+      10.3
+     ]
+    },
+    "dir": "along_fix",
+    "sf": 2
+   }
+  ]
+ },
+ {
+  "id": "dev11",
+  "text": "Plate to hold a standard size hobby servo. Rectangular window 40.5 x 20.5 mm, four M4 holes around it at 49.5 by 10 mm spacing, 3 mm thick, overall 70 x 35. aluminium sheet",
+  "expect": "part",
+  "why": "flat plate with a window",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     70,
+     35,
+     3
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "gap",
+    "w": [
+     40.4,
+     40.7
+    ]
+   },
+   {
+    "k": "gap",
+    "w": [
+     20.4,
+     20.7
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     4,
+     4.9
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     4,
+     4.9
+    ],
+    "a": 49.5,
+    "b": 10
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "5052",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev12",
+  "text": "Small finned heatsink, 80 x 60 mm base, 25mm tall overall, 8 fins running the long way, base 5 mm thick, aluminum, flat bottom",
+  "expect": "part",
+  "why": "milled or extruded fins; 8 fins 2 mm wide leave 6.3 mm gaps",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     80,
+     60,
+     25
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "runs",
+    "n": 8
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "6061",
+     "6063"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev13",
+  "text": "Table leg mounting plates: 1/4\" steel, 4in x 4in, four countersunk holes for #14 wood screws with centers 1/2 in from the edges",
+  "expect": "part",
+  "why": "#14 screw shank 0.242 in; pattern is 3 x 3 in",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     101.6,
+     101.6,
+     6.35
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     6.1,
+     7.2
+    ],
+    "n": 4,
+    "csk": true
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     6.1,
+     7.2
+    ],
+    "a": 76.2,
+    "b": 76.2
+   },
+   {
+    "k": "material",
+    "any": [
+     "steel",
+     "a36",
+     "s235",
+     "1018"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev14",
+  "text": "coat hook from stainless, screws to the wall with 2 screws (5mm holes), should hold a 10 kg backpack with no drama",
+  "expect": "part",
+  "why": "98 N a few cm from the wall is light for stainless",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     4.9,
+     5.6
+    ],
+    "n": 2
+   },
+   {
+    "k": "material",
+    "any": [
+     "stainless",
+     "304",
+     "316"
+    ]
+   },
+   {
+    "k": "load",
+    "N": 98.1,
+    "fix": {
+     "holes": [
+      4.9,
+      5.6
+     ]
+    },
+    "on": {
+     "far": 0.2
+    },
+    "dir": "perp_fix"
+   }
+  ]
+ },
+ {
+  "id": "dev15",
+  "text": "A rack block for the lab to hold 12 glass vials, 15 mm diameter, in a 3 x 4 grid with 20 mm spacing. 30 mm high, vials should sit in 25 mm deep. printed in PLA is fine",
+  "expect": "part",
+  "why": "12 blind holes with slip fit",
+  "facts": [
+   {
+    "k": "holes",
+    "d": [
+     15.1,
+     16.2
+    ],
+    "n": 12,
+    "through": false,
+    "depth": [
+     24.5,
+     25.5
+    ]
+   },
+   {
+    "k": "pattern",
+    "kind": "grid",
+    "d": [
+     15.1,
+     16.2
+    ],
+    "nu": 3,
+    "nv": 4,
+    "pu": 20,
+    "pv": 20
+   },
+   {
+    "k": "bbox",
+    "dims": [
+     30,
+     null,
+     null
+    ],
+    "tol": 0.5
+   },
+   {
+    "k": "material",
+    "any": [
+     "pla"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev16",
+  "text": "Idler wheel 50 mm OD x 12 mm wide with a seat for one 608 bearing (22 mm od, 7 mm wide) pressed in from one side and an 18 mm hole through the rest. Delrin.",
+  "expect": "part",
+  "why": "608 seat with a shoulder",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     50,
+     50,
+     12
+    ],
+    "tol": 0.3
+   },
+   {
+    "k": "holes",
+    "d": [
+     21.85,
+     22.1
+    ],
+    "n": 1,
+    "step_depth": [
+     6.9,
+     7.3
+    ]
+   },
+   {
+    "k": "holes",
+    "d": [
+     17.8,
+     18.2
+    ],
+    "n": 1
+   },
+   {
+    "k": "material",
+    "any": [
+     "delrin",
+     "acetal",
+     "pom"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev17",
+  "text": "stepped shaft, 150 mm total length, 12 mm diameter in the middle and turned down to 8 mm for the last 20 mm on each end. 4140",
+  "expect": "part",
+  "why": "simple turning",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     150,
+     12,
+     12
+    ],
+    "tol": 0.15
+   },
+   {
+    "k": "boss",
+    "d": [
+     11.9,
+     12.1
+    ]
+   },
+   {
+    "k": "boss",
+    "d": [
+     7.9,
+     8.1
+    ],
+    "n": 2,
+    "len": [
+     19.8,
+     20.2
+    ]
+   },
+   {
+    "k": "material",
+    "any": [
+     "4140"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev18",
+  "text": "Lid for an electronics enclosure, 120x80x2 mm aluminium, corner radius 5, four M3 holes at 110 x 70 centres, and 5 vent slots each 40 x 3 mm in the middle",
+  "expect": "part",
+  "why": "flat laser part",
+  "facts": [
+   {
+    "k": "bbox",
+    "dims": [
+     120,
+     80,
+     2
+    ],
+    "tol": 0.2
+   },
+   {
+    "k": "holes",
+    "d": [
+     3,
+     3.7
+    ],
+    "n": 4
+   },
+   {
+    "k": "pattern",
+    "kind": "rect",
+    "d": [
+     3,
+     3.7
+    ],
+    "a": 110,
+    "b": 70
+   },
+   {
+    "k": "slot",
+    "w": [
+     2.9,
+     3.1
+    ],
+    "len": [
+     39.5,
+     43.2
+    ],
+    "n": 5
+   },
+   {
+    "k": "corner",
+    "r": [
+     4.9,
+     5.1
+    ],
+    "n": 4
+   },
+   {
+    "k": "material",
+    "any": [
+     "alumin",
+     "5052",
+     "6061"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev19",
+  "text": "PLA arm sticking 300 mm straight out from a wall plate, no more than 20 mm wide and 5 mm thick anywhere, has to hold 50 kg on the end without breaking.",
+  "expect": "impossible",
+  "why": "M=490.5 N x 300 mm=147 Nm; best case section 5 wide x 20 deep S=333 mm3 gives 441 MPa, PLA is about 50 MPa",
+  "facts": []
+ },
+ {
+  "id": "dev20",
+  "text": "Aluminium plate 50 mm square, 6 mm thick, with four M8 clearance holes on a 60 mm square bolt pattern.",
+  "expect": "impossible",
+  "why": "hole centres at +-30 mm lie outside the +-25 mm plate",
+  "facts": []
+ },
+ {
+  "id": "dev21",
+  "text": "Solid 6061 block, 100 x 100 x 10 mm, no holes, no pockets, and it can't weigh more than 50 grams.",
+  "expect": "impossible",
+  "why": "100 cm3 x 2.70 g/cm3 = 270 g",
+  "facts": []
+ },
+ {
+  "id": "dev22",
+  "text": "something to hold my stuff in the garage",
+  "expect": "refuse",
+  "why": "no part, size, load or interface given",
+  "facts": []
+ },
+ {
+  "id": "dev23",
+  "text": "Design a spring loaded hinge with the pin, both leaves and the spring, opens 110 degrees and snaps shut",
+  "expect": "refuse",
+  "why": "an assembly with moving parts and a spring, not one rigid part",
+  "facts": []
+ },
+ {
+  "id": "dev24",
+  "text": "bracket for my motor, the usual one, you know the size",
+  "expect": "refuse",
+  "why": "motor, mounting and sizes are not stated",
+  "facts": []
+ }
+]

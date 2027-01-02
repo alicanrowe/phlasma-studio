@@ -39,6 +39,10 @@ ASSUMED_KERF_MM = SPOT_MM["M"]
 SETTINGS = {("acrylic", 3.0): {"speed_mm_s": 22.0, "power_pct": 70.0, "passes": 1, "source": "maker's record, https://www.atomm.com/blog/2817-xtool-p-series-materials (10 Sep 2026); still test first"}}
 # "Never put PVC or unidentified vinyl in a CO2 machine": same Atomm page. (xTool's P3 FAQ lists PVC as processable; the two disagree and the refusal is the safe side.)
 REFUSED = re.compile(r"\b(pvc|vinyl|polyvinyl)\b", re.I)
+JOB_KEYS = set("name material thickness_mm kerf_mm sheet gap_mm lead_in_mm nest_in_holes tabs limits settings parts slats test_only generate".split())
+# words that say what a sheet is (wood, paper, leather, acrylic ...): a name with none of them is listed under not_checked, never taken as safe
+KNOWN_WORDS = re.compile(r"\b(acrylic|pmma|plexiglass|perspex|leather|wood|hardwood|softwood|plywood|ply|mdf|hdf|veneer|walnut|oak|maple|birch|cherry|ash|beech|mahogany|alder|poplar|basswood|lime|cedar|pine|spruce|fir|teak|sapele|"
+                         r"bamboo|cork|paper|card|cardboard|paperboard|chipboard|felt|cotton|linen|denim|canvas|wool|silk|polyester|rubber|delrin|acetal|pom)\b", re.I)
 OPS = [("ENGRAVE", "#00FF00", 3), ("SCORE", "#FF00FF", 6), ("CUT_D5", "#8000FF", 200), ("CUT_D4", "#FF8000", 30), ("CUT_D3", "#FFFF00", 2), ("CUT_D2", "#00FFFF", 4), ("CUT_D1", "#0000FF", 5), ("CUT_D0", "#FF0000", 1)]
 RANK = {o[0]: i for i, o in enumerate(OPS)}
 COLOUR = {o[0]: o[1] for o in OPS}
@@ -820,14 +824,17 @@ def replay(rd, want):
             continue
         best = P.buffer(k, quad_segs=16).buffer(-k, quad_segs=16)          # closing by the beam: the best any cut of this kerf can do in a tight inside corner
         odd = False
+        prepare(pc)
         for h in P.interiors:
             hp = _ringpoly(h)
-            if pc.intersection(hp).area > 0.5 * hp.area:
+            if pc.intersects(hp) and pc.intersection(hp).area > 0.5 * hp.area:
                 (uncut if any(hp.buffer(k / 2).contains(LineString(l.coords[1:])) for l in lines) else lost).append(n + " hole")
                 odd = True
         for g in _polys(best.difference(P)) + ([] if odd else _polys(pc.difference(P.buffer(tol)))):
-            a, b, c, d = g.bounds
-            if math.hypot(c - a, d - b) > 5 * k and g.buffer(-0.1 * k).area > 0:
+            if g.area < math.pi * (0.1 * k) ** 2:                              # too small to hold the disc the next line looks for
+                continue
+            core = g.buffer(-0.1 * k).buffer(0.1 * k)                         # without the rounding hairlines that trail from a notch's filled tip
+            if not core.is_empty and math.hypot(core.bounds[2] - core.bounds[0], core.bounds[3] - core.bounds[1]) > 5 * k:
                 lost.append(n)
                 break
         D = pc.symmetric_difference(best)
@@ -844,8 +851,11 @@ def replay(rd, want):
         w = want["min_web"]
         rest = pc.difference(pc.buffer(-w / 2).buffer(w / 2 * 1.0001, quad_segs=32))
         for g in _polys(rest):                                              # corner fillets of the opening are small; anything fat or long is material thinner than the limit
-            a, b, c, d = g.bounds
-            if math.hypot(c - a, d - b) > 1.5 * w or not g.buffer(-0.2 * w).is_empty:
+            core = g.buffer(-0.005).buffer(0.005)                           # rounding leaves hairlines under 0.01 mm wide along a notch's sides; no real web is that thin
+            if core.is_empty:
+                continue
+            a, b, c, d = core.bounds
+            if math.hypot(c - a, d - b) > 1.5 * w or (g.area >= math.pi * (0.2 * w) ** 2 and not g.buffer(-0.2 * w).is_empty):
                 thin.append(n)
                 break
     C["parts_freed"] = {"pass": not missing, "missing": missing, "freed": len(want["parts"]) - len(missing) - len([u for u in uncut if " hole" not in u])}
@@ -853,8 +863,10 @@ def replay(rd, want):
     C["no_lost_features"] = {"pass": not lost, "parts": sorted(set(lost)), "means": "a hole or notch of the design is missing or narrower than the kerf"}
     C["parts_intact"] = {"pass": not hurt, "parts": hurt, "means": "a cut runs through finished material"}
     C["size"] = {"pass": not size, "parts": size, "worst_outside_dimension_error_mm": round(worst, 4), "edge_tol_mm": tol}
-    holes = unary_union([_ringpoly(h) for p in want["parts"] for h in p["poly"].interiors])
-    stray = [round(q.area, 2) for q in pieces if id(q) not in matched and not q.intersects(edge) and q.area > 0.05 and q.intersection(holes).area < 0.5 * q.area]
+    holes = [_ringpoly(h) for p in want["parts"] for h in p["poly"].interiors]
+    ht = STRtree(holes)
+    in_hole = lambda q: sum(q.intersection(holes[j]).area for j in ht.query(q, predicate="intersects"))  # noqa: E731
+    stray = [round(q.area, 2) for q in pieces if id(q) not in matched and not q.intersects(edge) and q.area > 0.05 and in_hole(q) < 0.5 * q.area]
     C["no_stray_pieces"] = {"pass": not stray, "areas_mm2": stray[:10]}
     # webs between neighbouring cuts
     solid, near, ms, mw = unary_union([p["poly"] for p in want["parts"]]), [], math.inf, math.inf
@@ -966,6 +978,8 @@ def _cut_sheet(path, job, sheets, sizes, kerf, assumed, settings, tm, W, H, fail
 def laser_p3(job, out, log=print, **opts):
     """kerf-compensated, ordered, true-scale SVG + DXF per sheet for xTool Studio, a cut sheet, a picture, and the replay verdict. opts override job keys of the same name."""
     from shapely import affinity
+    from .generator_contract import only_keys
+    only_keys("laser_p3", job, JOB_KEYS)
     job = {**job, **{k: v for k, v in opts.items() if v is not None}}
     base = job.get("_dir", ".")
     if REFUSED.search(str(job.get("material", ""))):
@@ -1084,7 +1098,7 @@ def laser_p3(job, out, log=print, **opts):
            "placed": [[{"name": p["name"], "angle_deg": p["angle"], "bounds_mm": [round(v, 3) for v in p["poly"].bounds]} for p in s] for s in sheets]}
     outputs["report"] = os.path.join(out, "laser_p3.json")
     json.dump(rep, open(outputs["report"], "w"), indent=1, default=float)
-    return {"outputs": outputs, "checks": checks, "metrics": metrics}
+    return {"outputs": outputs, "checks": checks, "metrics": metrics, **({} if KNOWN_WORDS.search(mat) else {"not_checked": [{"check": "material", "why": f"{job.get('material') or 'no material given'}: not a material this verb knows, so nothing says it is safe to cut"}]})}
 
 
 def _auto_tabs(p, kerf, want):

@@ -39,6 +39,8 @@ class Sketch:
         self.lines = {}             # name -> (p, q) point names
         self.circles = {}           # name -> (centre point name, index of radius)
         self.arcs = {}              # name -> (centre, start, end) point names, counter-clockwise from start to end
+        self.ellipses = {}          # name -> (centre point name, half axis, half axis, turn in degrees): its size is given, only its centre moves
+        self.ellipse_arcs = {}      # name -> (ellipse, start, end) point names, counter-clockwise from start to end
         self.splines = {}           # name -> [point names] a natural cubic spline through the points (chord-length parameter)
         self.cons = []              # (name, kind, args, fn)
 
@@ -69,6 +71,42 @@ class Sketch:
         self.arcs[name] = (c, s, e)
         self._add("arc_ends", [name], lambda v: [math.dist(self._xy(v, c), self._xy(v, s)) - math.dist(self._xy(v, c), self._xy(v, e))], f"{name}:ends_on_circle")
         return name
+
+    def ellipse(self, name, c, rx, ry, deg=0.0):
+        """ellipse about point c with half axes rx (along the sketch's x, turned by deg) and ry"""
+        self._p(c)
+        if not (rx > 0 and ry > 0):
+            raise SketchError(f"ellipse {name}: both half axes must be positive, got {rx} and {ry}")
+        self.ellipses[name] = (c, float(rx), float(ry), float(deg))
+        return name
+
+    def _on_ellipse(self, v, n, p):
+        """(x / rx, y / ry) of a point in the ellipse's own frame: on it when their squares add to 1"""
+        c, rx, ry, deg = self.ellipses[n]
+        (cx, cy), (x, y), a = self._xy(v, c), self._xy(v, p), math.radians(deg)
+        x, y = x - cx, y - cy
+        return (x * math.cos(a) + y * math.sin(a)) / rx, (y * math.cos(a) - x * math.sin(a)) / ry
+
+    def ellipse_arc(self, name, ellipse, s, e):
+        """part of an ellipse from point s counter-clockwise to point e; both are held on it (two built-in equations)"""
+        if ellipse not in self.ellipses:
+            raise SketchError(f"unknown ellipse {ellipse}")
+        for n in (s, e):
+            self._p(n)
+        self.ellipse_arcs[name] = (ellipse, s, e)
+        size = min(self.ellipses[ellipse][1:3])
+        self._add("ellipse_ends", [name], lambda v: [size * (math.hypot(*self._on_ellipse(v, ellipse, n)) - 1) for n in (s, e)], f"{name}:ends_on_ellipse")
+        return name
+
+    def ellipse_geom(self, n):
+        """(centre, rx, ry, turn, start, sweep), angles in radians; start and sweep in the ellipse's own parameter. n is an ellipse or an ellipse arc"""
+        if n in self.ellipses:
+            c, rx, ry, deg = self.ellipses[n]
+            return self.get(c), rx, ry, math.radians(deg), 0.0, 2 * math.pi
+        e, s, t = self.ellipse_arcs[n]
+        c, rx, ry, deg = self.ellipses[e]
+        a, b = (math.atan2(*self._on_ellipse(self.x, e, p)[::-1]) for p in (s, t))
+        return self.get(c), rx, ry, math.radians(deg), a, (b - a) % (2 * math.pi)
 
     def spline(self, name, pts, bc="natural"):
         """open cubic spline through the listed points (chord-length parameter, so it is smooth and has no overshoot rules to
@@ -303,17 +341,34 @@ class Sketch:
             return [math.dist(self._xy(v, p), c) - r]
         return self._add("point_on_circle", [p, circle], f, name)
 
+    def _shared_end(self, a, b):
+        """the point two lines or arcs both end in, or None"""
+        ends = lambda n: self.lines[n] if n in self.lines else self.arcs[n][1:] if n in self.arcs else ()
+        return next((p for p in ends(a) if p in ends(b)), None)
+
     def tangent_line_circle(self, line, circle, name=None):
+        p = self._shared_end(line, circle)
+
         def f(v):
             (a, b), (c, r) = self._l(v, line), self._cc(v, circle)
             u = self._dir((a, b))
             s = u[0] * (c[1] - a[1]) - u[1] * (c[0] - a[0])
+            if p is not None and abs(abs(s) - r) < .1 * r:          # the line ends on this arc: touching there is a direction, and the plain distance has no slope at the very point it holds
+                q = self._xy(v, p)
+                return [u[0] * (q[0] - c[0]) + u[1] * (q[1] - c[1])]
             return [abs(s) - r]
         return self._add("tangent_line_circle", [line, circle], f, name)
 
     def tangent_circles(self, c1, c2, internal=False, name=None):
+        p = self._shared_end(c1, c2)
+
         def f(v):
             (a, r1), (b, r2) = self._cc(v, c1), self._cc(v, c2)
+            if p is not None:          # two arcs that share an end: there both radii lie on one line. The distance of the centres says the same but has no slope at the solution, so it would pass for a repeat
+                q = self._xy(v, p)
+                (x1, y1), (x2, y2) = (q[0] - a[0], q[1] - a[1]), (q[0] - b[0], q[1] - b[1])
+                if (x1 * x2 + y1 * y2 > 0) == bool(internal):
+                    return [(x1 * y2 - y1 * x2) / max(r1, r2, 1e-12)]
             return [math.dist(a, b) - (abs(r1 - r2) if internal else r1 + r2)]
         return self._add("tangent_circles", [c1, c2, internal], f, name)
 
@@ -520,12 +575,15 @@ class Sketch:
             return (self.arcs[n][1], self.arcs[n][2])
         if n in self.splines:
             return (self.splines[n][0], self.splines[n][-1])
+        if n in self.ellipse_arcs:
+            return self.ellipse_arcs[n][1:]
         raise SketchError(f"unknown line, arc or spline {n}")
 
     def chain(self, names):
-        """walk a closed chain of lines and arcs: [(name, reversed, from_point, to_point)]; raises if it is open or broken"""
+        """walk a closed chain of lines and arcs, in the order given and each in either direction: [(name, reversed, from_point, to_point)]; raises if it is open or broken"""
         segs = [self._ends(n) for n in names]
-        order, rev = [segs[0][0], segs[0][1]], [False]
+        back = len(segs) > 1 and segs[0][1] not in segs[1] and segs[0][0] in segs[1]          # the first one may be walked from its end, like any other
+        order, rev = [segs[0][1], segs[0][0]] if back else [segs[0][0], segs[0][1]], [back]
         for p, q in segs[1:]:
             if order[-1] == p:
                 order.append(q); rev.append(False)
@@ -545,11 +603,21 @@ class Sketch:
         a1 = math.degrees(math.atan2(E[1] - C[1], E[0] - C[0]))
         return C, math.dist(C, S), a0, a1
 
+    def ellipse_points(self, n, k):
+        """k + 1 points along it, both ends included"""
+        (cx, cy), rx, ry, a, t0, sw = self.ellipse_geom(n)
+        c, s = math.cos(a), math.sin(a)
+        return [(cx + rx * math.cos(t) * c - ry * math.sin(t) * s, cy + rx * math.cos(t) * s + ry * math.sin(t) * c) for t in (t0 + sw * i / k for i in range(k + 1))]
+
     def loop(self, names, n_arc=48):
         """ordered vertex list of a closed chain of lines and arcs (a plate outline); raises if the chain does not close.
         An arc contributes n_arc chord points along its counter-clockwise sweep (reversed when the chain walks it end to start)."""
         pts = []
-        for n, rev, a, b in self.chain(names):
+        for n, rev, a, b in self.chain(names) if list(names) != [n for n in names if n in self.ellipses] else [(names[0], False, None, None)]:
+            if n in self.ellipses or n in self.ellipse_arcs:
+                mids = self.ellipse_points(n, 4 * n_arc)
+                pts += mids[:-1] if not rev else mids[:0:-1]
+                continue
             pts.append(self.get(a))
             if n in self.arcs:
                 C, r, a0, a1 = self.arc_geom(n)
@@ -589,6 +657,10 @@ def from_job(job, params=None):
         s.circle(n, c, _subst(r, P))
     for n, (c, st, en) in job.get("arcs", {}).items():
         s.arc(n, c, st, en)
+    for n, (c, *size) in job.get("ellipses", {}).items():
+        s.ellipse(n, c, *[_subst(v, P) for v in size])
+    for n, (c, st, en) in job.get("ellipse_arcs", {}).items():
+        s.ellipse_arc(n, c, st, en)
     for n, ps in job.get("splines", {}).items():
         if isinstance(ps, dict):
             s.spline(n, ps["points"], ps.get("bc", "natural"))
@@ -598,7 +670,7 @@ def from_job(job, params=None):
         c = {k: _subst(v, P) for k, v in dict(c).items()}
         t = c.pop("type")
         fn = getattr(s, t, None)
-        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "arc", "spline", "spline_curve", "chain", "arc_geom", "r") or fn is None:
+        if t.startswith("_") or t in ("solve", "get", "loop", "point", "line", "circle", "arc", "spline", "ellipse", "ellipse_arc", "ellipse_geom", "ellipse_points", "spline_curve", "chain", "arc_geom", "r") or fn is None:
             raise SketchError(f"unknown constraint type {t}")
         try:
             fn(**c)

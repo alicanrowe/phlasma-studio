@@ -242,8 +242,10 @@ def _start_mesher():
     return _mesher
 
 
-def _ask_mesher(job, what):
-    """send one request to the mesher process. A crash, an abort or a hang of Netgen is a ValueError that names the geometry; the next request gets a new process."""
+def _ask_mesher(job, what, again=True):
+    """send one request to the mesher process. A crash, an abort or a hang of Netgen is a ValueError that names the geometry; the next request gets a new process.
+    Netgen crashes by chance on sound geometry: a plain rectangle with a refined corner ended in SIGSEGV 4 times in about 2300 meshes, otherwise meshed fine
+    (Linux, 1 Jan 2027). So a crash is tried once more in a new process, with a warning; a second crash, a hang or a kill (no memory left) is final."""
     limit, late = MESH_TIME_LIMIT_S, []
     text = json.dumps({**job, "limit_s": limit}, default=lambda v: v.tolist()) + "\n"  # numpy arrays and numbers
 
@@ -286,6 +288,10 @@ def _ask_mesher(job, what):
     if late:
         raise ValueError(f"solid_fea: no mesh of {what} after {limit:g} s, so the mesher was stopped. Use a larger maxh_mm, or look for tiny faces and slivers in the geometry")
     import signal
+    if again and code != -getattr(signal, "SIGKILL", 9):
+        import warnings
+        warnings.warn(f"solid_fea: the mesher crashed on {what} (code {code}); trying once more in a new process", RuntimeWarning, stacklevel=2)
+        return _ask_mesher(job, what, again=False)
     try:
         how = f"signal {signal.Signals(-code).name}" if code < 0 else f"exit code {code}"
     except ValueError:
@@ -333,9 +339,10 @@ def count_solids(path):
     return _ask_mesher({"do": "count", "src": path}, path)["solids"]
 
 
-def mesh_geometry(src, maxh, grading=0.3):
-    """tet-mesh a STEP/BREP/STL path, a build123d shape, a primitive or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids). See mesh_apart."""
-    return mesh_apart(src, maxh, grading)
+def mesh_geometry(src, maxh, grading=0.3, finer=()):
+    """tet-mesh a STEP/BREP/STL path, a build123d shape, a primitive or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids). See mesh_apart.
+    `finer`: [(x, y, z, h)], points round which the mesh is no coarser than h."""
+    return mesh_apart(src, maxh, grading, local=finer)
 
 
 # ---------------------------------------------------------------- selectors

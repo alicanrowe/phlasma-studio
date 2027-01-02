@@ -8,13 +8,19 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
   bodies    count
   holes     d_mm; count and/or at [[x, y, z], ...] (a point anywhere on each axis); axis "x"|"y"|"z"|[vector]; through true|false; depth_mm (mouth to the end of the full
             diameter, a drill point not counted); opens "+z" (the way a blind hole or counterbore faces); side "+x" (which side of the part's middle the hole sits on)
-  bosses    d_mm; count / at / axis as for holes; length_mm
+            A hole drilled through a crossing bore may be counted as one or as the two lengths either side of it.
+  bosses    d_mm; count / axis as for holes; length_mm; at: a point on the axis inside the boss's own length, best its middle or the centre of an end face (then its place along the axis is checked too).
+            A point outside its length fails, except one at exactly 0 along the axis, which only says which axis and is listed under not_checked
   slots     width_mm, length_mm (overall); count / at (centre) / axis; through
   radius    r_mm; kind "concave"|"convex"; count (partial cylinders, torus fillets, spheres)
   plane     normal "+z", offset_mm (distance from the origin along the normal)
   distance  between [id, id] of holes / bosses / slots / plane requirements; value_mm
   wall      at [x, y, z] inside the wall, dir [x, y, z], t_mm
+  dimension value "35.51" as printed, of [feature, feature] (or every [[..], ..]), kind length|diameter|radius|angle, along: one printed dimension between two named features, held to
+            half its last printed digit. The way to put EVERY dimension of a sheet to the part; features and examples in stated_dims.py
   symmetry  plane "x"|"y"|"z" (the plane normal to that axis, through the middle of the bounding box or at offset_mm)
+"sheet": "found.json" (beside "step"): the report of read_sheet with your readings. Then every reading must be the `reads` of a dimension requirement with the same number, or stand in
+"left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
 slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
 bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
@@ -26,6 +32,7 @@ import numpy as np
 
 from phlasma.core.jobs import BadJob
 from ._occ import occ
+from .volume import volume
 
 TOL, TOL_D, ANG = 0.05, 0.02, 0.1           # mm, mm, degrees
 DIRS = {s + a: np.eye(3)[i] * (1 if s != "-" else -1) for i, a in enumerate("xyz") for s in ("", "+", "-")}
@@ -249,9 +256,50 @@ def measure(shape):
 KEYS = {"bbox": {"size_mm", "min_mm", "max_mm", "any_order"}, "volume": {"value_mm3", "tol_pct"}, "bodies": {"count"},
         "holes": {"d_mm", "count", "at", "axis", "through", "depth_mm", "opens", "side"}, "bosses": {"d_mm", "count", "at", "axis", "length_mm"},
         "slots": {"width_mm", "length_mm", "count", "at", "axis", "through", "depth_mm"}, "radius": {"r_mm", "kind", "count"}, "plane": {"normal", "offset_mm"},
-        "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "symmetry": {"plane", "offset_mm"}}
+        "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "dimension": {"value", "kind", "of", "every", "along", "reads"}, "symmetry": {"plane", "offset_mm"}}
 NEED = {"volume": ["value_mm3"], "bodies": ["count"], "holes": ["d_mm"], "bosses": ["d_mm"], "slots": ["width_mm", "length_mm"], "radius": ["r_mm"], "plane": ["normal", "offset_mm"],
-        "distance": ["between", "value_mm"], "wall": ["at", "dir", "t_mm"], "symmetry": ["plane"], "bbox": []}
+        "distance": ["between", "value_mm"], "wall": ["at", "dir", "t_mm"], "dimension": ["value"], "symmetry": ["plane"], "bbox": []}
+
+
+def _bore_at(m, f, t):
+    """the crossing bore that point t on the axis of hole f lies in, or None"""
+    p = f["p"] + f["axis"] * t
+    for c in m["holes"]:
+        w = p - c["p"]
+        s = float(w @ c["axis"])
+        if np.linalg.norm(np.cross(c["axis"], f["axis"])) > 1e-3 and np.linalg.norm(w - s * c["axis"]) <= c["d_mm"] / 2 + 1e-2 and c["t"][0] - 1e-2 <= s <= c["t"][1] + 1e-2:
+            return c
+    return None
+
+
+def _joined(m):
+    """the holes as they were drilled: lengths of one size on one axis, with nothing between them but a bore that crosses both their ends, are one hole drilled through that bore"""
+    runs = []
+    for f in sorted(m["holes"], key=lambda f: f["t"]):
+        for run in runs:
+            g = run[-1]
+            if (abs(g["d_mm"] - f["d_mm"]) < 2e-3 and np.linalg.norm(np.cross(g["axis"], f["axis"])) < 1e-4 and np.linalg.norm(g["p"] - f["p"]) < 1e-2
+                    and _bore_at(m, f, g["t"][1]) is not None and _bore_at(m, f, g["t"][1]) is _bore_at(m, f, f["t"][0])):
+                run.append(f)
+                break
+        else:
+            runs.append([f])
+
+    def ends(run):
+        a, b = run[0]["ends"][0], run[-1]["ends"][1]
+        return dict(ends=(a, b), through=a == b == "open", depth_mm=run[-1]["t"][1] - run[0]["t"][0] + sum(x["depth_mm"] - x["length_mm"] for x in (run[0], run[-1])),
+                    opens=run[0]["axis"] if b == "open" and a != "open" else -run[0]["axis"] if a == "open" and b != "open" else None)
+    out = []
+    for run in runs:
+        t = (run[0]["t"][0], run[-1]["t"][1])
+        out.append(run[0] if len(run) == 1 else _Hole({**{k: run[0][k] for k in ("d_mm", "axis", "p")}, "point": run[0]["p"] + run[0]["axis"] * sum(t) / 2, "length_mm": t[1] - t[0], "t": t,
+                                                       "faces": [x for h in run for x in h["faces"]], "dress": [x for h in run for x in h["dress"]]}, lambda run=run: ends(run)))
+    return out
+
+
+def _past(p, f):
+    """how far point p lies beyond the ends of f, measured along f's axis (0: beside it, or f has no ends)"""
+    return max(f["t"][0] - float(p @ f["axis"]), float(p @ f["axis"]) - f["t"][1], 0.0) if "t" in f else 0.0
 
 
 def _dir(v, what):
@@ -296,7 +344,7 @@ def _count_at(q, pool, tol, want_pts):
     left, got, miss = list(pool), [], []
     for p in want_pts:
         d = [np.linalg.norm((p - f["p"]) - ((p - f["p"]) @ f["axis"]) * f["axis"]) for f in left]
-        k = int(np.argmin(d)) if d else -1
+        k = min(range(len(d)), key=lambda i: (d[i] > tol, _past(p, left[i]), d[i])) if d else -1          # of two on one axis, the one the point lies in
         if k >= 0 and d[k] <= tol:
             got.append(left.pop(k))
         else:
@@ -355,9 +403,12 @@ def _one(q, shape, m, found):
         return abs(v - w) <= float(q.get("tol_pct", 0.1)) / 100 * abs(w), w, round(v, 4), []
     if t == "bodies":
         return m["bodies"] == q["count"], q["count"], m["bodies"], []
+    if t == "holes" and "joined" not in q:             # a hole drilled through a crossing bore is two cylinders and one hole: the drawing may count it either way
+        first = _one({**q, "joined": False}, shape, m, found)
+        return first if first[0] or len(_joined(m)) == len(m["holes"]) else max(_one({**q, "joined": True}, shape, m, found), first, key=lambda r: r[0])
     if t in ("holes", "bosses", "slots"):
         td = float(_tol(q, TOL_D, q["d_mm"] if t != "slots" else q["width_mm"]))
-        pool = [f for f in m[t] if (abs(f["d_mm"] - q["d_mm"]) <= td if t != "slots" else abs(f["width_mm"] - q["width_mm"]) <= td and abs(f["length_mm"] - q["length_mm"]) <= _tol(q, TOL, q["length_mm"]))]
+        pool = [f for f in (_joined(m) if q.get("joined") else m[t]) if (abs(f["d_mm"] - q["d_mm"]) <= td if t != "slots" else abs(f["width_mm"] - q["width_mm"]) <= td and abs(f["length_mm"] - q["length_mm"]) <= _tol(q, TOL, q["length_mm"]))]
         if "axis" in q:
             a = _dir(q["axis"], "axis")
             pool = [f for f in pool if np.linalg.norm(np.cross(a, f["axis"])) <= math.sin(math.radians(ANG))]
@@ -372,13 +423,29 @@ def _one(q, shape, m, found):
         got, why = _count_at(q, pool, tol, pts)
         wrong = [f"{_say(f)}: {', '.join(b)}" for f in got for b in [_bad_ends(q, f)] if b]
         out = {"found": [_say(f) for f in got]}
+        notes = []
+        for p, f in zip(pts or [], got if not why else []):           # where along its own axis: nothing used to look at it, and a shaft turned end for end passed
+            s, (t0, t1) = float(p @ f["axis"]), f.get("t", (0.0, 0.0))
+            if t == "bosses" and _past(p, f) > tol and s != 0:
+                wrong.append(f"{_say(f)}: runs from {t0:.3f} to {t1:.3f} along its axis, and the stated point is at {s:.3f}; state a point inside its length")
+            elif _past(p, f) > tol:                           # a boss stated at exactly 0 along its axis is taken as "on this axis": drawings give [x, y] and the third number is filled in
+                notes.append(f"stated at {s:.3f} along its axis, and the {'hole' if t == 'holes' else t[:-2] if t == 'bosses' else 'slot'} runs from {t0:.3f} to {t1:.3f}: that reads as a point on the axis only, so where it lies along it was not checked")
+            elif t == "bosses" and min(abs(s - t0), abs(s - t1), abs(s - (t0 + t1) / 2)) > tol:
+                notes.append(f"the stated point lies inside the length {t0:.3f} to {t1:.3f} but is neither its middle nor an end, so a shift along the axis would not be seen")
+        for f in got if t == "holes" and q.get("through") is True else []:
+            g = next((g for g in _joined(m) if set(f["faces"]) <= set(g["faces"])), f)
+            into = [c for c in (_bore_at(m, g, e) for e in g["t"]) if c is not None]
+            if into:
+                notes.append(f"stated through: {_say(g)} opens into the {into[0]['d_mm']:.3f} bore and goes no further on that side; whether that is the hole meant was not checked")
+        if notes:
+            out["not_checked"] = "; ".join(notes)
         if why:
             out["missing"] = why
         if wrong:
             out["wrong"] = wrong
         if pts is None:
             out["note"] = "position not stated, so not checked"
-        return not why and not wrong, {k: v for k, v in q.items() if k not in ("type", "id")}, out, got
+        return not why and not wrong, {k: v for k, v in q.items() if k not in ("type", "id", "joined")}, out, got
     if t == "radius":
         got = [f for f in m["radii"] if abs(f["r_mm"] - q["r_mm"]) <= _tol(q, TOL_D, q["r_mm"]) and q.get("kind", f["kind"]) == f["kind"]]
         return len(got) == q["count"] if "count" in q else bool(got), {k: q[k] for k in ("r_mm", "kind", "count") if k in q}, len(got), got
@@ -412,12 +479,18 @@ def _one(q, shape, m, found):
             return False, q["t_mm"], f"no material at {q['at']}", []
         th = min([x for x in w if x > 0]) - max([x for x in w if x < 0])
         return bool(abs(th - q["t_mm"]) <= _tol(q, TOL, q["t_mm"])), q["t_mm"], round(th, 4), []
+    if t == "dimension":
+        from .stated_dims import Part, dimension
+        part = m.setdefault("_part", None) or m.update(_part=Part(shape)) or m["_part"]
+        ok, want, got, faces = dimension(part, q, _dir)
+        return ok, want, got, [{"faces": faces}]
     if t == "symmetry":
         from build123d import Plane, mirror
         n = _dir(q["plane"], "plane")
         c = n * float(q["offset_mm"]) if "offset_mm" in q else (lo + hi) / 2
         both = mirror(shape, about=Plane(origin=tuple(c), z_dir=tuple(n))) & shape
-        off = 1.0 - (both.volume if both is not None and not isinstance(both, list) else sum(s.volume for s in both or [])) / m["volume_mm3"]
+        parts = [] if both is None else both if isinstance(both, list) else [both]
+        off = 1.0 - sum(volume(s, 1e-6)[0] for s in parts) / volume(shape, 1e-6)[0]
         return abs(off) <= 1e-5, "0 of the volume outside its mirror image", f"{off:.3e} of the volume outside its mirror image", []
     raise AssertionError(t)
 
@@ -429,7 +502,7 @@ def _same(f, g):
         else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
 
 
-def check(shape, requirements, known=None):
+def check(shape, requirements, known=None, sheet=None, left_out=None):
     """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
     known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
     if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
@@ -438,11 +511,12 @@ def check(shape, requirements, known=None):
     for i, q in enumerate(requirements):
         q = _inch(q)
         q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
-        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage"):
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed"):
             raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
         ids.add(q["id"])
         qs.append(q)
     m = measure(shape)
+    m["volume_mm3"] = volume(shape, 1e-5 if any(q.get("type") == "volume" for q in qs) else 1e-4)[0]        # OpenCascade's own `.volume` is off by up to 7 % on B-spline parts
     checks, found, claimed = {}, {}, set()
     checks["valid_solid"] = {"pass": m["valid"] and m["bodies"] >= 1 and m["volume_mm3"] > 0, "valid": m["valid"], "bodies": m["bodies"]}
     for q in sorted(qs, key=lambda q: q.get("type") == "distance"):       # distances last: they use what the others found
@@ -461,7 +535,11 @@ def check(shape, requirements, known=None):
             raise BadJob(f"requirement {q['id']}: {e}")
         found[q["id"]] = feats
         claimed |= {n for f in feats for n in f["faces"] + f.get("dress", [])}
-        checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got}
+        note = got.pop("not_checked", None) if isinstance(got, dict) else None
+        checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got, **({"not_checked": note} if note else {})}
+    if sheet is not None:
+        from .stated_dims import against_sheet
+        checks["sheet_dimensions_listed"] = against_sheet(sheet, [q for q in qs if q.get("type") == "dimension" and "value" in q], left_out or {})
     extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
              if not set(f["faces"]) & claimed and not any(_same(f, g) for g in (known or {}).get(k, []))]
     if m["bodies"] > 1 and not any(q.get("type") == "bodies" for q in qs):
@@ -481,9 +559,9 @@ def check(shape, requirements, known=None):
                                            "radii_mm": sorted({(round(f["r_mm"], 4), f["kind"]) for f in m["radii"]})}}
 
 
-def check_file(path, requirements, out, name="part_check.json"):
+def check_file(path, requirements, out, name="part_check.json", **more):
     """re-read a written STEP, check it, write the report. Returns (checks, report path, measured)"""
-    r = check(read_step(path), requirements)
+    r = check(read_step(path), requirements, **more)
     f = os.path.join(out, name)
     with open(f, "w") as fh:
         json.dump(r, fh, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x))
@@ -501,11 +579,13 @@ def step_path(job, verb):
 
 
 def part_check(job, out, log, **opts):
-    """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file;
+    """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
     an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
-    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name"))
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out"))
     if odd:
-        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements")
-    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out)
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out")
+    f = job.get("sheet")
+    f = f if f is None or os.path.isabs(str(f)) else os.path.join(job.get("_dir", "."), str(f))
+    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out, sheet=f, left_out=job.get("left_out"))
     log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
     return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}
