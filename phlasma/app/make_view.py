@@ -96,8 +96,9 @@ def _mm3(v):
 
 
 def _mm(v):
+    from ..cad.sheet import _plain          # the same rounding as on the drawing
     from .words import exact
-    return f"{exact(round(v, 2))} mm"
+    return f"{exact(float(_plain(v, 2)))} mm"
 
 
 def _off(r, ask="where it was asked"):

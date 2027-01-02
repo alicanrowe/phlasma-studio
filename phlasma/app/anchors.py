@@ -68,7 +68,7 @@ def spring(job, s, n, parts):
     dims = [dim("free", "Free length", L0, (-R, 0, 0), (-R, 0, L0), (-g, 0, 0)), dim("squeeze", "Squeezed by", y, (R, 0, L0 - y), (R, 0, L0), (g, 0, 0), "deflection_mm"),
             dim("outside", "Outside", D + d, (-R, 0, L0), (R, 0, L0), (0, 0, g), kind="diameter"), dim("hole", "Hole it must fit", hole, (-hole / 2, 0, L0), (hole / 2, 0, L0), (0, 0, 2.2 * g), "max_od_mm", kind="diameter"),
             dim("inside", "Inside", D - d, (-(D - d) / 2, 0, 0), ((D - d) / 2, 0, 0), (0, 0, -g), kind="diameter"), dim("wire", "Wire", d, (R - d, 0, 0), (R, 0, 0), (0, 0, -2.2 * g), kind="diameter")]
-    return dims, [res("Wire", d, "mm"), res("Coils in all", s["total_coils"]), res("Coils that move", s["active_coils"]), res("Length under the load", L0 - y, "mm"), res("Stiffness", s["rate_n_per_mm"], "N/mm"), res("Length when shut", s["solid_length_mm"], "mm"), res("Force when shut", s["force_at_solid_n"], "N")]
+    return dims, [res("Wire", d, "mm"), res("Coils", f"{s['total_coils']:g} in all, {s['active_coils']:g} that move"), res("Length under the load", L0 - y, "mm"), res("Stiffness", s["rate_n_per_mm"], "N/mm"), res("Length when shut", s["solid_length_mm"], "mm"), res("Force when shut", s["force_at_solid_n"], "N")]
 
 
 def shaft_bearing(job, s, n, parts):

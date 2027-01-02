@@ -30,7 +30,8 @@ def material(key):
 
 
 def _mm(v):
-    return f"{float(v):.2f}".rstrip("0").rstrip(".")
+    from ..cad.sheet import _plain          # the same rounding as on the drawing
+    return _plain(v, 2)
 
 
 def _n(n, one):

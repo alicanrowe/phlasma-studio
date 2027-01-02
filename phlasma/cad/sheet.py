@@ -64,16 +64,26 @@ def _told(text):
 def _plain(v, n):
     """at most n decimals, no trailing zeros; a half goes up, so that 22.225 is 22.23 wherever it is printed and whatever its last bit says"""
     v = float(v)
-    return f"{math.copysign(math.floor(abs(v) * 10 ** n + 0.5 + 1e-6), v) / 10 ** n + 0.0:.{n}f}".rstrip("0").rstrip(".")
+    t = f"{math.copysign(math.floor(abs(v) * 10 ** n + 0.5 + 1e-6), v) / 10 ** n + 0.0:.{n}f}"
+    return t.rstrip("0").rstrip(".") if n else t
+
+
+def _in(v):
+    """millimetres as inches: three decimals, or four where a sixteenth needs them"""
+    i = float(v) / 25.4
+    return _plain(i, 4 if abs(i * 16 - round(i * 16)) < 1e-3 else 3)
+
+
+def long(v):
+    """a size with its unit, for a table or a sentence"""
+    mm = f"{_plain(v, 2)} mm"
+    return f"{_in(v)} in [{mm}]" if _inch() else mm
 
 
 def size(v):
-    """a size as a shop writes it: no trailing zeros, at most two decimals; "12 [304.8]" on a sheet in inches, which has three decimals, or four where a sixteenth needs them"""
+    """a size as a shop writes it: no trailing zeros, at most two decimals; "12 [304.8]" on a sheet in inches"""
     mm = _plain(v, 2)
-    if not _inch():
-        return mm
-    i = float(v) / 25.4
-    return f"{_plain(i, 4 if abs(i * 16 - round(i * 16)) < 1e-3 else 3)} [{mm}]"
+    return f"{_in(v)} [{mm}]" if _inch() else mm
 
 
 def both(text):
@@ -83,7 +93,7 @@ def both(text):
 
     def one(m):
         v = [float(x) for x in re.split(r" ?[x\u00d7] ?", m[1])]
-        return " x ".join(_plain(x / 25.4, 3 if x < 254 else 2) for x in v) + f" in [{m[1]} mm]"
+        return " x ".join(_in(x) for x in v) + f" in [{m[1]} mm]"
     return re.sub(r"(?<![A-Za-z0-9_.\[])(\d+(?:\.\d+)?(?: ?[x\u00d7] ?\d+(?:\.\d+)?)*) mm\b(?![\u00b2\u00b3])", one, str(text))
 
 

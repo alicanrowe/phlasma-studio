@@ -111,6 +111,15 @@ def spring_lines(d, D, Na, L):
     return [[(lo[0] + (a - 1) / k, hi[2] - (b - 1) / k), (lo[0] + (c - 1) / k, hi[2] - (e - 1) / k)] for a, b, c, e in (map(float, m.split()) for m in re.findall(r"M([\d.]+ [\d.]+ [\d.]+ [\d.]+)", svg))]
 
 
+LBF = 4.4482216152605          # N in a pound-force, exact by definition (app/units.py)
+
+
+def _push(n, per=""):
+    """a force as the sheet says it, or a rate where `per` is "/": in pound-forces with newtons in brackets on a sheet in inches"""
+    told = f"{n:.3g} N/mm" if per else f"{S._plain(n, 1 if n < 100 else 0)} N"
+    return (f"{n * 25.4 / LBF:.3g} lbf/in [{told}]" if per else f"{n / LBF:.3g} lbf [{told}]") if S._inch() else told
+
+
 def spring_sheet(q, out, solid):
     """the sheet of a compression spring from its summary (spring.json): free, at its load, and shut. -> the sheet's report"""
     req = q["requirements"]
@@ -119,7 +128,7 @@ def spring_sheet(q, out, solid):
     R, L1, tol = (D + d) / 2, L0 - y, float(req.get("rate_tolerance", 0.10))
     fig = S.size
     views = []
-    for name, L, side in (("Free", L0, "left"), (f"Pushing {F:g} N", L1, "left"), (f"Shut, {q['force_at_solid_n']:.0f} N", Ls, "left")):
+    for name, L, side in (("Free", L0, "left"), (f"Pushing {_push(F)}", L1, "left"), (f"Shut, {_push(q['force_at_solid_n'])}", Ls, "left")):
         v = _view(name, spring_lines(d, D, Na, L))
         v.axes = [(0, v.b[1], 0, v.b[3])]
         v.sizes = [("v", 0.0, L, fig(L), {"side": side})]
@@ -127,11 +136,11 @@ def spring_sheet(q, out, solid):
     views[0].sizes += [("h", -R, R, "\u00d8" + fig(2 * R), {"side": "top"})]
     z = d + (L0 - 2 * d) / Na * math.floor(Na / 2)          # where the wire stands out at the right, half way up
     views[0].notes = [(f"wire \u00d8{fig(d)}", [(R, z, 1.0, 0.0)])]
-    rows = [("Wire", f"\u00d8{S._plain(d, 2)} mm, music wire, ASTM A228"), ("Outside diameter", f"{S._plain(2 * R, 2)} mm"), ("Middle of the wire", f"{S._plain(D, 2)} mm across"), ("Inside diameter", f"{S._plain(D - d, 2)} mm"),
-            ("Coils that move", f"{Na:g}"), ("Coils in all", f"{Nt:g}"), ("Ends", "closed and ground flat"), ("Free length", f"{S._plain(L0, 2)} mm, for reference"),
-            ("Rate", f"{q['rate_n_per_mm']:.3g} N/mm"), ("Load", f"{F:g} N \u00b1 {100 * tol:g} % at {S._plain(L1, 2)} mm"), ("Shut length", f"{S._plain(Ls, 2)} mm at most"), ("Force when shut", f"{q['force_at_solid_n']:.0f} N"), ("Goes in a hole of", f"{float(req['max_od_mm']):g} mm"),
-            *([("Goes over a rod of", f"{float(req['min_id_mm']):g} mm")] if float(req.get("min_id_mm") or 0) else []), ("Wound", "either hand")]
-    meta = {"part": req.get("title") or "Compression spring", "material": "Music wire, ASTM A228", "thickness": f"{S._plain(d, 2)} mm wire", "quantity": "1 piece", "place": 1,
+    rows = [("Wire", f"\u00d8{S.long(d)}, music wire, ASTM A228"), ("Outside diameter", f"{S.long(2 * R)}"), ("Middle of the wire", f"{S.long(D)} across"), ("Inside diameter", f"{S.long(D - d)}"),
+            ("Coils that move", f"{Na:g}"), ("Coils in all", f"{Nt:g}"), ("Ends", "closed and ground flat"), ("Free length", f"{S.long(L0)}, for reference"),
+            ("Rate", _push(q["rate_n_per_mm"], "/")), ("Load", f"{_push(F)} \u00b1 {100 * tol:g} % at {S.long(L1)}"), ("Shut length", f"{S.long(Ls)} at most"), ("Force when shut", _push(q["force_at_solid_n"])), ("Goes in a hole of", f"{S.long(req['max_od_mm'])}"),
+            *([("Goes over a rod of", f"{S.long(req['min_id_mm'])}")] if float(req.get("min_id_mm") or 0) else []), ("Wound", "either hand")]
+    meta = {"part": req.get("title") or "Compression spring", "material": "Music wire, ASTM A228", "thickness": f"{S.long(d)} wire", "quantity": "1 piece", "place": 1,
             "only": ["The length under load decides: the maker may change the free length a little to reach it. Other sizes to EN 15800 grade 2, our choice. Not shot peened."]}
     return _page(views, meta["part"], meta, rows, out, "spring", solid)
 
@@ -160,7 +169,7 @@ def key_sheet(q, out, solid):
     sec.axes = [(-ro, 0, ro, 0), (0, -ro, 0, ro)]
     sec.sizes = [("v", -r, r - t1, fig(d - t1), {"side": "left"}), ("v", -r, r + t2, fig(d + t2), {"side": "right"}), ("h", -r, r, "\u00d8" + fig(d), {"side": "bottom"}), ("h", -b / 2, b / 2, fig(b), {"side": "top"})]
     lim = lambda lo, hi: f"{S.limit(hi)} / {S.limit(lo)}"
-    mm = lambda v: f"{S._plain(v, 2)} mm"
+    mm = S.long
     rows = [("Key", f"{b:g} x {h:g} x {L:g} mm, square ends"), ("Seat in the shaft", f"{mm(b)} wide, N9: {lim(n0, n1)}"), ("", f"{mm(t1)} deep, +{over:g} mm / 0"), ("", f"{mm(d - t1)} left below the floor"), ("", f"{mm(L)} long, flat ends"),
             ("Seat in the hub", f"{mm(b)} wide, JS9: {lim(j0, j1)}"), ("", f"{mm(t2)} deep, +{over:g} mm / 0"), ("", f"{mm(d + t2)} across bore and seat"), ("", f"right through the {mm(hub)} hub"), ("Shaft and bore", mm(d)), ("Standard", "DIN 6885-1, loose fit")]
     meta = {"part": "Shaft key and its seats", "material": req.get("key_material", "1018_cold_drawn"), "thickness": f"{b:g} x {h:g} mm key steel", "quantity": "1 key", "place": 1, "finish": None,
