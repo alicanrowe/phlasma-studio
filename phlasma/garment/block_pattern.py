@@ -77,14 +77,14 @@ class Words(tuple):
     spots = ()
 
 
-# widths of the characters from space to ~, in thousandths of the type size: Adobe's Helvetica.afm (Core 14 AFM files, version 002.000), the font every PDF reader has
-AFM = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, *[556] * 10, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-       278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
+class Name(str):
+    """words set in the type for names (Space Grotesk); everything else is DM Sans, as in the window and on the drawings"""
 
 
 def wide(text, h):
-    """mm: how long a line of Helvetica is with figures about h tall (type size 1.35 h)"""
-    return sum(AFM[ord(c) - 32] if 32 <= ord(c) < 127 else 584 for c in text) * 1.35 * h / 1000.0
+    """mm: how long a line is with figures about h tall (type size 1.35 h)"""
+    from ..cad.sheet import width
+    return width(text, 1.35 * h, isinstance(text, Name))
 
 
 def marks(pieces, seams, unit="cm"):
@@ -154,6 +154,7 @@ def lines(p, sa, sheet, folds=(), edges=(), unit="cm"):
         L += [("NOTCH", c + np.array([[-4.0, 0], [4, 0]]), False), ("NOTCH", c + np.array([[0, -4.0], [0, 4]]), False)]
     w, tall = np.ptp(p.cut_line(sa), axis=0), np.ptp(p.outline()[:, 1]) > 90
     name, size = p.name[:1].upper() + p.name[1:], f"{_bare(w[0], unit)} x {cm(w[1], unit)} as cut"
+    name = Name(name)
     words = [name, f"Cut {p.cut} in {sheet}, grain along the arrow", f"Seam allowance {small(sa, unit)}, included" if sa else "No seam allowance", size] if tall else [name, f"Cut {p.cut} in {sheet}, {size}"]
     at, step = label_at(p), 11.0 if tall else 8.0
     W = [(t, at - [0, step * i], HEAD if not i else SMALL, None) for i, t in enumerate(words)]
@@ -209,19 +210,27 @@ def write_dxf(path, drawn, title):
 SVG = {"CUT": 'stroke-width="1"', "STITCH": 'stroke-width="0.6" stroke-dasharray="6 3" stroke="#555"', "FOLD": 'stroke-width="0.5" stroke-dasharray="1.5 2.5" stroke="#555"', "GRAIN": 'stroke-width="0.6"', "NOTCH": 'stroke-width="1"'}
 
 
+NAMED = 'font-family="Space Grotesk, DM Sans, sans-serif" font-weight="600"'
+
+
+def type_():
+    from ..cad.sheet import font_css
+    return font_css()
+
+
 def write_svg(path, drawn, title, width, used):
     """black on nothing, so that it prints on white paper and a cutter finds no background to cut; a browser paints the page white. One group for each layer"""
     def d(P, close):
         return "M" + " L".join(f"{x:.2f},{-y:.2f}" for x, y in P) + (" Z" if close else "")
     w, h = np.vstack([P + o for L, _, o in drawn for k, P, _ in L if k == "CUT"]).max(0)[0] + 40, used + 80
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}mm" height="{h:.0f}mm" viewBox="-20 -50 {w:.0f} {h:.0f}" fill="none" stroke="#000" font-family="DM Sans, Arial, sans-serif" style="background:#fff">', f"<title>{html.escape(title)}</title>"]
+    s = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}mm" height="{h:.0f}mm" viewBox="-20 -50 {w:.0f} {h:.0f}" fill="none" stroke="#000" font-family="DM Sans, Arial, sans-serif" style="background:#fff">', f"<style>{type_()}</style>", f"<title>{html.escape(title)}</title>"]
     for layer, look in SVG.items():
         s += [f'<g id="{layer}" {look}>', *(f'<path d="{d(P + o, close)}"/>' for L, _, o in drawn for k, P, close in L if k == layer), "</g>"]
-    s += ['<g id="TEXT" fill="#000" stroke="none">', f'<text x="0" y="-22" font-size="12">{html.escape(title)}</text>']
+    s += ['<g id="TEXT" fill="#000" stroke="none">', f'<text x="0" y="-22" font-size="12" {NAMED}>{html.escape(title)}</text>']
     for _, W, o in drawn:
         for t, at, size, turn in W:
             x, y = at[0] + o[0], -at[1] - o[1]
-            s.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{1.35 * size:.2f}"' + ("" if turn is None else f' text-anchor="middle" dy="0.35em" transform="rotate({-turn:.1f} {x:.1f} {y:.1f})"') + f">{html.escape(t)}</text>")
+            s.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{1.35 * size:.2f}"' + (" " + NAMED if isinstance(t, Name) else "") + ("" if turn is None else f' text-anchor="middle" dy="0.35em" transform="rotate({-turn:.1f} {x:.1f} {y:.1f})"') + f">{html.escape(t)}</text>")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(s) + "\n</g>\n</svg>\n")
 

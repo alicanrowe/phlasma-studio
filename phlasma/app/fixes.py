@@ -43,7 +43,7 @@ class _Judged(Exception):
 
 
 ROOM = 1.1          # a number that is moved to cure a part is moved until each strength has this much over what it needs, when it can be: a choice made here, as in the generators
-SHAPE = (r"wall beside the screw|arm wide enough|screw reaches|full opening|outside diameter|working force|contact ratio|do not overlap|tooth thickness|at least 17 teeth|face width|tooth ratio|enough metal under|"
+SHAPE = (r"wall beside the screw|arm wide enough|screw reaches|full opening|outside diameter|working force|contact ratio|do not overlap|play between the teeth|tooth thickness|at least 17 teeth|face width|tooth ratio|enough metal under|"
          r"bolt count|not longer than the hub|step resolution|self-lock|speed against the grease")          # rows about size and fit, where more than enough means nothing
 
 

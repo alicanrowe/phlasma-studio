@@ -53,7 +53,7 @@ def _sold(thickness, material):
     return t if _metal(material) != "aluminium" else next((p for p in PLATE if p >= t - 1e-6), t)
 
 
-def stock(shape, material, thickness=None):
+def stock(shape, material, thickness=None, rho=None):
     """{"shape", "say", "kg"} of the piece of metal a part is cut from: plate when it has a thickness, bar when it is turned, else a block"""
     from .drawing import holes
     from .materials import MATERIALS
@@ -61,14 +61,14 @@ def stock(shape, material, thickness=None):
     hs = holes(shape)
     bb = shape.bounding_box()
     ext = [bb.size.X, bb.size.Y, bb.size.Z]
-    rho = MATERIALS[material]["rho"] if material in MATERIALS else DENSITY.get(str(material))
+    rho = rho if rho else MATERIALS[material]["rho"] if material in MATERIALS else DENSITY.get(str(material))
     kg = lambda mm3: round(mm3 * 1e-9 * rho, 3) if rho else None
     if thickness:
         k = min(range(3), key=lambda i: abs(ext[i] - float(thickness)))
         w, h = sorted((e for i, e in enumerate(ext) if i != k), reverse=True)
         t, sold = float(thickness), _sold(thickness, material)
         w, h = math.ceil(w + 2 * SPARE - 1e-6), math.ceil(h + 2 * SPARE - 1e-6)
-        return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"That includes {SPARE:g} mm to spare all round for cutting, our choice."}
+        return {"shape": "plate", "say": f"{fig(sold)} mm thick, {w} x {h} mm", "kg": kg(w * h * sold), "spare": (f"Mill it down to {fig(t)} mm. " if sold > t else "") + f"The size includes {SPARE:g} mm to spare all round for cutting, our choice."}
     for i in range(3):
         o = [j for j in range(3) if j != i]
         D = max(ext[j] for j in o)
@@ -77,7 +77,7 @@ def stock(shape, material, thickness=None):
             L = math.ceil(ext[i] + FACING)
             return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
-    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"That includes {FACING:g} mm on each size for facing, our choice."}
+    return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
 
 def item(name, qty, spec, note=""):
@@ -203,8 +203,9 @@ def cut_file(path, loops):
     return path
 
 
-def hole_marks(path, solid, normal="z"):
-    """the holes of a plate on two more layers of its cutting file, where nothing is cut: DRILL (a circle at the drill's size) and CENTRE (a cross to punch, or the line of a hole that runs in from an edge)"""
+def hole_marks(path, solid, to, normal="z"):
+    """a second file beside a plate's cutting file, for marking out: its outline with the holes on DRILL (a circle at the drill's size) and CENTRE (a cross to punch, or the
+    line of a hole that runs in from an edge). The cutting file itself holds nothing but what is cut"""
     import ezdxf
     from .drawing import holes
     doc, k = ezdxf.readfile(path), "xyz".index(normal)
@@ -226,7 +227,7 @@ def hole_marks(path, solid, normal="z"):
         msp.add_circle((x, y), d / 2, dxfattribs={"layer": "DRILL"})
         c = max(1.5, d / 2 + 1)
         msp.add_line((x - c, y), (x + c, y), dxfattribs={"layer": "CENTRE"}), msp.add_line((x, y - c), (x, y + c), dxfattribs={"layer": "CENTRE"})
-    doc.saveas(path)
+    doc.saveas(to)
     return n + len(seen)
 
 

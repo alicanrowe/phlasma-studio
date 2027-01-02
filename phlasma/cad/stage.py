@@ -268,7 +268,8 @@ def stage(job, out, log, **opts):
         r = VB.sketch(sk, os.path.join(out, "cut", pn), log)
         files[f"{pn}_cut_dxf"] = r["outputs"].get("profile_dxf")
         if files[f"{pn}_cut_dxf"]:
-            DL.hole_marks(files[f"{pn}_cut_dxf"], built[pn]["solid"])
+            files[f"{pn}_holes_dxf"] = os.path.join(out, f"{pn}.holes.dxf")
+            DL.hole_marks(files[f"{pn}_cut_dxf"], built[pn]["solid"], files[f"{pn}_holes_dxf"])
     for pn, (name, make, many, info, dims, thick) in SP.made(lay).items():
         f, _ = DL.part(out, pn, make(), name, dims, info=info, log=log, material="6061_T6", quantity=many, **({"thickness": thick} if thick else {}))
         files.update(f)
@@ -301,7 +302,8 @@ def _say(lay):
     """what to do to each plate, for its drawing"""
     x, y, p = lay["x"], lay["y"], lay["plates"]
     b = SP.BRACKET[y["frame"]]
-    low = lambda a, g: f"Tap M3 through: {len(g['rail'])} for the {a} rails. Tap M4 through: 4 for the screw supports, 4 for the motor bracket."
+    how = lambda d, plate: (lambda t: f"{t[0]:g} mm of full thread in holes drilled {t[1]:g} deep" if t else "through")(SP.threaded(d, plate))
+    low = lambda a, g: f"Tap M3, {how(3, g['t_low'])}: {len(g['rail'])} for the {a} rails. Tap M4, {how(4, g['t_low'])}: 4 for the screw supports. Tap M4, through: 4 for the motor bracket."
     up = lambda a, g: f"For the {a} blocks: 16 holes {SP.CLEAR[3]:g}, counterbored {SP.BORE[3]:g} by {g['sink']:g} deep. For the nut bracket: 2 holes {SP.CLEAR[4]:g}, counterbored {SP.BORE[4]:g} by 4.4 deep."
     base = low("Y", y) + f" For the bars: 6 holes {SP.CLEAR[5]:g}, counterbored {SP.BORE[5]:g} by 5.7 deep." + (f" Mill the motor bracket's seat in the underside: {b['wide'] + 2:g} wide on the centre line, {b['foot'] - b['gap'] + 1:g} in from the motor's edge, {p['bt'] - SP.SEAT:g} deep." if p["bt"] > SP.SEAT else "")
     return {"base": base, "ycar": low("X", x) + " " + up("Y", y), "xcar": up("X", x)}

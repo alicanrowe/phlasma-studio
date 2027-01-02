@@ -142,6 +142,8 @@ def told(r, N):
     m = re.match(r"delivered (\w+) file: (.*)$", name)
     if m:
         return {**yes("Files are the part that was checked", "Is every file the same part that was checked?", say="Each STEP, STL and DXF file is opened again after it is written. Its size and volume are compared with the part that was checked."), "one": True}
+    if name.startswith("drawing: faces"):
+        return yes("Drawing gives every size", "Can the part be made from the drawing alone?", say="The finished drawing is read back. Every face, hole and rounded corner of the model must follow from the sizes printed on it.")
     if name.startswith("drawing"):
         return yes("Drawing matches the part", "Do the sizes on the drawing match the part?", say="The overall sizes on the drawing are compared with the finished model.")
     m = re.match(r"feature (\d+): (\w+)$", name)

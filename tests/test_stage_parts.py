@@ -45,3 +45,21 @@ def test_the_shopping_list_names_the_brackets_and_their_makers():
     said = " ".join(str(r) for r in SP.buy(lay, chosen))
     for what in ("2266", "2258", "KSTM-08", "MCL-8-F", "FCMR19", M17, M23):
         assert what in said, what
+
+
+def test_threads_in_a_thick_plate_stop_where_the_sheet_says():
+    """2 d of thread in aluminium: nord-lock.com/insights/bolting-tips/2015/the-experts-thread-engagement-in-a-tapped-hole; a form C tap, for blind holes, needs 2 to 3 pitches more: voelkel.com/en/blog/form-b-or-form-c-machine-taps"""
+    from phlasma.cad.sheet import COARSE, full_thread
+    lay, plates = made(200, 150, (M17, M17), ("MGN9C", "MGN9C"))
+    cut = {c["id"]: c for c in SP.cuts(lay)["base"]}
+    for hole, d, n in (("y_rail_holes", 3, 30), ("y_support_holes", 4, 4)):
+        full, deep = SP.threaded(d, 20)
+        assert 2 * d <= full <= 3 * d and deep >= full + 3 * COARSE[d] and deep < 20
+        assert cut[hole]["depth"] == deep and cut[hole]["z0"] + deep == 20 and len(cut[hole]["at"]) == n
+        assert full_thread(f"M{d}", deep) == full          # what the drawing prints
+        longest = max(q["L"] + q["at"][2] * -1 for q in SP.screws("y", lay["y"]) if q["set"] == hole.split("_")[1] + "_screws" and q["dir"] == (0, 0, -1))
+        assert d <= longest <= full          # and every screw ends inside the full thread
+    assert SP.threaded(3, 12) is None and all(c["depth"] is None for c in SP.cuts(lay)["ycar"] if c["id"] == "x_rail_holes")
+    bottom = [f for f in plates["base"].faces() if abs(f.center().Z) < 1e-6]
+    assert sum(abs(e.radius - SP.TAP[3] / 2) < 1e-6 for f in bottom for e in f.edges() if str(e.geom_type).endswith("CIRCLE")) == 0
+    assert any("11 mm for 9 mm of full thread" in t and "15 mm for 12 mm" in t for t in SP.todo(lay))

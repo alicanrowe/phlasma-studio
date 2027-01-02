@@ -380,7 +380,8 @@ def clamp(job, out, log, **opts):
     os.makedirs(os.path.join(out, "cut"), exist_ok=True)
     skr = VB.sketch(sk, os.path.join(out, "cut"), log)
     files.update({f"cut_{k_}": v for k_, v in skr["outputs"].items() if k_.startswith("profile")})
-    DL.hole_marks(files["cut_profile_dxf"], built["frame"]["solid"])
+    files["frame_holes_dxf"] = os.path.join(out, "frame.holes.dxf")
+    DL.hole_marks(files["cut_profile_dxf"], built["frame"]["solid"], files["frame_holes_dxf"])
     files.update(DL.lists(out, [
         DL.item(f"Threaded rod M{d:g}, class 8.8", 1, f"M{d:g} x {pitch:g}, {Ls:g} mm long", "For the screw. Plain rod is often class 4.8, which is not strong enough here."),
         DL.item(f"Set screw M{k['gs']:g}", 1, f"ISO 4026, M{k['gs']:g} x {max(3, round(k['pad_d'] / 2 - d / 2)):g}, flat point", "Sits in the pad and runs in the screw's groove."),
