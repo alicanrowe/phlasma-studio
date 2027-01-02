@@ -21,6 +21,8 @@ import re
 
 import numpy as np
 
+from ..core.jobs import BadJob
+
 SCHEMA_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
 MATERIAL_RGB = {
     "aluminium": (0.72, 0.74, 0.77), "aluminum": (0.72, 0.74, 0.77), "steel": (0.45, 0.47, 0.50),
@@ -376,7 +378,7 @@ def read_assembly(path):
     for f in (r.SetNameMode, r.SetColorMode, r.SetPropsMode, r.SetMatMode, r.SetMetaMode, r.SetGDTMode):
         f(True)
     if not str(r.ReadFile(path)).endswith("RetDone"):
-        raise ValueError(f"cannot read STEP: {path}")
+        raise BadJob(f"cannot read STEP (cut short, or not a STEP file): {path}")
     if not r.Transfer(doc):
         raise ValueError(f"STEP transfer failed: {path}")
     main = doc.Main()
@@ -517,7 +519,7 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
     bad = [n for n in names if not n or n == "unnamed" or _BAD_NAME.search(n) or len(n) > 64 or not n.isascii()]
     res["names"] = {"pass": not bad and len(set(names)) == len(names), "bad": bad[:10],
                     "duplicates": sorted({n for n in names if names.count(n) > 1})[:10]}
-    inval, empty, tols = [], [], []
+    inval, empty, tols, open_ = [], [], [], []
     tolr = ShapeAnalysis_ShapeTolerance()
     for p in ps:
         sh = p["shape"]
@@ -525,8 +527,10 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
             inval.append(p["name"])
         if _shape_props(sh)["volume_mm3"] <= 0:
             empty.append(p["name"])
+        if not sh.solids():
+            open_.append(p["name"])
         tols.append(tolr.Tolerance(sh.wrapped, 1))      # 1 = max tolerance
-    res["solids"] = {"pass": not inval and not empty, "invalid": inval[:10], "no_volume": empty[:10]}
+    res["solids"] = {"pass": not inval and not empty and not open_, "invalid": inval[:10], "no_volume": empty[:10], "no_solid": open_[:10]}
     res["tolerance"] = {"pass": True, "advisory": True, "max_mm": round(max(tols or [0.0]), 7), "nx_default_mm": nx_tol_mm,
                         "over_nx_default": [p["name"] for p, t in zip(ps, tols) if t > nx_tol_mm][:10],
                         "note": "NX sews to a distance tolerance (default about 0.01 mm metric); edges looser than that can import as sheets"}
@@ -549,6 +553,8 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
     rig = [p["name"] for p in ps if abs(np.linalg.det(p["M"][:3, :3]) - 1.0) > 1e-6]
     res["placements"] = {"pass": not rig, "non_rigid": rig[:10]}
     side = os.path.splitext(path)[0] + ".nx.json"
+    if source_parts is None and os.path.exists(side):
+        res["sidecar"] = _against_sidecar(ps, side, vol_tol, nx_tol_mm)
     if joints is None and os.path.exists(side):
         try:
             sd = json.load(open(side))
@@ -581,6 +587,25 @@ def check_step(path, source_parts=None, joints=None, mates=(), vol_tol=5e-3, pos
         colour = [p["name"] for p in ps if p["color"] is None]
         res["colors"] = {"pass": not colour, "uncoloured": colour[:10]}
     return _finish(res)
+
+
+def _against_sidecar(ps, side, vol_tol, pos_tol_mm):
+    """the STEP against the values written next to it when it was exported: the same parts, each with its volume and its place"""
+    try:
+        want = {q["name"]: q for q in json.load(open(side)).get("parts", [])}
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return {"pass": False, "why": f"{os.path.basename(side)} cannot be read: {e}"}
+    got = {p["name"]: p for p in ps}
+    moved, resized = [], []
+    for n in sorted(set(want) & set(got)):
+        M, W = np.asarray(got[n]["M"], float), np.asarray(want[n].get("world_M", got[n]["M"]), float)
+        if np.abs(M[:3, 3] - W[:3, 3]).max() > pos_tol_mm or np.abs(M[:3, :3] - W[:3, :3]).max() > 1e-4:
+            moved.append({"name": n, "off_mm": round(float(np.linalg.norm(M[:3, 3] - W[:3, 3])), 4)})
+        v, w = _shape_props(got[n]["shape"])["volume_mm3"], float(want[n].get("volume_mm3", 0.0))
+        if w > 0 and abs(v - w) > vol_tol * w:
+            resized.append({"name": n, "volume_mm3": round(v, 3), "recorded_mm3": round(w, 3)})
+    gone, extra = sorted(set(want) - set(got)), sorted(set(got) - set(want))
+    return {"pass": not (moved or resized or gone or extra), "moved": moved[:10], "resized": resized[:10], "missing_in_file": gone[:10], "not_recorded": extra[:10]}
 
 
 def _loc_from(M):

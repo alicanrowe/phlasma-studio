@@ -11,7 +11,11 @@ parallel-axis revolutes in 3D is, so Grubler says -2 and the measured mobility i
 named, as in the sketch solver.
 Limits: rigid bodies, local solver (one assembly branch from the starting pose), no contact or clearance. Joint limits are reported
 as violations along a sweep, not enforced as inequalities."""
+import copy
+import hashlib
+import json
 import math
+
 import numpy as np
 from .constraints import Sketch, TOL
 
@@ -31,6 +35,13 @@ def _rot(rv):
 def _unit(v):
     v = np.asarray(v, float)
     return v / np.linalg.norm(v)
+
+
+def _cross(a, b):
+    """np.cross for two 3-vectors: the same products and differences, without its axis handling (the residuals call this hundreds of thousands of times)"""
+    a0, a1, a2 = a.tolist()
+    b0, b1, b2 = b.tolist()
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
 
 
 def _perp(d):
@@ -121,13 +132,12 @@ class Assembly(Sketch):
     def coaxial(self, b1, a1, b2, a2, name=None):
         p1, d1 = self._f(b1, a1, "axis")
         p2, d2 = self._f(b2, a2, "axis")
-        u, w = _perp(d2)
+        uw = np.column_stack(_perp(d2))
 
-        def f(v):
-            D1, D2 = self._wd(v, b1, d1), self._wd(v, b2, d2)
-            U, W = self._wd(v, b2, u), self._wd(v, b2, w)
-            dp = self._wp(v, b1, p1) - self._wp(v, b2, p2)
-            return [float(np.dot(D1, U)), float(np.dot(D1, W)), float(np.dot(dp, U)), float(np.dot(dp, W))]
+        def f(v):          # asked for thousands of times per solve: both sideways directions in one product
+            (t1, R1), (t2, R2) = self._T(v, b1), self._T(v, b2)
+            UW = R2 @ uw
+            return [*((R1 @ d1) @ UW).tolist(), *((t1 + R1 @ p1 - t2 - R2 @ p2) @ UW).tolist()]
         return self._row("coaxial", [b1, a1, b2, a2], f, 4, name)
 
     def axial_stop(self, b1, a1, b2, a2, offset=0.0, name=None):
@@ -145,7 +155,7 @@ class Assembly(Sketch):
 
         def raw(v):
             a, b = self._wd(v, b1, u1), self._wd(v, b2, u2)
-            return math.atan2(float(np.dot(np.cross(b, a), self._wd(v, b2, d2))), float(np.dot(a, b)))
+            return math.atan2(float(np.dot(_cross(b, a), self._wd(v, b2, d2))), float(np.dot(a, b)))
         ref = raw(self.x)   # the angle the bodies are built at is the locked one (local bases differ when the axes differ)
         return self._row("roll_lock", [b1, a1, b2, a2], lambda v: [(raw(v) - ref + math.pi) % (2 * math.pi) - math.pi], 1, name)
 
@@ -162,7 +172,7 @@ class Assembly(Sketch):
         def raw(v):
             a, b = self._wd(v, b1, u1), self._wd(v, b2, u2)
             D = self._wd(v, b2, d2)
-            return math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b)))
+            return math.atan2(float(np.dot(_cross(b, a), D)), float(np.dot(a, b)))
         if at_build:   # the two bodies' local bases differ when the axis is not +Z: take the angle the bodies are built at as `deg`
             off[0] = raw(self.x) - self.drv[key]
 
@@ -225,7 +235,7 @@ class Assembly(Sketch):
 
         def m(v):
             a, b, D = self._wd(v, b1, u1), self._wd(v, b2, u2), self._wd(v, b2, d2)
-            return math.degrees(math.atan2(float(np.dot(np.cross(b, a), D)), float(np.dot(a, b))))
+            return math.degrees(math.atan2(float(np.dot(_cross(b, a), D)), float(np.dot(a, b))))
         return m
 
     def rel_slide(self, b1, a1, b2, a2):
@@ -536,7 +546,38 @@ def generalized_inertia(mech, q, joint, parts=None, h=1e-3, ctx=None, lumped=Non
     return M
 
 
+_EFFORTS = {}
+
+
+def _effort_key(mech, args):
+    """everything drive_effort reads, by content; None when a joint follows another through a function, which has no content to compare"""
+    if any(j.mimic is not None for j in mech.joints.values()):
+        return None
+    try:
+        h = hashlib.sha256(json.dumps(args, sort_keys=True, default=float).encode())
+    except (TypeError, ValueError):
+        return None
+    for n, p in mech.parts.items():
+        h.update(f"{n}|{p.material}|{p.mesh.faces.shape}".encode() + np.ascontiguousarray(p.mesh.vertices).tobytes() + np.ascontiguousarray(p.mesh.faces).tobytes())
+    for j in mech.joints.values():
+        h.update(f"{j.name}|{j.kind}|{j.parent}|{j.child}|{j.limits}|{j.home}".encode() + np.asarray(j.origin, float).tobytes() + np.asarray(j.axis, float).tobytes())
+    return h.hexdigest()
+
+
 def drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts=None, lumped=None, nodes=9):
+    """_drive_effort, solved once per process for the same mechanism, move and loads: sizing a drive asks for the same effort once per candidate
+    screw and motor, and the record asks again for the chosen one."""
+    key = _effort_key(mech, [joint, profile, loads, friction, q0, n, parts, lumped, nodes])
+    if key is None:
+        return _drive_effort(mech, joint, profile, loads, friction, q0, n, parts, lumped, nodes)
+    if key not in _EFFORTS:
+        if len(_EFFORTS) >= 64:
+            _EFFORTS.clear()
+        _EFFORTS[key] = _drive_effort(mech, joint, profile, loads, friction, q0, n, parts, lumped, nodes)
+    return copy.deepcopy(_EFFORTS[key])
+
+
+def _drive_effort(mech, joint, profile, loads, friction=None, q0=None, n=9, parts=None, lumped=None, nodes=9):
     """Torque/force one driven joint needs to follow a motion profile, with inertia, load and friction.
     profile: {"from","to","accel"} in deg (mm) and deg/s^2 (mm/s^2) for a symmetric trapezoid-or-triangle move with peak speed "vmax" (optional);
     the joint accelerates at `accel` to vmax (or the midpoint), cruises, and decelerates. Equation of motion per joint (single-driver reduction):

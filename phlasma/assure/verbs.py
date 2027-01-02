@@ -48,7 +48,7 @@ def verify(job, out, log, **opts):
 
 
 def report(job, out, log, **opts):
-    """job: {"record": ..., "base": ..., "verify": true, "image": optional picture, "callouts": optional {requirement id: [u, v]} marks on it}: one HTML page (offline, black) and a Markdown twin"""
+    """job: {"record": ..., "base": ..., "verify": true, "image": optional picture, "callouts": optional {requirement id: [u, v]} marks on it}: one HTML page (offline, black on screen, white in print) and a Markdown twin"""
     rec = Ver.load(_path(job, "record"))
     base = _path(job, "base") if job.get("base") else os.path.dirname(_path(job, "record"))
     f = Ver.verify(rec, base, require_sealed=False) if job.get("verify", True) else None
@@ -58,8 +58,11 @@ def report(job, out, log, **opts):
         import base64
         ip = _path(job, "image")
         img = "data:image/" + ("jpeg" if ip.lower().endswith((".jpg", ".jpeg")) else "png") + ";base64," + base64.b64encode(open(ip, "rb").read()).decode()
-    open(h, "w").write(Rep.to_html(rec, f, img, job.get("callouts")))
-    open(m, "w").write(Rep.to_markdown(rec, f))
+    run = os.path.dirname(os.path.dirname(os.path.abspath(base)))          # a generator keeps its record in <run>/verify/work
+    with open(h, "w", encoding="utf-8") as fh:
+        fh.write(Rep.to_html(rec, f, img, job.get("callouts"), run if os.path.exists(os.path.join(run, "verify", "seal", "sealed_record.json")) else None))
+    with open(m, "w", encoding="utf-8") as fh:
+        fh.write(Rep.to_markdown(rec, f))
     return {"outputs": {"html": h, "markdown": m}}
 
 

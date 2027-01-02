@@ -1,0 +1,40 @@
+"""Package-wide OpenCascade bindings by module name. build123d up to 0.14 brings them as `OCP`; 0.15 replaced that package with `nanocct` (same module, class
+and `_s` static names for everything used through here). occ("gp") returns the one build123d itself uses, so its shapes are accepted."""
+import functools
+import importlib
+
+
+@functools.lru_cache(None)
+def _root():
+    from build123d import Solid
+    return "nanocct" if "nanocct" in type(Solid.make_box(1, 1, 1).wrapped).__module__ else "OCP"
+
+
+def occ(name):
+    return importlib.import_module(f"{_root()}.{name}")
+
+
+STL_MM, STL_RAD = 0.05, 0.2
+STL_STEPS = ((STL_MM, STL_RAD), (0.02, 0.2), (0.1, 0.5))      # MY CHOICE: when the mesh of the first setting does not close, the next is tried
+
+
+def write_stl(solid, stl):
+    """a closed binary STL: coarse first, finer until every edge is shared by two triangles. Returns the mesh read back; the caller checks `is_watertight`"""
+    import trimesh
+    BRepMesh_IncrementalMesh = occ("BRepMesh").BRepMesh_IncrementalMesh
+    BRepTools = occ("BRepTools").BRepTools
+    IMeshTools_Parameters = occ("IMeshTools").IMeshTools_Parameters
+    StlAPI_Writer = occ("StlAPI").StlAPI_Writer
+    for mm, rad in STL_STEPS:
+        BRepTools.Clean_s(solid.wrapped)                          # a mesh left from judging or drawing would be used again, whatever is asked for here
+        q = IMeshTools_Parameters()                               # not build123d's export_stl: its tolerance is RELATIVE to each edge, and with no least size the edges of gear flanks got points 0.01 mm apart
+        q.Deflection, q.Angle, q.Relative, q.MinSize, q.InParallel = mm, rad, False, mm, False      # and triangles of no area, which share an edge four ways
+        BRepMesh_IncrementalMesh(solid.wrapped, q)
+        w = StlAPI_Writer()
+        w.ASCIIMode = False
+        if not w.Write(solid.wrapped, str(stl)):
+            raise RuntimeError("the STL file could not be written")
+        m = trimesh.load_mesh(stl)
+        if m.is_watertight:
+            break
+    return m

@@ -8,6 +8,8 @@ Outputs linear radiance + albedo / normal / depth / alpha AOVs for the denoiser.
 import numpy as np
 import warp as wp
 
+from .grain import TILE, height
+
 PI = wp.constant(3.14159265358979)
 MAXB = wp.constant(6)
 
@@ -59,6 +61,10 @@ def _surface(mats: wp.array2d(dtype=float), mi: int, p: wp.vec3, n: wp.vec3):
     rough = mats[mi, 3]
     kind = int(mats[mi, 8])
     nn = n
+    if kind == 4:  # steerhide: colour and roughness here, the grain normal needs the triangle (_hide_n)
+        cl = wp.clamp(_fbm(wp.uint32(11), p * mats[mi, 9]) + 0.5, 0.0, 1.0)
+        c = c * (1.0 - mats[mi, 12] + 2.0 * mats[mi, 12] * cl)
+        rough = mats[mi, 13] + (mats[mi, 14] - mats[mi, 13]) * cl
     if kind == 1 or kind == 2:
         cs = mats[mi, 9]
         cl = _fbm(wp.uint32(11), p * cs) + 0.5          # ~0..1 cloud
@@ -77,6 +83,53 @@ def _surface(mats: wp.array2d(dtype=float), mi: int, p: wp.vec3, n: wp.vec3):
         g = g - n * wp.dot(g, n)
         nn = wp.normalize(n - g * 1.0)
     return c, rough, nn
+
+
+@wp.func
+def _tile(H: wp.array2d(dtype=float), x: float, y: float):
+    """Bilinear, periodic lookup of the grain tile; x, y in tiles."""
+    n = H.shape[0]
+    fx = (x - wp.floor(x)) * float(n) - 0.5
+    fy = (y - wp.floor(y)) * float(n) - 0.5
+    i = int(wp.floor(fx))
+    j = int(wp.floor(fy))
+    a = fx - float(i)
+    b = fy - float(j)
+    i0 = (i + n) % n
+    i1 = (i + 1) % n
+    j0 = (j + n) % n
+    j1 = (j + 1) % n
+    return (H[j0, i0] * (1.0 - a) + H[j0, i1] * a) * (1.0 - b) + (H[j1, i0] * (1.0 - a) + H[j1, i1] * a) * b
+
+
+@wp.func
+def _tile_grad(H: wp.array2d(dtype=float), size: float, x: float, y: float):
+    e = 1.0 / float(H.shape[0])
+    u = x / size
+    v = y / size
+    h0 = _tile(H, u, v)
+    return wp.vec2(_tile(H, u + e, v) - h0, _tile(H, u, v + e) - h0) / (e * size)
+
+
+@wp.func
+def _hide_n(H: wp.array2d(dtype=float), size: float, n: wp.vec3, q: wp.vec3, e1: wp.vec3, e2: wp.vec3, q1: wp.vec3, q2: wp.vec3):
+    """Bump normal. Height lives in grain coordinates q (metres), linear over the triangle (edges e1,e2 <-> q1,q2): pattern
+    uv, or the position, for which the tile is projected along the three axes and blended."""
+    g = wp.vec3(0.0, 0.0, 0.0)
+    if q[2] > 1.0e5:
+        t = _tile_grad(H, size, q[0], q[1])
+        g = wp.vec3(t[0], t[1], 0.0)
+    else:
+        w = wp.vec3(wp.pow(wp.abs(n[0]), 4.0), wp.pow(wp.abs(n[1]), 4.0), wp.pow(wp.abs(n[2]), 4.0))
+        w = w / (w[0] + w[1] + w[2])
+        a = _tile_grad(H, size, q[1], q[2]) * w[0]
+        b = _tile_grad(H, size, q[0], q[2]) * w[1]
+        c = _tile_grad(H, size, q[0], q[1]) * w[2]
+        g = wp.vec3(b[0] + c[0], a[0] + c[1], a[1] + b[1])
+    m = wp.cross(e1, e2)
+    d = wp.max(wp.dot(m, m), 1.0e-24)
+    gp = (wp.cross(e2, m) * wp.dot(q1, g) + wp.cross(m, e1) * wp.dot(q2, g)) / d
+    return wp.normalize(n - gp + n * wp.dot(gp, n))
 
 
 @wp.func
@@ -173,9 +226,9 @@ def _light_hit(lc: wp.array(dtype=wp.vec3), li: int, ro: wp.vec3, rd: wp.vec3):
 
 
 @wp.kernel
-def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype=wp.vec3), Fi: wp.array(dtype=wp.int32),
+def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype=wp.vec3), T: wp.array(dtype=wp.vec3), H: wp.array2d(dtype=float), hsize: float, Fi: wp.array(dtype=wp.int32),
                   tri_mat: wp.array(dtype=wp.int32), tri_smooth: wp.array(dtype=wp.int32), tri_obj: wp.array(dtype=wp.int32),
-                  mats: wp.array2d(dtype=float), lc: wp.array(dtype=wp.vec3), nl_: int, amb: wp.vec3,
+                  mats: wp.array2d(dtype=float), lc: wp.array(dtype=wp.vec3), nl_: int, every: int, amb: wp.vec3,
                   cam_pos: wp.vec3, cam_r: wp.vec3, cam_u: wp.vec3, cam_f: wp.vec3, tx: float, ty: float,
                   aperture: float, focus: float, width: int, height: int, spp: int, seed: int, clampv: float,
                   out_rgb: wp.array(dtype=wp.vec3), out_alb: wp.array(dtype=wp.vec3), out_n: wp.array(dtype=wp.vec3),
@@ -218,7 +271,8 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
                         hv = lc[li * 4 + 2]
                         area = 4.0 * wp.length(wp.cross(hu, hv))
                         nrm = wp.normalize(wp.cross(hu, hv))
-                        pl = (1.0 / float(nl_)) * tl * tl / (area * wp.abs(wp.dot(rd, nrm)))
+                        pick = wp.where(every == 1 and b == 1, 1.0, 1.0 / float(nl_))
+                        pl = pick * tl * tl / (area * wp.abs(wp.dot(rd, nrm)))
                         w = prev_pdf / (prev_pdf + pl)
                         L += wp.cw_mul(thr, lc[li * 4 + 3]) * w
             if not q.result:
@@ -244,6 +298,14 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
                 ns = -ns
             mi = tri_mat[f]
             col, rough, nb = _surface(mats, mi, hp, ns)
+            if int(mats[mi, 8]) == 4 and b < 2:
+                t0 = T[i0]
+                t1 = T[i1]
+                t2 = T[i2]
+                nb = _hide_n(H, hsize, ns, t0 * (1.0 - u - v_) + t1 * u + t2 * v_, p1 - p0, p2 - p0, t1 - t0, t2 - t0)
+                back = wp.dot(nb, -rd)
+                if back < 0.05:  # a grain facet cannot face away from the eye: tip it back into view
+                    nb = wp.normalize(nb - rd * (0.05 - back))
             if wp.dot(nb, ng) < 0.0:
                 nb = ns
             if b == 0:
@@ -260,10 +322,16 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
             ac = wp.max(mats[mi, 6] * mats[mi, 6], 0.002)
             pd, ps, pc = _probs(kd, f0, coat)
             org = hp + ng * 1.0e-5 + ng * (2.0e-5 * q.t)
-            # --- next-event estimation: one rect light
-            if nl_ > 0:
-                li = int(wp.randf(st) * float(nl_))
-                li = wp.min(li, nl_ - 1)
+            # --- next-event estimation: one rect light (every = 1: each light once at the first hit, for rigs of many lights)
+            n_nee = wp.where(nl_ > 0, 1, 0)
+            pick2 = 1.0 / float(wp.max(nl_, 1))
+            if every == 1 and b == 0:
+                n_nee = nl_
+                pick2 = 1.0
+            for k in range(n_nee):
+                li = k
+                if n_nee == 1:
+                    li = wp.min(int(wp.randf(st) * float(nl_)), nl_ - 1)
                 lcen = lc[li * 4 + 0]
                 hu = lc[li * 4 + 1]
                 hv = lc[li * 4 + 2]
@@ -275,7 +343,7 @@ def render_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), N: wp.array(dtype
                 cl = -wp.dot(wi, lnrm)
                 if cl > 0.0 and wp.dot(wi, ng) > 0.0:
                     area = 4.0 * wp.length(wp.cross(hu, hv))
-                    pl = (1.0 / float(nl_)) * dist * dist / (area * cl)
+                    pl = pick2 * dist * dist / (area * cl)
                     fe, pb = _eval_all(nb, wo, wi, kd, f0, a, coat, ac)
                     if pb > 0.0:
                         sh = wp.mesh_query_ray(mesh, org, wi, dist - 2.0e-4)
@@ -323,6 +391,8 @@ class Tracer:
         self.dev = device or ("cuda:0" if wp.get_cuda_device_count() else "cpu")
         self.P = wp.array(sc["P"], dtype=wp.vec3, device=self.dev)
         self.N = wp.array(sc["N"], dtype=wp.vec3, device=self.dev)
+        self.T = wp.array(sc.get("T", sc["P"]), dtype=wp.vec3, device=self.dev)
+        self.H = wp.array(height() if (sc["mats"][:, 8] == 4).any() else np.zeros((1, 1), np.float32), dtype=float, device=self.dev)
         self.F = wp.array(sc["F"].reshape(-1), dtype=wp.int32, device=self.dev)
         self.tm = wp.array(sc["mat_id"], dtype=wp.int32, device=self.dev)
         self.ts = wp.array(sc["smooth"], dtype=wp.int32, device=self.dev)
@@ -330,7 +400,7 @@ class Tracer:
         self.mats = wp.array(sc["mats"], dtype=float, device=self.dev)
         self.mesh = wp.Mesh(points=self.P, indices=self.F, support_winding_number=False)
 
-    def render(self, cam, lights, size, spp=64, seed=1, ambient=(0, 0, 0), clamp=12.0, chunk_spp=16, aperture=0.0, focus=1.0,
+    def render(self, cam, lights, size, spp=64, seed=1, ambient=(0, 0, 0), clamp=12.0, chunk_spp=16, aperture=0.0, focus=1.0, every=False,
                on_progress=None):
         W, H = size
         lc = []
@@ -344,8 +414,8 @@ class Tracer:
         done, k = 0, 0
         while done < spp:
             c = min(chunk_spp, spp - done)
-            wp.launch(render_kernel, dim=n, inputs=[self.mesh.id, self.P, self.N, self.F, self.tm, self.ts, self.to, self.mats, lcw,
-                                                    len(lights), wp.vec3(*ambient), wp.vec3(*cam["pos"]), wp.vec3(*cam["right"]),
+            wp.launch(render_kernel, dim=n, inputs=[self.mesh.id, self.P, self.N, self.T, self.H, TILE, self.F, self.tm, self.ts, self.to, self.mats, lcw,
+                                                    len(lights), int(every), wp.vec3(*ambient), wp.vec3(*cam["pos"]), wp.vec3(*cam["right"]),
                                                     wp.vec3(*cam["up"]), wp.vec3(*cam["fwd"]), float(cam["tx"]), float(cam["ty"]),
                                                     float(aperture), float(focus), W, H, c, seed + 7919 * k, float(clamp)],
                       outputs=outs, device=self.dev)

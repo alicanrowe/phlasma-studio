@@ -1,19 +1,67 @@
 name: ci
-on: [pull_request, push]
+# Every tests/test_*.py runs here; nothing to register when you add one (tools/ci_shard.py splits them by recorded time).
+on:
+  push:
+  pull_request:
+concurrency:   # a newer push to a branch stops the older run; every commit on main runs to the end
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}
+  cancel-in-progress: true
+permissions: { contents: read }
+env: { OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1", NUMBA_NUM_THREADS: "1" }   # one thread each: pytest-xdist uses the cores
 jobs:
-  core:
+  tests:
+    # a branch in this repository is already tested by its push; only forks need the pull_request run
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { shard: [0, 1, 2] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: pyproject.toml }
+      - run: pip install -e ".[cad,robot,sign,dev,fea,garment,vfx,optimize]"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers   # software Vulkan for the vfx tests
+      # without these the flagship and verify tests skip themselves and the run still looks green (18 Dec 2026 to 1 Jan 2027)
+      - run: python -c "import OCP, build123d, skfem, pyamg, manifold3d, warp, wgpu, mujoco, netgen"
+      - run: python -m pytest $(python tools/ci_shard.py ${{ matrix.shard }} 3) -q -rs -n 4 --dist worksteal --durations=15
+  guard:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.13" }
-      - run: pip install -e ".[cad,sign,dev]"
-      - run: python -m pytest tests/test_assure.py tests/test_judge.py tests/test_drive.py tests/test_elec.py tests/test_buildable.py tests/test_cad.py tests/test_assemble.py tests/test_mech.py tests/test_thermal_hold.py -q
+        with: { python-version: "3.11" }
+      - run: python -m compileall -q phlasma tests tools   # 3.11 is the oldest supported Python
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: pyproject.toml }
+      - run: python tools/repro_check.py
+      - run: pip install -e ".[cad,sign,dev]" bandit pip-audit
       - run: phlasma assure doctor --out out/doctor
       - run: phlasma assure licenses --out out/lic
       - run: phlasma assure demo --out out/demo
-      - run: pip install bandit pip-audit
-      - run: bandit -q -r phlasma/assure phlasma/core -ll
+      - run: bandit -q -r phlasma/assure phlasma/core phlasma/app -ll
       # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (published 22 Dec 2026): Pillow ImageMath integer division crash, no fixed release yet.
       # PHLASMA never calls ImageMath (grep). Remove this ignore once a fixed Pillow is on PyPI.
       - run: pip-audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PHLASMA_APP_HOME: ${{ github.workspace }}/../app-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      # a real install from a wheel, used from another folder: what a person gets
+      - run: pip install build && python -m build --wheel --outdir "$RUNNER_TEMP/wheel"
+      - run: pip install "$(ls "$RUNNER_TEMP"/wheel/*.whl)[app,dev]"
+      - run: python "$GITHUB_WORKSPACE/tools/app_smoke.py"
+        working-directory: ${{ runner.temp }}
+      - run: python -m pytest tests/test_app_*.py tests/test_mcp_install.py -q
+      - run: |
+          echo '{"extras": ["app"]}' > "$RUNNER_TEMP/app.json"
+          phlasma assure licenses "$RUNNER_TEMP/app.json" --out "$RUNNER_TEMP/lic"

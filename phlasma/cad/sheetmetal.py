@@ -42,8 +42,82 @@ def _bend(b, t):
     return b
 
 
+# lowest recommended inside radius over thickness for a 90 degree bend: FAA AC 43.13-1B (9/8/98), Table 4-6, page 4-14, low end of each band.
+# columns: sheet thickness in inches. The maker's chart still decides; below these numbers a bend is expected to crack.
+MIN_R_T_IN = (0.016, 0.032, 0.064, 0.128, 0.182, 0.258)
+MIN_R_OVER_T = {"2024-T3": (1.5, 2, 3, 4, 4, 5), "2024-T61": (2, 3, 3, 4, 5, 6), "5052-H32": (0, 0, .5, .5, .5, .5), "5052-H34": (0, 0, .5, 1.5, 1.5, 2),
+                "5052-H36": (0, .5, 1, 1.5, 2, 2), "5052-H38": (.5, 1, 1.5, 2, 3, 4), "6061-T4": (0, 0, .5, 1, 1.5, 2.5), "6061-T6": (0, .5, 1, 1.5, 2, 3),
+                "7075-T6": (2, 3, 4, 5, 5, 6)}
+
+
+def min_radius(material, t):
+    """(smallest inside radius in mm, why): at least the thickness; for the tempers in the FAA table the value read between its two columns (the next thinner column alone
+    let 1/8 in 6061-T6, 0.003 in short of the 0.128 column, be bent at 1 t instead of 1.5), whichever is more"""
+    m = str(material or "").upper().replace(" ", "-")
+    for name, row in MIN_R_OVER_T.items():
+        if name in m:
+            x = float(np.interp(t / 25.4, MIN_R_T_IN, row))
+            if x > 1.0:
+                return x * t, f"{name} at {t:g} mm: at least {x:.3g} t (FAA AC 43.13-1B, Table 4-6)"
+    return t, "inside radius >= thickness (soft alloys), thicker/harder needs the maker's chart"
+
+
+SPEC_KEYS = {"name", "t", "w", "k", "material", "segments", "bends", "cutouts", "widths", "relief", "note", "title"}
+BEND_KEYS = {"angle", "r", "dir", "k", "hem", "gap", "note"}
+CUT_KEYS = {"seg", "x", "y", "d", "w", "h", "note"}
+
+
+def validate(spec):
+    """raise ValueError for a description that cannot mean one part: a misspelt direction or hem, an angle, K-factor or flange number out of range"""
+    t, n = float(spec["t"]), len(spec["segments"])
+    for what, d, known in [("the part", spec, SPEC_KEYS), *[(f"bend {i}", b, BEND_KEYS) for i, b in enumerate(spec.get("bends", []), 1)], *[(f"cutout {i}", c, CUT_KEYS) for i, c in enumerate(spec.get("cutouts", []), 1)]]:
+        odd = sorted(k for k in d if k not in known and not k.startswith("_"))
+        if odd:
+            raise ValueError(f"{what} has {', '.join(map(repr, odd))}, which nothing reads; known: {', '.join(sorted(known))}")
+    if t <= 0:
+        raise ValueError(f"thickness must be positive, got {t}")
+    for i, L in enumerate(spec["segments"]):
+        if float(L) <= 0:
+            raise ValueError(f"segment {i} has length {L}: it must be positive")
+    for kk in [spec.get("k", 0.4)] + [b["k"] for b in spec.get("bends", []) if "k" in b]:
+        if not 0 < float(kk) <= 0.5:
+            raise ValueError(f"K-factor {kk}: the neutral line lies between the inside face and the middle of the sheet, so 0 < K <= 0.5")
+    for i, b in enumerate(spec.get("bends", []), 1):
+        if b.get("dir", "up") not in ("up", "down"):
+            raise ValueError(f"bend {i}: dir is up or down, got {b['dir']!r}")
+        if b.get("hem"):
+            if b["hem"] not in ("closed", "open"):
+                raise ValueError(f"bend {i}: hem is closed or open, got {b['hem']!r}")
+            if b["hem"] == "open" and float(b.get("gap", 2 * t)) <= 0:
+                raise ValueError(f"bend {i}: an open hem needs a gap above 0")
+        elif not 0 < float(b["angle"]) <= 180:
+            raise ValueError(f"bend {i}: angle {b['angle']} must be above 0 and at most 180 degrees; use dir to bend the other way")
+        elif float(b["r"]) < 0:
+            raise ValueError(f"bend {i}: inside radius {b['r']} is negative")
+    for c in spec.get("cutouts", []):
+        if c["seg"] not in range(n):
+            raise ValueError(f"cutout on segment {c['seg']}: the part has segments 0 to {n - 1}")
+
+
+def _sections(items, t):
+    """the part's side view: one polygon per segment and bend, in order along the sheet"""
+    from shapely.geometry import Polygon
+    out = []
+    for it in items:
+        o, xd, zd = it["o"], it["xd"], it["zd"]
+        if it["kind"] == "seg":
+            out.append(Polygon([o, o + xd * it["len"], o + xd * it["len"] + zd * t, o + zd * t]))
+            continue
+        phi = math.radians(it["angle"]) * (1 if it["up"] else -1)
+        v0, v1 = o - it["C"], o + zd * t - it["C"]
+        R = [_rot(phi * i / 48) for i in range(49)]
+        out.append(Polygon([it["C"] + m @ v0 for m in R] + [it["C"] + m @ v1 for m in R[::-1]]).buffer(0))
+    return out
+
+
 def layout(spec):
     """frames and flat positions for every segment and bend: [{kind, ...}] plus the total flat length"""
+    validate(spec)
     t, k = float(spec["t"]), float(spec.get("k", 0.4))
     segs, bends = list(spec["segments"]), [_bend(b, t) for b in spec.get("bends", [])]
     ws = widths(spec)
@@ -214,12 +288,15 @@ def flat_pattern(spec, out_dxf, out_svg=None):
         doc.layers.add(nm, color=col)
     msp = doc.modelspace()
     msp.add_lwpolyline(outline, close=True, dxfattribs={"layer": "CUT_OUTER"})
-    svg = [f'<polygon points="{" ".join(f"{x:.3f},{y:.3f}" for x, y in outline)}" fill="none" stroke="#e8e8e8" stroke-width=".5"/>']
+    Y = lambda y: w - y             # SVG counts y downwards: flip it, or the preview is the mirror image of the part
+    svg = [f'<polygon points="{" ".join(f"{x:.3f},{Y(y):.3f}" for x, y in outline)}" fill="none" stroke="#e8e8e8" stroke-width=".5"/>']
     cuts, bendtab = [], []
     for it in items:
         if it["kind"] == "bend":
             x = it["flat_x0"] + it["ba"] / 2
             msp.add_line((x, -3), (x, w + 3), dxfattribs={"layer": "BEND", "linetype": "CONTINUOUS"})
+            # a blank looks the same bent either way: the file itself has to say which. UP = toward the reader
+            msp.add_text(f"{'UP' if it['up'] else 'DOWN'} {it['angle']:g} R{it['r']:g}", dxfattribs={"layer": "NOTE", "height": 2.5, "rotation": 90}).set_placement((x + 1, w + 4))
             bendtab.append({"bend": it["i"] + 1, "x_mm": round(x, 3), "angle": it["angle"], "dir": "up" if it["up"] else "down",
                             "r": it["r"], "allowance_mm": round(it["ba"], 3)})
             svg.append(f'<line x1="{x:.2f}" y1="-3" x2="{x:.2f}" y2="{w + 3:.2f}" stroke="#6fd0c7" stroke-width=".4" stroke-dasharray="3 1.5"/>')
@@ -228,11 +305,11 @@ def flat_pattern(spec, out_dxf, out_svg=None):
         cx, cy = seg["flat_x0"] + float(c["x"]), float(c["y"]) + (w - seg["w"]) / 2
         if "d" in c:
             msp.add_circle((cx, cy), float(c["d"]) / 2, dxfattribs={"layer": "CUT_INNER"})
-            svg.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{float(c["d"]) / 2:.2f}" fill="none" stroke="#e8e8e8" stroke-width=".4"/>')
+            svg.append(f'<circle cx="{cx:.2f}" cy="{Y(cy):.2f}" r="{float(c["d"]) / 2:.2f}" fill="none" stroke="#e8e8e8" stroke-width=".4"/>')
         else:
             hw, hh = float(c["w"]) / 2, float(c["h"]) / 2
             msp.add_lwpolyline([(cx - hw, cy - hh), (cx + hw, cy - hh), (cx + hw, cy + hh), (cx - hw, cy + hh)], close=True, dxfattribs={"layer": "CUT_INNER"})
-            svg.append(f'<rect x="{cx - hw:.2f}" y="{cy - hh:.2f}" width="{2 * hw:.2f}" height="{2 * hh:.2f}" fill="none" stroke="#e8e8e8" stroke-width=".4"/>')
+            svg.append(f'<rect x="{cx - hw:.2f}" y="{Y(cy) - hh:.2f}" width="{2 * hw:.2f}" height="{2 * hh:.2f}" fill="none" stroke="#e8e8e8" stroke-width=".4"/>')
         cuts.append({"seg": c["seg"], "flat_x": round(cx, 3), "y": round(cy, 3), **{k: c[k] for k in ("d", "w", "h") if k in c}})
     note = (f"{spec.get('name', 'part')}  t {t} mm  {spec.get('material', 'material TBD')}  K {spec.get('k', 0.4)} (assumed, not the maker's)  "
             "BEND ALLOWANCE, K-FACTOR AND RADII NEED ENGINEER / MAKER REVIEW")
@@ -252,15 +329,24 @@ def flat_pattern(spec, out_dxf, out_svg=None):
 
 def checks(spec):
     """advisory rules of thumb (they need a manufacturer's review): minimum flange, bend radius, hole-to-bend and hole-to-edge distances"""
-    t, w = float(spec["t"]), float(spec["w"])
+    t = float(spec["t"])
     items, L = layout(spec)
     out = {}
     segs = [i for i in items if i["kind"] == "seg"]
     bends = [i for i in items if i["kind"] == "bend"]
     short = [s["i"] for s in segs if s["len"] < 4 * t and len(segs) > 1]
     out["min_flange"] = {"pass": not short, "need_mm": 4 * t, "short_segments": short}
-    smallr = [b["i"] + 1 for b in bends if b["r"] < t and not b.get("hem")]
-    out["bend_radius"] = {"pass": not smallr, "rule": "inside radius >= thickness (soft alloys), thicker/harder needs the maker's chart", "too_tight": smallr}
+    rmin, why = min_radius(spec.get("material"), t)
+    smallr = [b["i"] + 1 for b in bends if b["r"] < rmin - 1e-9 and not b.get("hem")]
+    out["bend_radius"] = {"pass": not smallr, "rule": why, "need_mm": round(rmin, 2), "too_tight": smallr}
+    sec = _sections(items, t)
+    hit = [[f"{items[i]['kind']} {items[i]['i']}", f"{items[j]['kind']} {items[j]['i']}"] for i in range(len(sec)) for j in range(i + 2, len(sec))
+           if sec[i].intersection(sec[j]).area > 1e-3 * t * t]
+    out["self_collision"] = {"pass": not hit, "rule": "no flange may pass through another (side view, widths and cutouts not considered)", "pairs": hit[:6]}
+    deep = [{"base_segment": s["i"], "base_mm": s["len"], "shorter_leg_mm": min(segs[s["i"] - 1]["len"], segs[s["i"] + 1]["len"])} for s in segs[1:-1]
+            if bends[s["i"] - 1]["up"] == bends[s["i"]]["up"] and min(bends[s["i"] - 1]["angle"], bends[s["i"]]["angle"]) >= 75 and s["len"] < min(segs[s["i"] - 1]["len"], segs[s["i"] + 1]["len"])
+            and not (bends[s["i"] - 1].get("hem") or bends[s["i"]].get("hem"))]
+    out["channel_depth"] = {"pass": not deep, "rule": "a U channel's base is at least as long as its shorter leg, or the leg already bent meets the punch on the second bend; SendCutSend asks for 2 to 1", "too_deep": deep}
     bad = []
     for c in spec.get("cutouts", []):
         seg = [s for s in segs if s["i"] == c["seg"]][0]
@@ -268,13 +354,20 @@ def checks(spec):
         halfy = float(c["d"]) / 2 if "d" in c else float(c["h"]) / 2
         left = float(c["x"]) - half
         right = seg["len"] - (float(c["x"]) + half)
-        near_bend = (left if c["seg"] > 0 else 1e9, right if c["seg"] < len(segs) - 1 else 1e9)
-        need = 2.5 * t + (bends[0]["r"] if bends else 0)
-        if min(near_bend) < need:
-            bad.append({"cutout": c, "to_bend_mm": round(min(near_bend), 2), "need_mm": round(need, 2)})
-        edge = min(float(c["y"]) - halfy, w - (float(c["y"]) + halfy), (left if c["seg"] == 0 else 1e9), (right if c["seg"] == len(segs) - 1 else 1e9))
+        for dist, b in ((left, c["seg"] - 1), (right, c["seg"])):           # each side against the radius of the bend on that side
+            if 0 <= b < len(bends) and dist < 2.5 * t + bends[b]["r"]:
+                bad.append({"cutout": c, "to_bend_mm": round(dist, 2), "need_mm": round(2.5 * t + bends[b]["r"], 2)})
+        edge = min(float(c["y"]) - halfy, seg["w"] - (float(c["y"]) + halfy), (left if c["seg"] == 0 else 1e9), (right if c["seg"] == len(segs) - 1 else 1e9))
         if edge < 1.5 * t:
             bad.append({"cutout": c, "to_edge_mm": round(edge, 2), "need_mm": round(1.5 * t, 2)})
+    from shapely.geometry import Point, box
+    shp = [(c["seg"], Point(float(c["x"]), float(c["y"])).buffer(float(c["d"]) / 2) if "d" in c else
+            box(float(c["x"]) - float(c["w"]) / 2, float(c["y"]) - float(c["h"]) / 2, float(c["x"]) + float(c["w"]) / 2, float(c["y"]) + float(c["h"]) / 2)) for c in spec.get("cutouts", [])]
+    web = max(1.0, 0.5 * t)                                                      # buildable_rules.json: web_floor_mm, web_frac_of_thickness
+    for i in range(len(shp)):
+        for j in range(i):
+            if shp[i][0] == shp[j][0] and shp[i][1].distance(shp[j][1]) < web:
+                bad.append({"cutouts": [j, i], "between_mm": round(shp[i][1].distance(shp[j][1]), 2), "need_mm": web})
     out["hole_distances"] = {"pass": not bad, "bad": bad}
     ws = widths(spec)
     rel = []

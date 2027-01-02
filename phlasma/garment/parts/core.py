@@ -165,6 +165,9 @@ class Part:
             q.spec["fold"] = [[-a, b] for a, b in q.spec["fold"]]
         if "glue_to" in q.spec:
             q.spec["glue_to"] = [g[:-1] + q.side if g.endswith(("_L", "_R")) else g for g in q.spec["glue_to"]]
+        for a in q.spec.get("glue_at", []):
+            a["p"] = [-a["p"][0], a["p"][1]]
+            a["pull"] = [-a["pull"][0], a["pull"][1]]
         return q
 
     def _ccw(self):
@@ -282,11 +285,27 @@ class Seam:
 
 
 @dataclass
+class Tie:
+    """Part of edge a is fastened to a line inside part b: a0 meets pts[0]. Used for a zip set into the other front."""
+    a: str
+    ea: str
+    a0: float
+    a1: float
+    b: str
+    pts: np.ndarray
+    tol: float = 0.01                             # allowed length difference, as a share of the edge
+
+
+@dataclass
 class Garment:
     name: str
     parts: dict = field(default_factory=dict)
     seams: list = field(default_factory=list)
     meta: dict = field(default_factory=dict)
+    ties: list = field(default_factory=list)
+    order: list = field(default_factory=list)     # lists of part names that overlap, lowest first
+    tags: dict = field(default_factory=dict)      # zip line or snap name -> the "part" key(s) the shape scorer knows it by, one per segment when several
+    cover: list = field(default_factory=list)     # dicts over/under: pieces that swing down onto others (layer_contact.py)
     cut_only: dict = field(default_factory=dict)  # pieces that are cut but not draped (pocket bags)
 
     def add(self, *parts):
@@ -327,6 +346,10 @@ class Garment:
     def problems(self):
         out = [f"{p.name}: {m}" for p in [*self.parts.values(), *self.cut_only.values()] for m in p.problems()]
         out += [f"seam {r['a']} ({r['la']:.1f}) to {r['b']} ({r['lb']:.1f}): ease {100 * r['ease']:.1f}% out of range" for r in self.seam_report() if not r["ok"]]
+        for t in self.ties:
+            la, lb = abs(t.a1 - t.a0) * self.parts[t.a].length(t.ea), length(t.pts)
+            if abs(lb / la - 1) > t.tol:
+                out.append(f"tie {t.a}.{t.ea} ({la:.1f}) to a line on {t.b} ({lb:.1f}): lengths differ")
         return out
 
     def to_job(self, base=None):
@@ -336,16 +359,24 @@ class Garment:
         j.update(name=self.name, kind=j.get("kind", "coat"), patterns=[p.to_pattern() for p in self.parts.values()], meta=dict(self.meta))
         j["seams"] = [dict(a=ix[s.a], la=self.parts[s.a].edge_index(s.ea), a0=s.a0, a1=s.a1, b=ix[s.b], lb=self.parts[s.b].edge_index(s.eb),
                            b0=s.b0, b1=s.b1, kind=s.kind) for s in self.seams]
+        if self.order:
+            j["order"] = [[n for n in o if n in self.parts] for o in self.order]
+        if self.cover:
+            j["cover"] = self.cover
+        if self.ties:
+            j["ties"] = [dict(a=ix[t.a], la=self.parts[t.a].edge_index(t.ea), a0=t.a0, a1=t.a1, b=ix[t.b], pts=np.round(t.pts, 3).tolist()) for t in self.ties]
         hw, ln = [], []
         for p in self.parts.values():
             for l in p.lines:
                 q = [[round(abs(float(x)), 2), round(float(y), 2)] for x, y in np.asarray(l.pts, float)]   # the renderer takes |x| + side
                 if l.kind == "zip":
-                    hw.append(dict(piece=p.base, side=p.side, kind="zip", pts=q, pull=l.pull or "start", name=l.name))
+                    tag = self.tags.get(l.name)
+                    runs = [(q, tag)] if not isinstance(tag, tuple) else [(q[i:i + 2], t) for i, t in enumerate(tag)]
+                    hw += [dict(piece=p.base, side=p.side, kind="zip", pts=r, pull=(l.pull or "start") if k == 0 else "none", name=l.name, **({"part": t} if t else {})) for k, (r, t) in enumerate(runs)]
                 if l.kind in ("stitch", "zip", "slit"):
                     w = l.width / 2000.0
                     ln.append(dict(piece=p.base, side=p.side, pts=q, rows=[-w, w] if w else [0.0], name=l.name))
             for s in p.points:
-                hw.append(dict(piece=p.base, side=p.side, kind=s.kind, pts=[[round(abs(s.xy[0]), 2), round(s.xy[1], 2)]], name=s.name))
+                hw.append(dict(piece=p.base, side=p.side, kind=s.kind, pts=[[round(abs(s.xy[0]), 2), round(s.xy[1], 2)]], name=s.name, **({"part": self.tags[s.name]} if s.name in self.tags else {})))
         j["hardware"], j["lines"] = hw, ln
         return j

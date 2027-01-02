@@ -135,7 +135,7 @@ def test_optional_backends_fail_clearly_or_run():
 
 
 def test_spring_generator_optimum_passes_its_own_verify_record(tmp_path, monkeypatch):
-    """optimize2 on the spring generator's own rows finds the generator's exhaustive pick, and the generator, restricted to that one wire and index, seals a passing record"""
+    """optimize2 on the spring generator's own rows finds the spring of least wire. The generator fills the hole instead (a spring that is loose in its bore wanders), so it agrees once the hole is the size of that spring, and seals a passing record"""
     from phlasma.cad import spring as SP
     req = json.load(open(os.path.join(HERE, "..", "examples", "cad", "spring", "spring.req.json")))
     J = SpringJudge(req)
@@ -145,13 +145,11 @@ def test_spring_generator_optimum_passes_its_own_verify_record(tmp_path, monkeyp
     wire, C = b["params"]["wire_mm"], 4 + 0.5 * b["params"]["index_step"]
     gen = SP.spring(dict(req), str(tmp_path / "gen"), lambda *a, **k: None)
     gs = json.load(open(gen["outputs"]["summary"]))
-    assert (gs["wire_mm"], gs["index"]) == (wire, C)                          # the generator's exhaustive search over the same grid agrees
-    real = SP.design
+    assert gs["hole_play_mm"] < 0.06 * 20 < 20 - wire * (C + 1)                 # the lightest spring has over 6 mm of play in the 20 mm hole, the generator's about 1
     monkeypatch.setattr(SP, "WIRES", [wire])
-    monkeypatch.setattr(SP, "design", lambda F, y, dd, CC, G, cl: real(F, y, dd, CC, G, cl) if abs(CC - C) < 1e-9 else {**real(F, y, dd, CC, G, cl), "D": 1e9})
-    r = SP.spring(dict(req, name="opt"), str(tmp_path / "opt"), lambda *a, **k: None)
+    r = SP.spring(dict(req, name="opt", max_od_mm=round(wire * (C + 1) / (1 - SP.PLAY), 2)), str(tmp_path / "opt"), lambda *a, **k: None)
     s = json.load(open(r["outputs"]["summary"]))
-    assert s["verified"] is True and s["record_status"] == "verified" and s["wire_mm"] == wire and s["index"] == C
+    assert s["verified"] is True and s["record_status"] == "verified" and s["wire_mm"] == wire and C - 0.51 <= s["index"] <= C + 0.1          # within one step of the optimizer's: the generator first wants 1.1 times the stability it needs, which the lightest spring lacks
     # and a heavier wire the optimizer did not pick is not better: its volume is larger or it fails a row
     other = J({"wire_mm": 1.5, "index_step": b["params"]["index_step"]})
     assert other["objectives"][0] > b["objectives"][0] or max(other["constraints"].values()) > 0

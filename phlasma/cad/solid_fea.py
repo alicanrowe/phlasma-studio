@@ -24,10 +24,13 @@ A boundary triangle is selected when all three corners satisfy the selector.
 Fixes: {"select": sel, "dofs": "xyz" (default) or any subset, "on": "faces" (default) or "points"} -- "points" constrains every
 P2 node the selector picks, for edge or point supports. Loads: {"select": sel, "force": [Fx, Fy, Fz]} (total force, spread as a
 uniform traction over the selected area) or {"select": sel, "pressure": p} (p > 0 pushes into the surface)."""
+import atexit
 import json
 import math
 import os
+import sys
 import tempfile
+import threading
 
 import numpy as np
 from scipy.sparse.linalg import splu
@@ -36,6 +39,7 @@ LABEL = "simulation only, nothing built"
 DIRECT_MAX_DOFS = 60000  # MY CHOICE: above this the pyamg iterative solver is used. Measured 17 Dec 2026 on NAFEMS LE10 at 71k dofs:
 #                          SuperLU 71 s, pyamg SA+CG 11 s (37 iterations), same answer to 1e-12
 AMG_MAXITER = 300        # MY CHOICE
+MAX_TOL_REL = 0.02       # MY CHOICE: a selector tolerance above 2 % of the part size is a mistake (a tol of 290 mm on a 300 mm strut held all of it, 1 Jan 2027)
 
 
 # ---------------------------------------------------------------- meshing
@@ -61,45 +65,284 @@ def _glued(geo):
     return OCCGeometry(Glue(list(sh.solids)))
 
 
-def mesh_geometry(src, maxh, grading=0.3):
-    """tet-mesh a STEP/BREP/STL path, a build123d shape or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids)."""
-    try:
-        import OCP.TopoDS  # noqa: F401  load build123d's OpenCASCADE before Netgen's own copy: the other order crashes the interpreter (seen 17 Dec 2026)
-    except ImportError:
-        pass
-    try:
-        from netgen.occ import OCCGeometry
-    except ImportError as e:  # pragma: no cover
-        raise ImportError("solid_fea needs Netgen for meshing: pip install netgen-mesher (LGPL-2.1)") from e
-    tmp = None
-    if isinstance(src, (str, os.PathLike)):
-        path = str(src)
-        ext = os.path.splitext(path)[1].lower()
-        if ext in (".stl",):
+CAD_FILES = (".step", ".stp", ".brep", ".iges", ".igs")
+MESH_TIME_LIMIT_S = 600.0  # MY CHOICE: the meshes of the solid tests take under 3 s each, and verify stops a whole check after 1800 s
+_NG_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))  # Netgen TET10 mid-node order, checked on a cylinder 1 Jan 2027
+PRIMITIVES = {"cylinder": ({"base", "radius", "height"}, {"axis", "hole_radius"}), "sphere": ({"center", "radius"}, set()), "slab": ({"thickness"}, {"rect", "circle", "clip"})}
+
+
+def _primitive(g):
+    """a netgen.occ shape from plain JSON: {"box": [[x0,y0,z0],[x1,y1,z1]]} | {"cylinder": {"base", "axis" (default z), "radius", "height", "hole_radius" (a ring)}} |
+    {"sphere": {"center", "radius"}} | {"fuse": [primitives that touch or overlap]}"""
+    from netgen.occ import Axes, Box, Cylinder, Pnt, Sphere, Vec
+    pnt = lambda p: Pnt(*map(float, p))  # noqa: E731
+    k = next(iter(g)) if isinstance(g, dict) and len(g) == 1 else None
+    if k not in ("box", "cylinder", "sphere", "fuse"):
+        raise ValueError(f"solid_fea: geometry needs a file path or exactly one of box, cylinder, sphere, slab, fuse: {g!r}")
+    c = g[k]
+    if k in PRIMITIVES:
+        need, may = PRIMITIVES[k]
+        if not isinstance(c, dict) or need - set(c) or set(c) - need - may:
+            raise ValueError(f"solid_fea: a {k} needs {sorted(need)} and may have {sorted(may)}: {g!r}")
+    if k == "box":
+        return Box(pnt(c[0]), pnt(c[1]))
+    if k == "sphere":
+        return Sphere(pnt(c["center"]), float(c["radius"]))
+    if k == "cylinder":
+        ax, hole = Axes(pnt(c["base"]), Vec(*map(float, c.get("axis", (0, 0, 1))))), float(c.get("hole_radius", 0))
+        if not 0 <= hole < float(c["radius"]):
+            raise ValueError(f"solid_fea: hole_radius must be smaller than radius: {g!r}")
+        sh = Cylinder(ax, float(c["radius"]), float(c["height"]))
+        return sh - Cylinder(ax, hole, float(c["height"])) if hole else sh
+    if not c:
+        raise ValueError("solid_fea: fuse needs at least one primitive")
+    sh = _primitive(c[0])
+    for q in c[1:]:
+        sh = sh + _primitive(q)
+    if len(sh.solids) != 1:
+        raise ValueError(f"solid_fea: the fused primitives do not touch, they make {len(sh.solids)} solids: {g!r}")
+    return sh
+
+
+def _slab_face(g):
+    from netgen.occ import WorkPlane
+
+    def rect(r):
+        (x0, y0), (x1, y1) = r
+        return WorkPlane().MoveTo(float(x0), float(y0)).Rectangle(float(x1 - x0), float(y1 - y0)).Face()
+    if "rect" in g:
+        return rect(g["rect"])
+    if "circle" in g:
+        face = WorkPlane().Circle(*map(float, g["circle"])).Face()
+        return face * rect(g["clip"]) if g.get("clip") else face
+    raise ValueError(f"solid_fea: a slab needs rect or circle: {g!r}")
+
+
+def _mid_nodes(ngm, tets):
+    """(edges, points) of the mid-edge nodes that Netgen puts off the chord, on a curved CAD face"""
+    ngm.SecondOrder()
+    P = np.asarray(ngm.Coordinates(), float)
+    el = np.asarray(ngm.Elements3D().NumPy()["nodes"], np.int64)[:, :10] - 1
+    ij, xyz = [], []
+    for k, (a, b) in enumerate(_NG_EDGES):
+        pa, pb, pm = P[el[:, a]], P[el[:, b]], P[el[:, 4 + k]]
+        off = np.linalg.norm(pm - 0.5 * (pa + pb), axis=1) > 1e-9 * np.linalg.norm(pb - pa, axis=1)
+        ij.append(np.sort(tets[off][:, [a, b]], axis=1))
+        xyz.append(pm[off])
+    return np.vstack(ij), np.vstack(xyz)
+
+
+def _mesh_here(src, maxh, grading, curvature=None, local=(), mid=False):
+    """mesh a CAD file path, a primitive (see _primitive, and slab) or a netgen.occ shape in THIS process. local = [(x, y, z, h)]. Returns arrays only, so that they fit
+    in an npz file: points, tets, faces, face_ids; with `mid` also mid_edges, mid_points, solids, cad_volume (CAD only); for a slab plane_points and plane_tris."""
+    from netgen.meshing import MeshingParameters
+    from netgen.occ import OCCGeometry
+    slab, cad = isinstance(src, dict) and "slab" in src, True
+    if slab:
+        geo = OCCGeometry(_slab_face(src["slab"]), dim=2)
+    elif isinstance(src, dict):
+        geo = OCCGeometry(_primitive(src))
+    elif isinstance(src, str):
+        ext = os.path.splitext(src)[1].lower()
+        if ext == ".stl":
             from netgen.stl import STLGeometry
-            geo = STLGeometry(path)
-        elif ext in (".step", ".stp", ".brep", ".iges", ".igs"):
-            geo = OCCGeometry(path)
+            geo, cad = STLGeometry(src), False
+        elif ext in CAD_FILES:
+            geo = OCCGeometry(src)
         else:
             raise ValueError(f"solid_fea: unknown geometry file type {ext!r}")
-    elif hasattr(src, "wrapped") and hasattr(src, "volume"):  # build123d shape: hand over through a STEP file (two OCCT builds in one process)
-        from build123d import export_step
-        tmp = tempfile.NamedTemporaryFile(suffix=".step", delete=False)
-        tmp.close()
-        export_step(src, tmp.name)
-        geo = OCCGeometry(tmp.name)
     else:
         geo = OCCGeometry(src)
-    geo = _glued(geo)
-    try:
-        ngm = geo.GenerateMesh(maxh=float(maxh), grading=float(grading))
-    finally:
-        if tmp is not None:
-            os.unlink(tmp.name)
+    solids = len(geo.shape.solids) if cad else 1
+    if not slab:
+        geo = _glued(geo)
+    mp = MeshingParameters(maxh=float(maxh), grading=float(grading), **({} if curvature is None else {"curvaturesafety": float(curvature)}))
+    for q in local:
+        mp.RestrictH(*map(float, q))
+    ngm = geo.GenerateMesh(mp=mp)
+    if slab:
+        return {"plane_points": np.asarray(ngm.Coordinates(), float)[:, :2], "plane_tris": np.asarray(ngm.Elements2D().NumPy()["nodes"], np.int64)[:, :3] - 1}
     p, t, f, fid = _netgen_mesh_to_arrays(ngm)
     if len(t) == 0:
         raise ValueError("solid_fea: the mesher produced no tetrahedra (is the geometry a closed solid?)")
-    return {"points": p, "tets": t, "faces": f, "face_ids": fid}
+    out = {"points": p, "tets": t, "faces": f, "face_ids": fid}
+    if mid and cad:
+        volume = float(sum(q.mass for q in geo.shape.solids))
+        out["mid_edges"], out["mid_points"] = _mid_nodes(ngm, t)
+        out.update(solids=solids, cad_volume=volume)
+    return out
+
+
+# build123d and Netgen each bring a copy of OpenCASCADE and both name its classes (gp_Pnt) in one shared table: on macOS the second one loaded fails to import, on Linux the
+# wrong load order crashes the interpreter, and Netgen can abort on a bad part. So Netgen lives in a process of its own. It is started at the first mesh and kept for the next
+# ones (several bodies, sizes and retries cost one start, about 0.4 s); it ends with this process.
+_CHILD = """import importlib.util, sys
+spec = importlib.util.spec_from_file_location("solid_fea_mesher", sys.argv[1])          # by file: the package would load build123d
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m._serve()
+"""
+_LOCK = threading.Lock()
+_mesher = None  # (process, its stderr file, pid of the process that started it)
+
+
+def _job(job):
+    """one request, in the mesher process"""
+    if job["do"] == "count":
+        from netgen.occ import OCCGeometry
+        return {"solids": len(OCCGeometry(job["src"]).shape.solids)}
+    np.savez(job["out"], **_mesh_here(**job["args"]))
+    return {}
+
+
+def _serve():
+    """the mesher process: one JSON request per line on stdin, one JSON answer per line on stdout, until stdin closes"""
+    import faulthandler
+    out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)  # whatever Netgen prints must not land between the answers
+    for line in sys.stdin:
+        job = json.loads(line)
+        faulthandler.dump_traceback_later(job["limit_s"] + 30, exit=True)  # if the parent was killed while this hangs, nobody else stops it
+        try:
+            ans = _job(job)
+        except Exception as e:
+            ans = {"error": type(e).__name__, "text": str(e)}
+        faulthandler.cancel_dump_traceback_later()
+        out.write(json.dumps(ans) + "\n")
+        out.flush()
+
+
+def _stop_mesher():
+    global _mesher
+    m, _mesher = _mesher, None
+    if m is None or m[2] != os.getpid():  # a fork must leave its parent's mesher alone
+        return
+    m[0].kill()
+    m[0].wait()
+    for f in (m[0].stdin, m[0].stdout, m[1]):
+        try:
+            f.close()
+        except OSError:  # unsent bytes to a dead process
+            pass
+
+
+atexit.register(_stop_mesher)
+
+
+def _start_mesher():
+    global _mesher
+    if _mesher is None or _mesher[2] != os.getpid() or _mesher[0].poll() is not None:
+        import importlib.util
+        import subprocess
+        if importlib.util.find_spec("netgen") is None:
+            raise ImportError("solid_fea needs Netgen for meshing: pip install netgen-mesher (LGPL-2.1)")
+        _stop_mesher()
+        err = tempfile.TemporaryFile()
+        _mesher = (subprocess.Popen([sys.executable, "-c", _CHILD, os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace"), err, os.getpid())
+    return _mesher
+
+
+def _ask_mesher(job, what, again=True):
+    """send one request to the mesher process. A crash, an abort or a hang of Netgen is a ValueError that names the geometry; the next request gets a new process.
+    Netgen crashes by chance on sound geometry: a plain rectangle with a refined corner ended in SIGSEGV 4 times in about 2300 meshes, otherwise meshed fine
+    (Linux, 1 Jan 2027). So a crash is tried once more in a new process, with a warning; a second crash, a hang or a kill (no memory left) is final."""
+    limit, late = MESH_TIME_LIMIT_S, []
+    text = json.dumps({**job, "limit_s": limit}, default=lambda v: v.tolist()) + "\n"  # numpy arrays and numbers
+
+    def stop():
+        late.append(True)
+        p.kill()
+    with _LOCK:
+        p, err, _ = _start_mesher()
+        clock = threading.Timer(limit, stop)
+        clock.daemon = True
+        clock.start()
+        try:
+            try:
+                p.stdin.write(text)
+                p.stdin.flush()
+                line = p.stdout.readline()
+            except OSError:  # it died before it read the request
+                line = ""
+            clock.cancel()
+            if not line.endswith("\n"):
+                code = p.wait()
+                err.seek(0)
+                said = (err.read().decode("utf-8", "replace").strip().splitlines() or [""])[-1][:200]
+        except BaseException:  # e.g. Ctrl-C: an answer still on its way would be taken for the next one
+            _stop_mesher()
+            raise
+        finally:
+            clock.cancel()
+        if late or not line.endswith("\n"):
+            _stop_mesher()
+    if line.endswith("\n"):
+        ans = json.loads(line)
+        if "error" not in ans:
+            return ans
+        if ans["error"] in ("ImportError", "ModuleNotFoundError"):
+            raise ImportError(f"solid_fea needs Netgen for meshing: {ans['text']}")
+        if ans["error"] == "ValueError" and ans["text"].startswith("solid_fea: "):
+            raise ValueError(f"{ans['text']} [{what}]")
+        raise ValueError(f"solid_fea: {what} could not be meshed: {ans['error']}: {ans['text']}")
+    if late:
+        raise ValueError(f"solid_fea: no mesh of {what} after {limit:g} s, so the mesher was stopped. Use a larger maxh_mm, or look for tiny faces and slivers in the geometry")
+    import signal
+    if again and code != -getattr(signal, "SIGKILL", 9):
+        import warnings
+        warnings.warn(f"solid_fea: the mesher crashed on {what} (code {code}); trying once more in a new process", RuntimeWarning, stacklevel=2)
+        return _ask_mesher(job, what, again=False)
+    try:
+        how = f"signal {signal.Signals(-code).name}" if code < 0 else f"exit code {code}"
+    except ValueError:
+        how = f"signal {-code}"
+    hint = "it may have run out of memory: use a larger maxh_mm" if how.endswith("SIGKILL") else "try another maxh_mm (smaller or larger), check that the geometry is a closed solid, or export it again as STEP"
+    raise ValueError(f"solid_fea: the mesher crashed on {what} ({how}{': ' + said if said else ''}); {hint}")
+
+
+def mesh_apart(src, maxh, grading=0.3, curvature=None, local=(), mid=False):
+    """_mesh_here in the mesher process, for a CAD file, a build123d shape (through a STEP file) or a primitive in plain JSON, so Netgen is never imported here.
+    Only a netgen.occ shape, whose owner has Netgen loaded already, is meshed in this process. With `mid`: "mid" = {(i, j): point}, the mid-edge nodes off their chord."""
+    args = {"maxh": float(maxh), "grading": float(grading), "curvature": curvature, "local": [[*map(float, q)] for q in local], "mid": bool(mid)}
+    if type(src).__module__.split(".")[0] in ("netgen", "pyngcore"):
+        m = _mesh_here(src, **args)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            what = repr(src)[:200]
+            if hasattr(src, "wrapped") and hasattr(src, "volume"):
+                from build123d import export_step
+                what = f"the build123d {type(src).__name__}" + (f" {src.label!r}" if getattr(src, "label", "") else "")
+                path = os.path.join(tmp, "shape.step")
+                export_step(src, path)
+                src = path
+            elif isinstance(src, (str, os.PathLike)):
+                src = os.path.abspath(os.fspath(src))
+                what = src
+                if not os.path.isfile(src):
+                    raise ValueError(f"solid_fea: no such geometry file: {src}")
+            elif not isinstance(src, dict):
+                raise ValueError(f"solid_fea: geometry must be a file path, a build123d or netgen.occ shape or a primitive, not {what}")
+            out = os.path.join(tmp, "mesh.npz")
+            _ask_mesher({"do": "mesh", "args": {"src": src, **args}, "out": out}, what)
+            with np.load(out) as z:
+                m = {k: z[k] if z[k].ndim else z[k].item() for k in z.files}
+    if "mid_edges" in m:
+        m["mid"] = {(i, j): q for (i, j), q in zip(m.pop("mid_edges").tolist(), m.pop("mid_points"))}
+    return m
+
+
+def count_solids(path):
+    """solids in a CAD file (1 for an STL, which cannot say)"""
+    if os.path.splitext(str(path))[1].lower() not in CAD_FILES:
+        return 1
+    path = os.path.abspath(path)
+    return _ask_mesher({"do": "count", "src": path}, path)["solids"]
+
+
+def mesh_geometry(src, maxh, grading=0.3, finer=()):
+    """tet-mesh a STEP/BREP/STL path, a build123d shape, a primitive or a netgen.occ shape with Netgen. Returns dict(points, tets, faces, face_ids). See mesh_apart.
+    `finer`: [(x, y, z, h)], points round which the mesh is no coarser than h."""
+    return mesh_apart(src, maxh, grading, local=finer)
 
 
 # ---------------------------------------------------------------- selectors
@@ -109,6 +352,8 @@ def _predicate(sel, scale):
     if not isinstance(sel, dict):
         raise ValueError(f"solid_fea: bad selector {sel!r}")
     tol = float(sel.get("tol", 1e-6 * scale))
+    if not 0 <= tol <= MAX_TOL_REL * scale:
+        raise ValueError(f"solid_fea: selector tol {tol:g} mm is over {MAX_TOL_REL:.0%} of the part size ({scale:g} mm): it would pick far more than the face meant; use a box")
     if "plane" in sel:
         pl = sel["plane"]
         if isinstance(pl, str):

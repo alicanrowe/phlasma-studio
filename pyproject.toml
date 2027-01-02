@@ -9,16 +9,19 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy", "shapely", "trimesh", "rtree", "jsonschema", "pillow", "scikit-fem", "pyamg", "ezdxf", "matplotlib", "networkx", "mapbox-earcut", "defusedxml"]
 
 [project.optional-dependencies]
-cad = ["build123d", "manifold3d", "numba", "fast-simplification"]
-robot = ["build123d", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
+# build123d 0.15 (18 Dec 2026) replaced cadquery-ocp with nanocct, so `import OCP` fails; lift the cap once every OCP import is ported
+cad = ["build123d<0.15", "manifold3d", "numba", "fast-simplification"]
+robot = ["build123d<0.15", "manifold3d", "mujoco", "numba"]               # Apache-2.0 each
 sign = ["cryptography"]
 garment = ["warp-lang>=1.10", "scikit-image"]
 render = ["bpy"]                                                           # GPL-3.0: not in any commercial bundle
 vfx = ["wgpu", "imageio-ffmpeg"]
 live = ["glfw", "rendercanvas", "sounddevice", "mido"]
 midi = ["python-rtmidi"]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist", "hypothesis"]
 router = ["anthropic>=2"]  # the prompt router itself is standard library; this is only for the Claude backends
+# everything the window needs to make, mesh, stress and drape. Netgen has no wheel for Linux on ARM: there the window opens without stress maps
+app = ["build123d<0.15", "manifold3d", "meshio", "warp-lang>=1.10", "scikit-image", "netgen-mesher; sys_platform != 'linux' or platform_machine == 'x86_64'"]
 optimize = ["optuna", "cmaes"]
 fea = ["netgen-mesher", "meshio"]  # netgen-mesher LGPL-2.1 (optional runtime import, never vendored); meshio MIT
 
@@ -30,7 +33,8 @@ include = ["phlasma*"]
 
 [tool.setuptools.package-data]
 "phlasma.assure" = ["license_policy.json", "demo/*"]
-"phlasma.cad" = ["*.json"]
+"phlasma.cad" = ["*.json", "fonts/*"]
 "phlasma.elec" = ["*.json"]
 "phlasma.router" = ["static/*"]
 "phlasma.robot" = ["library/*.json"]
+"phlasma.app" = ["static/**/*", "*.md"]

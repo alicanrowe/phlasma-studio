@@ -3,6 +3,10 @@
 Job format (same as boots-jackets-v2 clo/jobs/*.json): patterns[i].points = [[x_mm, y_mm, flag], ...] where flag 0
 marks a corner (line break); line k runs from corner k to corner k+1 (wrapping). seams[j] = {a, la, a0, a1, b, lb,
 b0, b1, kind}: pattern a line la from fraction a0 to a1 is sewn to pattern b line lb from b0 to b1.
+ties[j] = {a, la, a0, a1, b, pts}: the same part of an edge sewn to a line drawn INSIDE pattern b (pts in mm, a0 meets the
+first point), such as a front edge zipped to a zip set into the other front. The line becomes mesh vertices of b.
+patterns[i].inner_lines = [[[x_mm, y_mm], ...], ...] (optional): lines inside the piece that the mesh must follow, such as a
+fold: vertices every h along them, so the fold sits on mesh edges instead of zigzagging across triangles.
 """
 import numpy as np
 from ..cad.mesh2d import mesh_ring
@@ -50,6 +54,9 @@ def build(job, h=0.012, log=print):
             if l >= len(P[p].lines):
                 raise ValueError(f"seam refers to line {l} of {P[p].name} which has {len(P[p].lines)} lines")
             P[p].breaks[l].update([round(min(max(f0, 0), 1), 6), round(min(max(f1, 0), 1), 6)])
+    ties = job.get("ties", [])
+    for s in ties:
+        P[s["a"]].breaks[s["la"]].update([round(s["a0"], 6), round(s["a1"], 6)])
     # 1b. sharp corners on any outline (a dovetail shoulder, a laser-cut notch) are breaks too, so sampling keeps them
     for p in P:
         for k, line in enumerate(p.lines):
@@ -99,6 +106,17 @@ def build(job, h=0.012, log=print):
     # make the counts symmetric: both sides of a seam must have equal vertex counts over the seam span.
     # (Sub-interval counts are proportional to the parameter span, so they match when both sides share break structure;
     # otherwise we fall back to param-nearest pairing and report the mismatch.)
+    inside, tie_ids = {}, []  # piece -> points that must be vertices; per tie (edge vertex ids, first point, count)
+    for s in ties:
+        pa, line = P[s["a"]], np.asarray(s["pts"], float) / 1000.0
+        ids = _span(dict(seq=samples[s["a"]], piece=pa), s["la"], s["a0"], s["a1"])
+        f = np.array([samples[s["a"]][i][1] if samples[s["a"]][i][0] == s["la"] else 1.0 for i in ids])
+        f = (f - s["a0"]) / (s["a1"] - s["a0"])
+        d = _arclen(line)
+        Q = inside.setdefault(s["b"], [])
+        tie_ids.append((ids, len(Q), len(ids)))
+        Q += list(_interp(line, d, f * d[-1]))
+    lined = {p.idx: [np.asarray(l, float) / 1000.0 for l in p.spec["inner_lines"]] for p in P if p.spec.get("inner_lines")}
     meshes, offset = [], 0
     for p, seq in zip(P, samples):
         B = []
@@ -109,7 +127,9 @@ def build(job, h=0.012, log=print):
         nb = len(B)
         segs = np.c_[np.arange(nb), (np.arange(nb) + 1) % nb]
         area = (h ** 2) * 0.5
-        V, F = mesh_ring(B, h)
+        if p.idx in lined:
+            inside.setdefault(p.idx, []).extend(_line_points(lined[p.idx], B, inside.get(p.idx, []), h))
+        V, F = mesh_ring(B, h, inside.get(p.idx))
         # orient triangles CCW in uv
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
         cr = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
@@ -134,7 +154,32 @@ def build(job, h=0.012, log=print):
                 pr.append((w, v) if flip else (v, w))
         pairs += [(A["offset"] + x, Bm["offset"] + y) for x, y in pr]
         stats.append(dict(report[j], na=len(ia), nb=len(ib)))
+    for s, (ids, k, n) in zip(ties, tie_ids):
+        A, Bm = meshes[s["a"]], meshes[s["b"]]
+        Q = np.array(inside[s["b"]][k:k + n])
+        D = np.linalg.norm(Bm["uv"][None] - Q[:, None], axis=2)
+        if D.min(1).max() > 1e-9:
+            raise ValueError(f"tie line on {Bm['name']} is not inside the piece")
+        pairs += [(A["offset"] + x, Bm["offset"] + int(y)) for x, y in zip(ids, D.argmin(1))]
+        line = np.asarray(s["pts"], float)
+        stats.append(dict(a=A["name"], b=Bm["name"], La_mm=round(abs(s["a1"] - s["a0"]) * P[s["a"]].line_len(s["la"]) * 1000, 1),
+                          Lb_mm=round(float(_arclen(line)[-1]), 1), kind="tie", na=n, nb=n))
     return dict(meshes=meshes, pairs=np.array(pairs, int), seam_report=stats)
+
+
+def _line_points(lines, B, taken, h):
+    """points every h along lines inside the outline B, clear of the outline and of points already asked for"""
+    import shapely
+    from scipy.spatial import cKDTree
+    out = []
+    for L in lines:
+        d = _arclen(L)
+        out.append(_interp(L, d, np.linspace(0, d[-1], max(1, int(round(d[-1] / h))) + 1)))
+    Q = np.vstack(out); poly = shapely.Polygon(B)
+    Q = Q[shapely.contains_xy(poly, Q[:, 0], Q[:, 1]) & (shapely.distance(poly.exterior, shapely.points(Q)) > 0.5 * h)]
+    if len(taken) and len(Q):
+        Q = Q[cKDTree(np.asarray(taken)).query(Q)[0] > 0.5 * h]
+    return list(Q)
 
 
 def _span(M, line, f0, f1):
@@ -150,3 +195,24 @@ def _span(M, line, f0, f1):
     if f0 > f1:
         ids = ids[::-1]
     return ids
+
+
+def adopt(G, state):
+    """Give built meshes the inner points a saved drape had (garment_state.npz). A mesher on another machine can place a few
+    inner points differently, and then the drape has no home; the outlines must agree, or it is another pattern."""
+    uv, tris, piece = np.asarray(state["uv"]), np.asarray(state["tris"]), np.asarray(state["piece"])
+    off, new = 0, []
+    for i, M in enumerate(G["meshes"]):
+        n = int((piece == i).sum())
+        q = uv[off:off + n]
+        if n < M["nb"] or not (piece[off:off + n] == i).all() or np.abs(q[:M["nb"]] - M["uv"][:M["nb"]]).max() > 1e-5:
+            raise ValueError(f"the saved drape was made from another pattern or mesh size: the outline of {M['name']} differs")
+        t = tris[piece[tris[:, 0]] == i]
+        new.append(dict(uv=q, tris=t - off, offset=off))
+        off += n
+    if off != len(uv):
+        raise ValueError("the saved drape has more pieces than this job")
+    for M, d in zip(G["meshes"], new):
+        M.update(d)
+    G["pairs"] = np.asarray(state["pairs"])
+    return G

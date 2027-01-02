@@ -58,14 +58,34 @@ _BODY = None  # a mesh body (garment/body_mesh.py) in place of the parametric ma
 
 
 def use_body(path=None):
-    """Select a mesh body from an npz (see body_mesh.py), or None for the parametric mannequin. Returns its rest arm angle."""
+    """Select a mesh body from an npz (see body_mesh.py), a made-to-measure tailor's form from a dict of girths (see form.py), or None
+    for the parametric mannequin. Returns its rest arm angle."""
     global _BODY
     if path is None:
         _BODY = None
         return None
+    if isinstance(path, dict):
+        from .form import Form
+        _BODY = Form(**path)
+        return _BODY.rest_arm_angle()
     from .body_mesh import Body
     _BODY = Body(path)
     return _BODY.rest_arm_angle()
+
+
+_ARM_POSE = None  # None = rigid swing at the shoulder; ("down", pose_to, settings) = the arms-down path. Set with set_arm_pose()
+
+
+def set_arm_pose(kind=None, pose_to=15.0, **settings):
+    """How pose() lowers the arms. None: the rigid swing. "down" (mesh bodies only): arms hanging at the sides; pose() then reads its
+    angle as progress, rest at from_deg and fully down at pose_to (pass the drape's own pose_to), and the final angles come from
+    body_mesh.ARMS_DOWN, overridden by settings (up, fore, flex, palm, curl, spread). Call it for every drape: it is module state."""
+    global _ARM_POSE
+    if kind not in (None, "down"):
+        raise ValueError(f"arm_pose {kind!r}: use None or 'down'")
+    if kind == "down" and _BODY is None:
+        raise ValueError("arm_pose 'down' needs a mesh body: call use_body(path) first")
+    _ARM_POSE = None if kind is None else (kind, float(pose_to), settings)
 
 
 STANCE_DEG = 0.0  # each leg turned out from the hip (a showroom stance), set per job via drape opt "stance_deg"
@@ -179,7 +199,10 @@ def arm_weights(V, arm_angle_deg=50.0):
 
 
 def pose(V, W, from_deg, to_deg, arm_angle_deg=50.0):
-    """Swing both arms in their plane about the shoulder joint, linear-blend skinned."""
+    """Swing both arms in their plane about the shoulder joint, linear-blend skinned; or move them along the path chosen by set_arm_pose()."""
+    if _ARM_POSE is not None and _BODY is not None:
+        span = from_deg - _ARM_POSE[1]
+        return _BODY.arms_down(V, (from_deg - to_deg) / span if abs(span) > 1e-9 else 1.0, **_ARM_POSE[2])
     J = joints(arm_angle_deg)
     out = V.copy()
     for n in ("R", "L"):

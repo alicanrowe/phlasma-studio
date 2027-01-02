@@ -20,7 +20,9 @@ def ring_inner_d(size_us):
 
 def snap_round(D):
     ok = [x for x in ROUND_STOCK if x <= D + 1e-6]
-    return ok[-1] if ok else ROUND_STOCK[0]
+    if not ok:
+        raise ValueError(f"no stock round stone of {D} mm or smaller: the smallest is {ROUND_STOCK[0]} mm")
+    return ok[-1]
 
 
 def _rev(profile):

@@ -6,10 +6,11 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 |---|---|---|
 | `assemble` | `assemble.py` | build the assembly/disassembly clips from real geometry, verify every clip for collisions, export GLB + MP4 |
 | `assembly_mates` | `verbs.py` | solve 3D assembly mates (mates.py): bodies with features, joints (revolute, prismatic, cylindrical, spherical, planar, rigid) and |
-| `build` | `verbs.py` | build a model, run every check, write the exports and a preview |
+| `build` | `verbs.py` | build a model, run every check, write the exports and a preview. "requirements": stated dimensions measured on the written STEP (see part_check) |
 | `buildable` | `verbs.py` | will a shop accept these files and will the parts survive: walls, stock, counterbores, units, vendors. |
 | `calibrate` | `verbs.py` | a real-world result disagrees with the simulator: move the parameter, do not add a rule. |
 | `cam` | `verbs.py` | verb: {"part": "demo_bracket" / {"polygon", "holes"} / {"dxf"}, "pocket", "holes", "tools", "ops": [drill / adaptive / pocket_offset / profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only) |
+| `cam3d` | `verbs.py` | mesh or STEP, stock, tools and ops (rough / finish / raster / waterline / rest / pencil / drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine) |
 | `check` | `verbs.py` | checks only (fast loop while designing): same job as build, no exports |
 | `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "stones": [...]} |
 | `clamp` | `clamp.py` | `phlasma cad clamp requirements.json`: plain requirements in, a verified C-clamp out, with no hand edits. |
@@ -20,9 +21,12 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `explain` | `explain.py` | verb: {"record": path to evidence_record.json or a sealed_record.json} -> explain.md |
 | `feature_tree` | `verbs.py` | parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named |
 | `flat_guide` | `flat_guide.py` | verb: {"blade_width_mm", "blade_thickness_mm", optional sector and slot parameters, "compare_stl": path (optional)} -> wedge and jaw STL, STEP, report |
+| `fold` | `fold.py` | fold a flat pattern (outline with arcs, holes, bend lines with angle, inside radius, up or down, K-factor) into the finished sheet metal solid; refuses a bend that would tear, overlap or cross another. |
 | `honing_guide` | `honing_guide.py` | `phlasma cad honing_guide requirements.json`: a honing guide's roller geometry from a stated projection table, built, verified, drawn and cut-ready, with no hand edits. |
 | `judge` | `verbs.py` | physics is the judge: simulated verdicts decide pass/fail, the old rules only warn (see judge.py). |
+| `laser_p3` | `verbs.py` | parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut) |
 | `linkage` | `verbs.py` | planar linkage kinematics from the constraint solver: sweep the driven angle, solve every pose, report reach, singular poses, |
+| `make` | `run.py` | `phlasma cad make job.json`: {"text": "a plain request for one part"} or {"spec": {...}} -> STEP, STL, GLB, DXF (flat parts), drawing, sealed record, report.md and make.json, or the reason why not |
 | `mech` | `verbs.py` | assembly check: parts + named joints, exact interference over every joint's sweep, function, fits, walls, purchasable. |
 | `mech_mates` | `verbs.py` | cross-check a Mech model with the mate solver (mates.py): measured mobility of the mate model equals the number of its non-fixed |
 | `mold` | `mold.py` | ONE concrete-mold verb. Geometry and structure (moldcheck.py: pour path, leaks, air, draft, undercuts, push-off, bolts, |
@@ -34,6 +38,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `optimize` | `optimize.py` | `phlasma cad optimize study.json`: given a verify manifest with a failing or thin margin, search a stated set of changes and propose the cheapest that passes. |
 | `optimize2` | `verbs.py` | `phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop", |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
+| `part_check` | `part_check.py` | is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file; |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
 | `pour_fill` | `verbs.py` | phlasma cad pour_fill: shortest-path (eikonal) Bingham fill of the real mold cavity for each feed plan, with sealed-air and pause checks. Simulation only, nothing poured. |
 | `pour_flow` | `verbs.py` | phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured. |
@@ -49,10 +54,14 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
+| `solid_buckling` | `verbs.py` | phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built. |
+| `solid_contact` | `verbs.py` | phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
+| `solid_modal` | `verbs.py` | phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built. |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
-| `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, optional Hertz contact). Simulation only, nothing built. |
+| `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, Hertz contact where the surface strength is known). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
+| `step_edit` | `step_edit.py` | edit an imported STEP by geometry-named operations (resize / move / add / remove hole, add, cut, move_face, remove_faces, fillet, chamfer): refuses an ambiguous selection, reports the volume change and checks that nothing else moved. |
 | `step_mates` | `step_mates.py` | verb step_mates: {"step": file.step, "ground": optional part name} -> inferred_mates.json and inferred_mates.txt (and the tree as a mech summary) |
 | `topopt` | `verbs.py` | density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt) |
 | `vehicle` | `verbs.py` | one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the |

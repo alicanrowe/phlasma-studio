@@ -1,0 +1,177 @@
+"""The units a person typed, kept on every number of the part they asked for: "opens 4 in, squeezes with 300 lb" stays inches and pounds in the sentence, on the
+drawing, in the checks and in every version after it. The job itself is always in the engine's own units (mm, N, N m, MPa, kg, mm/s).
+
+A run's units are {input key: unit}, in its app.json. A number with no input of its own (a size the solver chose, a force on a chart) takes the unit that
+all the inputs of its kind agree on, else the engine's."""
+import functools
+import math
+import re
+
+LBF, G0 = 4.4482216152605, 9.80665          # N in a pound-force (exact, by definition); standard gravity (exact), as in parse.py
+SCALE = {  # the engine's unit -> what else it can be shown in, and how many of the engine's units one of those is
+    "mm": {"mm": 1.0, "cm": 10.0, "in": 25.4, "m": 1000.0, "ft": 304.8},
+    "N": {"N": 1.0, "kN": 1000.0, "lb": LBF, "kg": G0},
+    "N m": {"N m": 1.0, "N cm": 0.01, "lb in": LBF * 0.0254, "lb ft": LBF * 0.3048},
+    "MPa": {"MPa": 1.0, "bar": 0.1, "psi": 0.00689475729, "kPa": 0.001},
+    "kg": {"kg": 1.0, "g": 0.001, "lb": LBF / G0},
+    "mm/s": {"mm/s": 1.0, "cm/s": 10.0, "m/s": 1000.0, "in/s": 25.4, "mm/min": 1 / 60, "m/min": 1000 / 60, "in/min": 25.4 / 60}}
+
+
+def named(base, factor):
+    """the unit that is `factor` of the engine's `base`, or None"""
+    return next((u for u, f in SCALE.get(base, {}).items() if abs(f / factor - 1) < 1e-4), None) if factor else None
+
+
+class Units:
+    """`of(key, base)`: the unit one input is said in; `common(base)`: the unit of a number that is no input. None means the engine's own"""
+
+    def __init__(self, keys=None, inputs=(), common=None):
+        self.keys = {k: u for k, u in (keys or {}).items() if isinstance(u, str)}
+        said = {}
+        for i in inputs:
+            u = self.keys.get(i["key"])
+            if u in SCALE.get(i.get("unit"), {}):
+                said.setdefault(i["unit"], set()).add(u)
+        self.all = {**{b: next(iter(us)) for b, us in said.items() if len(us) == 1}, **(common or {})}
+        self.all = {b: u for b, u in self.all.items() if u != b}
+
+    def common(self, base):
+        return self.all.get(base)
+
+    def of(self, key, base):
+        u = self.keys.get(key)
+        return u if u in SCALE.get(base, {}) else self.common(base)
+
+    def __bool__(self):
+        return bool(self.all) or any(self.keys.values())
+
+
+def pick(unit, base, key=None):
+    """`unit` is None, a length unit (garments) or a Units"""
+    if isinstance(unit, Units):
+        return unit.of(key, base) if key else unit.common(base)
+    return unit if base == "mm" else None
+
+
+def tidy(x):
+    """a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places"""
+    if abs(x * 64 - round(x * 64)) < 2e-3 * max(1.0, abs(x) / 10):
+        return round(x * 64) / 64
+    return round(x, 2) if abs(x) >= 1 else float(f"{x:.3g}")
+
+
+def shown(v, base, as_unit=None):
+    """(value, unit) in the unit the person uses"""
+    f = SCALE.get(base, {}).get(as_unit)
+    if not f or as_unit == base or not isinstance(v, (int, float)):
+        return v, base
+    return tidy(v / f), as_unit
+
+
+def read(got, inputs, reads):
+    """{key: unit} of the numbers that became inputs. `got` {key: number as parse.py reads it}, `reads` parse.READS"""
+    out = {}
+    for i in inputs:
+        q = got.get(i["key"])
+        f = q and q.get("f") and reads.get(i.get("unit"), {}).get(q["kind"], (None,))[0]
+        u = f and named(i["unit"], q["f"] * f)
+        if u:
+            out[i["key"]] = u
+    return out
+
+
+@functools.lru_cache(1024)
+def _from_text(verb, text):
+    from . import catalog, parse
+    if verb not in catalog.CATALOG or not re.search(r"\d\s*(?:in\b|inch|\"|\u201d|ft\b|f(?:oo|ee)t\b|cm\b|centi|m\b|lb|pound|kg|kilo|kn\b|bar\b|psi|kpa|g\b|m/s|mm/min|n\s?cm)", text.lower()):
+        return {}, {}
+    if verb == "make":          # its values have keys of their own: one unit for each kind of number, when the words use only one
+        found = {}
+        for q in parse._numbers(parse._clean(text)):
+            for base, kinds in (("mm", ("length",)), ("N", ("force", "pounds")), ("kg", ("mass", "pounds"))):
+                if q["kind"] in kinds and q.get("f"):
+                    found.setdefault(base, set()).add(named(base, q["f"] * parse.READS[base][q["kind"]][0]))
+        return {}, {b: next(iter(u)) for b, u in found.items() if len(u) == 1 and None not in u}
+    try:
+        return parse.adapter(text).get("units") or {}, {}
+    except Exception:  # noqa: BLE001 - words this version can't read: the engine's units stand
+        return {}, {}
+
+
+def of_run(a):
+    """the units of a run, from its app.json: what was stored, else what its words say"""
+    from . import catalog, words
+    verb = a.get("verb")
+    if catalog.CATALOG.get(verb, {}).get("module") == "garment":
+        return words.length_unit(verb, a.get("request"))
+    keys, common = _from_text(verb, str(a.get("request") or ""))
+    if isinstance(a.get("units"), dict):
+        keys = a["units"]
+    got = Units(keys, catalog.inputs(verb, a.get("job") or {}) if keys else (), common)
+    return got or None
+
+
+NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+
+
+def say(text, unit):
+    """a sentence with its numbers in the person's units. Only for sentences about the part: a thread, a stock size or a catalogue figure keeps its own"""
+    if not text or not isinstance(unit, Units):
+        return text
+    from .words import num
+
+    def one(m):
+        v, u = shown(float(m[1].replace(",", "")), m[2], unit.common(m[2]))
+        return m[0] if u == m[2] else f"{num(v, 4) if v >= 100 else num(v)} {u}"
+    return NUMBER.sub(one, text)
+
+
+def chart(s, unit):
+    """a chart in the person's units: its axes, lines, limit, marked point and words. Changes `s`, which was just read from disk"""
+    if not isinstance(unit, Units):
+        return s
+    for ax in ("x", "y"):
+        u = unit.common(s[ax].get("unit"))
+        if not u:
+            continue
+        base, to = s[ax]["unit"], lambda v, base=s[ax]["unit"], u=u: shown(v, base, u)[0]
+        if ax == "x":
+            s["x"]["values"] = [to(v) for v in s["x"]["values"]]
+        else:
+            for q in s["series"]:
+                q["values"] = [to(v) for v in q["values"]]
+            if s.get("limit"):
+                s["limit"]["value"] = to(s["limit"]["value"])
+        if s.get("point"):
+            s["point"][ax] = to(s["point"][ax])
+        s[ax]["unit"] = u if base != u else base
+    for q in [*s["series"], s.get("limit"), s.get("point")]:
+        if q and q.get("label"):
+            q["label"] = say(q["label"], unit)
+    s["note"] = say(s.get("note"), unit)
+    return s
+
+
+def round_to(v, i, as_unit=None, down=False):
+    """a value near `v` that a person would pick: one or two figures in the unit they use ("90 mm", "3.5 in", "1,800 N"), inside the input's range; in the engine's unit"""
+    f = SCALE.get(i.get("unit"), {}).get(as_unit, 1.0)
+    x = v / f
+    if x <= 0:
+        return v
+    p = 10 ** math.floor(math.log10(x))
+    step = next(s * p for s in (0.1, 0.25, 0.5) if s * p / x >= 0.02) if as_unit not in (None, i.get("unit")) else (0.5 if x / p >= 2.5 else 0.1) * p
+    if as_unit in (None, i.get("unit")):
+        step = max(step, i.get("step") or 0)
+    n = math.floor(x / step + 1e-9) if down else round(x / step)
+    got = round(min(i.get("max", math.inf), max(i.get("min", 0), n * step * f)), 4)
+    return int(got) if got == int(got) else got
+
+
+def stored(verb, parent, request, typed=None):
+    """what a new run keeps: its parent's units (or what its own words say), with the ones typed since. {} when everything is in the engine's units"""
+    from . import catalog
+    if verb == "make" or catalog.CATALOG.get(verb, {}).get("module") == "garment":
+        return None
+    keys = (parent.get("units") if isinstance(parent.get("units"), dict) else _from_text(verb, str(parent.get("request") or ""))[0]) if parent else _from_text(verb, str(request or ""))[0]
+    known = {i["key"]: i["unit"] for i in catalog.inputs(verb, {})}
+    return {k: u for k, u in {**keys, **(typed or {})}.items() if u in SCALE.get(known.get(k), {})}

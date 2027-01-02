@@ -1,0 +1,693 @@
+{
+ "schema": "phlasma.make/1",
+ "status": "verified",
+ "reason": null,
+ "label": "simulation only, nothing built",
+ "files": {
+  "step": "l-bracket.step",
+  "stl": "l-bracket.stl",
+  "glb": "l-bracket.glb",
+  "drawing_svg": "l-bracket.drawing.svg",
+  "drawing_dxf": "l-bracket.drawing.dxf",
+  "record": "seal/sealed_record.json",
+  "report": "report.md"
+ },
+ "requirements": [
+  {
+   "key": "material",
+   "value": "6061_T6",
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "process",
+   "value": "cnc",
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "assumed"
+  },
+  {
+   "key": "loads.0.force_n",
+   "value": [
+    0.0,
+    0.0,
+    -200.0
+   ],
+   "unit": "N",
+   "limit": "load",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.at",
+   "value": [
+    0,
+    0,
+    0
+   ],
+   "unit": "mm",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.screw",
+   "value": "M6",
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.hole",
+   "value": "clearance",
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.count",
+   "value": 2,
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.layout",
+   "value": "line",
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.dx",
+   "value": 48.0,
+   "unit": "mm",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.countersunk",
+   "value": false,
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.counterbored",
+   "value": false,
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.0.backed",
+   "value": true,
+   "unit": "",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  },
+  {
+   "key": "interfaces.1.at",
+   "value": [
+    80.0,
+    0,
+    null
+   ],
+   "unit": "mm",
+   "limit": "eq",
+   "editable": true,
+   "source": "stated"
+  }
+ ],
+ "rows": [
+  {
+   "name": "one valid body",
+   "value": 1.0,
+   "limit": 1.0,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "1 bodies, OpenCascade validity True",
+   "assumes": "",
+   "plain": "Is it one solid piece?"
+  },
+  {
+   "name": "mount: holes found",
+   "value": 2.0,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "round holes that open on the contact face, read from the solid",
+   "assumes": "",
+   "plain": "Are all 2 holes there?"
+  },
+  {
+   "name": "mount: hole diameter error",
+   "value": 0.0,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 1000.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "measured 6.6 against M6 clearance, ISO 273 fine 6.4 to coarse 7, medium 6.6",
+   "assumes": "",
+   "plain": "Are the holes the right size?"
+  },
+  {
+   "name": "mount: hole position error",
+   "value": 0.0,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 1000.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "largest distance of a measured hole centre from its asked place",
+   "assumes": "",
+   "plain": "Are the holes in the right places?"
+  },
+  {
+   "name": "mount: holes go through",
+   "value": 2.0,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.0,
+   "required": 1.0,
+   "source": "stated",
+   "method": "both ends of each hole open",
+   "assumes": "",
+   "plain": "Do the screws pass through?"
+  },
+  {
+   "name": "load: flat face there",
+   "value": 1.0,
+   "limit": 0.999,
+   "op": ">=",
+   "unit": "",
+   "ok": true,
+   "margin": 1.001,
+   "required": 1.0,
+   "source": "stated",
+   "method": "share of the asked outline that lies on a flat face; the face measures 90.50 x 64.94 mm",
+   "assumes": "screw holes inside the outline count as face",
+   "plain": "Is the flat face there and big enough?"
+  },
+  {
+   "name": "minimum wall",
+   "value": 4.0,
+   "limit": 0.8,
+   "op": ">=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 5.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "thinnest of the opposed flat faces and 788 rays; recommended 0.8 mm metal, 1.5 mm plastic, hubs.com/knowledge-base/how-design-parts-cnc-machining (read); wood taken as plastic (MY CHOICE)",
+   "assumes": "",
+   "plain": "Is every wall thick enough to make?"
+  },
+  {
+   "name": "make (hole size)",
+   "value": 6.6,
+   "limit": 1.0,
+   "op": ">=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 6.6,
+   "required": 1.0,
+   "source": "rule",
+   "method": "cnc: smallest round hole; feasible from 1 mm, hubs.com/knowledge-base/how-design-parts-cnc-machining (read)",
+   "assumes": "",
+   "plain": "Can the holes be drilled?"
+  },
+  {
+   "name": "make (hole depth)",
+   "value": 0.30303,
+   "limit": 10.0,
+   "op": "<=",
+   "unit": "x d",
+   "ok": true,
+   "margin": 33.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "cnc: deepest drilling over its diameter; typical limit 10 d, hubs.com/knowledge-base/how-design-parts-cnc-machining (read); open at both ends, so drilled half way from each",
+   "assumes": "",
+   "plain": "Can a normal drill reach?"
+  },
+  {
+   "name": "make (inside corners)",
+   "value": 10.0,
+   "limit": 1.0,
+   "op": ">=",
+   "unit": "x need",
+   "ok": true,
+   "margin": 10.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "cnc: 0 corners only an upright cutter can reach; radius needed = depth / 12 (cutter 1/6 of the depth across, where hubs.com/knowledge-base/how-design-parts-cnc-machining (read) begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
+   "assumes": "",
+   "plain": "Can a round cutter make the inside corners?"
+  },
+  {
+   "name": "strength (main)",
+   "value": 2.32371,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "x",
+   "ok": true,
+   "margin": 1.16186,
+   "required": 1.0,
+   "source": "assumed",
+   "method": "FEA, 13394 tets: highest von Mises 118.78 MPa outside the support zones at (0.0, -25.5, 5.8) against 276 MPa; raw maximum with them 137.47 MPa",
+   "assumes": "linear elastic, one material strength in every direction (yield 276 MPa); steady load, no self weight; factor 2 is the judge's default for this material; the wall behind mount is flat, covers the whole face and only pushes, as soft as softwood",
+   "plain": "Is it strong enough?"
+  },
+  {
+   "name": "mount: bolt bearing",
+   "value": 30.4006,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "x",
+   "ok": true,
+   "margin": 15.20029,
+   "required": 1.0,
+   "source": "assumed",
+   "method": "240 N on 6.60 x 4.00 mm = 9.1 MPa against 276 (Shigley ch. 8, bearing on the members: F / (t d)); case main",
+   "assumes": "the whole side load goes through the hole wall, as if friction had slipped",
+   "plain": "Will the hole be crushed?"
+  },
+  {
+   "name": "mount: bolt tear-out",
+   "value": 179.509,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "x",
+   "ok": true,
+   "margin": 89.75471,
+   "required": 1.0,
+   "source": "assumed",
+   "method": "two shear planes 33.77 mm long (clear distance to the edge, as AISC's tear-out measures it) x 4.00 mm: 0.9 MPa against 0.577 x 276; case main",
+   "assumes": "",
+   "plain": "Will the hole rip out to the edge?"
+  },
+  {
+   "name": "mount: head pull-through",
+   "value": 17.8214,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "x",
+   "ok": true,
+   "margin": 8.91069,
+   "required": 1.0,
+   "source": "assumed",
+   "method": "1348 N on a 12 mm ring x 4.00 mm: 8.9 MPa shear against 0.577 x 276; case main",
+   "assumes": "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)",
+   "plain": "Will the screw head pull through?"
+  },
+  {
+   "name": "mount: screw strength",
+   "value": 9.13394,
+   "limit": 2.0,
+   "op": ">=",
+   "unit": "x",
+   "ok": true,
+   "margin": 4.56697,
+   "required": 1.0,
+   "source": "assumed",
+   "method": "M6: 1348 N pull and 240 N shear on 20.1 mm2 = 70 MPa von Mises against class 8.8 yield 640; case main",
+   "assumes": "class 8.8 steel screws; tightening preload not added; what the screw holds in (wall plug, wood) is not checked",
+   "plain": "Are the screws strong enough?"
+  },
+  {
+   "name": "mount: edge distance",
+   "value": 1.28333,
+   "limit": 1.2,
+   "op": ">=",
+   "unit": "x d",
+   "ok": true,
+   "margin": 1.06944,
+   "required": 1.0,
+   "source": "rule",
+   "method": "hole centre to the nearest edge or hole wall over the hole diameter; EN 1993-1-8 table 3.3 minimum 1.2 d0",
+   "assumes": "a steel rule used for every material",
+   "plain": "Are the holes far enough from the edges?"
+  },
+  {
+   "name": "mesh convergence (stress)",
+   "value": 0.0214954,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "",
+   "ok": true,
+   "margin": 4.65215,
+   "required": 1.0,
+   "source": "rule",
+   "method": "largest change from 6802 to 13394 tets; limit MY CHOICE",
+   "assumes": "",
+   "plain": "Does the answer hold on a finer mesh?"
+  },
+  {
+   "name": "mesh convergence (deflection)",
+   "value": 0.00828611,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "ok": true,
+   "margin": 6.0342,
+   "required": 1.0,
+   "source": "rule",
+   "method": "largest change from 6802 to 13394 tets; limit MY CHOICE",
+   "assumes": "",
+   "plain": "Does the answer hold on a finer mesh?"
+  },
+  {
+   "name": "delivered STEP file: volume against the judged part",
+   "value": 4.673892018437301e-15,
+   "limit": 0.001,
+   "op": "<=",
+   "unit": "fraction",
+   "ok": true,
+   "margin": 1000000000.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "STEP written, opened again, volumes compared",
+   "assumes": null,
+   "plain": "Does the STEP file hold the same part that was judged?"
+  },
+  {
+   "name": "delivered STEP file: overall size against the judged part",
+   "value": 3.552713678800501e-15,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 10000000000.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "STEP written, opened again, bounding boxes compared",
+   "assumes": null,
+   "plain": "Is the part in the STEP file the same size?"
+  },
+  {
+   "name": "delivered STEP file: number of solid bodies",
+   "value": 0.0,
+   "limit": 0.0,
+   "op": "<=",
+   "unit": "bodies off one",
+   "ok": true,
+   "margin": 0.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "count of solids in the opened STEP",
+   "assumes": null,
+   "plain": "Is it one solid body?"
+  },
+  {
+   "name": "delivered STL file: open edges",
+   "value": 0.0,
+   "limit": 0.0,
+   "op": "<=",
+   "unit": "edges",
+   "ok": true,
+   "margin": 0.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "STL opened again; every edge has two triangles in a closed mesh; 3 mesh settings are tried",
+   "assumes": null,
+   "plain": "Is the STL a closed mesh?"
+  },
+  {
+   "name": "delivered STL file: volume against the judged part",
+   "value": 4.13842665089533e-05,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "fraction",
+   "ok": true,
+   "margin": 241.63772475794744,
+   "required": 1.0,
+   "source": "rule",
+   "method": "STL opened again, volumes compared",
+   "assumes": null,
+   "plain": "Does the STL hold the same part?"
+  },
+  {
+   "name": "drawing: overall size against the part",
+   "value": 3.552713678800501e-15,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "mm",
+   "ok": true,
+   "margin": 10000000000.0,
+   "required": 1.0,
+   "source": "rule",
+   "method": "sizes printed on the sheet compared with the solid",
+   "assumes": null,
+   "plain": "Does the drawing show the right size?"
+  }
+ ],
+ "candidates": [
+  {
+   "id": "angle_plain",
+   "family": "angle",
+   "won": true,
+   "why_lost": null,
+   "best_mass_g": 77.7583,
+   "best_params": {
+    "t_fixed": 4.0,
+    "t_load": 4.0,
+    "r": 3.0,
+    "e_fixed": 1.5,
+    "e_load": 0.5,
+    "e_width": 0.5
+   },
+   "met_every_row_in_search": true,
+   "designs_judged": 40,
+   "final_judge_calls": 2,
+   "errors": 0
+  },
+  {
+   "id": "angle_rib",
+   "family": "angle",
+   "won": false,
+   "why_lost": "heavier than the winner",
+   "best_mass_g": 83.3823,
+   "best_params": {
+    "t_fixed": 2.0,
+    "t_load": 1.5,
+    "r": 1.0,
+    "e_fixed": 28.5,
+    "e_load": 1.5,
+    "e_width": 26.5,
+    "t_rib": 4.5,
+    "g_fixed": 0.6,
+    "g_load": 0.8
+   },
+   "met_every_row_in_search": true,
+   "designs_judged": 16,
+   "final_judge_calls": 0,
+   "errors": 0
+  },
+  {
+   "id": "angle_gussets",
+   "family": "angle",
+   "won": false,
+   "why_lost": "heavier than the winner",
+   "best_mass_g": 84.0323,
+   "best_params": {
+    "t_fixed": 3.0,
+    "t_load": 3.0,
+    "r": 3.0,
+    "e_fixed": 8.0,
+    "e_load": 1.0,
+    "e_width": 4.5,
+    "t_rib": 5.0,
+    "g_fixed": 0.5,
+    "g_load": 0.5
+   },
+   "met_every_row_in_search": true,
+   "designs_judged": 11,
+   "final_judge_calls": 0,
+   "errors": 0
+  },
+  {
+   "id": "peg_hook",
+   "family": "peg",
+   "won": false,
+   "why_lost": "not tried: the request asks for an L bracket",
+   "best_mass_g": null,
+   "designs_judged": 0
+  }
+ ],
+ "assumed": [
+  {
+   "key": "interfaces.mount.dx",
+   "value": 48.0,
+   "why": "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE"
+  },
+  {
+   "key": "loads.0.direction",
+   "value": "down",
+   "why": "the direction of 200 N is not stated: straight down"
+  },
+  {
+   "key": "process",
+   "value": "cnc",
+   "why": "the request names no process; MY CHOICE: printed for a filament material, else CNC machining"
+  },
+  {
+   "key": "mount.hole_d",
+   "value": 6.6,
+   "why": "M6 clearance hole, normal series (ASME B18.2.8, which agrees with ISO 273 medium)"
+  },
+  {
+   "key": "load.w_mm",
+   "value": 20.0,
+   "why": "size of the loaded or touching face not stated; MY CHOICE 20 mm, less where the part ends"
+  },
+  {
+   "key": "load.h_mm",
+   "value": 20.0,
+   "why": "size of the loaded or touching face not stated; MY CHOICE 20 mm, less where the part ends"
+  },
+  {
+   "key": "load.at.z",
+   "value": 15.47,
+   "why": "height of this face not stated; placed just clear of the screws on the fixed leg"
+  }
+ ],
+ "parse": null,
+ "warnings": [],
+ "unmeasured": [],
+ "feedback": [],
+ "feedback_facts": [],
+ "tries": 1,
+ "readings": {
+  "spec": "outside",
+  "facts": false
+ },
+ "spec": {
+  "schema": "phlasma.request/1",
+  "name": "l-bracket",
+  "text": "An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts",
+  "material": "6061_T6",
+  "process": "cnc",
+  "interfaces": [
+   {
+    "id": "mount",
+    "role": "fixed",
+    "kind": "bolt_pattern",
+    "normal": "-x",
+    "at": [
+     0,
+     0,
+     0
+    ],
+    "screw": "M6",
+    "hole": "clearance",
+    "d_mm": null,
+    "count": 2,
+    "layout": "line",
+    "dx": 48.0,
+    "dy": null,
+    "bcd_mm": null,
+    "points": null,
+    "countersunk": false,
+    "counterbored": false,
+    "backed": true
+   },
+   {
+    "id": "load",
+    "role": "load",
+    "kind": "pad",
+    "normal": "+z",
+    "at": [
+     80.0,
+     0,
+     null
+    ],
+    "w_mm": null,
+    "h_mm": null,
+    "d_mm": null,
+    "backed": null
+   }
+  ],
+  "loads": [
+   {
+    "on": "load",
+    "force_n": [
+     0.0,
+     0.0,
+     -200.0
+    ],
+    "case": "main"
+   }
+  ],
+  "size_mm": {},
+  "features": [],
+  "limits": {},
+  "stated_dims": [],
+  "keepouts": [],
+  "assumed": [
+   {
+    "key": "interfaces.mount.dx",
+    "value": 48.0,
+    "why": "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE"
+   },
+   {
+    "key": "loads.0.direction",
+    "value": "down",
+    "why": "the direction of 200 N is not stated: straight down"
+   },
+   {
+    "key": "process",
+    "value": "cnc",
+    "why": "the request names no process; MY CHOICE: printed for a filament material, else CNC machining"
+   }
+  ],
+  "missing": [],
+  "derived": [],
+  "unsupported": []
+ },
+ "winner": "angle_plain",
+ "params": {
+  "t_fixed": 4.0,
+  "t_load": 4.0,
+  "r": 3.0,
+  "e_fixed": 1.5,
+  "e_load": 0.5,
+  "e_width": 0.5
+ },
+ "mass_g": 77.7583,
+ "judge_calls": {
+  "coarse": 67,
+  "final": 2,
+  "coarse_s": 111.4,
+  "final_s": 74.7
+ },
+ "seconds": 201.0,
+ "cpu_seconds": 237.5,
+ "verified": true
+}

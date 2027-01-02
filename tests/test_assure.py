@@ -99,7 +99,7 @@ def test_core_dependencies_have_no_blocked_licence():
 def test_nothing_imports_triangle():
     import re, glob
     root = os.path.join(os.path.dirname(__file__), "..", "phlasma")
-    bad = [f for f in glob.glob(root + "/**/*.py", recursive=True) if re.search(r"^\s*(import triangle|from triangle)", open(f).read(), re.M)]
+    bad = [f for f in glob.glob(root + "/**/*.py", recursive=True) if re.search(r"^\s*(import triangle|from triangle)", open(f, encoding="utf-8").read(), re.M)]
     assert not bad
 
 

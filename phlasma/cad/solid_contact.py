@@ -1,0 +1,1742 @@
+"""Small-sliding contact between elastic 3D solids, or a solid and a rigid plane / cylinder / sphere: simulation only, nothing built.
+
+Method. Each body is its own 10-node-tet `solid_fea.Model` (own mesh, material, fixes, loads; meshes need not match). A contact pair has
+a slave and a master surface. The contact pressure is a continuous piecewise-LINEAR field on the slave surface (one unknown per facet
+corner) and the gap is enforced in the mean against the same hat functions: a segment-to-segment MORTAR method, P2 displacement with P1
+pressure. Corner nodes of a 6-node face carry no consistent load under uniform pressure, so node-to-surface contact oscillates on
+P2 tets; here the pressure is never lumped to nodes, it is integrated, so that problem does not arise. Slave and master facets are
+clipped against each other and every clipped polygon is integrated exactly, so a uniform pressure crosses a non-matching interface to
+round-off (contact patch test, tests/test_solid_contact.py). There is NO penalty stiffness. Unknowns satisfy
+    K u = f + B^T p ,   gap = B u + g0 >= 0 ,   p >= 0 ,   p . gap = 0
+solved by a primal-dual active set (semismooth Newton). K of each body is factorised once; the active set then works on the small dense
+compliance B K^-1 B^T, whose columns are computed only for nodes that ever touch.
+
+Bodies held only by contact are handled exactly, not with leftover springs: their rigid modes are separate unknowns whose equations are
+force and moment balance. A soft spring (1e-3 E L) is used only to start the active set and is absent from the final solve. A mode that
+contact cannot hold (sliding on a frictionless plane) is left at zero if no load drives it and is an error if a load does.
+
+Friction (`friction`: mu) is Coulomb with the same P1 field for the two tangential tractions, solved by semismooth Newton over `load_steps`
+proportional steps.
+
+Small displacement and small sliding: the gap is measured once, on the unloaded shape, along the slave normal; facets never change
+partner. Meshes made from CAD have their mid-edge nodes on the true curved faces, also where they touch; an STL or a given mesh is
+straight-sided, and its facets spoil a Hertz gap by the sagitta h^2/8R. `surface_a` / `surface_b` (sphere or cylinder) measure the gap and
+normal to the exact surface. Refine locally with `refine_at`.
+
+`"contacts": "auto"` finds the facing surfaces of different bodies within `search_mm`; the finer mesh is the slave. Such pairs may stay open (at
+least one must touch); `auto_contact` holds the settings every pair gets, e.g. {"friction": 0.1, "max_pressure_mpa": 200}. Name the pair yourself
+for `must_stay_closed`: with "auto" the facing area is whatever lies within the search distance.
+
+`geometry` is a file path or a primitive: {"box": [[x0,y0,z0],[x1,y1,z1]]}, {"cylinder": {"base", "axis", "radius", "height" [+ "hole_radius":
+a ring or washer]}}, {"sphere": {"center", "radius"}}, {"fuse": [boxes, cylinders, spheres that touch: one part]}, {"slab": {"rect": [[x0,y0],
+[x1,y1]] or "circle": [cx,cy,r] [+ "clip": [[x0,y0],[x1,y1]]], "thickness": t}} (one element layer from z = 0 to t, for plane strain with z
+fixed on both faces). `refine_at` also takes {"line": [[..],[..]], "maxh_mm": h}.
+
+The vocabulary of the 17 Dec 2026 version is accepted: `parts` (list with names) for `bodies`, a part's `refine` list ({"point"|"line", "h"}) for
+`refine_at`, contacts {"slave": {"part", "select"}, "master": {...}}, `penetration_tol_mm` for `max_penetration_mm`. Mixing old and new is an error.
+
+Every key is read strictly: an unknown or misspelt key, a selector with two shapes, or a value that is not a finite number is BadJob, and a spec that
+states no requirement (`min_factor_of_safety`, `max_pressure_mpa`, `must_stay_closed`) is BadJob in `contact_check`. The stand-alone verb still
+solves such a job and says that nothing was judged. A file with several solids needs "bonded": true in its body (they are welded where they touch).
+
+Where a yield strength is known the check always asks for a factor of at least 1 against it; where none is given a row says that strength was not
+judged. The second mesh is made finer everywhere, at curved faces, and where the first one holds most strain energy or stress. A local peak
+(pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
+its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
+
+Besides the requirements the check refuses what this small-sliding, small-strain method cannot answer: surfaces that slide more than 5 % of the
+contact patch, bodies that end up inside each other away from any declared contact, strain above 5 % or rotation above 0.1 rad, and a second
+mesh that is not really finer. A limit is judged on the finer value moved to the unsafe side by the change between the two meshes.
+
+Spec (mm, N, MPa), selectors / fixes / loads / materials as in solid_fea:
+ {"name", "bodies": {"<id>": {"geometry", "maxh_mm", "refine_at": [{"near": [x,y,z], "radius": r, "maxh_mm": h}], "material" or "E_mpa"+"nu"
+      [+"yield_mpa"], "bonded": true (several solids), "fixes": [{select, dofs, on, "value_mm": v}], "loads": [...]}},          value_mm: prescribed displacement (default 0);
+                                                                          dofs "n": symmetry plane at any angle
+  "contacts": [{"name", "a": "<id>", "select_a": sel, "b": "<id>", "select_b": sel   or   "rigid": {"plane": {"point","normal"}} |
+      {"sphere": {"center","radius"}} | {"cylinder": {"point","axis","radius"}} [+ "inside": true for a bore] [+ "move_mm": [dx,dy,dz]],
+      "slave": "a"|"b" (default: the smaller face, then the finer mesh), "surface_a"/"surface_b": {"sphere"|"cylinder": ...},
+      "clearance_mm": extra gap (negative = interference), "search_mm", "friction": mu (at most 1.5), "may_stay_open": true if never touching is fine,
+      "max_pressure_mpa", "must_stay_closed": minimum closed fraction of the WHOLE face select_a}],
+  "min_factor_of_safety", "search_mm" (default for every pair: 5 % of the larger body), "max_penetration_mm" (default: see _overlap_limit), "refine_factor" (1.5, the least allowed), "max_mesh_change" (0.05, at most 0.3), "load_steps" (8 with friction)}"""
+import json
+import math
+import os
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import splu
+
+from . import solid_common as CM
+from . import solid_fea as SF
+
+LABEL = SF.LABEL
+REFINE_FACTOR = 1.5      # second mesh = first / this (shared lane brief)
+MAX_MESH_CHANGE = 0.05   # default limit on the change between the two meshes (shared lane brief)
+KKT_TOL = 1e-6           # MY CHOICE: force balance and complementarity, relative; the solve is direct so these sit near 1e-10
+MIN_PATCH_NODES = 10     # MY CHOICE: with 5-8 nodes on a quarter Hertz patch the peak pressure was 25-37 % high (1 Jan 2027)
+MAX_OVERLAP = 0.05       # MY CHOICE: pointwise overlap allowed between the mean-gap constraints, of the gap change; see _overlap_limit
+OVERLAP_PRESSURE = 0.25  # MY CHOICE: or, if larger, the overlap worth this fraction of the peak pressure; see _overlap_limit
+MAX_SLIDE = 0.05         # MY CHOICE: sliding, of the patch length along the slide. The load sits that far off, so pressure and area err by about as much
+MAX_STRAIN = 0.05        # MY CHOICE: linear strain is wrong by about the strain itself (NAFEMS roller: 5 % strain, 2.6 % on the displacement)
+MAX_ROTATION = 0.1       # MY CHOICE, rad: a linear rotation stretches a part by half its square, 0.5 % here
+MIN_DOF_RATIO = 1.3      # second mesh: at least this many times the dofs in every body (reviewer's figure, 1 Jan 2027)
+MIN_FACET_RATIO = 1.05   # MY CHOICE: and contact facets at least this much smaller (facets come in whole numbers, so 1.3x can show as 1.1x)
+MIN_REFINE = 1.5         # MY CHOICE: smallest refine_factor accepted; a small step makes a small change, which says nothing about the error
+HOT_SHARE = 0.5          # MY CHOICE: the densest elements that hold this share of a body's strain energy are made finer on mesh 2, whatever maxh says
+HOT_PEAK = 0.9           # MY CHOICE: and so are elements whose von Mises stress reaches this fraction of the body's peak
+PEAK_MARGIN = 2.0        # a local peak whose value moved by this many times its mesh change still clears its limit need not settle (coordinator's rule, round 4)
+FAR_MARGIN = 10.0        # MY CHOICE: by this many times when the change is above solid_common.MAX_MESH_CHANGE, where neither mesh tells the value
+MAX_FRICTION = 1.5       # above it the number is a percentage or a slip of the decimal point
+CURVATURE_SAFETY = 2.0   # Netgen's default; divided by the size scale, so the second mesh is finer at curved faces as well
+MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
+MAX_BODY_DOFS = 200000   # MY CHOICE: SuperLU fill is about 1.3 GB at 66 k dofs (measured 1 Jan 2027); above this refuse loudly
+
+
+# ---------------------------------------------------------------- meshing with local refinement
+def extrude(p2, tri, thickness):
+    """one layer of tets, z = 0 to thickness, from a 2D triangle mesh; prisms are split by node number so neighbours share diagonals."""
+    n = len(p2)
+    P = np.vstack([np.c_[p2, np.zeros(n)], np.c_[p2, np.full(n, float(thickness))]])
+    a, b, c = np.sort(np.asarray(tri, np.int64), axis=1).T
+    return {"points": P, "tets": np.vstack([np.c_[a, b, c, c + n], np.c_[a, b, b + n, c + n], np.c_[a, a + n, b + n, c + n]])}
+
+
+def _refine_points(refine_at):
+    for r in refine_at:
+        h = float(r["maxh_mm"])
+        if not h > 0:
+            raise ValueError("refine_at: maxh_mm must be > 0")
+        if "line" in r:
+            a, b = (np.asarray(p, float) for p in r["line"])
+            for t in np.linspace(0.0, 1.0, max(2, int(math.ceil(np.linalg.norm(b - a) / h)) + 1)):
+                yield a + t * (b - a), h
+        elif "near" in r:
+            c, rad = np.asarray(r["near"], float), float(r.get("radius", 0.0))
+            n = min(int(math.ceil(rad / h)), 12)
+            g = np.linspace(-rad, rad, 2 * n + 1)
+            P = np.stack(np.meshgrid(g, g, g, indexing="ij"), -1).reshape(-1, 3)
+            for q in P[np.linalg.norm(P, axis=1) <= rad * (1 + 1e-9)]:
+                yield c + q, h
+        else:
+            raise ValueError(f"refine_at needs near or line: {r!r}")
+
+
+def mesh_body(src, maxh, refine_at=(), grading=0.3, scale=1.0, hot=()):
+    """tets from a CAD file, a shape or a primitive, with local element size: refine_at = [{"near": [x,y,z], "radius": r, "maxh_mm": h} |
+    {"line": [[..],[..]], "maxh_mm": h}], hot = [((x, y, z), h)]. CAD meshes carry `mid`, mid-edge nodes on the true curved faces. scale < 1
+    (the second mesh) also asks Netgen for finer elements at curved faces. A curved mesh whose volume is off the CAD volume by more than
+    solid_common.MAX_VOLUME_ERROR is another part: it is made again finer."""
+    tried = []
+    for k in range(6):
+        c = 0.75 ** k
+        m = _mesh_once(src, maxh * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in refine_at], grading, scale * c, [(q, h * c) for q, h in hot])
+        err = CM.volume_error(m) if m.get("mid") else 0.0
+        if err <= CM.MAX_VOLUME_ERROR:
+            return m
+        tried.append(f"{100 * err:.2g} % at {maxh * c:.3g} mm")
+    raise ValueError(f"the mesh does not fill the part to {100 * CM.MAX_VOLUME_ERROR:g} % of its volume ({', '.join(tried)}): use a smaller maxh_mm")
+
+
+def _mesh_once(src, maxh, refine_at, grading, scale, hot):
+    slab = src["slab"] if isinstance(src, dict) and "slab" in src else None
+    if slab is not None and not float(slab.get("thickness", 0)) > 0:
+        raise ValueError("a slab needs thickness > 0")
+    m = SF.mesh_apart(src, maxh, grading, CURVATURE_SAFETY / scale, [(*q, h) for q, h in [*_refine_points(refine_at), *hot]], mid=True)
+    if slab is not None:
+        return extrude(m["plane_points"], m["plane_tris"], slab["thickness"])
+    return {"mid": {}, "cad_volume": None, **m}  # an STL has neither
+
+
+# ---------------------------------------------------------------- linear solver: geometric nested dissection + SuperLU
+def _nd_order(G, X, leaf=60):
+    """fill-reducing order of a node graph by coordinate bisection with vertex separators (2-3x faster to factor than COLAMD on P2 tets)."""
+    mark = np.zeros(G.shape[0], dtype=bool)
+    out, stack = [], [(np.arange(G.shape[0]), False)]
+    while stack:  # builds the order back to front: separator last, then right, then left
+        idx, done = stack.pop()
+        if done or len(idx) <= leaf:
+            out.append(idx)
+            continue
+        x = X[idx]
+        ax = int(np.argmax(np.ptp(x, axis=0)))
+        lo = x[:, ax] <= np.median(x[:, ax])
+        left, right = idx[lo], idx[~lo]
+        if len(right) == 0:
+            out.append(idx)
+            continue
+        mark[left] = True
+        sub = G[right]
+        hit = np.asarray(sub @ mark.astype(float)) > 0
+        mark[left] = False
+        stack += [(left, False), (right[~hit], False), (right[hit], True)]
+    return np.concatenate(out[::-1])
+
+
+class _Factor:
+    """K+ : solve with the pinned and fixed dofs held at zero."""
+
+    def __init__(self, K, free, doflocs):
+        self.free = free
+        A = K[free][:, free].tocsr()
+        node, inv = np.unique(free // 3, return_inverse=True)
+        n = len(node)
+        P = sp.csr_matrix((np.ones(len(free)), (inv, np.arange(len(free)))), shape=(n, len(free)))
+        G = (P @ abs(A) @ P.T).tocsr()
+        o = _nd_order(G, doflocs[:, 3 * node].T)
+        rank = np.empty(n, dtype=np.int64)
+        rank[o] = np.arange(n)
+        self.perm = np.argsort(rank[inv], kind="stable")
+        self.lu = splu(A[self.perm][:, self.perm].tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
+        self.N = K.shape[0]
+
+    def solve(self, F):
+        x = np.zeros_like(F)
+        sel = self.free[self.perm]
+        x[sel] = self.lu.solve(F[sel])
+        return x
+
+
+class Body(SF.Model):
+    def __init__(self, name, mesh, E, nu, sy=None):
+        super().__init__(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"))
+        from skfem.models.elasticity import lame_parameters
+        self.name, self.E, self.nu, self.sy = name, float(E), float(nu), sy
+        self.normal_fixes = []
+        self.curved, self.straightened = bool(mesh.get("mid")), 0
+        if self.curved:
+            from skfem import Basis
+            self.flat = self.mesh
+            self.mesh, self.straightened = CM.curve_mesh(self.mesh, mesh["mid"])
+            self.basis = Basis(self.mesh, self.elem, intorder=4)
+        self.lam, self.mu = lame_parameters(self.E, self.nu)
+        if self.basis.N > MAX_BODY_DOFS:
+            raise ValueError(f"body {name!r} has {self.basis.N} dofs, more than {MAX_BODY_DOFS}: use a coarser maxh with refine_at near the contact")
+
+    def facet_area(self, fac):
+        """true area of each facet; the flat triangle's where the facet is flat."""
+        flat = self.facet_geometry(fac)[2]
+        if not self.curved or not len(fac):
+            return flat
+        L, W = _tri_rule()
+        i = np.repeat(np.arange(len(fac)), len(W))
+        return flat * np.bincount(i, np.tile(W, len(fac)) * self.on_facets(fac, i, np.tile(L, (len(fac), 1)))[2])
+
+    def area(self, fac):
+        return float(self.facet_area(fac).sum())
+
+    def bulge(self, fac):
+        """how far the mid-side nodes of edges 01, 12, 20 sit off the chord: (n, 3, 3)."""
+        six, X = self.facet_nodes(fac), self.basis.doflocs[:, ::3].T
+        return X[six[:, 3:]] - 0.5 * (X[six[:, :3]] + X[six[:, [1, 2, 0]]])
+
+    def on_facets(self, fac, i, L):
+        """points at barycentric coordinates L of facets fac[i], on the curved surface: (position, outward unit normal, true area per flat area)."""
+        P, n, A = self.facet_geometry(fac)
+        x = np.einsum("qk,qkd->qd", L, P[i])
+        if not self.curved:
+            return x, n[i], np.ones(len(x))
+        o = self.bulge(fac)[i]
+        a, b, c = L[:, :1], L[:, 1:2], L[:, 2:]
+        x = x + 4 * (a * b * o[:, 0] + b * c * o[:, 1] + c * a * o[:, 2])
+        d1 = P[i, 1] - P[i, 0] + 4 * ((a - b) * o[:, 0] + c * o[:, 1] - c * o[:, 2])
+        d2 = P[i, 2] - P[i, 0] + 4 * (-b * o[:, 0] + b * o[:, 1] + (a - c) * o[:, 2])
+        m = np.cross(d1, d2)
+        s = np.linalg.norm(m, axis=1)
+        m /= np.where(np.sum(m * n[i], axis=1) < 0, -s, s)[:, None]
+        bent = np.any(o != 0, axis=(1, 2))
+        return x, np.where(bent[:, None], m, n[i]), np.where(bent, s / (2 * A[i]), 1.0)
+
+    def meet(self, fac, i, L, x, n):
+        """where the lines x + t n meet the curved facets fac[i], from the first guess L: (barycentric coordinates, t). They may end a little outside
+        a facet: its curved edge is not the chord the facets were cut with."""
+        P, nf, _ = self.facet_geometry(fac)
+        o = self.bulge(fac)[i] if self.curved else np.zeros((len(L), 3, 3))
+        for _ in range(8):
+            a, b, c = L[:, :1], L[:, 1:2], L[:, 2:]
+            y = x - 4 * (a * b * o[:, 0] + b * c * o[:, 1] + c * a * o[:, 2])
+            t = np.sum((P[i, 0] - y) * nf[i], axis=1) / np.sum(n * nf[i], axis=1)
+            d, e1, e2 = y + t[:, None] * n - P[i, 0], P[i, 1] - P[i, 0], P[i, 2] - P[i, 0]
+            g11, g12, g22 = np.sum(e1 * e1, axis=1), np.sum(e1 * e2, axis=1), np.sum(e2 * e2, axis=1)
+            r1, r2, det = np.sum(d * e1, axis=1), np.sum(d * e2, axis=1), g11 * g22 - g12 * g12
+            u, v = (g22 * r1 - g12 * r2) / det, (g11 * r2 - g12 * r1) / det
+            L = np.stack([1 - u - v, u, v], -1)
+        return L, t
+
+    def write(self, out, name="solid_fea"):
+        """as solid_fea, on the corner nodes (the viewer files hold straight-sided tets)."""
+        self.nodal_stress()
+        keep = self.mesh
+        self.mesh = self.flat if self.curved else keep
+        try:
+            return super().write(out, name=name)
+        finally:
+            self.mesh = keep
+
+    def fix(self, select, dofs="xyz", on="faces", value_mm=0.0):
+        """as solid_fea, plus value_mm, plus dofs="n": no motion normal to the selected flat face, at any angle (a symmetry plane)."""
+        if dofs == "n":
+            fac = self.facets(select)
+            if len(fac) == 0:
+                raise ValueError(f"body {self.name!r}: fix selector {select!r} picked no boundary faces")
+            n = self.facet_geometry(fac)[1]
+            if np.abs(n - n[0]).max() > 1e-6:
+                raise ValueError(f"body {self.name!r}: dofs 'n' needs one flat face")
+            nodes = np.unique(self.facet_nodes(fac))
+            self.normal_fixes.append((nodes, n[0]))
+            return len(nodes)
+        keep, self.fixed = self.fixed, {}
+        try:
+            n = super().fix(select, dofs=dofs, on=on)
+            new = self.fixed
+        finally:
+            self.fixed = keep
+        v = np.broadcast_to(np.asarray(value_mm, float), (3,))
+        for i in new:
+            if i in keep and keep[i] != v[i % 3]:
+                raise ValueError(f"body {self.name!r}: two fixes give one node different displacements")
+            keep[i] = float(v[i % 3])
+        return n
+
+    def _frames(self):
+        """node frames Q (orthogonal, 3x3 blocks) in which every fix is a plain zeroed dof, and the fixed dofs and values in those frames."""
+        N = self.basis.N
+        D = np.array(sorted(self.fixed), dtype=np.int64)
+        v = np.array([self.fixed[int(i)] for i in D])
+        if not self.normal_fixes:
+            return sp.identity(N, format="csr"), D, v
+        rows = {}
+        for nodes, n in self.normal_fixes:
+            for k in nodes:
+                rows.setdefault(int(k), []).append((n, 0.0))
+        plain = ~np.isin(D // 3, list(rows))
+        for i, x in zip(D[~plain], v[~plain]):
+            rows[int(i) // 3].append((np.eye(3)[i % 3], x))
+        D, v = list(D[plain]), list(v[plain])
+        I, J, X = [], [], []
+        for k, rw in rows.items():
+            A, b = np.array([r[0] for r in rw]), np.array([r[1] for r in rw])
+            _, sv, Vt = np.linalg.svd(A)
+            r = int(np.sum(sv > 1e-9))
+            val = Vt[:r] @ np.linalg.lstsq(A, b, rcond=None)[0]
+            if np.abs(A @ (Vt[:r].T @ val) - b).max() > 1e-9 * (1 + np.abs(b).max()):
+                raise ValueError(f"body {self.name!r}: fixes at one node contradict each other")
+            D += [3 * k + c for c in range(r)]
+            v += list(val)
+            for c in range(3):
+                for g in range(3):
+                    I.append(3 * k + g)
+                    J.append(3 * k + c)
+                    X.append(Vt[c, g])
+        rest = np.setdiff1d(np.arange(N // 3), list(rows))
+        d = (3 * rest[:, None] + np.arange(3)).ravel()
+        Q = sp.csr_matrix((np.concatenate([X, np.ones(len(d))]), (np.concatenate([I, d]), np.concatenate([J, d]))), shape=(N, N))
+        o = np.argsort(D)
+        return Q, np.array(D, dtype=np.int64)[o], np.array(v)[o]
+
+    def prepare(self):
+        """stiffness, rigid modes the fixes leave free, pins that make K invertible, factorisation."""
+        from skfem.models.elasticity import linear_elasticity
+        K = self.K = linear_elasticity(self.lam, self.mu).assemble(self.basis).tocsr()
+        N = self.basis.N
+        self.Q, self.D, v = self._frames()
+        X = self.basis.doflocs
+        self.center = self.mesh.p.mean(axis=1)
+        xr = (X - self.center[:, None]) / self.scale
+        comp = np.arange(N) % 3
+        R = np.zeros((N, 6))
+        for c in range(3):
+            R[comp == c, c] = 1.0
+        for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
+            R[comp == a, 3 + k] = -xr[b, comp == a]
+            R[comp == b, 3 + k] = xr[a, comp == b]
+        R = self.Q.T @ R
+        fixed = np.zeros(N, dtype=bool)
+        fixed[self.D] = True
+        if len(self.D):
+            w, V = np.linalg.eigh(R[self.D].T @ R[self.D])
+            R = R @ V[:, w < 1e-12 * max(w.max(), 1.0)]
+            R[self.D] = 0.0
+        self.is_fixed = fixed.copy()
+        if R.shape[1]:
+            from scipy.linalg import qr
+            fixed[qr(R.T, mode="economic", pivoting=True)[2][: R.shape[1]]] = True  # statically determinate pins: their reactions are zero in balance
+        self.R = self.Q @ R
+        self._factor = _Factor((self.Q.T @ K @ self.Q).tocsr(), np.nonzero(~fixed)[0], X)
+        ud = np.zeros(N)
+        ud[self.D] = v
+        self.ud = self.Q @ ud
+        self.fd = -(K @ self.ud)
+
+    def kplus(self, F):
+        """displacement under load F with the fixed dofs and the pins held at zero."""
+        return self.Q @ self._factor.solve(self.Q.T @ F)
+
+    def facet_nodes(self, fac):
+        """6 scalar P2 node numbers (dof // 3) per facet: corners, then mid-sides of edges 01, 12, 20."""
+        m = self.mesh
+        v = m.facets[:, fac]
+        nv = m.nvertices
+        key = np.sort(m.edges, axis=0)
+        code = key[0].astype(np.int64) * nv + key[1]
+        order = np.argsort(code)
+        out = [v[0], v[1], v[2]]
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            e = np.sort(v[[a, b]], axis=0)
+            out.append(self.basis.edge_dofs[0, order[np.searchsorted(code[order], e[0].astype(np.int64) * nv + e[1])]] // 3)
+        return np.array(out).T
+
+    def facet_geometry(self, fac):
+        """corner coordinates (n, 3, 3), outward unit normals (n, 3), areas."""
+        m = self.mesh
+        P = m.p[:, m.facets[:, fac]].transpose(2, 1, 0)
+        c = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        a = np.linalg.norm(c, axis=1)
+        n = c / a[:, None]
+        inside = m.p[:, m.t[:, m.f2t[0, fac]]].mean(axis=1).T
+        n[np.sum(n * (P.mean(axis=1) - inside), axis=1) < 0] *= -1
+        return P, n, 0.5 * a
+
+
+# ---------------------------------------------------------------- exact surfaces
+def _round(desc):
+    """(closest-axis-point function, radius) of {"sphere": {...}} or {"cylinder": {...}}."""
+    if "sphere" in desc:
+        c, r = np.asarray(desc["sphere"]["center"], float), float(desc["sphere"]["radius"])
+        return (lambda x: np.broadcast_to(c, x.shape)), r
+    if "cylinder" in desc:
+        d = desc["cylinder"]
+        p, a, r = np.asarray(d["point"], float), np.asarray(d["axis"], float), float(d["radius"])
+        a = a / np.linalg.norm(a)
+        return (lambda x: p + ((x - p) @ a)[:, None] * a), r
+    raise ValueError(f"surface needs sphere or cylinder: {desc!r}")
+
+
+def _exact(desc, x, nf):
+    """facet points x with outward facet normals nf: (distance along the outward normal from x to the exact surface, exact outward normal)."""
+    foot, r = _round(desc)
+    d = x - foot(x)
+    rho = np.linalg.norm(d, axis=1)
+    er = d / rho[:, None]
+    s = np.where(np.sum(er * nf, axis=1) >= 0, 1.0, -1.0)  # +1 ball or shaft, -1 socket or bore
+    return s * (r - rho), s[:, None] * er
+
+
+def _check_surface(desc, body, fac, who):
+    foot, r = _round(desc)
+    x = body.mesh.p[:, np.unique(body.mesh.facets[:, fac])].T
+    off = np.abs(np.linalg.norm(x - foot(x), axis=1) - r).max()
+    if off > 1e-3 * r:
+        raise ValueError(f"{who}: mesh corners sit up to {off:.4g} mm off the stated surface (radius {r:g} mm)")
+
+
+def _rigid_gap(rg, x):
+    """gap from points x to a rigid counter-surface and the direction from x to it."""
+    if "plane" in rg:
+        p, n = np.asarray(rg["plane"]["point"], float), np.asarray(rg["plane"]["normal"], float)
+        n = n / np.linalg.norm(n)
+        return (x - p) @ n, np.broadcast_to(-n, x.shape)
+    foot, r = _round(rg)
+    d = x - foot(x)
+    rho = np.maximum(np.linalg.norm(d, axis=1), 1e-300)
+    if rg.get("inside"):
+        return r - rho, d / rho[:, None]
+    return rho - r, -d / rho[:, None]
+
+
+# ---------------------------------------------------------------- mortar integration
+# 6-point, degree-4 triangle rule (Dunavant 1985, as in scikit-fem's get_quadrature for RefTri, intorder 4)
+def _tri_rule():
+    from skfem.quadrature import get_quadrature
+    from skfem.refdom import RefTri
+    X, W = get_quadrature(RefTri, 4)
+    return np.stack([1 - X[0] - X[1], X[0], X[1]], -1), W * 2
+
+
+def _check_rule():
+    """the integration rule plus the three triangle corners at zero weight: corners are where overlap is largest, so they are checked too."""
+    L, W = _tri_rule()
+    return np.vstack([L, np.eye(3)]), np.concatenate([W, np.zeros(3)])
+
+
+def _p2(L):
+    a, b, c = L[:, 0], L[:, 1], L[:, 2]
+    return np.stack([a * (2 * a - 1), b * (2 * b - 1), c * (2 * c - 1), 4 * a * b, 4 * b * c, 4 * c * a], -1)
+
+
+def _clip(poly, tri):
+    """Sutherland-Hodgman: convex polygon `poly` cut by the counter-clockwise triangle `tri` (lists of (x, y))."""
+    for k in range(3):
+        ax, ay = tri[k]
+        bx, by = tri[(k + 1) % 3]
+        ex, ey = bx - ax, by - ay
+        out = []
+        d = [ex * (y - ay) - ey * (x - ax) for x, y in poly]
+        for i, (x, y) in enumerate(poly):
+            j = i - 1
+            if (d[i] >= 0) != (d[j] >= 0):
+                s = d[j] / (d[j] - d[i])
+                xj, yj = poly[j]
+                out.append((xj + s * (x - xj), yj + s * (y - yj)))
+            if d[i] >= 0:
+                out.append((x, y))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return poly
+
+
+def _bary(T, q):
+    """barycentric coordinates of 2D points q (n, 2) in triangles T (n, 3, 2)."""
+    e1, e2, d = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0], q - T[:, 0]
+    det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    b = (d[:, 0] * e2[:, 1] - d[:, 1] * e2[:, 0]) / det
+    c = (e1[:, 0] * d[:, 1] - e1[:, 1] * d[:, 0]) / det
+    return np.stack([1 - b - c, b, c], -1)
+
+
+class Pair:
+    """one contact pair: quadrature points, gap, and the sparse operators on slave and master displacement."""
+
+    def __init__(self, spec, bodies, name):
+        self.spec, self.name = spec, name
+        self.mu = float(spec.get("friction", 0.0))
+        if not 0 <= self.mu <= MAX_FRICTION:
+            raise ValueError(f"contact {name!r}: friction must be from 0 to {MAX_FRICTION:g}; {self.mu:g} is not a friction coefficient (is it in percent?)")
+        self.rigid = spec.get("rigid")
+        A = self._side(spec, bodies, "a")
+        if self.rigid is not None:
+            S, M = A, None
+        else:
+            B = self._side(spec, bodies, "b")
+            if A[0] is B[0]:
+                raise ValueError(f"contact {name!r}: a and b are the same body (self-contact is not supported)")
+            pick = spec.get("slave")
+            if pick not in (None, "a", "b"):
+                raise ValueError(f"contact {name!r}: slave must be 'a' or 'b'")
+            if pick is None:
+                aa, ab = A[0].area(A[1]), B[0].area(B[1])
+                pick = ("a" if aa < ab else "b") if abs(aa - ab) > 0.02 * max(aa, ab) else ("a" if aa / len(A[1]) <= ab / len(B[1]) else "b")
+            S, M = (A, B) if pick == "a" else (B, A)
+            self.slave_side = pick
+        self.S, self.M = S[0], (M[0] if M else None)
+        self._integrate(S, M)
+
+    def _side(self, spec, bodies, s):
+        if spec.get(s) not in bodies:
+            raise ValueError(f"contact {self.name!r}: {s} = {spec.get(s)!r} is not a body")
+        if f"select_{s}" not in spec and "_facets" not in spec:
+            raise ValueError(f"contact {self.name!r} needs select_{s}")
+        b = bodies[spec[s]]
+        fac = spec["_facets"][s] if "_facets" in spec else b.facets(spec[f"select_{s}"])
+        if len(fac) == 0:
+            raise ValueError(f"contact {self.name!r}: select_{s} picked no boundary faces on body {b.name!r}")
+        surf = spec.get(f"surface_{s}")
+        if surf:
+            _check_surface(surf, b, fac, f"contact {self.name!r} surface_{s}")
+        return b, fac, surf
+
+    def _integrate(self, S, M):
+        sb, sf, ssurf = S
+        Ps, ns, As = sb.facet_geometry(sf)
+        self.search = float(self.spec.get("search_mm") or 0.05 * max(sb.scale, M[0].scale if M else 0.0))
+        L0, W = _check_rule()
+        self.npt = len(W)
+        if M is None:
+            fi = np.repeat(np.arange(len(sf)), len(W))
+            Ls = np.tile(L0, (len(sf), 1))
+            w = (As[:, None] * W).ravel()
+            x, out, J = sb.on_facets(sf, fi, Ls)
+            g, n = _rigid_gap(self.rigid, x)
+            ok = (np.abs(g) <= self.search) & (np.sum(n * out, axis=1) > 0.1)
+            Lm = None
+        else:
+            fi, mi, Ls, Lm, w, g = self._segments(Ps, ns, M[0], M[1], L0, W)
+            x, out, J = sb.on_facets(sf, fi, Ls)
+            n = out
+            if len(w) and (sb.curved or M[0].curved):  # facets were cut as flat triangles; now measure between the curved ones
+                Lm, g = M[0].meet(M[1], mi, Lm, x, n)
+            ok = np.abs(g) <= self.search
+        flat_w, w = w, w * J
+        if len(w) and ssurf:
+            d, nx = _exact(ssurf, x, out)
+            g = g - d
+            if M is not None:
+                n = nx
+        if len(w) and M is not None and M[2]:
+            y, nm, _ = M[0].on_facets(M[1], mi, Lm)
+            d, nx = _exact(M[2], y, nm)
+            g = g - d
+            if not ssurf:
+                n = -nx
+        if not len(w) or not ok.any():
+            raise ValueError(f"contact {self.name!r}: no part of the two surfaces faces the other within search_mm = {self.search:g}")
+        fi, Ls, w, x, g, n = fi[ok], Ls[ok], w[ok], x[ok], g[ok], n[ok]
+        self.sel = {sb.name: sf}  # everything selected, and per quadrature point the facet it lies on, on each side
+        self.qf = {sb.name: sf[fi]}
+        self.size = {sb.name: np.sqrt(4 / math.sqrt(3) * As[fi])}  # edge length of an equilateral triangle as large as the facet
+        if M is not None:
+            self.sel[M[0].name], self.qf[M[0].name] = M[1], M[1][mi[ok]]
+            self.size[M[0].name] = np.sqrt(4 / math.sqrt(3) * M[0].facet_geometry(M[1])[2][mi[ok]])
+        self.first = self.spec["a"]  # body whose face must stay closed
+        self.area_a = (sb if sb.name == self.first else M[0]).area(self.sel[self.first])
+        if M is not None:
+            cover = np.bincount(fi, flat_w[ok], minlength=len(sf))
+            if np.any(cover > As * (1 + 1e-6)):
+                raise ValueError(f"contact {self.name!r}: the master selection covers the slave more than once; select only the facing surface")
+        g = g + float(self.spec.get("clearance_mm", 0.0))
+        sv = sb.mesh.facets[:, sf].T
+        self.nodes, j = np.unique(sv[fi], return_inverse=True)
+        j = j.reshape(-1, 3)
+        nn = len(self.nodes)
+        self.w = np.bincount(j.ravel(), (w[:, None] * Ls).ravel(), minlength=nn)
+        keep = self.w > 1e-9 * self.w.max()
+        remap = np.cumsum(keep) - 1
+        self.nodes, self.w = self.nodes[keep], self.w[keep]
+        nn = len(self.nodes)
+        q = np.repeat(np.arange(len(w)), 3)
+        k = keep[j.ravel()]
+        self.Phi = sp.csr_matrix((Ls.ravel()[k], (q[k], remap[j.ravel()[k]])), shape=(len(w), nn))  # pressure at quadrature points
+        self.qw, self.qx, self.qn, self.qg = w, x, n, g
+        self.qh = self.size[sb.name]
+        nv = np.unique(np.round(ns[np.unique(fi)], 6), axis=0)
+        self.faceted = bool(len(nv) > 3 and not sb.curved and not ssurf and not (M is not None and M[2]))  # a curved face known only by its facets
+        # nodal frame for friction
+        nav = self.Phi.T @ (w[:, None] * n)
+        nav /= np.linalg.norm(nav, axis=1)[:, None]
+        e = np.eye(3)[np.argmin(np.abs(nav), axis=1)]
+        t1 = np.cross(nav, e)
+        t1 /= np.linalg.norm(t1, axis=1)[:, None]
+        self.T = (t1, np.cross(nav, t1))
+        # relative displacement (master - slave) at quadrature points: one scalar matrix per side
+        six = sb.facet_nodes(sf)[fi]
+        Nq = lambda six, L, body: sp.csr_matrix((_p2(L).ravel(), (np.repeat(np.arange(len(L)), 6), six.ravel())), shape=(len(L), body.basis.N // 3))  # noqa: E731
+        self.Ns = Nq(six, Ls, sb)
+        self.Nm = None
+        if M is not None:
+            self.Nm = Nq(M[0].facet_nodes(M[1])[mi[ok]], Lm[ok], M[0])
+        self.move = np.asarray((self.rigid or {}).get("move_mm", (0.0, 0.0, 0.0)), float)
+        self.g0 = (self.Phi.T @ (w * g)) / self.w
+        self.Dn = self._rows(lambda c: n[:, c], None)
+        self.Dt = [self._rows(None, t) for t in self.T] if self.mu > 0 else []
+        self.rows0 = [self._offset(n, None)] + [self._offset(None, t) for t in (self.T if self.mu > 0 else ())]
+
+    def _segments(self, Ps, ns, mb, mf, L0, W):
+        Pm, nm, _ = mb.facet_geometry(mf)
+        out = [[] for _ in range(5)]  # slave facet, master facet, 2D sub-triangle, 2D slave, 2D master + heights
+        e1 = Ps[:, 1] - Ps[:, 0]
+        e1 /= np.linalg.norm(e1, axis=1)[:, None]
+        e2 = np.cross(ns, e1)
+        bound_c = Pm.mean(axis=1)
+        bound_r = np.linalg.norm(Pm - bound_c[:, None], axis=2).max(axis=1)
+        for i in range(len(Ps)):
+            c = Ps[i].mean(axis=0)
+            r = np.linalg.norm(Ps[i] - c, axis=1).max()
+            d = bound_c - c
+            h = d @ ns[i]
+            near = np.nonzero((np.abs(h) <= self.search + r + bound_r) & (np.sum(d * d, axis=1) - h * h <= (r + bound_r) ** 2) & (nm @ ns[i] < -0.1))[0]
+            if len(near) == 0:
+                continue
+            B = np.stack([e1[i], e2[i]], -1)
+            S2 = (Ps[i] - Ps[i, 0]) @ B
+            M2 = (Pm[near] - Ps[i, 0]) @ B
+            z = (Pm[near] - Ps[i, 0]) @ ns[i]
+            s2 = [tuple(v) for v in S2.tolist()]
+            if (S2[1, 0] - S2[0, 0]) * (S2[2, 1] - S2[0, 1]) - (S2[1, 1] - S2[0, 1]) * (S2[2, 0] - S2[0, 0]) < 0:
+                s2 = s2[::-1]
+            box = np.all((M2.min(axis=1) < S2.max(axis=0)) & (M2.max(axis=1) > S2.min(axis=0)), axis=1)
+            for k in np.nonzero(box)[0]:
+                poly = _clip([tuple(v) for v in M2[k].tolist()], s2)
+                for a in range(1, len(poly) - 1):
+                    out[0].append(i)
+                    out[1].append(near[k])
+                    out[2].append((poly[0], poly[a], poly[a + 1]))
+                    out[3].append(S2)
+                    out[4].append(np.column_stack([M2[k], z[k]]))
+        if not out[0]:
+            return (np.zeros(0, int),) * 2 + (np.zeros((0, 3)),) * 2 + (np.zeros(0),) * 2
+        fi, mi = np.array(out[0]), np.array(out[1])
+        T, S2, M3 = np.array(out[2], float), np.array(out[3]), np.array(out[4])
+        a, b = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+        area = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+        ok = area > 1e-14 * np.ptp(T.reshape(-1, 2)) ** 2
+        fi, mi, T, S2, M3, area = fi[ok], mi[ok], T[ok], S2[ok], M3[ok], area[ok]
+        nq = len(W)
+        q = np.einsum("qk,tkd->tqd", L0, T).reshape(-1, 2)
+        r = lambda v: np.repeat(v, nq, axis=0)  # noqa: E731
+        Ls, Lm = _bary(r(S2), q), _bary(r(M3[:, :, :2]), q)
+        return r(fi), r(mi), Ls, Lm, (area[:, None] * W).ravel(), np.sum(Lm * r(M3[:, :, 2]), axis=1)
+
+    def _rows(self, field, nodal):
+        """(slave, master) matrices of the weighted relative displacement along a direction: a field at the quadrature points or a vector per node."""
+        res = []
+        for N, sgn in ((self.Ns, -1.0), (self.Nm, 1.0)):
+            if N is None:
+                res.append(None)
+                continue
+            tot = None
+            for c in range(3):
+                if field is not None:
+                    m = self.Phi.T @ sp.diags(self.qw * field(c)) @ N
+                else:
+                    m = sp.diags(nodal[:, c]) @ (self.Phi.T @ sp.diags(self.qw) @ N)
+                m = m.tocoo()
+                m = sp.csr_matrix((sgn * m.data, (m.row, 3 * m.col + c)), shape=(m.shape[0], 3 * m.shape[1]))
+                tot = m if tot is None else tot + m
+            res.append(tot)
+        return res
+
+    def _offset(self, field, nodal):
+        """weighted relative displacement from a moving rigid counter-surface."""
+        v = field @ self.move if field is not None else None
+        return self.Phi.T @ (self.qw * v) if nodal is None else self.w * (nodal @ self.move)
+
+
+def auto_pairs(bodies, search, settings):
+    """contact specs for the facing boundary faces of every two bodies within `search`; the side with the smaller facets there is the slave."""
+    from scipy.spatial import cKDTree
+    out, names = [], list(bodies)
+    geo = {}
+    for bn, b in bodies.items():
+        P, n, a = b.facet_geometry(b.bfacets)
+        c = P.mean(axis=1)
+        geo[bn] = (c, n, a, float(np.linalg.norm(P - c[:, None], axis=2).max()), cKDTree(c))
+    for i, na in enumerate(names):
+        for nb in names[i + 1:]:
+            A, B = geo[na], geo[nb]
+            lim = float(search or 0.05 * max(bodies[na].scale, bodies[nb].scale))
+            near = A[4].query_ball_tree(B[4], lim + A[3] + B[3])
+            sa, sb = np.zeros(len(A[0]), dtype=bool), np.zeros(len(B[0]), dtype=bool)
+            for k, c in enumerate(near):
+                hit = np.array(c, dtype=np.int64)
+                hit = hit[B[1][hit] @ A[1][k] < -0.3] if len(hit) else hit
+                sa[k] = len(hit) > 0
+                sb[hit] = True
+            if not sa.any():
+                continue
+            spec = {**settings, "a": na, "b": nb, "name": f"{na}-{nb}", "search_mm": lim, "slave": "a" if A[2][sa].mean() <= B[2][sb].mean() else "b",
+                    "_facets": {"a": bodies[na].bfacets[sa], "b": bodies[nb].bfacets[sb]}}
+            try:
+                out.append(Pair(spec, bodies, spec["name"]))
+            except ValueError as e:
+                if "no part of the two surfaces" not in str(e):  # near each other, but never face to face: not a pair
+                    raise
+    if not out:
+        raise ValueError("contacts \"auto\" found no facing surfaces; raise search_mm or list the contacts")
+    return out
+
+
+# ---------------------------------------------------------------- where did the bodies end up
+def _depth(x, V, tri, body):
+    """depth of points x inside the closed triangle surface (V, tri) of a body; 0 outside. Inside = winding number above 1/2."""
+    out = np.zeros(len(x))
+    used = np.unique(tri)
+    lo, hi = V[used].min(axis=0), V[used].max(axis=0)
+    near = np.nonzero(np.all((x > lo) & (x < hi), axis=1))[0]
+    if not len(near):
+        return out
+    P = V[tri]
+    X = body.basis.doflocs[:, ::3].T
+    flip = np.sum(np.cross(X[tri[:, 1]] - X[tri[:, 0]], X[tri[:, 2]] - X[tri[:, 0]]) * np.repeat(body.facet_geometry(body.bfacets)[1], 4, axis=0), axis=1) < 0
+    P[flip] = P[flip][:, [0, 2, 1]]
+    for s in range(0, len(near), 200):
+        k = near[s: s + 200]
+        a, b, c = (P[None, :, i] - x[k][:, None] for i in range(3))
+        la, lb, lc = (np.linalg.norm(v, axis=2) for v in (a, b, c))
+        num = np.sum(a * np.cross(b, c), axis=2)
+        den = la * lb * lc + np.sum(a * b, axis=2) * lc + np.sum(b * c, axis=2) * la + np.sum(c * a, axis=2) * lb
+        inside = np.sum(2 * np.arctan2(num, den), axis=1) > 2 * math.pi
+        for i in k[inside]:
+            out[i] = _distance(x[i], P)
+    return out
+
+
+def _distance(x, P):
+    """distance from a point to a set of triangles (n, 3, 3)."""
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    h = np.sum((x - P[:, 0]) * n, axis=1)
+    q = x - h[:, None] * n
+    within = np.ones(len(P), dtype=bool)
+    best = np.inf
+    for i in range(3):
+        a, e = P[:, i], P[:, (i + 1) % 3] - P[:, i]
+        within &= np.sum(np.cross(e, q - a) * n, axis=1) >= 0
+        t = np.clip(np.sum((x - a) * e, axis=1) / np.sum(e * e, axis=1), 0, 1)
+        best = min(best, float(np.linalg.norm(x - a - t[:, None] * e, axis=1).min()))
+    return min(best, float(np.abs(h[within]).min())) if within.any() else best
+
+
+# ---------------------------------------------------------------- the contact system
+class ContactModel:
+    """bodies + pairs; solve() gives displacement, pressure, and the optimality (KKT) and force-balance figures."""
+
+    def __init__(self, bodies, pairs):
+        self.bodies, self.pairs = bodies, pairs
+        self.names = list(bodies)
+        self.off = np.cumsum([0] + [len(p.nodes) for p in pairs])
+        self.n = int(self.off[-1])
+        self.blocks = ["n"] + (["t1", "t2"] if any(p.mu > 0 for p in pairs) else [])
+        self.w = np.concatenate([p.w for p in pairs])
+        self.mu = np.concatenate([np.full(len(p.nodes), p.mu) for p in pairs])
+        nb = len(self.blocks)
+        self.B = {}
+        for bn, b in bodies.items():
+            rows = []
+            for k in range(nb):
+                for p in pairs:
+                    D = p.Dn if k == 0 else (p.Dt[k - 1] if p.mu > 0 else (None, None))
+                    m = D[0] if p.S is b else (D[1] if p.M is b else None)
+                    rows.append(m if m is not None else sp.csr_matrix((len(p.nodes), b.basis.N)))
+            self.B[bn] = sp.vstack(rows).tocsr()
+        self.gq = np.zeros(nb * self.n)  # constant part of the weighted gap and slip: initial gap, then motion of rigid counter-surfaces (scaled by load)
+        self.gmove = np.zeros(nb * self.n)
+        self.gq[: self.n] = self.w * np.concatenate([p.g0 for p in pairs])
+        for k in range(nb):
+            self.gmove[k * self.n: (k + 1) * self.n] = np.concatenate([p.rows0[k] if k < len(p.rows0) else np.zeros(len(p.nodes)) for p in pairs])
+        for b in bodies.values():
+            b.prepare()
+        self.mode_off = np.cumsum([0] + [b.R.shape[1] for b in bodies.values()])
+        self.G = np.hstack([self.B[bn] @ b.R for bn, b in bodies.items()])
+        self.C = np.zeros((nb * self.n, 0))
+        self.col = -np.ones(nb * self.n, dtype=np.int64)
+        self.u0 = {bn: b.ud + b.kplus(b.f + b.fd) for bn, b in bodies.items()}
+        self.h0 = sum(self.B[bn] @ self.u0[bn] for bn in bodies) + self.gmove
+        self.r0 = np.concatenate([b.R.T @ b.f for b in bodies.values()]) if self.G.shape[1] else np.zeros(0)
+        E = max(b.E for b in bodies.values())
+        L = max(b.scale for b in bodies.values())
+        self.k0 = 1e-3 * E * L
+        self.cs = E / L  # only weighs "gap" against "pressure" in the switching test; the converged answer does not depend on it
+
+    def _columns(self, idx):
+        new = idx[self.col[idx] < 0]
+        if not len(new):
+            return
+        add = np.zeros((self.C.shape[0], len(new)))
+        for s in range(0, len(new), 64):
+            j = new[s: s + 64]
+            for bn, b in self.bodies.items():
+                F = self.B[bn][j].T.toarray()
+                if F.any():
+                    add[:, s: s + len(j)] += self.B[bn] @ b.kplus(F)
+        self.col[new] = self.C.shape[1] + np.arange(len(new))
+        self.C = np.hstack([self.C, add])
+
+    def _Csub(self, rows, cols):
+        return self.C[np.ix_(rows, self.col[cols])]
+
+    def _held(self, A):
+        """orthonormal split of the rigid modes into those the constraints A resist and those they do not."""
+        k = self.G.shape[1]
+        if k == 0:
+            return np.zeros((0, 0)), np.zeros((0, 0))
+        g = self.G[A] / self.w[A % self.n][:, None]
+        if len(A) == 0:
+            return np.zeros((k, 0)), np.eye(k)
+        _, s, Vt = np.linalg.svd(g, full_matrices=True)
+        r = int(np.sum(s > 1e-8 * max(s[0], 1e-300) * max(g.shape)))
+        return Vt[:r].T, Vt[r:].T
+
+    def _start(self):
+        """nodes that are (nearly) touching first: closed or the smallest gaps of each pair."""
+        act = []
+        for p, o in zip(self.pairs, self.off):
+            g = (self.gq[o: o + len(p.nodes)] + self.h0[o: o + len(p.nodes)]) / p.w if not len(self.r0) else p.g0
+            k = min(len(g), max(12, len(g) // 50))
+            lim = max(np.partition(g, k - 1)[k - 1], g.min() + 1e-9 * self.pairs[0].S.scale)
+            act.append(o + np.nonzero(g <= lim)[0])
+        return np.concatenate(act)
+
+    def solve(self, load_steps=None):
+        friction = len(self.blocks) > 1
+        steps = int(load_steps or (8 if friction else 1)) if friction else 1
+        n, nk = self.n, self.G.shape[1]
+        p = np.zeros(len(self.blocks) * n)
+        al = np.zeros(nk)
+        h_prev = np.zeros(len(p))
+        act = np.zeros(n, dtype=bool)
+        act[self._start()] = True
+        self.iterations = 0
+        conv = True
+        for st in range(1, steps + 1):
+            lf = st / steps
+            for k in ([self.k0, 0.0] if (nk and st == 1) else [0.0]):
+                for c in (1.0, 0.1, 0.01) if friction else (1.0,):  # the switching weight changes the path, never the converged answer
+                    res = self._newton(lf, k, p, al, act, h_prev, self.cs * c)
+                    if res[-1]:
+                        break
+                p, al, act, h, conv = res
+            if not conv:
+                break
+            h_prev = h
+        self.load_steps, self.converged = steps, bool(conv)
+        self.p, self.alpha, self.active = p, al, act
+        self._recover()
+        return self
+
+    def _newton(self, lf, k, p, al, act, h_prev, c):
+        """primal-dual active set / semismooth Newton at load factor lf with start-up spring k on the rigid modes."""
+        n, nk = self.n, self.G.shape[1]
+        fr = len(self.blocks) > 1
+        seen = {}
+        single = False
+        gconst = self.gq + lf * self.h0
+        q = p.copy()
+        slipdir = None
+        h = gconst + (self.C @ q[np.nonzero(self.col >= 0)[0][np.argsort(self.col[self.col >= 0])]] if self.C.shape[1] else 0.0) + (self.G @ al if nk else 0.0)
+        status = np.zeros(n, dtype=np.int8)  # 0 open, 1 stick, 2 slip
+        status[act] = 1 if not fr else 2
+        status[act & (self.mu > 0)] = 1
+        for it in range(MAX_ITER):
+            self.iterations += 1
+            a = np.nonzero(status > 0)[0]
+            f = np.nonzero((status > 0) & (self.mu > 0))[0] if fr else np.zeros(0, dtype=np.int64)
+            cols = np.concatenate([a, n + f, 2 * n + f])
+            self._columns(cols)
+            m, na, nf = len(cols), len(a), len(f)
+            Ca = self._Csub(cols, cols)
+            Ga = self.G[cols]
+            prox = k0 = k
+            if k == 0 and fr and nk:  # a slipping node cannot hold a body still: step the rigid modes with a spring to their LAST value (proximal
+                prox, k0 = 1e-2 * self.k0, 0.0  # point), which carries no force once they stop moving, so the converged answer has no spring in it
+            H = np.eye(nk) if prox > 0 else self._held(a)[0]
+            nh = H.shape[1]
+            S = np.zeros((m + nh, m + nh))
+            r = np.zeros(m + nh)
+            S[:m, :m] = Ca
+            S[:m, m:] = Ga @ H
+            r[:m] = -gconst[cols]
+            r[na: m] += h_prev[cols[na:]] if nf else 0.0  # slip is counted from the previous load step
+            if nh:
+                S[m:, :m] = H.T @ Ga.T
+                S[m:, m:] = -prox * np.eye(nh)
+                r[m:] = -lf * (H.T @ self.r0) - (prox - k0) * (H.T @ al)
+            if nf:
+                slip = np.nonzero(status[f] == 2)[0]
+                if len(slip):
+                    fi = f[slip]
+                    i1, i2 = na + slip, na + nf + slip
+                    jn = np.searchsorted(a, fi)
+                    w, mu = self.w[fi], self.mu[fi]
+                    s = np.stack([h[n + fi] - h_prev[n + fi], h[2 * n + fi] - h_prev[2 * n + fi]]) / w
+                    t = np.stack([q[n + fi], q[2 * n + fi]])
+                    th = t - c * s
+                    nrm = np.maximum(np.linalg.norm(th, axis=0), 1e-300)
+                    e = th / nrm
+                    lim = mu * np.maximum(q[fi], 0.0)
+                    b = np.minimum(lim / nrm, 1.0)
+                    # q_t = mu p e(th): Newton on q_t - mu p e - b (I - e e^T) d(q_t - c s) = 0
+                    R1, R2 = S[i1].copy(), S[i2].copy()
+                    g1, g2 = r[i1].copy(), r[i2].copy()
+                    for row, x, (ia, ib) in ((i1, 0, (i1, i2)), (i2, 1, (i2, i1))):
+                        y = 1 - x
+                        pxx, pxy = b * (1 - e[x] ** 2), -b * e[x] * e[y]
+                        Rx, Ry = (R1, R2) if x == 0 else (R2, R1)
+                        gx, gy = (g1, g2) if x == 0 else (g2, g1)
+                        new = (c * pxx / w)[:, None] * Rx + (c * pxy / w)[:, None] * Ry
+                        rr = c * (pxx * gx + pxy * gy) / w
+                        z = np.arange(len(slip))
+                        new[z, ia] += 1 - pxx
+                        new[z, ib] += -pxy
+                        new[z, jn] += -mu * e[x]
+                        S[row], r[row] = new, rr
+            try:
+                sol = np.linalg.solve(S, r) if len(r) else r
+            except np.linalg.LinAlgError:
+                sol = np.linalg.lstsq(S, r, rcond=None)[0]
+            if not np.all(np.isfinite(sol)):
+                return p, al, act, h, False
+            qn = np.zeros_like(q)
+            qn[cols] = sol[:m]
+            al_old, al = al, (H @ sol[m:] if nk else al)
+            creep = prox * np.abs(al - al_old).sum() if k0 < prox else 0.0  # force still in the proximal spring
+            hn = gconst + self._Csub(np.arange(len(q)), cols) @ sol[:m] + (self.G @ al if nk else 0.0)
+            dq = np.abs(qn - q).max()
+            q, h = qn, hn
+            pn, gn = q[:n], h[:n] / self.w
+            pref = max(np.abs(pn).max(), 1e-300)
+            new = np.where(status > 0, pn > 0, gn < -1e-12 * self.pairs[0].S.scale)
+            bad = np.nonzero(new != (status > 0))[0]
+            ns = np.where(new, np.where(status > 0, status, 1), 0).astype(np.int8)
+            if fr:
+                fa = np.nonzero(new & (self.mu > 0))[0]
+                s = np.stack([h[n + fa] - h_prev[n + fa], h[2 * n + fa] - h_prev[2 * n + fa]]) / self.w[fa]
+                th = np.linalg.norm(np.stack([q[n + fa], q[2 * n + fa]]) - c * s, axis=0)
+                ns[fa] = np.where(th <= self.mu[fa] * np.maximum(pn[fa], 0) * (1 + 1e-10), 1, 2)
+            same = np.array_equal(ns, status)
+            if same and (not fr or not np.any(ns == 2) or dq <= 1e-10 * pref) and creep <= 1e-9 * max(lf * np.abs(self.r0).max(initial=0.0), 1e-300):
+                return q, al, ns > 0, h, True
+            key = ns.tobytes()
+            if not same:
+                seen[key] = seen.get(key, 0) + 1
+                single = single or seen[key] > 2
+            if single and len(bad):  # cycling: change only the worst offender (least-change pivoting)
+                v = np.where(status[bad] > 0, -pn[bad] / pref, -gn[bad] * c / pref)
+                j = bad[int(np.argmax(v))]
+                keep = status[j]
+                ns = status.copy()
+                ns[j] = 0 if keep else 1
+            status = ns
+        return q, al, status > 0, h, False
+
+    def _recover(self):
+        """displacement from the final pressure in one fresh solve per body, then every check from that displacement, not from the small system."""
+        self.u, self.fc = {}, {}
+        if len(self.r0):  # motion that no contact row feels (sliding on a plane without friction) is arbitrary: take the one that moves the parts least
+            rows = np.concatenate([np.arange(self.n)] + [k * self.n + np.nonzero(self.mu > 0)[0] for k in range(1, len(self.blocks))])
+            Z = self._held(rows)[1]
+            if Z.shape[1]:
+                u = [b.ud + b.kplus(b.f + b.fd + self.B[bn].T @ self.p) + b.R @ self.alpha[self.mode_off[i]: self.mode_off[i + 1]] for i, (bn, b) in enumerate(self.bodies.items())]
+                T = [b.R @ Z[self.mode_off[i]: self.mode_off[i + 1]] for i, b in enumerate(self.bodies.values())]
+                c = np.linalg.solve(sum(t.T @ t for t in T), sum(t.T @ v for t, v in zip(T, u)))
+                self.alpha = self.alpha - Z @ c
+        worst, react, applied = 0.0, np.zeros(3), np.zeros(3)
+        scale = 0.0
+        mom = {}
+        for i, (bn, b) in enumerate(self.bodies.items()):
+            fc = self.B[bn].T @ self.p
+            u = b.ud + b.kplus(b.f + b.fd + fc) + b.R @ self.alpha[self.mode_off[i]: self.mode_off[i + 1]]
+            r = b.Q.T @ (b.K @ u - b.f - fc)
+            # residual on every free dof, the pins included: pins carry force if and only if the body is out of balance
+            Fr = b.Q @ np.where(b.is_fixed, r, 0.0)
+            self.fc[bn], self.u[bn], b.u = fc, u, u
+            b._nodal = None
+            for c in range(3):
+                react[c] += Fr[c::3].sum()
+                applied[c] += b.f[c::3].sum()
+            X = b.basis.doflocs[:, ::3].T
+            tot = (b.f + fc + Fr).reshape(-1, 3)
+            mom[bn] = (float(np.linalg.norm(tot.sum(axis=0))), float(np.linalg.norm(np.cross(X - b.center, tot).sum(axis=0)) / b.scale))
+            scale = max(scale, np.abs(fc).sum(), np.abs(b.f).sum(), np.abs(Fr).sum())
+            worst = max(worst, float(np.abs(r[~b.is_fixed]).sum()))
+        self.force_scale = max(scale, 1e-300)
+        h = self.gq + self.gmove + sum(self.B[bn] @ self.u[bn] for bn in self.bodies)
+        g = h[: self.n] / self.w
+        pn = self.p[: self.n]
+        rigid = np.zeros(3)
+        for p, o in zip(self.pairs, self.off):
+            ph = p.Phi @ pn[o: o + len(p.nodes)]
+            t = -(p.qw * ph)[:, None] * p.qn
+            if p.mu > 0:
+                for k in (1, 2):
+                    t -= (p.qw[:, None] * (p.Phi @ (self.p[k * self.n + o: k * self.n + o + len(p.nodes)][:, None] * p.T[k - 1])))
+            p.force = t.sum(axis=0)  # on the slave
+            if p.M is None:
+                rigid += p.force
+            p.nodal_p, p.nodal_g = pn[o: o + len(p.nodes)], g[o: o + len(p.nodes)]
+            p.act = self.active[o: o + len(p.nodes)]
+            rel = -np.stack([p.Ns @ p.S.u[c::3] for c in range(3)], -1) + p.move
+            if p.M is not None:
+                rel += np.stack([p.Nm @ p.M.u[c::3] for c in range(3)], -1)
+            p.q_gap = p.qg + np.sum(rel * p.qn, axis=1)
+            p.q_p = ph
+            p.q_slip = rel - np.sum(rel * p.qn, axis=1)[:, None] * p.qn
+        ref = max(pn.max(), 1e-300)
+        disp = max(max(np.abs(u).max() for u in self.u.values()), np.abs(self.gq[: self.n] / self.w).min(), 1e-300)
+        self.kkt = {"converged": self.converged,
+                    "out_of_balance_rel": worst / self.force_scale,
+                    "global_force_error_rel": float(np.linalg.norm(applied + react + rigid) / self.force_scale),
+                    "body_force_moment_error_rel": float(max(max(v) for v in mom.values()) / self.force_scale),
+                    "max_tension_rel": float(max(-pn.min(), 0.0) / ref),
+                    "max_mean_penetration_rel": float(max(-g.min(), 0.0) / disp),
+                    "complementarity_rel": float(np.abs(pn * g).max() / (ref * disp))}
+        if len(self.blocks) > 1:
+            qt = np.hypot(self.p[self.n: 2 * self.n], self.p[2 * self.n:])
+            self.kkt["friction_cone_excess_rel"] = float(max((qt - self.mu * pn).max(), 0.0) / ref)
+        self.kkt = {k: v if k == "converged" else float(v) for k, v in self.kkt.items()}
+        self.kkt["max"] = float(max(v for k, v in self.kkt.items() if k != "converged"))
+        self.applied, self.react, self.rigid_force = applied, react, rigid
+
+    def check_held(self):
+        """a load that no contact can resist even with every facing node closed is a modelling mistake: say which body and direction."""
+        if not len(self.r0):
+            return
+        idx = np.concatenate([np.arange(self.n)] + [k * self.n + np.nonzero(self.mu > 0)[0] for k in range(1, len(self.blocks))])
+        _, Z = self._held(idx)
+        drive = Z @ (Z.T @ self.r0)
+        scale = max(max(np.abs(b.f).sum() for b in self.bodies.values()), 1e-300)
+        for i, (bn, b) in enumerate(self.bodies.items()):
+            d = drive[self.mode_off[i]: self.mode_off[i + 1]]
+            if len(d) and np.abs(d).max() > 1e-6 * scale:
+                raise ValueError(f"body {bn!r} is held only by contact and a load pushes it in a direction that contact cannot resist; add a fix or friction")
+
+    def slide(self, p):
+        """largest sliding of loaded points: (mm, patch length along that slide in mm), at the point where their ratio is worst."""
+        on = p.qw * p.q_p > 0
+        if not on.any():
+            return 0.0, math.inf
+        w, x, s = p.qw[on] / p.qw[on].sum(), p.qx[on], p.q_slip[on]
+        d = x - w @ x
+        cov = 12 * (d * w[:, None]).T @ d  # 12 x variance = length squared of a uniform strip
+        m = np.linalg.norm(s, axis=1)
+        e = s / np.maximum(m, 1e-300)[:, None]
+        length = np.sqrt(np.maximum(np.einsum("qi,ij,qj->q", e, cov, e), 0.0))
+        r = np.where(m > 1e-9 * p.S.scale, m / np.maximum(length, 1e-300), 0.0)
+        k = int(np.argmax(r))
+        return (float(m[k]), float(length[k])) if r[k] > 0 else (float(m.max()), math.inf)
+
+    def strain(self, b):
+        """(largest principal strain from the nodal-averaged stress, largest rotation in rad from element-mean gradients)."""
+        S = b.nodal_stress().transpose(2, 0, 1)
+        eps = ((1 + b.nu) * S - b.nu * np.trace(S, axis1=1, axis2=2)[:, None, None] * np.eye(3)) / b.E
+        from skfem import Basis
+        G = Basis(b.mesh, b.elem, quadrature=(np.full((3, 1), 0.25), np.array([1 / 6]))).interpolate(b.u).grad[..., 0]
+        W = 0.5 * (G - G.transpose(1, 0, 2))
+        return float(np.abs(np.linalg.eigvalsh(eps)).max()), float(np.sqrt(W[0, 1] ** 2 + W[0, 2] ** 2 + W[1, 2] ** 2).max())
+
+    def hot(self, b):
+        """where this body needs smaller elements on the next mesh: (centroids, sizes) of the elements that hold half its strain energy most
+        densely, and of those near its peak von Mises stress. A thin web keeps its element size when only maxh goes down."""
+        S = b.nodal_stress()
+        vol = b.basis.dx.sum(axis=1)
+        G = np.asarray(b.basis.interpolate(b.u).grad)
+        eps = 0.5 * (G + np.transpose(G, (1, 0, 2, 3)))
+        e = np.sum((b.mu * np.sum(eps ** 2, axis=(0, 1)) + 0.5 * b.lam * (eps[0, 0] + eps[1, 1] + eps[2, 2]) ** 2) * b.basis.dx, axis=1)
+        if not e.sum() > 0:
+            return np.zeros((0, 3)), np.zeros(0)
+        o = np.argsort(-e / vol, kind="stable")
+        pick = np.zeros(len(vol), dtype=bool)
+        pick[o[: int(np.searchsorted(np.cumsum(e[o]), HOT_SHARE * e.sum())) + 1]] = True
+        vm = b.von_mises(S)
+        pick |= vm[b.mesh.t].max(axis=0) >= HOT_PEAK * vm.max()
+        k = np.nonzero(pick)[0]
+        return b.mesh.p[:, b.mesh.t[:, k]].mean(axis=1).T, (6 * math.sqrt(2) * vol[k]) ** (1 / 3)  # edge of a regular tet of that volume
+
+    def _closed_twice(self):
+        """a facet loaded by two contacts at the same spot shares one force between them and halves the pressure of each."""
+        tot = {}
+        for p in self.pairs:
+            for bn, f in p.qf.items():
+                tot.setdefault(bn, np.zeros(self.bodies[bn].mesh.facets.shape[1]))
+                tot[bn] += np.bincount(f, p.qw * (p.q_p > 0), minlength=len(tot[bn]))
+        for bn, t in tot.items():
+            f = np.nonzero(t)[0]
+            if len(f) and np.any(t[f] > 1.05 * self.bodies[bn].facet_area(f)):
+                raise ValueError(f"two contacts carry load on the same part of body {bn!r}; list each contact once")
+
+    def collisions(self):
+        """deepest place where a body ends up inside another away from the faces their contacts watch: (depth in mm, tolerance in mm, text).
+        Every boundary node (corners and mid-sides) is tested against the other body's deformed surface by its winding number."""
+        names = list(self.bodies)
+        geo, node = {}, {}
+        for bn, b in self.bodies.items():
+            six = b.facet_nodes(b.bfacets)
+            X0 = b.basis.doflocs[:, ::3].T
+            geo[bn] = (six, X0, X0 + b.u.reshape(-1, 3), np.unique(six))
+            node[bn] = dict(zip(b.bfacets.tolist(), six))
+        best = (0.0, 0.0, "")
+        for a in names:
+            for c in names:
+                if a == c:
+                    continue
+                A, C = self.bodies[a], self.bodies[c]
+                watched = np.zeros(A.basis.N // 3, dtype=bool)
+                tol = 1e-5 * min(A.scale, C.scale)
+                for p in self.pairs:
+                    if {a, c} == set(p.qf):
+                        f = np.unique(p.qf[a][p.qw > 0])
+                        watched[np.array([node[a][k] for k in f.tolist()])] = True
+                        tol = max(tol, _overlap_limit(p, float(p.nodal_p.max())))
+                nodes = geo[a][3][~watched[geo[a][3]]]
+                tri = geo[c][0][:, [0, 3, 5, 3, 1, 4, 5, 4, 2, 3, 4, 5]].reshape(-1, 3)  # four triangles per facet follow a curved face more closely
+                d1 = _depth(geo[a][2][nodes], geo[c][2], tri, C)
+                hit = d1 > tol
+                if not hit.any():
+                    continue
+                nodes, d1 = nodes[hit], d1[hit]
+                d0 = _depth(geo[a][1][nodes], geo[c][1], tri, C)
+                size = math.sqrt(4 / math.sqrt(3) * C.area(C.bfacets) / len(C.bfacets))
+                d = np.where(d0 > 0.05 * size, d1, d1 - d0)  # chords of curved faces dip into a neighbour by less than 5 % of a facet: not a collision
+                k = int(np.argmax(d))
+                if d[k] > tol and d[k] > best[0]:
+                    at = ", ".join(f"{v:.4g}" for v in geo[a][1][nodes[k]])
+                    best = (float(d[k]), tol, f"{a!r} goes {d[k]:.3g} mm into {c!r} at ({at}), where no contact between them is watched")
+        for p in self.pairs:  # selected faces of a rigid contact that the search left out
+            if p.M is not None:
+                continue
+            b, f = p.S, p.sel[p.S.name]
+            rest = np.setdiff1d(np.unique(b.facet_nodes(f)), np.unique(b.facet_nodes(np.unique(p.qf[b.name][p.qw > 0]))))
+            if not len(rest):
+                continue
+            g0 = _rigid_gap(p.rigid, geo[b.name][1][rest])[0]
+            g1 = _rigid_gap(p.rigid, geo[b.name][2][rest] - p.move)[0]
+            tol = max(1e-5 * b.scale, _overlap_limit(p, float(p.nodal_p.max())))
+            d = np.where(g0 >= 0, -g1, 0.0)
+            k = int(np.argmax(d))
+            if d[k] > max(tol, best[0]):
+                best = (float(d[k]), tol, f"{b.name!r} goes {d[k]:.3g} mm into the rigid surface of {p.name!r} outside the searched part")
+        return best
+
+    def write(self, out):
+        """displacement, stress (.npz, .vtu) per body as solid_fea writes them, and solid_contact_pressure.npz with the contact fields."""
+        import re
+        files, arr = {}, {}
+        for i, (bn, b) in enumerate(self.bodies.items()):
+            tag = re.sub(r"[^A-Za-z0-9_.-]", "_", bn)
+            tag = tag if tag == bn else f"{tag}_{i}"
+            files.update({f"{bn}_{k}": v for k, v in b.write(out, name=f"solid_contact_{tag}").items()})
+        for i, p in enumerate(self.pairs):
+            arr.update({f"pair{i}_xyz": p.S.mesh.p[:, p.nodes].T, f"pair{i}_pressure": p.nodal_p, f"pair{i}_mean_gap": p.nodal_g,
+                        f"pair{i}_point_xyz": p.qx, f"pair{i}_point_gap": p.q_gap})
+        files["contact_npz"] = os.path.join(out, "solid_contact_pressure.npz")
+        np.savez_compressed(files["contact_npz"], **arr)
+        return files
+
+    def pair_result(self, p):
+        k = int(np.argmax(p.nodal_p)) if len(p.nodal_p) else 0
+        act = p.act
+        out = {"name": p.name, "slave_body": p.S.name, "master_body": p.M.name if p.M is not None else "rigid",
+               "slave_nodes": int(len(p.nodes)), "closed_nodes": int(act.sum()), "segments": int(len(p.qw) // p.npt),
+               "facing_area_mm2": float(p.w.sum()), "closed_area_mm2": float(p.w[act].sum()),
+               "closed_fraction": float(min(p.w[act].sum() / p.area_a, 1.0)), "closed_fraction_of": p.first, "selected_area_mm2": p.area_a,
+               "facet_mm": {b: float(np.average(h, weights=p.qw * (p.q_p > 0) if (p.q_p > 0).any() else p.qw)) for b, h in p.size.items()},
+               "peak_pressure_mpa": float(p.nodal_p.max()), "peak_pressure_at": p.S.mesh.p[:, p.nodes[k]].tolist(),
+               "force_on_slave_n": p.force.tolist(), "normal_force_n": float(np.sum(p.qw * p.q_p)),
+               "max_penetration_mm": float(max(-p.q_gap.min(), 0.0)), "initial_gap_min_mm": float(p.qg.min()), "friction": p.mu}
+        return out
+
+
+# ---------------------------------------------------------------- spec -> model
+SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
+             "load_steps", "_dir"}
+BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "bonded", "fixes", "loads"}
+PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
+             "max_pressure_mpa", "must_stay_closed"}
+AUTO_KEYS = {"clearance_mm", "friction", "may_stay_open", "max_pressure_mpa"}
+SHAPES = {"plane": {"point", "normal"}, "sphere": {"center", "radius"}, "cylinder": {"point", "axis", "radius"}}
+
+
+def _num(d, key, where, lo=None, hi=None, above=None):
+    """d[key], if given, must be a finite number in range."""
+    import numbers
+    v = d.get(key)
+    if v is None:
+        if key in d:
+            raise ValueError(f"{where}: {key} has no value")
+        return
+    if isinstance(v, bool) or not isinstance(v, numbers.Real) or not math.isfinite(v):
+        raise ValueError(f"{where}: {key} must be a finite number, got {v!r}")
+    if (lo is not None and v < lo) or (hi is not None and v > hi) or (above is not None and v <= above):
+        lim = [f"{t} {x:g}" for t, x in ((">=", lo), (">", above), ("<=", hi)) if x is not None]
+        raise ValueError(f"{where}: {key} must be {' and '.join(lim)}, got {v:g}")
+
+
+def _vec(v, where, shape=(3,)):
+    try:
+        a = np.asarray(v, dtype=float)
+    except (TypeError, ValueError):
+        a = np.zeros(0)
+    if a.shape != shape or not np.isfinite(a).all():
+        raise ValueError(f"{where}: expected finite numbers of shape {shape}, got {v!r}")
+
+
+def _one_of(d, options, where):
+    got = [k for k in options if k in d]
+    if len(got) != 1:
+        raise ValueError(f"{where}: give exactly one of {list(options)}, got {got}")
+    return got[0]
+
+
+def _strict_select(d, where):
+    if "select" not in d:
+        raise ValueError(f"{where}: needs select")
+    sel = d["select"]
+    CM.check_select(sel, where)
+    if callable(sel):
+        return
+    kind = _one_of(sel, ("plane", "box", "near", "cad_face"), where + " select")
+    CM.known_keys(sel, {"plane": {"plane", "at", "tol"}, "box": {"box", "tol"}, "near": {"near", "radius", "tol"}, "cad_face": {"cad_face"}}[kind], where + " select")
+    _num(sel, "tol", where + " select", lo=0)
+    if kind == "plane" and isinstance(sel["plane"], dict):
+        CM.known_keys(sel["plane"], SHAPES["plane"], where + " select plane")
+        _strict_shape({"plane": sel["plane"]}, where + " select")
+        if "at" in sel:
+            raise ValueError(f"{where} select: 'at' goes with an axis name, not with point and normal")
+    elif kind == "plane":
+        if sel["plane"] not in ("x", "y", "z") or "at" not in sel:
+            raise ValueError(f"{where} select: plane needs \"x\", \"y\" or \"z\" and at, or {{point, normal}}")
+        _num(sel, "at", where + " select")
+    elif kind == "box":
+        _vec(sel["box"], where + " select box", (2, 3))
+    elif kind == "near":
+        _vec(sel["near"], where + " select near")
+        if "radius" not in sel:
+            raise ValueError(f"{where} select: near needs radius")
+        _num(sel, "radius", where + " select", lo=0)
+
+
+def _strict_shape(d, where, extra=(), shapes=("plane", "sphere", "cylinder")):
+    CM.known_keys(d, set(shapes) | set(extra), where)
+    k = _one_of(d, shapes, where)
+    CM.known_keys(d[k], SHAPES[k], f"{where} {k}")
+    for q in SHAPES[k]:
+        if q not in d[k]:
+            raise ValueError(f"{where} {k}: needs {q}")
+        if q == "radius":
+            _num(d[k], q, f"{where} {k}", above=0)
+        else:
+            _vec(d[k][q], f"{where} {k} {q}")
+            if q in ("normal", "axis") and not np.linalg.norm(np.asarray(d[k][q], float)) > 0:
+                raise ValueError(f"{where} {k}: {q} has no length")
+
+
+def _strict_primitive(g, where, kinds):
+    k = _one_of(g, kinds, where)
+    CM.known_keys(g, {k}, where)
+    if k == "box":
+        _vec(g[k], where + " box", (2, 3))
+    elif k == "fuse":
+        if not isinstance(g[k], (list, tuple)) or not g[k]:
+            raise ValueError(f"{where} fuse: expected a list of primitives")
+        for i, q in enumerate(g[k]):
+            _strict_primitive(q, f"{where} fuse {i + 1}", ("box", "cylinder", "sphere"))
+    else:
+        CM.known_keys(g[k], set.union(*SF.PRIMITIVES[k]), f"{where} {k}")
+
+
+def _strict(spec):
+    """refuse anything the check would otherwise ignore or misread, at every level."""
+    CM.known_keys(spec, SPEC_KEYS, "solid_contact")
+    _num(spec, "search_mm", "spec", above=0)
+    _num(spec, "max_penetration_mm", "spec", above=0)
+    _num(spec, "min_factor_of_safety", "spec", lo=1)
+    _num(spec, "refine_factor", "spec", lo=MIN_REFINE)
+    _num(spec, "max_mesh_change", "spec", above=0, hi=CM.MAX_MESH_CHANGE)
+    _num(spec, "load_steps", "spec", lo=1)
+    if not isinstance(spec.get("bodies"), dict) or not spec["bodies"]:
+        raise ValueError("spec needs bodies: {id: {geometry, maxh_mm, ...}}")
+    for bn, b in spec["bodies"].items():
+        w = f"body {bn!r}"
+        CM.known_keys(b, BODY_KEYS, w)
+        CM.flag(b, "bonded", where=w)
+        for k in ("maxh_mm", "E_mpa", "yield_mpa", "grading"):
+            _num(b, k, w, above=0)
+        _num(b, "nu", w)
+        g = b.get("geometry")
+        if isinstance(g, dict):
+            _strict_primitive(g, w + " geometry", ("box", "cylinder", "sphere", "slab", "fuse"))
+        for i, r in enumerate(b.get("refine_at") or ()):
+            v = f"{w} refine_at {i + 1}"
+            CM.known_keys(r, {"near", "radius", "line", "maxh_mm"}, v)
+            k = _one_of(r, ("near", "line"), v)
+            _vec(r[k], f"{v} {k}", (3,) if k == "near" else (2, 3))
+            if "maxh_mm" not in r or (k == "line" and "radius" in r):
+                raise ValueError(f"{v}: needs maxh_mm; radius goes with near only")
+            _num(r, "maxh_mm", v, above=0)
+            _num(r, "radius", v, lo=0)
+        for i, x in enumerate(b.get("fixes") or ()):
+            v = f"{w} fix {i + 1}"
+            CM.known_keys(x, {"select", "dofs", "on", "value_mm"}, v)
+            _strict_select(x, v)
+            dofs = x.get("dofs", "xyz")
+            if not isinstance(dofs, str) or not dofs or (dofs != "n" and (set(dofs) - set("xyz") or len(set(dofs)) < len(dofs))):
+                raise ValueError(f"{v}: dofs must be letters from \"xyz\", or \"n\"")
+            if x.get("on", "faces") not in ("faces", "points"):
+                raise ValueError(f"{v}: on must be \"faces\" or \"points\"")
+            if "value_mm" in x:
+                if dofs == "n":
+                    raise ValueError(f"{v}: dofs \"n\" cannot take value_mm")
+                if isinstance(x["value_mm"], (list, tuple, np.ndarray)):
+                    _vec(x["value_mm"], v + " value_mm")
+                else:
+                    _num(x, "value_mm", v)
+        for i, x in enumerate(b.get("loads") or ()):
+            v = f"{w} load {i + 1}"
+            CM.known_keys(x, {"select", "force", "pressure"}, v)
+            _strict_select(x, v)
+            if _one_of(x, ("force", "pressure"), v) == "force":
+                _vec(x["force"], v + " force")
+            else:
+                _num(x, "pressure", v)
+    con = spec.get("contacts")
+    if not con:
+        raise ValueError("spec needs at least one contact pair")
+    if isinstance(con, str):
+        if con != "auto":
+            raise ValueError(f"contacts must be a list or \"auto\", not {con!r}")
+        con = [dict(spec.get("auto_contact") or {})]
+        bad = (PAIR_KEYS - AUTO_KEYS) & set(con[0])
+        if bad:
+            raise ValueError(f"auto_contact cannot set {sorted(bad)}: list that contact by name instead")
+        CM.known_keys(con[0], AUTO_KEYS, "auto_contact")
+    elif not isinstance(con, (list, tuple)):
+        raise ValueError("contacts must be a list or \"auto\"")
+    elif "auto_contact" in spec:
+        raise ValueError("auto_contact needs contacts: \"auto\"")
+    for i, c in enumerate(con):
+        v = f"contact {c.get('name', i + 1)!r}" if isinstance(c, dict) else f"contact {i + 1}"
+        CM.known_keys(c, PAIR_KEYS, v)
+        CM.flag(c, "may_stay_open", where=v)
+        for k in ("max_pressure_mpa", "search_mm"):
+            _num(c, k, v, above=0)
+        _num(c, "must_stay_closed", v, above=0, hi=1)
+        _num(c, "friction", v, lo=0, hi=MAX_FRICTION)
+        _num(c, "clearance_mm", v)
+        for k in ("select_a", "select_b"):
+            if k in c:
+                _strict_select({"select": c[k]}, f"{v} {k}")
+        for k in ("surface_a", "surface_b"):
+            if k in c:
+                _strict_shape(c[k], f"{v} {k}", shapes=("sphere", "cylinder"))
+        if "rigid" in c:
+            _strict_shape(c["rigid"], v + " rigid", extra=("inside", "move_mm"))
+            if CM.flag(c["rigid"], "inside", where=v + " rigid") and "plane" in c["rigid"]:
+                raise ValueError(f"{v} rigid: inside goes with a cylinder or a sphere")
+            if "move_mm" in c["rigid"]:
+                _vec(c["rigid"]["move_mm"], v + " rigid move_mm")
+            extra = {"b", "select_b", "surface_b", "slave"} & set(c)
+            if extra:
+                raise ValueError(f"{v}: {sorted(extra)} cannot go with rigid")
+
+
+def _requirements(spec):
+    con = [spec.get("auto_contact") or {}] if isinstance(spec["contacts"], str) else spec["contacts"]
+    return spec.get("min_factor_of_safety") is not None or any(c.get(k) is not None for c in con for k in ("max_pressure_mpa", "must_stay_closed"))
+
+
+def _normalise(spec):
+    """accept the vocabulary of the 17 Dec 2026 version (see the module docstring); refuse a mix of old and new keys by name, and any unknown key."""
+    if not isinstance(spec, dict):
+        raise ValueError("the spec must be an object")
+    spec = CM.without_private(spec)
+
+    def rename(d, old, new, what):
+        if old in d:
+            if new in d:
+                raise ValueError(f"{what} has both {old!r} (old name) and {new!r}: keep {new!r}")
+            d[new] = d.pop(old)
+    if "refine" in spec:
+        raise ValueError("'refine' is not a key of the whole spec: use 'refine_factor' for the second mesh, 'refine_at' in a body for local size")
+    rename(spec, "penetration_tol_mm", "max_penetration_mm", "spec")
+    if "parts" in spec:
+        parts = spec["parts"]
+        if not isinstance(parts, (list, tuple)) or not all(isinstance(p, dict) and p.get("name") for p in parts):
+            raise ValueError("'parts' must be a list of parts with names; use 'bodies': {name: {...}}")
+        if len({p["name"] for p in parts}) < len(parts):
+            raise ValueError("two parts have the same name; use 'bodies': {name: {...}}")
+        spec["parts"] = {p["name"]: p for p in parts}
+        rename(spec, "parts", "bodies", "spec")
+    bodies = spec.get("bodies")
+    if isinstance(bodies, dict):
+        spec["bodies"] = {}
+        for bn, b in bodies.items():
+            if not isinstance(b, dict):
+                raise ValueError(f"body {bn!r}: expected an object, got {b!r}")
+            b = spec["bodies"][bn] = dict(b)
+            if "refine" in b:
+                if not isinstance(b["refine"], (list, tuple)):
+                    raise ValueError(f"body {bn!r}: 'refine' as a size is ambiguous here: use 'refine_factor' (whole spec) or 'refine_at' (local)")
+                new = []
+                for r in b["refine"]:
+                    CM.known_keys(r, {"point", "line", "h"}, f"body {bn!r} refine")
+                    if "h" not in r or ("point" in r) == ("line" in r):
+                        raise ValueError(f"body {bn!r}: 'refine' entry needs point or line, and h; use 'refine_at'")
+                    new.append({"near": r["point"], "maxh_mm": r["h"]} if "point" in r else {"line": r["line"], "maxh_mm": r["h"]})
+                b["refine"] = new
+                rename(b, "refine", "refine_at", f"body {bn!r}")
+    if isinstance(spec.get("contacts"), (list, tuple)):
+        con = []
+        for i, c in enumerate(spec["contacts"]):
+            if not isinstance(c, dict):
+                raise ValueError(f"contact {i + 1}: expected an object, got {c!r}")
+            c = dict(c)
+            if isinstance(c.get("slave"), dict) or "master" in c:
+                if not (isinstance(c.get("slave"), dict) and isinstance(c.get("master"), dict)) or {"a", "b", "select_a", "select_b", "rigid"} & set(c):
+                    raise ValueError(f"contact {i + 1} mixes old and new keys: use 'a', 'select_a', 'b', 'select_b' and 'slave': 'a' or 'b'")
+                sl, ma = c.pop("slave"), c.pop("master")
+                for side, d in (("slave", sl), ("master", ma)):
+                    CM.known_keys(d, {"part", "select"}, f"contact {i + 1} {side}")
+                    if len(d) < 2:
+                        raise ValueError(f"contact {i + 1} {side}: needs part and select")
+                c.update(a=sl["part"], select_a=sl["select"], b=ma["part"], select_b=ma["select"], slave="a")
+            con.append(c)
+        spec["contacts"] = con
+    _strict(spec)
+    return spec
+
+
+def _build(spec, base, scale=1.0, hot=None):
+    """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
+    elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
+    spec = _normalise(spec)
+    bodies, src = {}, []
+    bl = spec["bodies"]
+    for bn, d in bl.items():
+        try:
+            E, nu, sy, s = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"))
+        except KeyError as e:
+            raise ValueError(f"body {bn!r}: unknown material {e}")
+        if not (E > 0 and -1 < nu < 0.5):
+            raise ValueError(f"body {bn!r}: E must be > 0 and -1 < nu < 0.5")
+        CM.check_material(E, sy, f"body {bn!r}")
+        src += [f"{bn}: {t}" for t in s]
+        if "mesh" in d:  # Python API: a mesh dict, or a function of the size scale returning one
+            mesh = d["mesh"](scale) if callable(d["mesh"]) else d["mesh"]
+        else:
+            if "geometry" not in d or "maxh_mm" not in d:
+                raise ValueError(f"body {bn!r} needs geometry and maxh_mm")
+            geo = d["geometry"]
+            if isinstance(geo, str):
+                geo = geo if os.path.isabs(geo) else os.path.join(base or ".", geo)
+                if not os.path.exists(geo):
+                    raise ValueError(f"body {bn!r}: no such file {geo}")
+                solids = CM.count_solids(geo)
+            else:
+                shape = getattr(geo, "shape", geo)
+                solids = 1 if isinstance(geo, dict) else len(shape.solids() if callable(getattr(shape, "solids", None)) else getattr(shape, "solids", [0]))
+            if solids > 1 and d.get("bonded"):
+                src.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
+            CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
+            loc = [{**r, "maxh_mm": float(r["maxh_mm"])} for r in d.get("refine_at") or ()]
+            points, sizes, b1 = hot[bn] if hot else ((), (), None)
+            faces = [c[f"select_{x}"] for c in spec["contacts"] if isinstance(c, dict) for x in "ab" if c.get(x) == bn and f"select_{x}" in c]
+            for k in range(7):  # a maxh above the size of the part, or of its features, says nothing: go on until the mesh really is finer
+                c = scale * 0.8 ** k
+                mesh = mesh_body(geo, float(d["maxh_mm"]) * c, [{**r, "maxh_mm": r["maxh_mm"] * c} for r in loc], float(d.get("grading", 0.3)), c,
+                                 [(q, 1.2 * h * c) for q, h in zip(points, sizes)])  # Netgen's elements come out at about 0.8 x the size asked for
+                if b1 is None:
+                    break
+                b = Body(bn, mesh, E, nu, sy)
+                if b.basis.N >= MIN_DOF_RATIO * b1.basis.N and all(len(b.facets(q)) >= 1.2 * len(b1.facets(q)) for q in faces):
+                    break
+        b = bodies[bn] = Body(bn, mesh, E, nu, sy)
+        for fx in d.get("fixes") or ():
+            fx = dict(fx)
+            b.fix(fx.pop("select"), **fx)
+        for ld in d.get("loads") or ():
+            ld = dict(ld)
+            b.load(ld.pop("select"), **ld)
+    con, search = spec["contacts"], spec.get("search_mm")
+    extra = dict(spec.get("auto_contact") or {})
+    if isinstance(con, str):
+        pairs = auto_pairs(bodies, search, {"may_stay_open": True, **extra})
+    else:
+        pairs = [Pair({"search_mm": search, **c}, bodies, c.get("name", f"contact{i + 1}")) for i, c in enumerate(con)]
+    if len({p.name for p in pairs}) < len(pairs):
+        raise ValueError("two contacts have the same name")
+    seen = {}
+    for p in pairs:  # the same two bodies facing each other through the same facets twice
+        if p.M is None:
+            continue
+        for bn, f in p.qf.items():
+            b = bodies[bn]
+            t = seen.setdefault((frozenset(p.qf), bn), np.zeros(b.mesh.facets.shape[1]))
+            t += np.bincount(f, p.qw, minlength=len(t))
+            k = np.unique(f)
+            if np.any(t[k] > 1.05 * b.facet_area(k)) and any(q is not p and set(q.qf) == set(p.qf) for q in pairs[: pairs.index(p)]):
+                raise ValueError(f"contact {p.name!r} repeats faces of {bn!r} that another contact between the same bodies already has; list each contact once")
+    return bodies, pairs, src
+
+
+def solve_spec(spec, base=".", scale=1.0, hot=None):
+    """mesh, assemble and solve one contact spec; returns (ContactModel, result dict)."""
+    bodies, pairs, src = _build(spec, base, scale, hot)
+    cm = ContactModel(bodies, pairs)
+    cm.check_held()
+    cm.solve(spec.get("load_steps"))
+    cm._closed_twice()
+    res = {"label": LABEL, "size_scale": scale, "kkt": cm.kkt, "iterations": cm.iterations, "load_steps": cm.load_steps,
+           "contacts": [cm.pair_result(p) for p in pairs], "bodies": {}, "material_source": src,
+           "applied_force_n": cm.applied.tolist(), "fix_reaction_n": cm.react.tolist(), "rigid_surface_force_n": cm.rigid_force.tolist()}
+    for bn, b in bodies.items():
+        vm = b.von_mises(b.nodal_stress())
+        U = np.linalg.norm(b.u.reshape(-1, 3), axis=1)
+        k = int(vm.argmax())
+        d = {"dofs": int(b.basis.N), "tets": int(b.mesh.nelements), "E_mpa": b.E, "nu": b.nu, "rigid_modes_held_by_contact": int(b.R.shape[1]),
+             "curved": b.curved, "elements_left_straight": int(b.straightened),
+             "max_von_mises_mpa": float(vm[k]), "max_von_mises_at": b.mesh.p[:, k].tolist(),
+             "max_von_mises_unaveraged_mpa": float(b.von_mises(b._corner).max()), "max_displacement_mm": float(U.max())}
+        d["max_strain"], d["max_rotation_rad"] = cm.strain(b)
+        if b.sy:
+            d["yield_mpa"] = b.sy
+            d["factor_of_safety_yield"] = float(b.sy / vm[k]) if vm[k] > 0 else math.inf
+        res["bodies"][bn] = d
+    return cm, res
+
+
+# ---------------------------------------------------------------- the check
+def _row(text, plain, ok, value, limit, op, unit, assumes, method):
+    return {"text": text, "plain": plain, "pass": bool(ok), "value": value, "limit": limit, "op": op, "unit": unit, "method": method, "assumes": assumes}
+
+
+def _fin(*v):
+    return all(x is not None and np.isfinite(x) for x in v)
+
+
+def _overlap_limit(p, peak):
+    """default limit on the pointwise overlap, mm. MY CHOICE, the larger of
+    (a) 5 % of how far the gap changes: overlap is small against the motion that closes the contact;
+    (b) the overlap that would push back with a quarter of the peak pressure found. On an elastic half-space a surface wave of height d and
+        wavelength L carries a pressure wave pi E* d / L (half-space closed form); the shortest wave a mesh of size h holds is L = 2h, so
+        d = 0.25 peak 2h / (pi E*). This is the floor for faces that touch from the start, whose gap hardly changes. Meshes that settle
+        leave 0.01-0.2 of the peak by this measure, always beside the edge of the contact (docs/benchmarks/solid_contact.md).
+    A missed contact that hides under (b) would carry less than a quarter of the peak pressure already judged; with no pressure at all (b)
+    is zero, so a contact the mesh missed altogether cannot hide."""
+    load = p.qw * p.q_p
+    h = float(load @ p.qh / load.sum()) if load.sum() > 0 else 0.0
+    soft = sum((1 - b.nu ** 2) / b.E for b in (p.S, p.M) if b is not None)
+    return max(MAX_OVERLAP * float(np.abs(p.qg - p.q_gap).max()), OVERLAP_PRESSURE * max(peak, 0.0) * 2 * h * soft / math.pi) + 1e-12 * p.S.scale
+
+
+def contact_check(spec, base="."):
+    """run one contact spec on two meshes and judge the finer one. Returns {"name", "pass", "rows", "result"}."""
+    return _judge(spec, base)[0]
+
+
+def _unsafe(coarse, fine, sign):
+    """the finer value moved to the unsafe side (sign +1 up, -1 down) by the change between the meshes."""
+    return fine + sign * abs(fine - coarse)
+
+
+def _judge(spec, base, need_requirement=True):
+    from phlasma.core.jobs import BadJob
+    try:
+        spec = _normalise(spec)
+        if need_requirement and not _requirements(spec):
+            raise ValueError("nothing to judge: give min_factor_of_safety, or max_pressure_mpa or must_stay_closed on a contact")
+        fixed = [bn for bn, b in (spec.get("bodies") or {}).items() if "mesh" in b and not callable(b["mesh"])]
+        if fixed:  # the same mesh twice would always look settled
+            raise ValueError(f"body {fixed[0]!r}: a fixed mesh cannot be refined, so it cannot be checked; give geometry or a function of the size scale")
+        fac = float(spec.get("refine_factor", REFINE_FACTOR))
+        want_fos = spec.get("min_factor_of_safety")
+        cm, r1 = solve_spec(spec, base, 1.0)
+        cm, r2 = solve_spec(spec, base, 1.0 / fac, {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()})
+        if want_fos is not None and not all("yield_mpa" in b for b in r2["bodies"].values()):
+            raise ValueError("min_factor_of_safety needs a yield strength (material or yield_mpa) on every body")
+    except (ValueError, KeyError, TypeError) as e:
+        raise BadJob(f"solid_contact: {e}")
+    name = spec.get("name", "contact")
+    how = "P2 tets, segment-to-segment mortar contact with linear pressure, primal-dual active set"
+    asm = ("linear elastic, small displacement, small sliding, " + ("Coulomb friction" if any(p.mu > 0 for p in cm.pairs) else "no friction")
+           + "; " + LABEL + ("; " + "; ".join(r2["material_source"]) if r2["material_source"] else ""))
+    rows, track = [], []  # track: (what, coarse, fine, excused): a local peak far from its limit is excused from the mesh limit
+    far = lambda a, b, clears: bool(_fin(a, b) and clears(b + (PEAK_MARGIN if abs(b - a) <= CM.MAX_MESH_CHANGE * abs(a) else FAR_MARGIN) * abs(b - a)))  # noqa: E731
+    row = lambda *a: rows.append(_row(*a, asm, how))  # noqa: E731
+    k = r2["kkt"]
+    solved = bool(r1["kkt"]["converged"] and k["converged"])
+    kmax = max(k["max"], r1["kkt"]["max"])
+    ok = solved and _fin(kmax) and kmax <= KKT_TOL
+    note = "" if solved else ", NOT CONVERGED"
+    if not _fin(k["out_of_balance_rel"]) or k["out_of_balance_rel"] > KKT_TOL:
+        note += ", a body slides or lifts off: contact cannot hold its load"
+    row(f"{name}: the contact solution must settle and balance to {KKT_TOL:g} (got {kmax:.1e}{note}).",
+        "Do the forces balance, with no pulling across a contact and no overlap left?", ok, kmax, KKT_TOL, "<=", "relative")
+    first = {c["name"]: c for c in r1["contacts"]}
+    if spec["contacts"] == "auto":
+        v = sum(c["closed_nodes"] > 0 for c in r2["contacts"])
+        row(f"{name}: {v} of the {len(cm.pairs)} facing pairs found touch; at least 1 must.", "Do any of the parts touch?", solved and v >= 1, v, 1, ">=", "pairs")
+        for nm in set(first) ^ {p.name for p in cm.pairs}:
+            track.append((f"pair {nm} found on one mesh only", 1.0, math.inf, False))
+    for p, c in zip(cm.pairs, r2["contacts"]):
+        c1 = first.get(p.name, c)
+        s, nm = p.spec, f"{name}/{p.name}"
+        # a contact patch smaller than the mesh can be missed or smeared on BOTH meshes, which the mesh-change row cannot see: count nodes
+        v, full = c["closed_nodes"], c["closed_area_mm2"] > 0.999 * c["facing_area_mm2"]
+        if v or not s.get("may_stay_open"):
+            row(f"{nm}: {v} mesh nodes carry pressure; a contact patch needs at least {MIN_PATCH_NODES} (or the whole face) to be resolved.",
+                "Do the parts touch, over an area the mesh can see?", solved and (v >= MIN_PATCH_NODES or (v > 0 and full)), v, MIN_PATCH_NODES, ">=", "nodes")
+        lim = float(spec["max_penetration_mm"]) if spec.get("max_penetration_mm") is not None else _overlap_limit(p, c["peak_pressure_mpa"])
+        v = c["max_penetration_mm"]
+        row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.{CM.loosened(lim, _overlap_limit(p, c['peak_pressure_mpa']), 'overlap')}", "Do the parts stay out of each other?",
+            solved and _fin(v) and v <= lim, v, lim, "<=", "mm")
+        sl, ln = cm.slide(p)
+        if ln != math.inf:  # inf: no loaded patch, or no sliding
+            row(f"{nm}: the loaded faces slide {sl:.3g} mm; this method keeps each point facing its first partner, so at most {100 * MAX_SLIDE:g} % of the patch "
+                f"({MAX_SLIDE * ln:.3g} mm) is allowed. Move the parts to where they end up and run again if it is more.",
+                "Do the parts stay where they were put, so the contact is worked out in the right place?", solved and sl <= MAX_SLIDE * ln, sl,
+                MAX_SLIDE * ln, "<=", "mm")
+        if s.get("max_pressure_mpa") is not None:
+            raw, lim = c["peak_pressure_mpa"], float(s["max_pressure_mpa"])
+            v = _unsafe(c1["peak_pressure_mpa"], raw, 1)
+            row(f"{nm}: peak contact pressure {v:.4g} MPa ({raw:.4g} on the finer mesh, raised by the mesh change) must be at most {lim:g} MPa.",
+                "Is the surface pressure where the parts touch low enough?", solved and _fin(v) and v <= lim, v, lim, "<=", "MPa")
+            track.append((f"{p.name} peak pressure", c1["peak_pressure_mpa"], raw, far(c1["peak_pressure_mpa"], raw, lambda q: q <= lim)))
+        if s.get("must_stay_closed") is not None:
+            raw, lim = c["closed_fraction"], float(s["must_stay_closed"])
+            v = _unsafe(c1["closed_fraction"], raw, -1)
+            row(f"{nm}: {100 * v:.1f} % of the whole selected face of {p.first!r} stays in contact ({100 * raw:.1f} % on the finer mesh, lowered by the mesh change); "
+                f"at least {100 * lim:g} % is required.", "Do the faces stay pressed together?",
+                solved and _fin(v) and v >= lim, v, lim, ">=", "fraction")
+            track.append((f"{p.name} closed fraction", c1["closed_fraction"], raw, False))
+        over = float(np.abs(p.q_gap - p.qg).max())
+        if over > p.search:
+            row(f"{nm}: the gap changes by {over:.3g} mm, more than the {p.search:.3g} mm searched for contact; raise search_mm.",
+                "Was the contact search wide enough?", False, over, p.search, "<=", "mm")
+    deep, lim, what = cm.collisions()
+    what = what + "; declare that contact or raise search_mm" if what else ("no body ends up inside another away from the declared contacts. "
+                                                                            "A body folding onto itself is NOT checked")
+    row(f"{name}: {what}.", "Do the parts run into each other anywhere else?", deep <= lim, deep, lim, "<=", "mm")
+    for key, lim, unit, word in (("max_strain", MAX_STRAIN, "strain", "strain"), ("max_rotation_rad", MAX_ROTATION, "rad", "rotation")):
+        worst = max(r2["bodies"], key=lambda b: r2["bodies"][b][key])
+        v = r2["bodies"][worst][key]
+        row(f"{name}: largest {word} {v:.3g} {'rad ' if unit == 'rad' else ''}in {worst!r} must stay under {lim:g}, or this small-deformation answer does not hold."
+            + (" Strength was NOT judged: no yield strength given for any body." if word == "strain" and not any(d.get("yield_mpa") for d in r2["bodies"].values()) else ""),
+            "Are the deformations small enough for this kind of calculation?", _fin(v) and v <= lim, v, lim, "<=", unit)
+    known = [b for b, d in r2["bodies"].items() if d.get("yield_mpa")]
+    unknown = [b for b in r2["bodies"] if b not in known]
+    if known:  # asked for or not: a part that yields is not the elastic part solved here
+        lim = float(want_fos or 1.0)
+        stress = {b: (r1["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["max_von_mises_mpa"], r2["bodies"][b]["yield_mpa"]) for b in known}
+        fos = {b: y / _unsafe(a, f, 1) if _unsafe(a, f, 1) > 0 else (math.inf if f == 0 else math.nan) for b, (a, f, y) in stress.items()}
+        worst = min(fos, key=lambda b: -math.inf if math.isnan(fos[b]) else fos[b])
+        v, d = fos[worst], r2["bodies"][worst]
+        row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({d['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change; "
+            f"von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior) must be at least {lim:g}"
+            + (" (not asked for, but this elastic answer does not hold in a part that yields)" if want_fos is None else "") + "."
+            + (f" Strength was NOT judged for {', '.join(map(repr, unknown))}: no yield strength given." if unknown else ""),
+            "Is the material far enough from permanent denting?", solved and not math.isnan(v) and v >= lim, v, lim, ">=", "")
+        for b, (a, f, y) in stress.items():
+            if f >= 0.2 * stress[worst][1]:
+                track.append((f"{b} max von Mises", a, f, far(a, f, lambda q, y=y: q * lim <= y)))
+    big = max(r2["bodies"], key=lambda b: r2["bodies"][b]["max_displacement_mm"])
+    track.append((f"{big} max displacement", r1["bodies"][big]["max_displacement_mm"], r2["bodies"][big]["max_displacement_mm"], False))
+    change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf), x) for t, a, b, x in track]
+    w = max((t for t in change if not t[2]), key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
+    lim = float(spec.get("max_mesh_change", MAX_MESH_CHANGE))
+    spared = [f"{t} ({100 * v:.2g} %)" for t, v, x in change if x and v > lim]
+    spared = (f" Not counted: {', '.join(spared)}. A peak at a sharp edge need not settle, and moved by {PEAK_MARGIN:g}x that change ({FAR_MARGIN:g}x if it is above {100 * CM.MAX_MESH_CHANGE:g} %) it still clears its limit."
+              if spared else "") + CM.loosened(lim, MAX_MESH_CHANGE, "mesh-change")
+    hint = [p.name for p in cm.pairs if p.faceted and p.act.sum() > 3 and np.std(p.nodal_p[p.act]) > 0.3 * np.mean(p.nodal_p[p.act])]
+    hint = f" Contact {hint[0]!r} has curved faces and uneven pressure: give surface_a / surface_b so the gap is measured to the true surface." if hint else ""
+    row(f"{name}: refining the mesh {fac:g}x changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{hint}",
+        "Is the mesh fine enough to trust these numbers?", solved and _fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
+    dof = {b: d["dofs"] / r1["bodies"][b]["dofs"] for b, d in r2["bodies"].items()}
+    b = min(dof, key=dof.get)
+    facet, fb = min(((first[c["name"]]["facet_mm"][k] / h, f"{c['name']}, {k}") for c in r2["contacts"] if c["name"] in first for k, h in c["facet_mm"].items()),
+                    default=(math.nan, "none"))
+    row(f"{name}: the second mesh has {dof[b]:.2f}x the unknowns (least in {b!r}; at least {MIN_DOF_RATIO:g}x) and contact facets {facet:.2f}x smaller (least in {fb}; "
+        f"at least {MIN_FACET_RATIO:g}x), or comparing the two proves nothing.", "Was the second mesh really finer?",
+        dof[b] >= MIN_DOF_RATIO and facet >= MIN_FACET_RATIO, dof[b], MIN_DOF_RATIO, ">=", "ratio")
+    return {"name": name, "pass": all(r["pass"] for r in rows), "rows": rows,
+            "result": {"label": LABEL, "coarse": r1, "fine": r2, "mesh_change": {t: v for t, v, _ in change}}}, cm
+
+
+def solid_contact(job, out, log, **opts):
+    """3D small-sliding contact between elastic solids, or a solid and a rigid plane/cylinder/sphere (mortar, P2 tets): peak contact pressure,
+    closed area, factor of safety, KKT and force balance, on two meshes; simulation only.
+
+    job: see the module docstring. Writes solid_contact.json, .npz and .vtu per body,
+    and solid_contact_pressure.npz (finer mesh)."""
+    res, cm = _judge(job, job.get("_dir") or ".", need_requirement=False)
+    os.makedirs(out, exist_ok=True)
+    files = cm.write(out)
+    path = os.path.join(out, "solid_contact.json")
+    with open(path, "w") as f:
+        json.dump(res, f, indent=1, default=float)
+    fine = res["result"]["fine"]
+    log("solid_contact_solved", ok=res["pass"], iterations=fine["iterations"])
+    checks = {f"row{i + 1}": {"pass": r["pass"], "value": r["value"], "limit": r["limit"], "text": r["text"]} for i, r in enumerate(res["rows"])}
+    # names of the 17 Dec 2026 version, for readers that still use them
+    k, over = fine["kkt"], [r for r in res["rows"] if "local overlap" in r["text"]]
+    worst = max(over, key=lambda r: r["value"] / r["limit"] if r["limit"] else math.inf)
+    err = max(k["global_force_error_rel"], k["body_force_moment_error_rel"], k["out_of_balance_rel"])
+    checks.update({"equilibrium": {"pass": err < 1e-6, "rel_error": err},
+                   "penetration": {"pass": all(r["pass"] for r in over), "max_mm": worst["value"], "tol_mm": worst["limit"]},
+                   "no_tensile_contact": {"pass": k["converged"] and k["max_tension_rel"] <= KKT_TOL}})
+    asked = _requirements(_normalise(job))
+    checks["requirement_given"] = {"pass": asked, "text": "the job states what it must hold: min_factor_of_safety, max_pressure_mpa or must_stay_closed"}
+    return {"outputs": {"summary": path, **files}, "checks": checks,
+            "metrics": {"max_contact_pressure_mpa": max(c["peak_pressure_mpa"] for c in fine["contacts"]),  # name used by the 17 Dec 2026 version
+                        "peak_pressure_mpa": max(c["peak_pressure_mpa"] for c in fine["contacts"]),
+                        "min_closed_fraction": min(c["closed_fraction"] for c in fine["contacts"]),
+                        "max_von_mises_mpa": max(b["max_von_mises_mpa"] for b in fine["bodies"].values()),
+                        "requirement_given": asked, "label": LABEL}}

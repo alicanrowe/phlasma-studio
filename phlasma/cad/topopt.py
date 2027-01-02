@@ -12,6 +12,8 @@ Method (each piece reimplemented from the paper named, no code copied):
 - Updates: optimality criteria (OC, bisection on the true physical volume) or MMA (Svanberg 1987 doi:10.1002/nme.1620240207; asymptote and p/q rules from
   Svanberg 2007 "MMA and GCMMA - two methods for nonlinear optimization"), MMA subproblem solved through its dual.
 - Solvers: sparse direct (SuperLU) for 2D and small 3D; conjugate gradients preconditioned by pyamg smoothed aggregation with rigid-body modes for 3D.
+- optimize_neo: the published top99neo / top3D125 OC loop (Ferrari & Sigmund 2020), reimplemented to reproduce its numbers, with the
+  arXiv v1 / v2 / DTU-download listing differences selectable.
 - Several load cases (weighted sum of compliances), passive solid and void elements, a legacy top88 sensitivity filter (only for reproducing top88).
 Outputs: density.npz, a thresholded outline (2D: shapely polygon -> DXF + SVG) or surface (3D: marching tetrahedra -> STL), topopt.json.
 Units: lengths in elements unless job["element_size_mm"] is given (outputs scale by it); E0 = 1 and loads are unitless unless the job says otherwise.
@@ -667,6 +669,97 @@ def _oc(tp, x, dc, dv, move, beta, eta, top88=False):
     return xn
 
 
+def optimize_neo(tp, ft=3, eta=0.5, beta=2.0, move=0.2, maxit=100, penal_cnt=(1, 1, 25, 0.25), beta_cnt=(1, 1, 25, 2.0), listing="dtu",
+                 log=None):
+    """The published top99neo / top3D125 loop (Ferrari & Sigmund 2020, doi:10.1007/s00158-020-02629-w), reimplemented (not transcribed) so its
+    numbers can be reproduced with the exact call top99neo(nelx, nely, volfrac, penal, rmin, ft, ftBC, eta, beta, move, maxit). The filter BC and
+    penal / rmin / volfrac come from tp. Behaviour copied on purpose, including what the rest of this module does differently:
+    - ft=1 density filter only; ft=2 projection with fixed eta; ft=3 eta* by Newton (|f| <= 1e-6) so that mean(xPhys) = volfrac.
+    - Gradient WITHOUT the d(eta*)/dx term (as published), chained through dprj and the filter.
+    - OC: x_new = clip(x sqrt(-dc / dV0) / lam, x +- move, [0, 1]); lam bisected on [0, mean(ocP)/volfrac] to 1e-4 relative, against the mean of
+      the DESIGN variables (not the physical field).
+    - Continuation par += delta when loop >= istart and par < maxPar and loop % isteps == 0, applied after the update (penalCnt / betaCnt; the DTU
+      download sets maxPar = 1, i.e. off; the arXiv listing sets penal {1,3,25,0.25}, beta {1,2,25,2}).
+    - Stop when ch <= 1e-6 or loop == maxit; ch = ||xPhys - xOld|| / sqrt(nEl) in 2D, / nEl in 3D (as in each listing).
+    - listing="arxiv" in 3D reproduces the arXiv v2 listing's filter order: xTilde = H(x / Hs), dc = H(dc) / dHs (the DTU file and the 2D code
+      use H(x) / Hs and H(dc / dHs)). The two coincide only where dHs is uniform. listing="arxiv_v1" (arXiv v1, 13 May 2020, 2D and 3D) uses
+      that same order AND evaluates dprj at the already projected field (dHs = Hs / dprj(prj(xTilde))), with ch / sqrt(nEl) in 3D too.
+    Compliance is F'U with U solved for the xPhys of that iteration (the printed 'C'). Returns the same dict shape as optimize()."""
+    n = tp.grid.nel
+    vf = tp.volfrac
+    a = tp.active
+    x = np.zeros(n)
+    x[a] = (vf * (n - tp.void.sum()) - tp.solid.sum()) / max(a.sum(), 1)
+    x[tp.solid] = 1.0
+    H, Hs = tp.H, tp.Hs  # imfilter with a symmetric kernel: H is symmetric for both edge rules, so H = H^T
+    dV = np.zeros(n)
+    dV[a] = 1.0 / n / vf
+    penal, beta, eta = float(tp.penal), float(beta), float(eta)
+    xOld, ch, loop, hist = None, 1.0, 0, []
+    if listing not in ("dtu", "arxiv", "arxiv_v1"):
+        raise ValueError("listing must be dtu | arxiv | arxiv_v1")
+    arx = listing == "arxiv_v1" or (listing == "arxiv" and tp.grid.dim == 3)
+    norm_div = math.sqrt(n) if (tp.grid.dim == 2 or listing == "arxiv_v1") else n
+    t0 = time.perf_counter()
+
+    def cnt(v, c, lp):
+        return v + (lp >= c[0]) * (v < c[1]) * (lp % c[2] == 0) * c[3]
+
+    while ch > 1e-6 and loop < maxit:
+        loop += 1
+        xt = H @ (x / Hs) if arx else (H @ x) / Hs
+        xp = x.copy()
+        xp[a] = xt[a]
+        dHs = Hs
+        if ft > 1:
+            if ft == 3:
+                f = float(np.mean(project(xp, eta, beta))) - vf
+                for _ in range(100):
+                    if abs(f) <= 1e-6:
+                        break
+                    eta -= f / float(np.mean(project_deta(xp, eta, beta)))
+                    f = float(np.mean(project(xp, eta, beta))) - vf
+            if listing == "arxiv_v1":  # v1 listings evaluate dprj at the already projected field
+                xp = np.maximum(project(xp, eta, beta), 0.0)
+                dHs = Hs / project_dx(xp, eta, beta)
+            else:
+                dHs = Hs / project_dx(xp, eta, beta)
+                xp = np.maximum(project(xp, eta, beta), 0.0)  # no upper clip: H(x / Hs) exceeds 1 near a zero-padded edge, as in the listing
+        ch = 1.0 if xOld is None else float(np.linalg.norm(xp - xOld)) / norm_div
+        xOld = xp.copy()
+        E = tp.Emin + xp ** penal * (tp.E0 - tp.Emin)
+        dsK = np.zeros(n)
+        dsK[a] = -penal * (tp.E0 - tp.Emin) * xp[a] ** (penal - 1)
+        tp.penal = penal
+        U = tp.solve(E)[0]
+        ue = U[tp.grid.edof]
+        ce = np.einsum("ij,jk,ik->i", ue, tp.Ke, ue)
+        c = float(tp.F[0] @ U)
+        dc = dsK * ce
+        if arx:
+            dc, dV0 = (H @ dc) / dHs, (H @ dV) / dHs
+        else:
+            dc, dV0 = H @ (dc / dHs), H @ (dV / dHs)
+        hist.append({"it": loop, "c": c, "vol": float(xp.mean()), "change": ch, "beta": beta if ft > 1 else None, "penal": penal,
+                     "eta": eta if ft > 1 else None, "gray": grayness(xp)})
+        if log:
+            log("topopt_iter", it=loop, c=round(c, 6), vol=round(float(xp.mean()), 5), change=ch, beta=beta)
+        xT = x[a]
+        xU, xL = xT + move, xT - move
+        ocP = xT * np.sqrt(np.maximum(-dc[a] / dV0[a], 0.0))
+        l1, l2 = 0.0, float(np.mean(ocP)) / vf
+        while (l2 - l1) / (l2 + l1) > 1e-4:
+            lm = 0.5 * (l1 + l2)
+            x[a] = np.maximum(np.maximum(np.minimum(np.minimum(ocP / lm, xU), 1.0), xL), 0.0)
+            if x.mean() > vf:
+                l1 = lm
+            else:
+                l2 = lm
+        penal, beta = cnt(penal, penal_cnt, loop), cnt(beta, beta_cnt, loop)
+    tp.penal = penal
+    return {"x": x, "xp": xOld, "history": hist, "iterations": loop, "seconds": time.perf_counter() - t0, "beta": beta, "eta": eta}
+
+
 # ---------------------------------------------------------------- geometry out
 
 def outline_2d(xp, shape, level=0.5, h=1.0):
@@ -778,6 +871,28 @@ def _sel_nodes(g, spec):
     return g.nodes_where(spec.get("at", {}))
 
 
+def _rigid_modes(g):
+    """ndof x (3 or 6): translations and rotations of the whole grid, coordinates centred and scaled to about 1"""
+    X = (g.ncoord - g.ncoord.mean(0)) / max(g.shape)
+    R = np.zeros((g.ndof, 3 * g.dim - 3))
+    for d in range(g.dim):
+        R[d::g.dim, d] = 1.0
+    for k, (a, b) in enumerate([(0, 1)] if g.dim == 2 else [(0, 1), (1, 2), (2, 0)]):
+        R[a::g.dim, g.dim + k], R[b::g.dim, g.dim + k] = -X[:, b], X[:, a]
+    return R
+
+
+def load_path(g, xp, fixed, loads, level=0.5):
+    """does the thresholded result join every loaded node to a support? Elements are joined when they share a face (an edge in 2D); a shared corner carries no bending."""
+    from scipy.ndimage import label
+    lab = label((np.asarray(xp) > level).reshape(g.shape, order="F"))[0].reshape(-1, order="F")
+    held = set(lab[np.isin(g.enodes, np.unique(np.asarray(fixed) // g.dim)).any(1)].tolist()) - {0}
+    node_ok = np.zeros(g.nnode, bool)
+    node_ok[g.enodes[np.isin(lab, sorted(held))].reshape(-1)] = True
+    lost = {i: int((~node_ok[n]).sum()) for i, n in ((i, np.unique(np.nonzero(F)[0] // g.dim)) for i, F in enumerate(loads)) if not node_ok[n].all()}
+    return {"pass": not lost, "loaded_nodes_without_a_path": lost, "bodies": int(lab.max())}
+
+
 def problem_from_job(job):
     """Build the TopOpt problem dict from a job (see `topopt` docstring)."""
     shape = [int(v) for v in job["shape"]]
@@ -824,6 +939,17 @@ def problem_from_job(job):
             for d in range(g.dim):
                 np.add.at(F, g.dim * nodes + d, f[d] * scale)
         loads.append(F)
+    w = job.get("weights") or [1.0] * len(loads)
+    if len(w) != len(loads) or not all(math.isfinite(float(v)) and float(v) > 0 for v in w):
+        raise ValueError(f"topopt: weights must give one number above zero per load case ({len(loads)}), got {w}: a case with weight 0 is not designed for, one below 0 is designed against")
+    for i, F in enumerate(loads):
+        if not np.all(np.isfinite(F)) or not np.any(F):
+            raise ValueError(f"topopt: load case {i} is {'not finite' if not np.all(np.isfinite(F)) else 'zero'}: there is nothing to design for")
+    if not 0 < float(job.get("volfrac", 0.4)) <= 1:
+        raise ValueError(f"topopt: volfrac is {job['volfrac']}; it is the share of the box to fill, above 0 and up to 1")
+    R, nr = _rigid_modes(g), 3 * g.dim - 3
+    if np.linalg.matrix_rank(R[fixed], tol=1e-6) < nr:
+        raise ValueError(f"topopt: the supports leave the part free to slide or turn (they stop {np.linalg.matrix_rank(R[fixed], tol=1e-6)} of {nr} rigid motions)")
     solid = np.zeros(g.nel, bool)
     void = np.zeros(g.nel, bool)
     for pz in job.get("passive", []):
@@ -891,6 +1017,7 @@ def topopt(job, out, log, **opts):
               "grayness": {"pass": bool(gray <= gray_limit) if projection else True, "value": round(gray, 5), "limit": gray_limit,
                            "note": "Mnd = 4 mean(xp(1-xp)); only gated when projection is on"},
               "converged": {"pass": bool(res["iterations"] < int(job.get("max_iter", 300))), "iterations": res["iterations"]}}
+    checks["load_path"] = load_path(tp.grid, xp, prob["fixed"], prob["loads"], lvl)
     if tp.grid.dim == 3:
         checks["surface_closed"] = {"pass": geo["watertight"]}
     summary = {"label": LABEL, "shape": prob["shape"], "volfrac": tp.volfrac, "rmin": float(prob["rmin"]), "penal": tp.penal, "update": job.get("update", "mma"),

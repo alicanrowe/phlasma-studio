@@ -6,6 +6,17 @@ Design tool for robots and platforms. A JSON job goes in, a physics-judged desig
 - **Judged, not asserted.** Each requirement ends as simulated, imported (with its source), failed, or unverified. Gaps are listed, never hidden.
 - **Status (17 Dec 2026): software runs and is tested. No design it produced has been built, printed, poured or cut.** Every record says so.
 
+## Open the app
+
+PHLASMA has a window: say what you need in plain words, turn the part around, change a dimension, see which checks pass, save the files to make it. It runs on your own machine and needs no account. On a Mac or Linux:
+
+```
+curl -fsSL https://raw.githubusercontent.com/alicanrowe/phlasma-studio/main/installer/install.sh | sh
+~/.local/bin/phlasma app
+```
+
+The first line also puts PHLASMA with your other applications, so next time you can just click it. Agents that use PHLASMA share the same runs: what they make shows up in the window. More, including Windows and reading a tower from a laptop: [docs/APP.md](docs/APP.md).
+
 Apache-2.0. Python 3.11+. One small Rust verifier. Pre-1.0 (v0.2.0).
 
 ## Architecture
@@ -26,7 +37,7 @@ flowchart LR
 | Evidence and seal | `phlasma/assure` | Evidence record, seal, verify, report, SBOM, licence policy. |
 | Verifier | `rust/phlasma-verify` | Static binary, no Python, same findings as the Python verifier (parity tested). |
 
-Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
+Other modules: `garment` (XPBD cloth in NVIDIA Warp, used for IKIYA; `vest` and `skirt` draft, drape and cut from body measurements), `vfx`, `render`, `design`, `router` (prompt router). Suite contract: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **The rule.** A language model may only read the input sentence. Every judgement is a named deterministic algorithm with a reference and a validation (a textbook case or published data). Where there is no validation the table says "none yet" and the record lists the question as open. See [docs/ALGORITHMS.md](docs/ALGORITHMS.md) and [docs/handoff/JUDGING.md](docs/handoff/JUDGING.md).
 
@@ -61,7 +72,7 @@ All numbers below were read from the repo unless marked.
 | Claim | Result | Where |
 |---|---|---|
 | Test suite | 342 test functions, including property and fuzz tests for the constraint, mate and drive code | `tests/` |
-| CI on `main` (16 Dec) | ci, docker, regression, repro green. **`portable` (Windows/macOS/Linux matrix) is red.** | `.github/workflows/` |
+| CI on `main` | every test file, the four flagship designs, licence and security audit, reproducible wheel, offline container, Windows/macOS/Linux core | `.github/workflows/` |
 | Solver self-checks | Cantilever stress and deflection, minimum-jerk torque and Monte Carlo probability must match textbook answers on every record | `phlasma/cad/benchmarks.py` |
 | Stinger r14b, `phlasma verify` | 28 requirements, 0 failed, 0 unverified, record status `verified`. All 28 are "verified imported": stage results produced in that run and imported into the record, not per-requirement simulations. Drive margins: pitch 2.13x, Z 1.75x, Y stroke 3.14x, X 5.22x, Geneva crank 11.04x. | `examples/mech/stinger_r14/` |
 | Stinger drive sensitivity | Monte Carlo on assumed inputs (48 samples, seed 14): with the 16-tooth Y pulley all drives pass in 77 % of samples. Y stroke was the fragile one (0.99x at doubled stone friction before the fix). | `reports/monte_carlo.md`, `reports/tolerance_sweep.md` |

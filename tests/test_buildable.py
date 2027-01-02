@@ -6,6 +6,7 @@ from phlasma.cad.buildable import check, load_rules
 
 def dxf(path, w, h, holes):
     d = ezdxf.new()
+    d.units = ezdxf.units.MM          # ezdxf's own default is metres, which buildable now rejects
     m = d.modelspace()
     m.add_lwpolyline([(0, 0), (w, 0), (w, h), (0, h)], close=True)
     for x, y, r in holes:
