@@ -397,7 +397,7 @@ def _fields(spec, like=None):
 
 
 # Wood Handbook (FPL-GTR-282), table 5-6: coefficient of variation 16 % in bending, 25 % in tension across the grain. The 3 itself is our choice (matdb.py)
-WOOD_MARGIN = "3 is our choice for wood: its strength varies from board to board, by about 16% along the grain and 25% across it (USDA Wood Handbook, table 5-6), and it splits without bending first."
+WOOD_MARGIN = "Wood is held to 3 times the load, our choice: strength varies from board to board by about 16% in bending and 25% across the grain (USDA Wood Handbook, table 5-6)."
 
 
 def _breaks(sawn):

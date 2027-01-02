@@ -1160,7 +1160,7 @@ def cures(root, job, unit=None):
             out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
     if not note and make_spec.WOOD_MARGIN in str((by.get("limit_min_safety_factor") or {}).get("hint")) and any("strength" in r["name"] for r in bad):          # why it has to be so strong, once
-        note = "It is held to 3 times the load. " + make_spec.WOOD_MARGIN
+        note = make_spec.WOOD_MARGIN
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
         i, f = by[loads[0]], 0.97 * min(r["margin"] for r in bad)
