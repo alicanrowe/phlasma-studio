@@ -191,7 +191,7 @@ export class Stage {
   /** a small window opened over the picture (its box on the page; null when it has gone): the part moves and shrinks as much as it must to stay clear of it, and comes back into its room if any of it was cut off */
   makeRoom(q, must = false) {
     const P = this.partBox(); if (!this.gl || this.mode !== 'part' || !P || this.v.orbit.zoom_ < 0.99) return; const c = this.canvas.getBoundingClientRect(), A = this.v.area, was = this.room; this.room = null;
-    if (q && (must || Math.min(q[2], P[2]) - Math.max(q[0], P[0]) > 2 && Math.min(q[3], P[3]) - Math.max(q[1], P[1]) > 2)) { const l = q[2] - c.left - A.x0, r = A.x1 - (q[0] - c.left), W = A.x1 - A.x0; if (Math.min(l, r) < W * 0.5) this.room = l < r ? { l: l + 14 } : { r: r + 14 }; } else if (q && was) this.room = was;
+    if (q && (must || Math.min(q[2], P[2]) - Math.max(q[0], P[0]) > 2 && Math.min(q[3], P[3]) - Math.max(q[1], P[1]) > 2)) { const l = q[2] - c.left - A.x0, r = A.x1 - (q[0] - c.left), W = A.x1 - A.x0; if (Math.min(l, r) < Math.max(W * 0.5, W - (P[2] - P[0]) - 180)) this.room = l < r ? { l: l + 14 } : { r: r + 14 }; } else if (q && was) this.room = was;
     const out = P[0] - c.left < A.x0 - 2 || P[1] - c.top < A.y0 - 2 || P[2] - c.left > A.x1 + 2 || P[3] - c.top > A.y1 + 2; if (out || JSON.stringify(was || null) !== JSON.stringify(this.room)) this.frame(true, this.v.orbit.moved);
   }
   /** the whole part in its room, labels and all. keep: from the side it's looked at now, as close as it is now */
@@ -214,7 +214,7 @@ export class Stage {
       set(up(s.l), up(s.r), up(s.t), up(s.b));
     }
     if (pts.length) { const [x, y] = this.dims.spill(this.v).off; if (Math.hypot(x, y) > 3) set(x, -x, y, -y); } // and all of it in the middle of its room
-    if (pts.length) { const b = this.v.screenBox(), A = this.v.area, room = Math.max(0, this.dims.spill(this.v).room[0]) / 2, x = Math.max(-room, Math.min(room, (Math.max(A.x0 + 12, w > 900 ? 40 : 12) + A.x1 - 12 - b[0] - b[2]) / 2)); if (b[3] - b[1] > 1.15 * (b[2] - b[0]) && Math.abs(x) > 3) set(x, -x, 0, 0); } // a tall part is centred by its own shape: words on one side don't push it aside
+    if (pts.length) { const b = this.v.screenBox(), A = this.v.area, room = Math.max(0, this.dims.spill(this.v).room[0]) / 2, x = Math.max(-room, Math.min(room, (Math.max(A.x0 + 12, w > 900 ? 40 : 12, this.room?.l || 0) + A.x1 - Math.max(12, this.room?.r || 0) - b[0] - b[2]) / 2)); if (b[3] - b[1] > 1.15 * (b[2] - b[0]) && Math.abs(x) > 3) set(x, -x, 0, 0); } // a tall part is centred by its own shape: words on one side don't push it aside
     go(glide, keep, home);
   }
   /** the one place of the highest stress in a picture, worked out once for a run: the mark on the stress and the pointer from its check both stand there. Null for a picture of a cut part, or of a sag, which find their own */
