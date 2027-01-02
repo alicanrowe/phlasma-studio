@@ -11,7 +11,8 @@ from .runs import _read
 MECH = {"constraints": ("Parts are connected", "Is every part held by a joint?"), "mobility": ("Moves only where it should", "Does it move only in the ways it is meant to?"),
         "solids": ("Every part is a whole solid", "Is every part closed all round, with nothing missing?"), "motion": ("Nothing collides through the travel", "Do the parts stay clear of each other all the way through the travel?"), "limits": ("Reaches both ends of travel", "Can it get to both ends of its travel?"),
         "function": ("Does its job at both ends", "Does it do its job at both ends of its travel?"), "fits": ("Fits have the right clearance", "Is the gap in every fit what it should be?"),
-        "walls": ("No wall too thin", "Is every wall thick enough to make?"), "purchasable": ("Bought parts are named", "Does every bought part have a part number, a seller and a price?")}
+        "walls": ("No wall too thin", "Is every wall thick enough to make?"), "assembly": ("Parts go together", "Can every part that fits into another be slid in, in a straight line?"),
+        "purchasable": ("Bought parts are named", "Does every bought part have a part number, a seller and a price?")}
 MECH_INPUTS = {"motion": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "limits": {"clamp": ["opening_mm"], "stage": ["x_travel_mm", "y_travel_mm"]}, "function": {"clamp": ["opening_mm"]}, "fits": {"clamp": ["force_n", "hand_torque_nm"]}}
 
 HOLDS = {"function": "checks", "fits": "fits", "walls": "parts", "purchasable": "parts"}        # where each of these keeps the things it looked at
@@ -241,7 +242,8 @@ def load(out, verb, summary):
     for r in rec["requirements"]:
         res, st, text = r.get("result") or {}, r["status"], r.get("text", r["id"])
         m = re.search(r"'([^']+)' passes", text)
-        if m and m[1] in HOLDS and m[1] in mech and not mech[m[1]].get(HOLDS[m[1]]) and st.startswith("verified"):
+        looked = "fits" if m and m[1] == "assembly" else m and m[1]          # the fits are the pairs the assembly check slides together
+        if looked in HOLDS and looked in mech and not mech[looked].get(HOLDS[looked]) and st.startswith("verified"):
             skipped.append(MECH[m[1]][0])                    # a pass with nothing to look at (no fit declared, no bought part listed) is not shown as a check
             continue
         expr, why = split_method(r.get("method"))
