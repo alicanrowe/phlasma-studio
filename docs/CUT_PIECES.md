@@ -9,8 +9,8 @@ python -m phlasma --out DIR cad laser_p3 DIR/laser_job.json     # nest on xTool 
 
 | Output | What |
 |---|---|
-| `cut_pieces.dxf` | mm, true scale. `CUT` and `SCORE` are for the laser; `GUIDE_*` (sewing line, grain, clips, names) are not |
-| `lining_pieces.dxf` | the lining, in cloth; never in the leather file |
+| `cut_pieces.dxf` | mm, true scale. `CUT`, `CUT_INNER` (zip windows) and `SCORE` are for the laser; `GUIDE_*` (sewing line, grain, clips, names) are not |
+| `lining_pieces.dxf` | the lining and the pocket bags, in cloth; never in the leather file |
 | `cut_pieces.json` | pieces, seams, notch positions, allowances, checks, what was done about pieces longer than the bed |
 | `marks.json` | every hole and notch by seam and side, in DXF coordinates, for an independent check |
 | `net_job.json` | the net job after any seam move: drape and check this one |
@@ -25,7 +25,8 @@ python -m phlasma --out DIR cad laser_p3 DIR/laser_job.json     # nest on xTool 
 - Turn of cloth: the layer that shows when a collar or lapel is turned down gets pi x thickness more length across the fold (both layers keep their length at their own middle), plus one thickness along its finished edge. Real leather compresses inside a fold, so this is an upper bound.
 - Stitch holes: 1 mm holes about 4 mm apart, the same number at the same fractions on both sides of a seam, at least 3 mm from any cut edge and from each other (at a corner the later hole is left out). An applied piece (pocket, welt, tab) gives its holes and its outline to the piece below, carried over through the job's 3D start state.
 - Lining (on request): shell less facings, half an inch longer at the hem, underarm raised half an inch, centre-back pleat, mirrored, joined to the facings and the upper collar. Seam lengths are checked after the lift.
-- Zips drawn as pieces are listed as bought parts, not cut. Their openings are not cut either.
+- Zips drawn as pieces are bought parts, not cut. Each gets an open window (12 mm wide, rounded corners) in the piece that lies directly under it, with stitch holes all round through leather and zip tape. On a patch pocket the window is in the patch, which is the front of the pocket, and the piece below stays whole. On a shell piece the window gets a two-layer cloth bag, one layer sewn to each side of the tape. Sew patches and welts on before the bags, or their stitching closes the bag.
+- Turned vent: the hem facing closes the vent's lowest part, the lining is sewn to the folded-in allowance from there up, 10 mm from the fold, and runs out to nothing at the top of the vent, where the centre-back seam of the lining ends at the same point as the shell's. `lining_closes_the_vent` fails if more than 12 mm of a vent edge is left unsewn.
 - A piece longer than the bed: `move_seam` moves a seam that is already there, tapered, by the least that fits. The cut-off strip goes to the neighbour, so total area and seam lengths stay the same. The pass-through alternative (P3 conveyor feeder) is worked out beside it: hide length, wasted ends, length error.
 - Refused: a seam whose edges run the same way round both pieces, because one of them is then drawn as its own mirror image.
 
@@ -43,8 +44,10 @@ python -m phlasma --out DIR cad laser_p3 DIR/laser_job.json     # nest on xTool 
 | 1 mm holes in about 2 mm leather | Trotec, leather business card holder | page (c) 2026 |
 | Denser stitching means larger perforation in leather | Groz-Beckert, Processing of leather | Jan 2023 |
 | Strongest machine seam in garment leather at 5 stitches/cm | Phebe Aaron and Chandrasekaran, abstract only | 2014 |
+| Vent lining: one side extends, one is cut away, both sewn to the turned vent, clipped at the top dot | Sew Create Live, jacket back vent with lining | 10 Mar 2021 |
+| Zip: 1 1/8 in tape, 5.8 mm chain | Fabric Wholesale Direct, YKK #5 brass | undated, read 2 Jan 2027 |
 | P3 bed, conveyor feeder | xTool support articles 2553, 2603 | 21 Dec 2026, 26 Dec 2025 |
 
-**Assumed, no source found:** 4 mm pitch (a 1 mm burnt hole every 2 mm would take away half the leather), 3 mm edge distance, 10 mm inside a collar edge, 20 mm turned vent, notch sizes, facing widths. Leather-specific turn-of-cloth figures: none found, hence the formula.
+**Assumed, no source found:** 4 mm pitch (a 1 mm burnt hole every 2 mm would take away half the leather), 3 mm edge distance, 10 mm inside a collar edge, 20 mm turned vent, 12 mm zip window, pocket bag depth, 60 mm taper of the vent lining, notch sizes, facing widths. Leather-specific turn-of-cloth figures: none found, hence the formula.
 
-**Not covered:** extra length of an upper collar round the neck (about 1 %, left to the leather's stretch), width ease in the lining, zip openings, hide flaws, shrinking at the burnt edge. A moved seam is not draped again automatically.
+**Not covered:** extra length of an upper collar round the neck (about 1 %, left to the leather's stretch), width ease in the lining, openings behind welts, zips sewn into a seam (they need no window), hide flaws, shrinking at the burnt edge. A moved seam is not draped again automatically.

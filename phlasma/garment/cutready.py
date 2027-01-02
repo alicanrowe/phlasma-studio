@@ -11,6 +11,7 @@ Options (job["cut"], all optional):
   second_layer  [piece glob]                            facing_w, hem_facing_w  mm (0 = none)
   bed           {"w_mm", "h_mm", "margin_mm", "max_tilt_deg"}
   hardware      [piece glob], bought parts (zips): listed, not cut
+  zips          {"window_mm", "tape_mm", "bag_depth_mm", "in": {zip: piece to cut}, "bag": {zip: {"depth", "to": [x, y]}}} over cut_openings.ZIPS; false = no windows
   stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, E]], "sewn": [[glob, E]]}; E = the edges not, or the only ones, sewn down: [names], "top", "bottom" or a direction [x, y]
   turn_of_cloth false = leave the turned layers as large as the ones below
   lining        {"pleat": {piece: [edge, edge]}, "pleat_mm", "raise_mm", "hem_ease_mm"} or true; left out = no lining. The pleat runs from the end of one edge to the end of the other
@@ -28,6 +29,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring
 
 from . import cut_extras as extras
+from . import cut_openings as openings
 from .parts.core import Garment, Part, Seam, arclen, at, length, sub
 
 NOTE = "SIMULATION ONLY. DO NOT CUT. Sew one up in cheap material first."
@@ -111,6 +113,8 @@ def finish(g, opts=None):
     rules = [*map(tuple, (opts or {}).get("finish", [])), *FINISH]
     sewn = {}
     for s in g.seams:
+        if s.kind == "turned lining":                        # sewn to the turned allowance, which keeps its own width
+            continue
         for p, e in ((s.a, s.ea), (s.b, s.eb)):
             t = seam_type(s.kind)
             if sewn.get((p, e)) in (None, "enclosed", "facing inside"):
@@ -207,7 +211,7 @@ def facings(g, types, opts, fits):
         p = g.parts[q.spec["of"]]
         for e, E in q.edges.items():
             b = e.rsplit("_", 1)[0] if e not in p.edges else e
-            if b in p.edges and types[p.name][b] in ("enclosed", "faced hem") or (q.spec["what"] == "second layer" and types[p.name][e] == "raw"):
+            if b in p.edges and (types[p.name][b] in ("enclosed", "faced hem") or (types[p.name][b] == "turned vent" and q.spec["what"] == "hem facing")) or (q.spec["what"] == "second layer" and types[p.name][e] == "raw"):
                 (f0, _), (f1, _) = locate(p.edges[b], E[0]), locate(p.edges[b], E[-1])
                 if q.spec["what"] == "second layer":
                     f0, f1 = 0.0, 1.0
@@ -563,6 +567,7 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
     net = to_job(g, job)
     hardware = [dict(name=n, length_mm=round(max(length(np.asarray(p.polygon().minimum_rotated_rectangle.exterior.coords)[i:i + 2]) for i in (0, 1))))
                 for n, p in g.parts.items() if any(fnmatch.fnmatch(n, h) for h in opts.get("hardware", HARDWARE))]
+    zparts = {n: g.parts[n] for n in (h["name"] for h in hardware) if fnmatch.fnmatch(n, "zip*")}
     for h in hardware:
         del g.parts[h["name"]]
     shell = types
@@ -572,6 +577,10 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
         new, lined = extras.lining(g, shell, made, job, opts, (inherit, _strip, _join_facings))
         made += new
         types = grow(g)
+    zips, bags = openings.windows(g, zparts, job, opts, {**extras.STITCH, **opts.get("stitch", {})}["edge_mm"], extras.Chart)
+    openings.sew_bags(g, bags)
+    made += bags[1::2]                                       # the layer next to the leather shows its right side to the other one
+    types = grow(g)
     turned = _turn(g, made, types, job, thick, opts)
     for q in made:                                           # their right side looks the other way
         m = q.mirrored(q.name)
@@ -584,7 +593,10 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
     if bad:
         raise ValueError("cut outline falls apart: " + ", ".join(bad))
     cut, seams = notch(g, cut)
-    H, stitches, put = extras.holes(g, cut, job, opts)
+    for z in zips:
+        if z["on"]:
+            cut[z["on"]] = cut[z["on"]].difference(Polygon(z["window"]))
+    H, stitches, put = extras.holes(g, cut, job, opts, zips)
     pcs = []
     for i, (n, p) in enumerate(g.parts.items(), 1):
         score, lost, cloth = [], [], p.spec["kind"] == "lining"
@@ -600,9 +612,9 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
         f = bed_fit(cut[n], bed, p.grain)
         if cloth:                                            # cut from cloth, not on the leather laser: nothing is burnt into it
             score, ids, lost = [], None, []
-        pcs.append(dict(no=i, material="lining" if cloth else "leather", holes=H[n], placed=put[n], name=n, what=p.spec.get("what", p.spec["kind"]), outline=np.asarray(cut[n].exterior.coords)[:-1], sew=np.asarray(net_p.exterior.coords)[:-1], score=score + (ids or []),
+        pcs.append(dict(no=i, material="lining" if cloth else "leather", holes=H[n], windows=[z["window"] for z in zips if z["on"] == n], placed=put[n], name=n, what=p.spec.get("what", p.spec["kind"]), outline=np.asarray(cut[n].exterior.coords)[:-1], sew=np.asarray(net_p.exterior.coords)[:-1], score=score + (ids or []),
                         number_scored=bool(ids), seam_numbers_without_room=lost, allowance={e: (types[n][e], p.sa(e)) for e in p.edges}, grain=list(p.grain), bed=f, clip=clips(p), area_mm2=round(cut[n].area)))
-    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts, hardware=hardware, stitches=stitches, lining=lined, turn_of_cloth=turned)
+    res = dict(note=NOTE, garment=g, pieces=pcs, seams=seams, too_long=plan, job=net, options=opts, hardware=hardware, zips=zips, stitches=stitches, lining=lined, turn_of_cloth=turned)
     res["checks"] = checks(res)
     if out:
         write(res, out, log)
@@ -653,7 +665,7 @@ def checks(r):
     more = {t["piece"]: t["asked_mm"] for t in r["turn_of_cloth"]}     # a turned layer is longer across its fold on purpose: eased in when sewn
     off = [f"{s['no']} {s['a']} {s['len_a']:.1f} | {s['b']} {s['len_b']:.1f}" for s in r["seams"] if not -max(1.5, .03 * s["len_a"]) <= s["len_b"] - s["len_a"] <= max(1.5, .03 * s["len_a"]) + (more.get(s["b"].split(".")[0], 0) if s["kind"] == "facing" else 0)]
     miss = [f"{s['no']} {s['a']} | {s['b']}" for s in r["seams"] if s.get("missing")]
-    uneven = [f"{s.a}.{s.ea} {g.parts[s.a].sa(s.ea):g} | {s.b}.{s.eb} {g.parts[s.b].sa(s.eb):g}" for s in g.seams if abs(g.parts[s.a].sa(s.ea) - g.parts[s.b].sa(s.eb)) > 1e-6]
+    uneven = [f"{s.a}.{s.ea} {g.parts[s.a].sa(s.ea):g} | {s.b}.{s.eb} {g.parts[s.b].sa(s.eb):g}" for s in g.seams if s.kind != "turned lining" and abs(g.parts[s.a].sa(s.ea) - g.parts[s.b].sa(s.eb)) > 1e-6]
     long_ = [f"{p['name']} {p['bed']['length_mm']} x {p['bed']['width_mm']}" for p in r["pieces"] if not p["bed"]["fits"] and p.get("material") != "lining"]
     bent = []
     for n, p in g.parts.items():
@@ -667,17 +679,18 @@ def checks(r):
     tear, o = [], {**extras.STITCH, **r["options"].get("stitch", {})}
     for p in r["pieces"]:
         if len(p["holes"]):
-            X = LineString(np.vstack([p["outline"], p["outline"][:1]]))
+            X = Polygon(p["outline"], p["windows"]).boundary
             d = min(X.distance(Point(x)) for x in p["holes"])
             tear += [f"{p['name']}: a hole {d:.2f} mm from the cut edge"] if d < min(need, o["edge_mm"]) - .05 else []
     empty = [f"{s.get('a', s.get('applied'))}: {s['holes']} of {s['holes'] + s['skipped']} holes" for s in r["stitches"] if s["holes"] < .8 * (s["holes"] + s["skipped"]) - 1]
     thin = [f"{t['piece']}: {t['measured_mm']} mm of {t['asked_mm']}" for t in r["turn_of_cloth"] if t["measured_mm"] is None or abs(t["measured_mm"] - t["asked_mm"]) > .6]
-    return {"holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
+    gaps = [f"{e}: {mm} mm open" for e, mm in (r["lining"] or {}).get("vent_gaps", []) if mm > 12]
+    return {"zip_openings": C([f"{z['zip']}: {z['problem']}" for z in r["zips"] if z.get("problem")], cut=sum(bool(z["on"]) for z in r["zips"])), "lining_closes_the_vent": C(gaps), "holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
             without=[f"{s['no']}: {s['none']}" for s in r["seams"] if s.get("none")]), "fits_the_bed": C(long_), "turned_edges_are_straight": C(bent),
             "every_piece_numbered": C([p["name"] for p in r["pieces"] if not p["number_scored"] and p.get("material") != "lining" and max(a for _, a in p["allowance"].values()) > 0])}
 
 
-LAYERS = [("CUT", 1), ("SCORE", 6), ("GUIDE_SEW", 8), ("GUIDE_GRAIN", 3), ("GUIDE_CLIP", 30), ("GUIDE_TEXT", 7), ("GUIDE_PLACE", 4)]
+LAYERS = [("CUT", 1), ("CUT_INNER", 2), ("SCORE", 6), ("GUIDE_SEW", 8), ("GUIDE_GRAIN", 3), ("GUIDE_CLIP", 30), ("GUIDE_TEXT", 7), ("GUIDE_PLACE", 4)]
 
 
 def _sets(r):
@@ -712,6 +725,8 @@ def _write(pieces, path, r, gap=30.0, row=2400.0):
         p["sheet_offset"] = [float(x - lo[0]), float(y - hi[1])]
         m.add_lwpolyline(T(p["outline"]), close=True, dxfattribs=dict(layer="CUT"))
         m.add_lwpolyline(T(p["sew"]), close=True, dxfattribs=dict(layer="GUIDE_SEW"))
+        for z in p["windows"]:
+            m.add_lwpolyline(T(z[:-1]), close=True, dxfattribs=dict(layer="CUT_INNER"))
         for s in p["score"]:
             m.add_lwpolyline(T(s), dxfattribs=dict(layer="SCORE"))
         for z in T(p["holes"]) if len(p["holes"]) else []:
@@ -736,11 +751,12 @@ def read_back(out, r, tol=.05):
     """Measure the written files in folder `out`: every sewing line lies inside its cut line by the allowance asked for, and the notches of a seam sit at the same
     distance from its start on both pieces. Notches are found in the cut line itself, as its points nearest the sewing line."""
     import ezdxf
-    C, S, ps, bad, n, O = [], [], [], [], 0, {}
+    C, S, ps, bad, n, O, I = [], [], [], [], 0, {}, {}
     for name, l in _sets(r).items():
         m = ezdxf.readfile(os.path.join(out, name)).modelspace()
         get = lambda k: [np.array([(a, b) for a, b, *_ in e.get_points()]) for e in m.query(f'LWPOLYLINE[layer=="{k}"]')]  # noqa: E731
         C, S, ps = C + get("CUT"), S + get("GUIDE_SEW"), ps + l
+        I[name] = [Polygon(w) for w in get("CUT_INNER")]
         O[name] = np.array([tuple(e.dxf.center)[:2] for e in m.query('CIRCLE[layer=="CUT"]')]).reshape(-1, 2)
     if not len(C) == len(S) == len(r["pieces"]):
         return {"pass": False, "problems": [f"{len(C)} cut lines for {len(r['pieces'])} pieces"]}
@@ -749,6 +765,11 @@ def read_back(out, r, tol=.05):
         P, Q = Polygon(c), Polygon(s)
         o = O["lining_pieces.dxf" if p["material"] == "lining" else "cut_pieces.dxf"]
         k = (o > c.min(0)).all(1) & (o < c.max(0)).all(1) if len(o) else np.zeros(0, bool)
+        win = [w for w in I["lining_pieces.dxf" if p["material"] == "lining" else "cut_pieces.dxf"] if P.contains(w)]
+        if len(win) != len(p["windows"]) or abs(sum(w.area for w in win) - sum(Polygon(w).area for w in p["windows"])) > .5:
+            bad.append(f"{p['name']}: {len(win)} windows in the file, {len(p['windows'])} planned")
+        edge = {**extras.STITCH, **r["options"].get("stitch", {})}["edge_mm"]
+        bad += [f"{p['name']}: a hole {w.distance(Point(x)):.2f} mm from a zip window" for w in win for x in o[k] if w.distance(Point(x)) < edge - tol]
         mine[p["name"]] = o[k] - p["sheet_offset"]
         if k.sum() != len(p["holes"]) or any(not P.contains(Point(x)) for x in o[k]):
             bad.append(f"{p['name']}: {k.sum()} holes in the file, {len(p['holes'])} planned")
@@ -764,7 +785,7 @@ def read_back(out, r, tol=.05):
         for e, E in part.edges.items():
             a, l = part.sa(e), LineString(E + off)
             d = np.array([l.distance(Point(t)) for t in tip]) if len(tip) else np.zeros(0)
-            tips[p["name"], e] = sorted(l.project(Point(t)) for t, x in zip(tip, d) if a > 0 and .4 * a < x < .8 * a)
+            tips[p["name"], e] = sorted(l.project(Point(t)) for t, x in zip(tip, d) if a > 0 and .4 * a < x < max(.8 * a, a - NOTCH_D + .5))
             if a <= 0:
                 continue
             for f in np.linspace(.1, .9, 9):
@@ -813,12 +834,13 @@ def _marks(r):
             side[k] = dict(piece=n, edge=e, material=off[n][1], notches=[(at(g.parts[n].edges[e], f0 + x / q["len_a"] * (f1 - f0)) + o).round(3).tolist() for m in q["marks"] for x in m["at"]],
                            holes=[(np.asarray(h[k == "b"]) + o).round(3).tolist() for h in held.get(i, [])])
         out.append(dict(seam=i, kind=s.kind, **side))
-    return {"note": r["note"] + " Notch positions are on the sewing line; each V is cut in the outline square to it.", "seams": out}
+    return {"note": r["note"] + " Notch positions are on the sewing line; each V is cut in the outline square to it.", "seams": out,
+            "zip_windows": [dict(zip=z["zip"], piece=z["on"], outline=(z["window"] + off[z["on"]][0]).round(3).tolist(), holes=(np.array(z["holes"]).reshape(-1, 2) + off[z["on"]][0]).round(3).tolist()) for z in r["zips"] if z["on"]]}
 
 
 def _report(r, out):
-    clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset", "holes", "placed")} for p in r["pieces"]], "seams": r["seams"],
-             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
+    clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset", "holes", "placed", "windows")} for p in r["pieces"]], "seams": r["seams"],
+             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "zips": [{k: v for k, v in z.items() if k not in ("window", "ring", "tape", "holes")} for z in r["zips"]], "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
     with open(os.path.join(out, "cut_pieces.json"), "w") as f:
         json.dump(clean, f, indent=1, default=float)
     with open(os.path.join(out, "marks.json"), "w") as f:
@@ -838,7 +860,7 @@ def laser_job(r, material="leather", thick=1.3):
         t = math.radians(p["bed"]["tilt_deg"])               # bed_fit turns the bed's long side by this from the grain: turn the piece back
         R = np.array([[math.cos(t), -math.sin(t)], [math.sin(t), math.cos(t)]])
         f = lambda P: np.round(np.asarray(P) @ R, 4).tolist()  # noqa: E731
-        parts.append({"name": p["name"], "outline": f(p["outline"]), "holes": [{"circle": [*x, d / 2]} for x in (f(p["holes"]) if len(p["holes"]) else [])], "score": [{"path": f(s), "closed": False} for s in p["score"]], "grain": "along" if (abs(p["grain"][0]) > .5) == (p["bed"]["grain_along"] == "length") else "across"})
+        parts.append({"name": p["name"], "outline": f(p["outline"]), "holes": [{"circle": [*x, d / 2]} for x in (f(p["holes"]) if len(p["holes"]) else [])] + [{"path": f(z[:-1]), "closed": True} for z in p["windows"]], "score": [{"path": f(s), "closed": False} for s in p["score"]], "grain": "along" if (abs(p["grain"][0]) > .5) == (p["bed"]["grain_along"] == "length") else "across"})
     return {"material": material, "thickness_mm": thick, "test_only": True, "sheet": {"w_mm": b["w_mm"], "h_mm": b["h_mm"], "grain": "x", "margin_mm": b["margin_mm"]}, "parts": parts}
 
 

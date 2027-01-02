@@ -316,3 +316,97 @@ def test_piece_below_can_be_named_by_kind():
     j = full()
     j["patterns"][0]["name"] = "front_L"
     assert c.extras.below(j, "tab") == ["front_L"]
+
+
+def zipped(tall=840.0):
+    """the full tunic with a zip on its front, one on a patch, and a vent at the back piece's fold, its lower part turned in"""
+    j = full()
+    j["cut"]["zips"] = {"bag_depth_mm": 90.0}
+    front = lambda n, x, y, w, h, off, on: dict(piece(n, [("", [(0, 0)]), ("", [(w, 0)]), ("", [(w, h)]), ("", [(0, h)])], kind="trim"), start=start((0, 0, w, h), x, y, off), glue_to=[on], line_names=["e0", "e1", "e2", "e3"])  # noqa: E731
+    j["patterns"] += [front("zip_a", 90, 420, 120, 24, 1.0, "front"), front("patch", 100, 60, 150, 200, 1.0, "front"), front("zip_b", 130, 80, 20, 150, 2.0, "front")]
+    b = j["patterns"][1]
+    i = b["line_names"].index("fold")
+    b["line_names"][i:i + 1] = ["vent", "fold"]
+    at_ = next(k for k, q in enumerate(b["points"]) if q[:2] == [0, 0])
+    b["points"].insert(at_ + 1, [0, 200, 0])
+    for s in j["seams"]:
+        for k, l in (("a", "la"), ("b", "lb")):
+            s[l] += int(s[k] == 1 and s[l] > i)
+    j["cut"]["lining"] = {"raise_mm": 4.0}
+    return j
+
+
+@pytest.fixture(scope="module")
+def opened(tmp_path_factory):
+    d = tmp_path_factory.mktemp("zip")
+    return c.cut_pieces(zipped(), str(d), log=lambda *a: None, thick=1.5), d
+
+
+def test_zip_windows_and_vent_pass(opened):
+    r, _ = opened
+    assert {k: v["problems"] for k, v in r["checks"].items() if not v["pass"]} == {}
+    assert r["checks"]["zip_openings"]["cut"] == 2
+
+
+def test_window_is_cut_where_the_zip_is_drawn(opened):
+    r, _ = opened
+    a, b = r["zips"]
+    assert a["on"] == "front" and b["on"] == "patch"                                                     # the patch lies between the zip and the front
+    assert Polygon(a["window"]).bounds == pytest.approx((94, 426, 206, 438), abs=.05)
+    assert Polygon(b["window"]).bounds == pytest.approx((34, 24, 46, 166), abs=.05)
+    assert len(by(r, "front")["windows"]) == 1 and "back" in b["bag"]                                    # the front stays whole behind the patch pocket
+    for z in (a, b):
+        d = [Polygon(z["window"]).exterior.distance(Point(h)) for h in z["holes"]]
+        assert len(d) > 60 and min(d) > 2.99 and max(d) < 3.1
+
+
+def test_pocket_bag_layers_fit_each_other_and_stay_inside(opened):
+    r, _ = opened
+    g = r["garment"]
+    k, f = g.parts["zip_a_bag_back"], g.parts["zip_a_bag_front"]
+    assert k.length("bag") == pytest.approx(f.length("bag")) and by(r, k.name)["material"] == by(r, f.name)["material"] == "lining"
+    assert g.parts["front"].polygon().buffer(-11.9).contains(k.polygon())
+    assert np.ptp(k.polygon().exterior.xy[1]) - np.ptp(f.polygon().exterior.xy[1]) == pytest.approx(28.6 - 8, abs=.01)     # one layer from each side of the tape
+    assert f.edges["top"][:, 0].max() < 0                                                                # mirrored: the two right sides face each other
+
+
+def test_a_zip_without_room_is_reported():
+    j = zipped()
+    j["patterns"][4]["start"] = start((0, 0, 120, 24), 2, 420, 1.0)
+    r = c.cut_pieces(j)
+    assert not r["checks"]["zip_openings"]["pass"] and "zip_a" in r["checks"]["zip_openings"]["problems"][0]
+    j["cut"]["zips"] = False
+    assert c.cut_pieces(j)["zips"] == []
+
+
+def test_lining_is_sewn_to_the_vent_up_to_its_top(opened):
+    r, _ = opened
+    g = r["garment"]
+    s = next(s for s in g.seams if s.kind == "turned lining")
+    q, L = g.parts[s.b], g.parts["back"].length("vent")
+    assert (s.a, s.ea, s.b, s.eb) == ("back", "vent", "back_lining", "in_vent") and sorted((s.a0 * L, s.a1 * L)) == pytest.approx([40, 200], abs=.1)
+    x = np.abs(q.edges["in_vent"][:, 0])                                                                 # distance from the fold: nothing at the top, 10 mm lower down
+    assert x.min() < .02 and x.max() == pytest.approx(10, abs=.02) and not any(e.startswith("innerc") and q.length(e) < 15 for e in q.edges)
+    assert any(t.kind == "facing" and t.ea == "vent" for t in g.seams) and dict(r["lining"]["vent_gaps"])["back.vent"] < .1
+
+
+def test_an_open_vent_lining_fails(opened):
+    r, _ = opened
+    g = r["garment"]
+    keep = g.seams
+    g.seams = [s for s in keep if s.kind != "turned lining"]
+    gaps = c.openings.vent_gaps(g, {"back": {"vent": "turned vent"}}, ["back"])
+    g.seams = keep
+    assert gaps[0][1] == pytest.approx(160, abs=.1)
+    assert not c.checks({**r, "lining": {"vent_gaps": gaps}})["lining_closes_the_vent"]["pass"]
+
+
+def test_read_back_finds_a_missing_window(opened, tmp_path):
+    import ezdxf
+    r, d = opened
+    doc = ezdxf.readfile(d / "cut_pieces.dxf")
+    m = doc.modelspace()
+    m.delete_entity(m.query('LWPOLYLINE[layer=="CUT_INNER"]')[0])
+    doc.saveas(tmp_path / "cut_pieces.dxf")
+    (tmp_path / "lining_pieces.dxf").write_bytes((d / "lining_pieces.dxf").read_bytes())
+    assert c.read_back(str(d), r)["pass"] and not c.read_back(str(tmp_path), r)["pass"]
