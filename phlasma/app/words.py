@@ -50,6 +50,7 @@ def exact(v):
 
 
 def with_unit(text, unit):
+    unit = units.SAID.get(unit, unit)
     return text + ("" if not unit else "\u00d7" if unit == "x" else " to 1" if unit == ": 1" else unit if unit[0] in "%\u00b0" else f" {unit}")
 
 
@@ -548,6 +549,13 @@ def _biggest_drop(checks, was, rows):
     return f"the biggest drop in margin is {low(name)}, from {before} to {times(r1)} what\u2019s needed."
 
 
+def result(r, unit=None):
+    """a result with its unit, as the person reads it"""
+    if r.get("unit") in ("g", "kg") and isinstance(r.get("value"), (int, float)):
+        return units.weighed(r["value"] * (1000 if r["unit"] == "kg" else 1), unit)
+    return units.say(with_unit(num(r["value"]), r.get("unit") or ""), unit)
+
+
 def compare(new, old, unit=None):
     """what the last change did to the answers: every check and result whose number moved, and one sentence. Both views dressed."""
     was = {c["name"]: c for c in old.get("checks", [])}
@@ -563,7 +571,7 @@ def compare(new, old, unit=None):
             r0, r1 = room(b), room(c)
             rows.append({"id": c["id"], "name": c["name"], "was": b["value_text"], "now": c["value_text"], "was_short": b["short"], "short": c["short"], "better": None if r0 is None or r1 is None or r0 == r1 else r1 > r0, "crossed": crossed})
     before = {r["label"]: r for r in old.get("results", [])}
-    results = [{"label": r["label"], "was": with_unit(num(b["value"]), b.get("unit") or ""), "now": with_unit(num(r["value"]), r.get("unit") or "")} for r in new.get("results", []) for b in [before.get(r["label"])] if b and b["value"] != r["value"]]
+    results = [{"label": r["label"], "was": result(b, unit), "now": result(r, unit)} for r in new.get("results", []) for b in [before.get(r["label"])] if b and b["value"] != r["value"]]
     fails, fixed = [r for r in rows if r["crossed"] == "now fails"], [r for r in rows if r["crossed"] == "now passes"]
     bad = [c for c in new.get("checks", []) if c["status"] == "fail"]
     if not new.get("checks") or not old.get("checks"):
@@ -635,7 +643,7 @@ def trust(c):
 WEIGHED = {"clamp": ("Frame weighs", ("frame",)), "spur_gear": ("Both gears together weigh", ("pinion", "gear"))}          # where the weight said is not that of everything on the screen
 
 
-def weighs(v):
+def weighs(v, unit=None):
     """{say, text}: what the finished part weighs, and which part of it that is; None when it isn't known"""
     say, ids = WEIGHED.get(v.get("verb"), ("Weighs", ()))
     got = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
@@ -645,7 +653,7 @@ def weighs(v):
         kinds = {p["id"]: (p.get("volume_mm3"), MATERIALS.get((p.get("material") or {}).get("id"))) for p in v.get("parts") or [] if p["id"] in ids}
         if len(kinds) == len(ids) and all(a and b for a, b in kinds.values()):
             g = sum(a * 1e-6 * b["rho"] for a, b in kinds.values())
-    return {"say": say, "text": f"{g / 1000:.2f} kg" if g >= 1000 else f"{num(g)} g"} if g else None
+    return {"say": say, "text": units.weighed(g, unit)} if g else None
 
 
 def about(seconds):
@@ -783,10 +791,7 @@ def _say_checks(v, job, unit):
     have = {i["key"] for i in v.get("inputs") or []}
     if have and now:          # and so does an input that was added since: at what the generator used
         v["inputs"] = [next((i for i in v["inputs"] if i["key"] == k), None) or {**x, "value": job.get(k, x["default"]), "source": "default", "why": ""} for k, x in now.items()] + [i for i in v["inputs"] if i["key"] not in now]
-    for i in [*(v.get("inputs") or []), *(v.get("dims") or [])]:
-        u = units.pick(unit, i.get("unit"), i.get("input") or i.get("key")) if unit else None
-        if u:
-            i["show_unit"] = u
+    units.put([*(v.get("inputs") or []), *(v.get("dims") or [])], unit)
 
 
 def _cause(v, job, fixes, unit=None):
@@ -822,7 +827,7 @@ def dress(v, root):
     v["caveat"] = plugs(caveat(v), unit, v.get("inputs") or [])
     if (v.get("taller") or {}).get("text"):
         v["taller"]["text"] = plugs(v["taller"]["text"], unit, v.get("inputs") or [])
-    v["weighs"] = weighs(v)
+    v["weighs"] = weighs(v, unit)
     if v["weighs"] and isinstance(v.get("sag_mm"), (int, float)) and v["sag_mm"] > 0:
         x, u = shown(v["sag_mm"], "mm", unit)
         v["weighs"]["sag"] = f"It gives by about {with_unit(num(x, 2 if x >= 1 else 1), u)} under the load." if x >= (0.001 if u == "in" else 0.02) else "It hardly moves under the load."
@@ -902,7 +907,7 @@ def dress(v, root):
     rank(v.get("checks") or [])
     i = runs.info(v["id"]) if v.get("id") else None
     if i:
-        v.update({k: i[k] for k in ("root", "label", "changes", "version", "from_version") if k in i})
+        v.update({k: i[k] for k in ("root", "label", "changes", "version", "from_version", "system") if k in i})
     p = runs.root_of(v.get("parent"))
     old = _obj(os.path.join(p, "view", "view.json")) if p else {}
     if old.get("verb") == verb and old.get("checks") and v.get("checks"):

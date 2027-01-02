@@ -1,7 +1,7 @@
 // A chart as a figure on the page: every line named at its end, one limit line, one marked point, and a reading line under the pointer.
 // No dashes here: on this page a dashed line means something was assumed.
 import { h, s } from './dom.js';
-import { num, regroup, withUnit } from './format.js';
+import { num, regroup, unit, withUnit } from './format.js';
 
 const ticks = (a, b, n) => {
   const raw = (b - a) / n || 1, p = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= raw) || raw, out = [];
@@ -30,7 +30,7 @@ export function chart(sim, W, H) {
   const t = (x, y, text, cls = '', anchor = 'start') => s('text', { x, y, class: cls, 'text-anchor': anchor }, text);
   for (const v of ys) svg.append(s('path', { class: 'grid', d: `M${L} ${py(v)}H${W - R}` }), t(L - 12, py(v) + F * 0.33, num(v), 'tick', 'end'));
   for (const v of ticks(x0, x1, Math.max(3, Math.floor((W - L - R) / 110)))) svg.append(t(px(v), H - B + lh * 1.35, num(v), 'tick', 'middle'));
-  svg.append(t(0, F, `${regroup(sim.y.label)}${sim.y.unit && sim.y.unit !== 'x' ? `, ${sim.y.unit}` : ''}${log ? '. Each line is ten times the one below' : ''}`, 'axis'), t(W - R, H - 6, `${sim.x.label}${sim.x.unit ? `, ${sim.x.unit}` : ''}`, 'axis', 'end'));
+  svg.append(t(0, F, `${regroup(sim.y.label)}${sim.y.unit && sim.y.unit !== 'x' ? `, ${unit(sim.y.unit)}` : ''}${log ? '. Each line is ten times the one below' : ''}`, 'axis'), t(W - R, H - 6, `${sim.x.label}${sim.x.unit ? `, ${unit(sim.x.unit)}` : ''}`, 'axis', 'end'));
   if (sim.limit) svg.append(s('path', { class: 'limit', d: `M${L} ${py(lim)}H${W - R}` }));
   sim.series.forEach((q, n) => { let d = '', pen = 'M'; q.values.forEach((v, i) => { if (v == null || !isFinite(v)) { pen = 'M'; return; } d += `${pen}${px(X[i]).toFixed(1)} ${py(v).toFixed(1)}`; pen = 'L'; }); svg.append(s('path', { class: `series s${n % 4}`, d })); });
   for (const e of ends.filter((q) => px(q.x) < W - R - 60)) { ends.splice(ends.indexOf(e), 1); e.lines = [e.text]; svg.append(t(px(e.x) + 8, py(e.v) + F * 1.15, e.text, e.cls)); } // a line that stops early is named where it stops

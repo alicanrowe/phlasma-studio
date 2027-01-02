@@ -919,9 +919,7 @@ def reading(r, text):
                     f["at"][k] = math.copysign(a["value"], f["at"][k])
         job["spec"] = spec
         ins = inputs(job)
-    for i in ins:
-        if i["key"] in typed:
-            i["show_unit"] = typed[i["key"]]
+    U.put(ins, U.of_run({"verb": "make", "request": text, "job": job, "units": typed}))
     return {"verb": "make", "module": "cad", "title": title(spec), "job": job, "inputs": ins, "units": typed, "assumed": [{"key": i["key"], "value": i["value"], "why": i["why"]} for i in ins if i["source"] == "assumed"], "missing": [], "unread": [], "refused": None}
 
 

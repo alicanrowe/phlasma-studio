@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { Files, Versions, Wall, familyOf, versionName } from './dialogs.js';
 import { calm, fold, h, hides, mark, perch, rectOf, s as svg, say, hints } from './dom.js';
-import { before, clockWords, ends, exact, larger, lengthIn, lengthUnit, low, num, plural, regroup, scaleOf, seconds, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
+import { before, clockWords, ends, exact, larger, lengthIn, lengthUnit, low, mass, num, plural, regroup, scaleOf, seconds, setSystem, shown, shownUnit, sized, stepOf, inWriting, unit, when, withUnit } from './format.js';
 import { Home } from './home.js';
 import { Howto } from './howto.js';
 import { partName, stageWords, uncovered } from './plain.js';
@@ -93,7 +93,7 @@ async function route() {
 let known = null; // what to say when an answer that was already there is opened
 /** a finished version comes on screen */
 async function land(v, prev) {
-  sentence.settle(); sentence.el.hidden = side.hidden = false; clearTimeout(pt); ++ps; howto.take(v);
+  setSystem(v.system); sentence.settle(); sentence.el.hidden = side.hidden = false; clearTimeout(pt); ++ps; howto.take(v);
   const worst = (v.checks || []).some((c) => c.status === 'fail') ? tightest(v)?.c.id : null;
   const held = v.held || []; stage.inputs = v.inputs; stage.hold(new Set(held.map((x) => x.key)), {}); tellSay.replaceChildren();
   const from = prev; if (get().view && get().view.root !== v.root) fold(); const newest = familyOf(get().runs, v.id).at(-1); if (newest && newest.id !== v.id && newest.created > v.created) prev = null; // an older version is shown as it was, with nothing struck out
@@ -121,6 +121,17 @@ function blank(v) {
     !T[v.status] ? h('p', { class: 'msg-why', text: 'Its checks and files are still here.' }) : null,
     bad && (f?.reason || v.error) ? h('details', { class: 'working' }, h('summary', { text: 'What it said' }), h('p', { text: f?.reason || v.error })) : null,
     ['error', 'cancelled'].includes(v.status) ? h('button', { type: 'button', class: 'solid', text: 'Try again', onclick: () => run({}, true) }) : null);
+}
+
+/** the same part in the other units: nothing is worked out again */
+const UNITS = h('span', { class: 'picker units', role: 'group', 'aria-label': 'Read it in' }); sentence.after = UNITS;
+function unitsOf(v) {
+  UNITS.hidden = !v?.checks?.length || !!get().live || !!get().cmp || staged() > 0 || stuck(); if (UNITS.hidden) return;
+  UNITS.replaceChildren(...[['mm', v.module === 'garment' ? 'cm' : 'mm'], ['in', 'in']].map(([k, text]) => h('button', { type: 'button', 'aria-pressed': String(k === v.system), 'aria-label': `Read it in ${{ mm: 'millimetres', cm: 'centimetres', in: 'inches' }[text]}`, onclick: () => k !== v.system && reread(v, k), text })));
+}
+async function reread(v, k) {
+  const top = roll.scrollTop; try { await api.units(v.id, k); const now = await api.view(v.id), s = get(); if (s.view !== v) return; const old = async (x) => (x ? { ...x, ...(await api.view(x.id)) } : x), prev = await old(s.prev), from = s.from === s.prev ? prev : await old(s.from); if (get().view !== v) return;
+    setSystem(now.system); now.created = v.created; stage.inputs = now.inputs; proof.key = ''; set({ view: now, prev, from, held: now.held || [] }); document.title = `${now.title}: ${now.headline || ''} | Phlasma`; await stage.show(now, prev, from); refresh(); roll.scrollTop = top; UNITS.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true }); say(`Now in ${k === 'in' ? 'inches' : v.module === 'garment' ? 'centimetres' : 'millimetres'}.`); } catch (e) { set({ note: e.message }); }
 }
 
 // ---- changing a value: nothing runs until the person asks. The shape follows, the old verdict steps aside.
@@ -225,7 +236,7 @@ async function start(body, own, now) {
     known = info.reused ? { id: info.id, say: body.parent ? `You’ve solved this before. It’s version ${familyOf(get().runs, info.id).findIndex((r) => r.id === info.id) + 1 || info.version}.` : 'You’ve asked for this before, so here is the same part.' } : null; if (get().live) { stop?.(); stop = null; set({ live: null }); } return go(`/run/${info.id}`);
   }
   const spec = get().catalog.find((c) => c.verb === body.verb), why = body.why || {}, old = new Map((now || (body.parent ? get().view?.inputs || [] : [])).map((i) => [i.key, i]));
-  const inputs = own || (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? body.units?.[i.key] ?? lengthUnit(spec, body.request), value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
+  const inputs = own || (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? body.show?.[i.key]?.show_unit ?? lengthUnit(spec, body.request), typed: old.get(i.key)?.typed ?? body.show?.[i.key]?.typed, value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
   const base = body.parent ? get().view : null;
   if (!base) { stage.clear(); set({ view: null, prev: null }); }
   follow({ ...info, inputs }, inputs, body); if (base) ahead(info, base, body.job);
@@ -237,12 +248,12 @@ async function run(ch, again = false) {
   const { view, live, job } = get(), from = live || view;
   if (!from) return;
   if (from.verb === 'make' && !live && !job.spec) { const j = await api.job(from.id).catch(() => null); if (!j || get().view !== view) return; set({ job: j }); return run(ch, again); }
-  const inputs = from.inputs, typed = Object.fromEntries(inputs.filter((i) => i.key in ch && (sentence.units[i.key] || i.show_unit)).map((i) => [i.key, sentence.units[i.key] || i.show_unit])), real = Object.fromEntries(Object.entries(ch).filter(([k, v]) => v !== null && inputs.some((i) => i.key === k)));
+  const inputs = from.inputs, typed = Object.fromEntries(inputs.filter((i) => i.key in ch && i.type !== 'choice' && i.unit).map((i) => [i.key, sentence.units[i.key] || shownUnit(i)])), real = Object.fromEntries(Object.entries(ch).filter(([k, v]) => v !== null && inputs.some((i) => i.key === k)));
   const was = live?.body?.job || (Object.keys(job).length ? job : Object.fromEntries(inputs.filter((i) => i.source !== 'default').map((i) => [i.key, i.value])));
   const next = { ...was, ...ch }; for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
   if (!again && JSON.stringify(next) === JSON.stringify(was)) return discard();
   const stated = [...new Set([...inputs.filter((i) => i.source === 'stated').map((i) => i.key), ...Object.keys(real)])], why = Object.fromEntries(inputs.filter((i) => i.source === 'assumed' && !(i.key in real)).map((i) => [i.key, i.why || 'not in the request']));
-  const now = inputs.map((i) => (i.key in real ? { ...i, value: real[i.key], ...(typed[i.key] ? { show_unit: typed[i.key] } : {}), ...(from.verb === 'make' ? { source: 'stated' } : {}) } : i));
+  const now = inputs.map((i) => (i.key in real ? { ...(sentence.by?.get(i.key) || i), value: real[i.key], ...(from.verb === 'make' ? { source: 'stated' } : {}) } : i));
   if (live) { stop?.(); stop = null; api.cancel(live.id).catch(() => {}); }
   clearTimeout(pt); ++ps;
   try { await start({ verb: from.verb, job: next, request: plainSentence(from.verb, from.title, now), stated, why, units: typed, parent: view?.id || undefined, ...(again ? { again: true } : {}) }, from.verb === 'make' ? now : undefined, now); sentence.settle(); set({ pins: {} }); } catch (e) { set({ note: e.message }); }
@@ -251,7 +262,7 @@ async function run(ch, again = false) {
 function follow(info, inputs, body) {
   stop?.();
   const since = (at) => performance.now() - Math.max(0, Date.now() - at * 1000), t0 = since(info.started || info.created), about_ = /([\d.]+) (s|min)/.exec(info.about || ''); // how long this kind usually takes, from the server
-  const live = { ...info, inputs, body, t0, usual: info.verb === 'make' ? null : about_ ? about_[1] * (about_[2] === 'min' ? 60 : 1) : null, steps: [], tries: [], pct: null, plan: info.plan?.length > 1 ? info.plan : null };
+  setSystem(info.system); const live = { ...info, inputs, body, t0, usual: info.verb === 'make' ? null : about_ ? about_[1] * (about_[2] === 'min' ? 60 : 1) : null, steps: [], tries: [], pct: null, plan: info.plan?.length > 1 ? info.plan : null };
   sentence.el.hidden = side.hidden = false; stage.message(); stage.inputs = inputs;
   set({ live, sel: null, fixes: null, note: '', cmp: null }); say('Designing and checking the part.'); roll.scrollTop = 0;
   document.title = `Working: ${info.title} | Phlasma`;
@@ -374,7 +385,7 @@ function draw() {
   const held = live ? [] : cmp ? cmp.b.held || [] : s.held.filter((x) => s.pins[x.key] !== null).map((x) => ({ ...x, value: s.pins[x.key] ?? x.value })).concat(Object.entries(s.pins).filter(([k, v]) => v !== null && !s.held.some((x) => x.key === k)).map(([k, v]) => { const d = dimOf(view, k); return { key: k, label: d?.label || OPEN[k] || k, value: v, unit: d?.unit || 'mm', show_unit: d?.show_unit || lengthIn(view) }; }));
   const cause = view?.failure?.cause?.key, mine = bad ? held.filter((x) => x.key === cause && (check.inputs || []).includes(x.key)) : []; // a held size behind the failure is named before the values asked for
   const lit = n ? new Set() : new Set(refused ? clash(view) : mine.length ? [] : check?.inputs || []);
-  sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
+  unitsOf(view); sentence.render({ verb: now.verb, title: now.title, inputs, held, was, lit, blame: refused || bad, blameHeld: n ? [] : mine.length ? held.filter((x) => (view.failure.cause.keys || [cause]).includes(x.key)).map((x) => x.key) : [], staged: n });
   sentence.el.inert = !!cmp; // two versions are looked at, not edited
   stage.light(new Set(check?.inputs || [])); stage.follow(check || null); stage.el.classList.toggle('busy', !!live && !!view); stage.editing(!!live || n > 0 || stuck());
   work.classList.toggle('staged', (n > 0 || stuck()) && !live); stale.hidden = !((n || stuck()) && !live && !cmp && view?.checks?.length);
@@ -454,7 +465,7 @@ function along(l, now) {
 
 /** the one design that is called the best, wherever it is named: the last that passed the finer check, else the lightest that holds */
 const bestOf = (tries) => { const sure = tries.filter((x) => x.ok && x.fine).at(-1); return { sure, best: sure || tries.filter((x) => x.ok).sort((a, b) => a.g - b.g)[0] }; };
-const grams = (g) => (g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g >= 10 ? Math.round(g) : g.toFixed(1)} g`);
+const grams = mass;
 /** the words under the design that is drawn while the search runs. The picture can be a little behind, so the best is always the chart's own */
 function drawnSay(l) {
   const d = l.drawn, { best } = bestOf(l.tries), w = grams(d.g), me = l.tries.find((x) => Math.abs(x.g - d.g) < 0.005 * Math.max(1, d.g));
@@ -467,7 +478,7 @@ function drawnSay(l) {
 /** every design of a made part tried so far, against the line it has to reach */
 function weights(tries) {
   const W = 420, H = 190, L = 44, B = 34, g = tries.map((x) => x.g), lo = Math.min(...g), hi = Math.max(...g), pad = (hi - lo || hi * 0.2) * 0.1, g0 = lo - pad, g1 = hi + pad, top = Math.max(1.5, Math.min(3, Math.max(...tries.map((x) => x.r)) * 1.1));
-  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), { sure, best } = bestOf(tries), n = new Set(tries.map((x) => x.s)).size, w = (v) => withUnit(v >= 10 ? Math.round(v) : Number(v.toFixed(1)), 'g');
+  const X = (v) => L + ((v - g0) / (g1 - g0)) * (W - L - 12), Y = (r) => H - B - (Math.min(r, top) / top) * (H - B - 12), T = (x, y, text, anchor = 'start') => svg('text', { x, y, 'text-anchor': anchor }, text), { sure, best } = bestOf(tries), n = new Set(tries.map((x) => x.s)).size, w = mass;
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} designs tried` }, svg('path', { class: 'ax', d: `M${L} 4V${H - B}H${W - 4}` }), svg('path', { class: 'ax need', d: `M${L} ${Y(1)}H${W - 4}` }), T(L + 8, Y(1) - 8, 'what’s needed'),
     ...[...tries.filter((q) => q !== best), ...(best ? [best] : [])].map((q) => svg('circle', { cx: X(q.g), cy: Y(q.r), r: 3.6, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best.g), cy: Y(best.r), r: 7.5, class: 'best' }) : null,
     T(L, H - 8, `Weight, ${w(lo)} to ${w(hi)}`), svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, 'Strength')),
@@ -483,7 +494,7 @@ function plot(tries) {
   const on = (v, lo, hi, p0, p1) => p0 + ((v - lo) / (hi - lo || 1)) * (p1 - p0), X = (q) => (wideA ? on(q.a, a0, a1, L + 14, W - 24) : wideT ? on(q.t, t0, t1, L + 14, W - 24) : W / 2), Y = (q) => (both ? on(q.t, t0, t1, H - B - 12, 22) : (H - B) / 2);
   return h('figure', {}, svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${tries.length} sizes tried` }, svg('path', { class: 'ax', d: both ? `M${L} 4V${H - B}H${W - 4}` : `M${L} ${H - B}H${W - 4}` }), ...tries.map((q) => svg('circle', { cx: X(q), cy: Y(q), r: 3.2, class: q.ok ? 'ok' : 'no' })), best ? svg('circle', { cx: X(best), cy: Y(best), r: 7.5, class: 'best' }) : null,
     wideA || wideT ? T(L, H - 8, wideA ? span('Frame width', a0, a1) : span('Plate', t0, t1)) : null, both ? svg('text', { x: 0, y: 0, transform: `translate(14 ${H - B}) rotate(-90)` }, span('Plate', t0, t1)) : null),
-  h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${withUnit(best.g, 'g')} as a plain outline; the finished frame is rounded and drilled, so it weighs a little less.` : '.'}` }));
+  h('figcaption', { text: `${tries.length} sizes tried. Full dots are strong enough${best ? `. The lightest of them is ${mass(best.g)} as a plain outline; the finished frame is rounded and drilled, so it weighs a little less.` : '.'}` }));
 }
 
 const headline = (v) => {
@@ -493,7 +504,7 @@ const headline = (v) => {
 
 /** changes are waiting: what they are, and the one button that runs them */
 function notYet(v, n) {
-  delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}`); }),
+  delete panel.dataset.run; const rows = [...Object.entries(sentence.drafts).map(([k, x]) => { const i = sentence.by.get(k); return i && pair(i.label, i.type === 'choice' ? choiceLabel(i, i.value) : before(i, i.value), i.type === 'choice' ? choiceLabel(i, x) : `${inWriting(i, x)}\u2009${unit(shownUnit(i))}${i.typed ? ` (${i.typed})` : ''}`); }),
     ...Object.entries(get().pins).map(([k, x]) => { const d = dimOf(v, k), o = get().held.find((q) => q.key === k), name = d?.label || o?.label || OPEN[k] || (/_fit$/.test(k) ? 'Fit' : k); const of = { unit: d?.unit || 'mm', show_unit: d?.show_unit || o?.show_unit || lengthIn(v) }; return pair(name, o || d ? inWriting(of, Number((o?.value ?? d.value).toPrecision(4))) : '', typeof x === 'string' ? (v.inputs.find((q) => q.key === k)?.choices?.find((c) => c.value === x)?.label || x) : x === null ? 'unlocked' : `${sized({ ...of, value: x })}, locked`); })], guesses = Object.keys(get().guess).filter((k) => k in sentence.drafts).map((k) => low(v.inputs.find((q) => q.key === k)?.label || ''));
   const no = Object.entries(sentence.wrong).map(([k, x]) => h('p', { class: 'flag bad', role: 'alert' }, regroup(x.msg), ' ', h('button', { type: 'button', class: 'link', onclick: () => sentence.focus(k), text: 'Fix it' })));
   panel.replaceChildren(h('h2', { class: 'verdict', text: n ? 'Not checked yet' : 'That can’t be used' }), ...no, n ? h('ul', { class: 'pairs' }, rows) : '', guesses.length ? h('p', { class: 'dim-text', text: `You gave no number for the ${guesses.join(' or the ')}, so this is a guess. Change it in the sentence.` }) : '', h('div', { class: 'acts go' }, h('button', { type: 'button', class: 'solid', disabled: no.length > 0, onclick: () => solve(), text: 'Solve' }), h('button', { type: 'button', class: 'line', onclick: discard, text: 'Put it back' })));

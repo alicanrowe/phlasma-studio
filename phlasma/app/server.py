@@ -216,10 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                         v = {**runs.info(seg[1]), "title": c.get("title") or a.get("verb"), "inputs": catalog.inputs_for(a.get("verb"), a.get("job", {}), a.get("stated", []), a.get("why", {})),
                              "about": runs.about(a.get("verb")), "plan": runs.plan(a.get("verb"))}
                         given = units.of_run(a)
-                        for i in v["inputs"]:
-                            u = units.pick(given, i.get("unit"), i["key"])
-                            if u:
-                                i["show_unit"] = u
+                        units.put(v["inputs"], given)
                     else:
                         if v.get("failure"):
                             v["failure"]["fixes"] = fixes.read(root)["fixes"]
@@ -281,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not reader.there():
                     raise Problem(400, "No language model is set up here.")
                 return self._send(200, reader.read(text))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a), runs.drawn(b.get("base")) if a["verb"] == "make" else None) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a), runs.drawn(b.get("base")) if a["verb"] == "make" else None) if a.get("verb") in catalog.CATALOG else None) or {**self._shown(parse.parse(text), text), "can_read": reader.there()})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
@@ -321,6 +318,15 @@ class Handler(BaseHTTPRequestHandler):
             if not ok and runs.info(seg[1])["status"] in runs.LIVE:
                 raise Problem(409, "An agent started this run, so it can only be stopped there.")
             return self._send(200, {"cancelled": ok})
+        if len(seg) == 3 and seg[0] == "runs" and seg[2] == "units" and runs.root_of(seg[1]):          # the same part, read in inches or in millimetres: nothing is worked out again
+            if b.get("system") not in ("in", "mm"):
+                raise Problem(400, "send system: in or mm")
+            first = runs.info(seg[1])["root"]
+            for i in [runs.info(seg[1]), *(i for i in runs.listing() if i["root"] == first and i["id"] != seg[1])]:          # and its other versions, which it is compared with
+                if i["system"] != b["system"] and i["status"] not in runs.LIVE:
+                    root = runs.root_of(i["id"])
+                    runs.set_state(root, **units.switched(runs._obj(os.path.join(root, "app.json")), b["system"]))
+            return self._send(200, runs.info(seg[1]))
         if len(seg) in (3, 4) and seg[0] == "runs" and seg[2] == "howto" and runs.root_of(seg[1]):
             root = runs.root_of(seg[1])
             self._howto(seg[1], root)
@@ -339,6 +345,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise Problem(400, "send a png, jpg or webp")
             return self._send(201, {"thumb": True})
         raise Problem(404, "no such route")
+
+    def _shown(self, p, text):
+        """a request that was read, with the unit each value of it is said in: a value nobody typed is in the system of those that were"""
+        if p.get("verb") and not p.get("refused") and not p.get("inputs"):
+            why = {a["key"]: a["why"] for a in p.get("assumed") or []}
+            job = {**{a["key"]: a["value"] for a in p.get("assumed") or [] if a.get("value") is not None}, **(p.get("job") or {})}
+            ins = units.put(catalog.inputs_for(p["verb"], job, [k for k in p.get("job") or {} if k not in why], why), units.of_run({"verb": p["verb"], "request": text, "job": job, "units": p.get("units") or {}}))
+            p["show"] = {i["key"]: {k: i[k] for k in ("show_unit", "typed") if i.get(k)} for i in ins}
+        return p
 
     def _howto(self, rid, root):
         got = self.server.maker.get(rid, root)

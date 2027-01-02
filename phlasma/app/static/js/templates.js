@@ -28,7 +28,7 @@ const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{\?\w+:[^}]+\}|\{
 export const inWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 /** what an amount feels like, said right after it in the sentence */
 const LOADS = ['force_n', 'radial_load_n', 'load_n'];
-export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
+export const feel = (k, v, as) => (k === 'hand_torque_nm' && v > 0 && /^lb/.test(as || '') ? ` (${num(Number((v / 4.448 / 0.1016).toPrecision(2)))}\u00a0lb on a 4\u00a0in handle)` : k === 'hand_torque_nm' && v > 0 ? ` (${num(Number((v / 9.81 / 0.1).toPrecision(v < 1 ? 1 : 2)))}\u00a0kg on a 10\u00a0cm handle)` : (LOADS.includes(k) || /^load\d+$/.test(k)) && v >= 5 && !(as && as !== 'N' && as !== 'kN') ? ` (about ${num(Number((v / 9.81).toPrecision(v < 50 ? 1 : 2)))}\u00a0kg)` : '');
 const low = (t) => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 function listed(inputs, lead) {

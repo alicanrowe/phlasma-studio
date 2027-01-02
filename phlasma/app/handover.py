@@ -156,14 +156,15 @@ def to_buy(out, unit=None):
     return [{k: say(k, w) if isinstance(w, str) else w for k, w in r.items()} for r in rows]
 
 
-def _table(rows):
+def _table(rows, unit=None):
     """the shopping list as the text of a spreadsheet"""
     import csv
     import io
     heavy, f = any(r.get("kg") for r in rows), io.StringIO()
+    pounds = units.system_of(unit) == "in"
     w = csv.writer(f)
-    w.writerow(("What", "How many", "Size and type", *(("Weight, kg",) if heavy else ()), "Note"))
-    w.writerows([r["name"], r.get("qty", 1), r.get("spec", ""), *((f"{r['kg']:g}" if r.get("kg") else "",) if heavy else ()), r.get("note", "")] for r in rows)
+    w.writerow(("What", "How many", "Size and type", *((f"Weight, {'lb' if pounds else 'kg'}",) if heavy else ()), "Note"))
+    w.writerows([r["name"], r.get("qty", 1), r.get("spec", ""), *((f"{r['kg'] / units.SCALE['kg']['lb']:.3g}" if r.get("kg") and pounds else f"{r['kg']:g}" if r.get("kg") else "",) if heavy else ()), r.get("note", "")] for r in rows)
     return "\ufeff" + f.getvalue()          # the mark at the start makes Excel read \u00b2 and \u00d7 as they are
 
 
@@ -178,8 +179,8 @@ def own(root, path):
         return report(root)
     if path.endswith("buy.csv"):
         unit = asked_in(root)
-        rows = to_buy(os.path.dirname(path), unit) if units.length_of(unit) != "mm" else None
-        return _table(rows) if rows else None
+        rows = to_buy(os.path.dirname(path), unit) if units.length_of(unit) != "mm" or units.system_of(unit) == "in" else None
+        return _table(rows, unit) if rows else None
     return None
 
 

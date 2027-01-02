@@ -13,7 +13,7 @@ def _n(s):
     return f"{v:,.0f}" if abs(v) >= 10000 else f"{v:.0f}" if abs(v) >= 100 else f"{float(f'{v:.3g}'):g}"
 
 
-SPINE = (rf"A {N} mm2, I {N} mm4, c {N} mm", "The back of the frame is squeezed and bent at the same time. The stress is the force over the metal's area ({0} mm²) plus the bending moment over the section's stiffness, taken at the edge, {2} mm from the middle. The figure is the stress at which the metal stays bent, over that.")
+SPINE = (rf"A {N} mm2(?:, bent about \w+)?, I {N} mm4, c {N} mm", "The back of the frame is squeezed and bent at the same time. The stress is the force over the metal's area ({0} mm²) plus the bending moment over the section's stiffness, taken at the edge, {2} mm from the middle. The figure is the stress at which the metal stays bent, over that.")
 ARM = (r"cantilever", "The arm is worked out as a beam held at the back of the frame and pushed at the screw. The figure is the stress at which the metal stays bent, over the stress in the arm where it meets the back.")
 BEAM = (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The plate is worked out as a beam held at its two edges, {1} mm apart, {2} mm wide and {3} mm thick, with everything it carries, {0} N, in the middle.")
 SHAPES = (r"Worked out on the solid shapes", "Worked out on the 3D model, moved through its whole travel.")
