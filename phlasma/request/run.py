@@ -1261,16 +1261,17 @@ BARELY = 1.02            # and when it should still pass: what the quick mesh sa
 
 def lighter(t, rec, fin):
     """the lightest design already judged that only just holds, for whoever wants it, or None: one the final judge passed, else one that should. Nothing new is judged for it; choosing it runs every check"""
+    told = lambda r: {s["name"]: r["params"][s["name"]] for s in t.space.specs if s["name"] not in t.lean or r["params"][s["name"]] != rec["params"][s["name"]]}          # what follows a rule of proportion follows it again
     for r in t.sure:
         if r is not rec and r["mass_g"] <= LIGHTER * rec["mass_g"]:
-            return {"params": r["params"], "set": {s["name"]: r["params"][s["name"]] for s in t.space.specs}, "mass_g": r["mass_g"]}
+            return {"params": r["params"], "set": told(r), "mass_g": r["mass_g"]}
     have, quick = _loaded(fin["rows"]), _loaded(rec["rows"])
     if not t.space or not have or min(_strong(fin["rows"]).values(), default=0.0) < CLOSE:
         return None
     off = {k: min(1.0, have[k] / quick[k]) for k in have if quick.get(k)}
     fits = lambda r: "error" not in r and not r.get("unjudged") and all(w["ok"] for w in r["rows"]) and r["mass_g"] <= LIGHTER * rec["mass_g"] and min((v * off.get(k, 1.0) for k, v in _loaded(r["rows"]).items()), default=0.0) >= BARELY
     b = min((r for k, r in t.seen.items() if k not in t.barred and fits(r)), key=lambda r: r["mass_g"], default=None)
-    return {"params": b["params"], "set": {s["name"]: b["params"][s["name"]] for s in t.space.specs}, "mass_g": b["mass_g"]} if b else None
+    return {"params": b["params"], "set": told(b), "mass_g": b["mass_g"]} if b else None
 
 
 def roomier(t, rec, fin, judge, most=3):
@@ -2169,17 +2170,25 @@ def _make(spec, doc, out, log, stages, judge, opts):
         why = stages["why_none"](spec)
         raise Refused(f"the described part cannot be made: {why.removeprefix('described: ')}" if spec.get("solid") else f"no part family here can do this: {why}", feedback=[_sentence(x) for x in why.split("; ") if spec.get("solid") and x.startswith("described")] or [_sentence(f"no part family here can make this spec: {why}. Describe the shape itself in dims and solid")])
     cands, out_of_shape, what = named_shape(spec, cands) if not spec.get("solid") else (cands, [], "")
-    cands = _held(cands, opts.get("hold") or {})
+    missing = None
+    try:
+        cands = _held(cands, opts.get("hold") or {})
+    except Refused as e:                                          # only the bent shape may have the size that is held, such as the radius of its bend
+        cands, missing, family = [], e, cands
     left_out = [{"id": c["id"], "family": c.get("family"), "won": False, "why_lost": f"not tried: the request asks for {what}", "best_mass_g": None, "designs_judged": 0} for c in out_of_shape]
     budget, seed, more = int(opts.get("budget") or BUDGET), int(opts.get("seed") or 0), max(1.0, float(opts.get("patience") or 1))          # patience: times the clock guards, for whoever can watch and cancel
     judge.watch, judge.show, judge.plan = bool(opts.get("watch")), opts.get("show"), budget
-    got, flat = None, None if open_way is None or spec.get("solid") or not any(c.get("family") == "angle" for c in cands) else _bent(open_way, stages, opts)
+    got, flat = None, None if open_way is None or spec.get("solid") or not any(c.get("family") == "angle" for c in (family if missing else cands)) else _bent(open_way, stages, opts)
+    if missing and flat is None:
+        raise missing
     if flat is not None:                                          # one thickness all over and no process named: bent from sheet, when that holds
         got = _hunt(flat[0], flat[1], doc, stages, judge, opts, log, budget, seed, more, "sheet")
         if got[2] is None:
             log("sheet", passes=False)
             got, judge.top, opts["not_bent"] = None, None, True
             doc.pop("grades", None)
+            if missing:
+                raise missing
     if got is None and opts.get("proved"):                        # a change the run before this one saw pass: a short look for something lighter, and otherwise that very design, judged again
         got = _hunt(spec, cands, doc, stages, judge, opts, log, PROVED_BUDGET, seed, more, "proved")
         if got[2] is None:

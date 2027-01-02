@@ -181,6 +181,19 @@ def test_an_l_of_one_thickness_is_bent_from_sheet_when_no_process_is_named():
         assert R._bent(_spec(other), R.default_stages(), {}) is None, other
 
 
+def test_a_held_bend_is_looked_for_in_the_bent_shape_too(tmp_path, monkeypatch):
+    """the lighter design that is offered holds sizes of the bent shape; the request names no process, and the milled shape has no bend"""
+    tried = []
+    monkeypatch.setattr(R, "_hunt", lambda spec, cands, *a: tried.append((a[-1], cands)) or (spec, [], None, None, None, None))
+    go = lambda hold: R._make(_spec("A steel angle bracket 120 mm deep that holds 25 kg, three M6 screws"), {}, str(tmp_path), lambda *a, **k: None, R.default_stages(), type("J", (), {})(), {"hold": hold})
+    with pytest.raises(R.Refused, match="held: bend"):          # and when the bent one fails, that is said
+        go({"bend": 1.0, "e_width": 0.0})
+    assert [w for w, _ in tried] == ["sheet"] and all(c["free"]["bend"] == [1.0, 1.0] and c["free"]["e_width"] == [0.0, 0.0] for c in tried[0][1])
+    with pytest.raises(R.Refused, match="held: nothing_like_it"):
+        go({"nothing_like_it": 1.0})
+    assert len(tried) == 1
+
+
 def test_a_load_no_bendable_sheet_holds_is_not_searched_in_sheet():
     opts = {}
     assert R._bent(_spec("An aluminium shelf bracket 150 mm deep that holds 15 kg"), R.default_stages(), opts) is None and opts["not_bent"]
