@@ -58,6 +58,15 @@ class FeatureError(Exception):
 _PLANES = {"XY", "XZ", "YZ"}
 
 
+def _exact_volume(solid):
+    """the volume, integrated to a relative error of 1e-6. `solid.volume` takes a fixed number of points on each face, which is off where holes meet a curved wall"""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    g = GProp_GProps()
+    BRepGProp.VolumeProperties_s(solid.wrapped, g, 1e-6, False, False)
+    return g.Mass()
+
+
 def _num(v, params, what):
     """a number, "$name", or an expression string of the parameters -> finite float"""
     if isinstance(v, str):
@@ -909,6 +918,7 @@ def build(job, params=None, fast=False):
         if not row["check_closed_form"]:
             raise FeatureError(f"feature {fid}: {'removed' if cut else 'added'} {d:.3f} mm3, outside the closed-form 0 to {want:.3f}")
         made[fid]["did"] = d
+        made[fid]["around"] = None if f["type"].startswith("pattern") else (before, solid)
         if f["type"].startswith("pattern"):
             per = made[f["of"]]["did"]
             made[fid]["did"] = per + d
@@ -916,8 +926,11 @@ def build(job, params=None, fast=False):
                 now = was = before
                 for i, g in enumerate(groups):
                     now = _body(was - g if cut else was + g)
-                    did, was = abs(now.volume - was.volume), now
+                    did, before_it, was = abs(now.volume - was.volume), was, now
                     same = abs(did - per) <= 1e-3 * per
+                    if not same and made[f["of"]].get("around"):          # round a curved wall the kernel's quick volume of one cut is off by up to 2 % from copy to copy: integrate again to 1e-6
+                        first = abs(_exact_volume(made[f["of"]]["around"][0]) - _exact_volume(made[f["of"]]["around"][1]))
+                        same = abs(abs(_exact_volume(now) - _exact_volume(before_it)) - first) <= 1e-3 * first
                     if did < 1e-6 and not f.get("allow_overlap") or not f.get("uneven") and not same:
                         why = (f"feature {fid}: copy {i + 2} of {len(groups) + 1} {'removes' if cut else 'adds'} " + ("no material" if did < 1e-6 else f"{did:.3f} mm3") +
                                f" where {f['of']!r} {'removed' if cut else 'added'} {per:.3f}: it misses or runs off the body, or overlaps another copy "
