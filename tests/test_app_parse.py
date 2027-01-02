@@ -185,3 +185,9 @@ def test_a_load_is_placed_in_words_and_what_it_already_is_is_no_change():
     assert moved[0] == "Depth 10 \u2192 8 in" and any(x.startswith("Wall screws: distance apart") for x in moved) and any(x.startswith("Distance from the wall") for x in moved)
     no = edit("make it wavy")
     assert no["refused"] and no["job"] == a["job"] and not no["changes"]
+
+
+@pytest.mark.parametrize("word, grades", [("inconel", ("Inconel 625", "Inconel 718")), ("monel", ("Monel 400",))])
+def test_a_makers_name_asks_for_its_grade(word, grades):
+    r = parse.parse(f"A {word} spacer 30 mm outside, 10 mm hole, 20 mm long")
+    assert all(g in r["refused"] for g in grades) and "no figures" not in r["refused"]

@@ -252,3 +252,15 @@ def test_threaded_or_clear(text, hole):
                                        ("A spacer for a brass tube, 30 mm outside, 25 mm bore, 40 mm long", None)])
 def test_a_metal_inside_the_name_of_the_part_is_kept(text, key):
     assert spec(text)["material"] == key
+
+
+@pytest.mark.parametrize("text, key", [
+    ("A teak shelf bracket 150 mm deep that holds 10 kg", "teak"),
+    ("a douglas fir shelf bracket 150 mm deep that holds 10 kg", "douglas_fir"),
+    ("a birch plywood shelf bracket 150 mm deep that holds 10 kg", "birch_ply"),
+    ("a grade 2 titanium plate 80 by 60 by 4 mm with two 5 mm holes", "ti_grade2"),
+    ("a magnesium plate 80 by 60 by 4 mm with two 5 mm holes", "mg_az31b_h24_plate"),
+])
+def test_the_longer_list_of_materials_is_understood_by_name(text, key):
+    r = parse(text)
+    assert not r.get("refused") and r["job"]["spec"]["material"] == key

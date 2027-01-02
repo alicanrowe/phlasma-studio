@@ -16,7 +16,7 @@ import re
 from ..core.jobs import BadJob
 from ..request.matdb import MATERIALS
 from ..request import timber
-from .looks import MORE
+from .looks import COMMON, MORE
 from ..request.units import G0, SCREWS
 
 METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6": "7075-T6 aluminium", "6082_T6": "6082-T6 aluminium", "6063_T6": "6063-T6 aluminium", "304_annealed": "304 stainless", "304L_annealed": "304L stainless", "316L_annealed": "316L stainless", "316_annealed": "316 stainless", "1018_cold_drawn": "1018 steel, cold drawn", "A36": "A36 steel",
@@ -87,7 +87,7 @@ def plain(why):
     w = re.sub(r"^(?:no material stated: |the request names no material).*", "you didn\u2019t name one, so it is picked while the part is worked out", w)
     w = re.sub(r"'(\w+)' is taken as (\w+), the commonest grade \(matdb\.py\)", lambda m: f"you said \u201c{m[1]}\u201d, and {material(m[2])} is the commonest grade", w, count=1)
     w = re.sub(r"\((?:\w+\.py|[a-z]+/[\w/]+\.(?:py|json))\)|, (?:cad|request)/[\w/]+\.(?:json|py)\b", "", w)
-    w = re.sub("|".join(rf"\b{re.escape(k)}\b(?! steel)" for k in MATERIALS), lambda m: material(m[0]), w)
+    w = re.sub("|".join(rf"\b{re.escape(k)}\b(?! steel)" for k in MATERIALS if not k.isdigit()), lambda m: material(m[0]), w)
     w = w.replace("the judge", "the checks").replace("the generator chooses", "chosen here").replace("the generator", "Phlasma").replace("the spec has no key for the lip, so ", "").replace("fdm", "3D printing").replace("cnc", "machining")
     return re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s{2,}", " ", w)).strip()
 
@@ -377,7 +377,7 @@ def _fields(spec, like=None):
             add(_length(f"feature_{n}", {"fillet": "Inside corner radius", "chamfer": "Chamfer", "rib": "Rib thickness", "cutout": "Cutout", "corner_radius": "Corner radius"}[f["kind"]], f["value_mm"]), at("features", n, "value_mm"), f"features.{n}")
 
     # ---- made of, made how, how strong
-    mats = [(k, material(k)) for k in MATERIALS]
+    mats = [(k, material(k)) for k in MATERIALS if k not in MORE or k in COMMON or k == spec.get("material")]
     add(_choice("material", "Material", spec.get("material"), mats, unsaid="any material"), at("material"), "material", "context.material")
     sawn = timber.solid(spec) and not described
     if sawn:

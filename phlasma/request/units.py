@@ -6,6 +6,8 @@ L length mm, C bare number, F force N, K mass g, T moment N mm, P pressure MPa, 
 X cycles, E percent, Z temperature, I tolerance mm, J ratio, S metric screw "M5", U inch screw, N NEMA frame, M material words, H fit, B bearing number."""
 import re
 
+from .matdb_more import RECORDS
+
 G0 = 9.80665                 # m/s2, standard gravity (CGPM 1901)
 LB = 0.45359237              # kg, international pound (1959 agreement); 1 inch = 25.4 mm by the same agreement
 LBF = LB * G0
@@ -36,7 +38,10 @@ _VULGAR = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "�
 SCREWS = (1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 33, 36, 42, 48)          # ISO 262 coarse sizes, M1.6 to M48 (first and second choice)
 
 # what people write -> key of cad/materials.py, for the generator verbs. None: no record there; the request path looks the words up in matdb.py.
+# The longer list comes first, by the names of more than one word it is known by ("grade 2 titanium", "douglas fir") and every wood: a bare "pet" or "a2" is left to the patterns below, and "plate" and "sheet" to the part.
+_MORE = sorted({n.lower() for r in RECORDS for n in r["names"] if re.search("[a-z]{3}", n.lower()) and (" " in n or r["family"] == "wood") and not re.search(r"\b(?:plate|sheet|bar|rod|printed)\b", n.lower())}, key=len, reverse=True)
 MATERIAL_WORDS = [
+    (r"(?:" + "|".join(re.escape(n).replace(r"\ ", "[- ]").replace(r"\-", "[- ]") for n in _MORE) + r")(?![-\w]| ply)", None, None),
     (r"6061(?:[- _]?t6(?:51)?)?(?: alumin(?:i)?um(?: alloy)?)?|alumin(?:i)?um 6061(?:[- _]?t6(?:51)?)?", "6061_T6", "6061"),
     (r"(?:aisi |type |sus ?)?304(?: stainless(?: steel)?| ss)?|stainless(?: steel)? 304|304ss", "304_annealed", "304"),
     (r"(?:aisi |sae )?1018(?: (?:cold[- ]drawn|cold[- ]rolled))?(?: (?:carbon |mild )?steel)?", "1018_cold_drawn", "1018"),
@@ -45,7 +50,7 @@ MATERIAL_WORDS = [
     (r"stainless(?: steel)? (?:316l?|304l)|(?:316l?|304l)(?: stainless(?: steel)?)?|(?:a36|s235|s355|en8|4130|4140|1045|a2|d2|o1)(?: (?:mild |tool )?steel)?|(?:spring|tool|hardened|galvani[sz]ed) steel", None, None),
     (r"(?:cold[- ](?:drawn|rolled) )(?:mild |carbon )?steel", "1018_cold_drawn", "cold-drawn steel"),
     (r"stainless(?: steel)?", "304_annealed", "stainless"), (r"(?:mild |carbon |low[- ]carbon )?steel", "1018_cold_drawn", "steel"), (r"alumin(?:i)?um(?: alloy)?|alloy aluminium", "6061_T6", "aluminium"),
-    (r"(?:pla|petg|abs|asa|nylon|pa12(?:-cf)?|pa6|tpu|polycarbonate|pom|delrin|acetal|hdpe|ptfe|teflon|acrylic|plexiglass|plastic|resin|brass|bronze|copper|titanium|ti-6al-4v|magnesium|cast iron|"
+    (r"(?:mic-?6|peek|pvdf|uhmw(?:pe)?|c?pvc|polypropylene|polysulfone|psu|pps|pei|ultem|noryl|monel|inconel|corten|zamak|micarta|garolite|g10|fr4|phenolic|nylatron|pla|petg|abs|asa|nylon|pa12(?:-cf)?|pa6|tpu|polycarbonate|pom|delrin|acetal|hdpe|ptfe|teflon|acrylic|plexiglass|plastic|resin|brass|bronze|copper|titanium|ti-6al-4v|magnesium|cast iron|"
      r"wood|(?:birch )?ply(?:wood)?|mdf|(?:(?:white|red|northern red) )?oak|(?:white )?ash|(?:black )?walnut|(?:hard |sugar |rock )?maple|(?:black |american )?cherry|(?:american |european )?beech|(?:southern yellow |southern |yellow |eastern white |white )?pine|birch|carbon fib(?:er|re)|rubber|silicone|glass|zinc)(?![-\w])", None, None),
 ]
 _METAL_NAMES = re.compile("|".join(f"(?P<m{i}>{p})" for i, (p, _, _) in enumerate(MATERIAL_WORDS)), re.I)

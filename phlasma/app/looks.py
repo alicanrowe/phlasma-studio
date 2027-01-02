@@ -37,6 +37,11 @@ NAMES = {  # key -> (name, look)
 }
 
 
+# the ones the window's menu shows beside the short list: what people buy by name. Every other one can be typed
+COMMON = ("copper_c110_annealed", "gray_iron_class_30", "4130", "O1", "ti_grade2", "mg_az31b_h24_plate", "bronze_c510_annealed", "hdpe", "ptfe", "peek", "polycarbonate_sheet", "pvc_type1", "phenolic_canvas_ce", "g10_fr4", "printed_pc", "printed_pa6_cf", "printed_petg_cf", "sls_pa12",
+          "hickory", "mahogany", "teak", "yellow_birch", "red_maple", "yellow_poplar", "douglas_fir", "sitka_spruce", "western_redcedar", "mdf")
+
+
 def _rule(key):
     """the names that follow a pattern: aluminium, copper and its alloys by number and temper, steels by number"""
     if m := re.fullmatch(r"al_(\d{4}[a-z]?)_([a-z]+\d*)(?:_(?:sheet|plate))?", key):
