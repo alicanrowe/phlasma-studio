@@ -84,7 +84,7 @@ export function choiceLabel(input, v) {
 /** the sentence as plain text, kept as the request of an edited run */
 export function plainSentence(verb, title, inputs, only = 'main') {
   const by = new Map(inputs.map((i) => [i.key, i])), c = compose(verb, title, inputs);
-  const say = (t) => { if (t.text) return t.text; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
+  const say = (t) => { if (t.text) return t.text; if (t.place) return by.get(t.of)?.placed ? t.place : ''; if (t.feel) return ''; // said on the page only: in the request it would be read as another number
     const i = by.get(t.key); return i.type === 'choice' ? choiceLabel(i, i.value) : offWord(i, i.value) || (i.count && inWords[i.value]) || [inWriting(i, i.value), unitText(i)].filter(Boolean).join(' '); };
   return (only === 'all' ? [...c.main, ...(c.tail.length ? [{ text: '. ' }, ...c.tail] : [])] : c.main).map(say).join('').replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
 }
