@@ -435,7 +435,9 @@ class Body(SF.Model):
         o = np.argsort(D)
         return Q, np.array(D, dtype=np.int64)[o], np.array(v)[o]
 
-    def prepare(self, near=(), spent=0.0):
+    near, spent = (), 0.0  # contact nodes, and GB already in the factors of other bodies: see _Factor
+
+    def prepare(self):
         """stiffness, rigid modes the fixes leave free, pins that make K invertible, factorisation."""
         from skfem.models.elasticity import linear_elasticity
         K = self.K = linear_elasticity(self.lam, self.mu).assemble(self.basis).tocsr()
@@ -463,7 +465,7 @@ class Body(SF.Model):
             from scipy.linalg import qr
             fixed[qr(R.T, mode="economic", pivoting=True)[2][: R.shape[1]]] = True  # statically determinate pins: their reactions are zero in balance
         self.R = self.Q @ R
-        self._factor = _Factor((self.Q.T @ K @ self.Q).tocsr(), np.nonzero(~fixed)[0], X, near, self.name, spent)
+        self._factor = _Factor((self.Q.T @ K @ self.Q).tocsr(), np.nonzero(~fixed)[0], X, self.near, self.name, self.spent)
         ud = np.zeros(N)
         ud[self.D] = v
         self.ud = self.Q @ ud
@@ -1006,7 +1008,8 @@ class ContactModel:
             self.gmove[k * self.n: (k + 1) * self.n] = np.concatenate([p.rows0[k] if k < len(p.rows0) else np.zeros(len(p.nodes)) for p in pairs])
         spent = 0.0  # GB in factors so far
         for bn, b in bodies.items():
-            b.prepare(np.unique(self.B[bn].indices // 3), spent)
+            b.near, b.spent = np.unique(self.B[bn].indices // 3), spent
+            b.prepare()
             spent += 8e-9 * b._factor.entries
         self.mode_off = np.cumsum([0] + [b.R.shape[1] for b in bodies.values()])
         self.G = np.hstack([self.B[bn] @ b.R for bn, b in bodies.items()])
