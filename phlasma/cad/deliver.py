@@ -289,7 +289,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
     if kw.get("tapped") and gdt and gdt.get("holes"):          # the sheet names the thread, not the drill
         gdt = {**gdt, "holes": [{**h, "tapped": h.get("tapped", kw["tapped"])} for h in gdt["holes"]]}
     try:
-        rep = DR.sheet(shape, title, svg, dxf, gdt=gdt, driving=[dict(x) for x in driving], meta=meta, tapped=tapped, threads=rods, data=kw.get("data"), rings=kw.get("rings"), picture=solid if draw is not None else None)
+        rep = DR.sheet(shape, title, svg, dxf, gdt=gdt, driving=[dict(x) for x in driving], meta=meta, tapped=tapped, threads=rods, data=kw.get("data"), rings=kw.get("rings"), picture=solid if draw is not None else None, notes=kw.get("notes"), zones=kw.get("zones"))
         files[f"{name}_drawing"] = svg
     except Exception as e:  # noqa: BLE001 - see above
         rep = {"error": str(e)[:200]}

@@ -60,3 +60,13 @@ def test_a_bracket_asked_for_in_pounds_stays_in_pounds():
     u = units.of_run(a)
     assert (u.common("mm"), u.common("kg"), units.shown(39.916128, "kg", u.common("kg"))) == ("in", "lb", (88, "lb"))
     assert units.of_run({**a, "request": a["request"].replace("88 lb", "40 kg")}).common("kg") is None
+
+
+def test_drawings_are_in_inches_for_somebody_who_asked_in_inches(monkeypatch):
+    import os
+
+    from phlasma.app import worker
+    monkeypatch.setenv("PHLASMA_DRAWING_UNITS", "")
+    for words, want in (("A steel plate 4 by 3 in, 1/4 in thick", "in"), ("A steel plate 100 by 80 mm, 6 mm thick", "mm")):
+        worker.paper({"verb": "make", "request": words, "job": {}})
+        assert os.environ["PHLASMA_DRAWING_UNITS"] == want

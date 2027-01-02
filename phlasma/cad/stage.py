@@ -353,7 +353,7 @@ def _say(lay):
 
     def seat(g, t):
         b = SP.BRACKET[g["frame"]]
-        return f" Mill the motor bracket's seat in the underside: {b['wide'] + 2:g} wide on the centre line, {b['foot'] - b['gap'] + 1:g} in from the motor's edge, {t - SP.SEAT:g} deep." if t > SP.SEAT else ""
+        return f" Mill the motor bracket's seat in the underside: {b['wide'] + 2:g} wide on the centre line, {b['foot'] - b['gap'] + 1:g} mm in from the motor's edge, {t - SP.SEAT:g} deep." if t > SP.SEAT else ""
     how = lambda d, plate: (lambda t: f"{t[0]:g} mm of full thread in holes drilled {t[1]:g} deep" if t else "through")(SP.threaded(d, plate))
     low = lambda a, g: f"Tap M3, {how(3, g['t_low'])}: {len(g['rail'])} for the {a} rails. Tap M4, {how(4, g['t_low'])}: 4 for the screw supports. Tap M4, through: 4 for the motor bracket."
     up = lambda a, g: f"For the {a} blocks: 16 holes {SP.CLEAR[3]:g}, counterbored {SP.BORE[3]:g} by {g['sink']:g} deep. For the nut bracket: 2 holes {SP.CLEAR[4]:g}, counterbored {SP.BORE[4]:g} by 4.4 deep."

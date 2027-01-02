@@ -119,7 +119,7 @@ def holes(shape, min_d=0.5):
     return out
 
 
-def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None, threads=None, rings=None, picture=None):
+def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None, threads=None, rings=None, picture=None, notes=None, zones=None, inch=None):
     """One sheet for one shape (A4 when it fits there at full size, else A3; `size` says which): out_svg, the same page as a PDF beside it, and out_dxf when asked. -> {size_mm, scale, holes, views, sizes, driving, clear, pdf, gdt?}
 
     gdt: {"datums": {"A": "-z", ...}, "holes": [{d_min, d_max, size_tol, class: "H7", modifier, position, datums, tapped: "M6"}], "faces": [{face, flatness} | {face, parallelism, datum}]}
@@ -127,12 +127,18 @@ def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, f
     meta: {part, material, thickness, quantity, date, note, number, revision, place, finish: "cut" for the surface symbol with its Ra} in plain words for the title block; main: "x", "y" or "z" to force the axis the main view looks along
     tapped: {drawn diameter: "M3"}, for holes that get a thread; a thread is never guessed from a diameter
     threads: {outside diameter: "M6"}, for a shaft that is threaded; rings: [(diameter, "c" or "d")] circles a gear's sheet shows, its pitch and root; picture: the shape for the small picture, when the views show a simpler one
+    notes: [{text, at: [points], out: the way out of the part there, frames: [(symbol, [(what, modifier)])], side}] on the main view; zones: [(from, to, out)], a thick dash-dot line beside the stretch of surface a note speaks of
+    inch: sizes in inches with millimetres in brackets; left out, the app says so for a run (sheet.UNITS)
     data: [(name, value)] rows for a small table, such as a gear's tooth data. `clear` is False when something had no free place at any scale."""
     from . import sheet as S
     if not hasattr(shape, "project_to_viewport"):           # a generic Shape from a STEP read
         from build123d import Compound
         shape = Compound(shape.wrapped)
-    pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped, threads, rings, picture)
+    was = S.INCH.set(S._inch() if inch is None else bool(inch))
+    try:
+        pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped, threads, rings, picture, notes, zones)
+    finally:
+        S.INCH.reset(was)
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     with open(out_svg, "w", encoding="utf-8") as f:
         f.write(S.svg(pg, (meta or {}).get("part") or title, _said(out, gdt)))
