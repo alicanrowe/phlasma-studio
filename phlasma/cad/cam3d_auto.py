@@ -968,8 +968,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
         say("cam3d_auto_proof", places=len(no))
         return {"result": "impossible", "job": P.job(), "report": None, "causes": no, "failed_checks": [], "rounds": [], "tools": {i: n for n, i in P.ids.items()}, "note": NOTE,
                 "crib": CRIB_NOTE, "plan": P}
-    free = 0
-    for r in range(rounds + 1 + len(P.setups)):
+    for r in range(rounds + 1):
         job = P.job()
         rep = run(job, out, memo=memo)
         left = rep["finished_part"]["leftover"]
@@ -979,7 +978,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
         hist.append({"failed": bad, "islands": left["count"], "fixable": sum(c["possible"] for c in cs)})
         say("cam3d_auto_round", round=r, **hist[-1])
         todo = [c for c in cs if c["possible"]]
-        if r < rounds + free and any(k.endswith("still_held") for k in bad):   # cut loose too early: another order of the same setups, if there is one
+        if r < rounds and any(k.endswith("still_held") for k in bad):   # cut loose too early: another order of the same setups, if there is one
             orders.add(tuple(P.order))
             nxt = order(P.mesh, P.cover, P.stock, orders)
             if nxt:
@@ -987,30 +986,39 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
                 build(P)
                 tried = set()
                 continue
-        if not rep["pass"] and _walls(P, todo, tried):               # cheap and settles most of it: does not count as one of the repairs
-            free += 1
-            continue
-        if rep["pass"] or r >= rounds + free or not (_flutes(P, rep["checks"], tried) | _repair(P, todo, tried, r - free > 0)):
+        if rep["pass"] or r == rounds:
+            break
+        rest, walls = _walls(P, todo, tried)
+        if not (walls | _flutes(P, rep["checks"], tried) | _repair(P, rest, tried, r > 0)):
             break
     res = "pass" if rep["pass"] else "impossible" if not bad and len(todo) < len(cs) else "fail"
     return {"result": res, "job": job, "report": rep, "causes": cs, "failed_checks": bad, "rounds": hist, "tools": {i: n for n, i in P.ids.items()}, "note": NOTE, "crib": CRIB_NOTE, "plan": P}
 
 
+def _deep(t):
+    """how deep a flat cutter takes the last 0.2 mm off an upright wall in one go"""
+    return round(min(t["d"], 0.8 * t["flute_len"]), 3)
+
+
 def _walls(P, todo, tried):
-    """a setup finished with a ball leaves strips on upright walls: its flat cutters go round them too. -> something was added"""
-    new = False
+    """a ball does not get down to the foot of an upright wall when the block ends less than its radius below the part: the flat cutters of that setup go round its walls too. -> what is left for other repairs, something
+    was added"""
+    new, rest = False, list(todo)
     for i, s in enumerate(P.setups):
         k = next((k for k, o in enumerate(s["ops"]) if o["op"] == "finish"), None)
         kind = {P.ids[n]: P.by_name[n]["kind"] for n in P.ids}
         if k is None or kind.get(s["ops"][k]["tool"]) != "ball" or "region" in s["ops"][k] or (i, "walls") in tried:
             continue
-        if any(c["setup"] == i and abs(float(np.dot(c["normal"], s["up"]))) < 1e-3 for c in todo):
+        on = [c for c in rest if c["setup"] == i and abs(float(np.dot(c["normal"], s["up"]))) < 1e-3]
+        if on:
             tried.add((i, "walls"))
             have = [P.ids[t["name"]] for t in (*P.choice[i]["rough"], *P.choice[i]["extra"]) if t["kind"] == "flat" and t["name"] in P.ids]
             flats = sorted(dict.fromkeys(have), key=lambda t: -next(P.by_name[n]["d"] for n, j in P.ids.items() if j == t))
-            s["ops"][k + 1:k + 1] = [{"op": "finish", "tool": t, "scallop": P.opts["scallop"]} for t in flats]
-            new |= bool(flats)
-    return new
+            size = {P.ids[n]: P.by_name[n] for n in P.ids}
+            s["ops"][k + 1:k + 1] = [{"op": "waterline", "tool": t, "stepdown": _deep(size[t])} for t in flats]
+            if flats:
+                new, rest = True, [c for c in rest if not any(c is w for w in on)]
+    return rest, new
 
 
 def _flutes(P, checks, tried):
@@ -1031,6 +1039,14 @@ def _flutes(P, checks, tried):
 def _repair(P, todo, tried, again=False):
     """add the pass, tool or setup that each leftover asks for. -> something new was added. again: this is not the first repair, so a strip that runs on into a corner also gets a cutter that fits all of it"""
     new, by = False, {}
+    # raw block that stands out past the end of the part: only the last setup may cut all the way through, when nothing has to be held any more
+    s = P.setups[-1]
+    p = S3.on_part(S3.orient(s["up"]), P.mesh)
+    z0, low = (float(p.to_setup(v)[:, 2].min()) for v in (P.mesh.vertices, S3.corners(block_of(P.stock, P.mesh))))
+    past = [c for c in todo if float(p.to_setup(np.array(c["at"]))[2]) < z0 - 2 * P.opts["lim"]]
+    if past and _up(low) < s["floor_mm"] - 1e-6:
+        s["floor_mm"], new = _up(low), True
+        todo = [c for c in todo if not any(c is q for q in past)]
     for c in todo:
         if c["setup"] is None:
             k = next((i for i, v in enumerate(P.cover["views"]) if v.up @ c["up"] > 1 - 1e-9), None)
@@ -1094,7 +1110,25 @@ def _repair(P, todo, tried, again=False):
                 continue
             tried.add(key)
             new = True
-            s["ops"].append({"op": "finish", "tool": P.id(t), "scallop": P.opts["scallop"], "region": {"box": b}})
+            # a flat cutter on upright walls needs a few levels; to finish() a cone or a dome in the same box as well takes it hundreds
+            upright = t["kind"] == "flat" and all(abs(float(np.dot(c["normal"], s["up"]))) < 1e-3 for c in cs)
+            s["ops"].append({**({"op": "waterline", "tool": P.id(t), "stepdown": _deep(t)} if upright else {"op": "finish", "tool": P.id(t), "scallop": P.opts["scallop"]}), "region": {"box": b}})
+    if new:
+        return True
+    for c in todo:                                                   # nothing new to try from that side: another setup that gets there too
+        for i, s in enumerate(P.setups):
+            p = S3.on_part(S3.orient(s["up"]), P.mesh)
+            if i == c["setup"] or (i, "other side", *np.round(c["spot"])) in tried or float(p.to_setup(np.array(c["at"]))[2]) < s["floor_mm"] - 1e-3:
+                continue
+            tried.add((i, "other side", *np.round(c["spot"])))
+            q, n = P.cover["views"][P.order[i]].points(np.array(c["spot"])[None], np.array(c["normal"])[None])
+            t = next((t for t in sorted(_mills(P.crib), key=lambda t: (t["name"] not in P.ids, -t["d"], t["kind"] != "flat", t["flute_len"])) if P.cover["views"][P.order[i]].over(q, n, _tool(t))[0] <= 1e-3), None)
+            if t is None:
+                continue
+            upright = t["kind"] == "flat" and abs(float(np.dot(c["normal"], s["up"]))) < 1e-3
+            s["ops"].append({**({"op": "waterline", "tool": P.id(t), "stepdown": _deep(t)} if upright else {"op": "finish", "tool": P.id(t), "scallop": P.opts["scallop"]}), "region": {"box": _box_in(p, c["box"], t["d"] + 0.5)}})
+            new = True
+            break
     return new
 
 
