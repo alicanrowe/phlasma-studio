@@ -1,4 +1,4 @@
-"""solid_fea against published linear static cases, each at two mesh sizes. Simulation only, nothing built.
+"""solid_fea against published linear static cases, each at two mesh sizes, on the curved mesh that its check uses. Simulation only, nothing built.
 
     PYTHONPATH=. python tools/bench_linear_static.py [--out results.json] [--only le1 ...]
 
@@ -21,8 +21,8 @@ def at(axis, v, **kw):
     return {"select": {"plane": axis, "at": v}, **kw}
 
 
-def solve(shape, h, fixes, loads, E, nu):
-    M, s = SF.run(shape, h, fixes=fixes, loads=loads, E=E, nu=nu)
+def solve(shape, h, fixes, loads, E, nu, curved=True):
+    M, s = SF.run(shape, h, fixes=fixes, loads=loads, E=E, nu=nu, curved=curved)
     return M, s
 
 
@@ -62,7 +62,7 @@ def hole(h):
 def cook(h):
     """Cook's membrane, linear, plane stress, E 1, nu 0.333, t 1, unit shear on the free end; displacement of the middle of that end."""
     p = bd.extrude(bd.make_face(bd.Polyline((0, 0), (48, 44), (48, 60), (0, 44), close=True)), 1)
-    M, s = solve(p, h, [at("x", 0, dofs="xy"), at("z", 0, dofs="z")], [at("x", 48, force=[0, 1.0, 0])], 1.0, 0.333)
+    M, s = solve(p, h, [at("x", 0, dofs="xy"), at("z", 0, dofs="z")], [at("x", 48, force=[0, 1.0, 0])], 1.0, 0.333, curved=False)  # flat faces only
     sA, sB = M.stress_at([[24, 22, .5], [24, 52, .5]])
     return s, {"uy at C": (float(M.displacement_at([[48, 52, .5]])[0, 1]), 23.9), "first principal at A": (first_principal(sA), 0.236), "second principal at B": (float(np.linalg.eigvalsh(sB)[0]), -0.201)}
 

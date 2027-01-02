@@ -54,23 +54,23 @@ workbench 39); for a single part the check passes by definition. This is a weak 
 
 ## 3. Linear static stress against published values
 
-`tools/bench_linear_static.py`, `solid_fea` at two mesh sizes. Error = PHLASMA against the published value. Pages read 1 Jan 2027.
+`tools/bench_linear_static.py`, `solid_fea` at two mesh sizes. Error = PHLASMA against the published value. Pages read 1 Jan 2027. "Before" = straight-sided tets, as first published here; "now" = tets on the CAD surface, which
+the check uses (Cook's membrane has flat faces only and is unchanged). These are plain readings, before the check adds the mesh change and the error band.
 
-| Case | Published | Coarse | Fine | Source |
-|---|---|---|---|---|
-| NAFEMS LE1, elliptic membrane, stress at D | 92.7 MPa | +4.85 % | -1.99 % | Abaqus Benchmarks Guide, LE1; geometry from Autodesk Fusion "Static stress 01" |
-| Thick cylinder, radial stress at 4.4 in | -9984 psi | -4.29 % | +1.55 % | Ansys Mechanical APDL Verification Manual, VM38 |
-| Thick cylinder, hoop stress at 4.4 in | 18645 psi | -3.83 % | +0.94 % | same |
-| Thick cylinder, radial stress at 7.6 in | -468 psi | -12.25 % | +6.75 % | same |
-| Thick cylinder, hoop stress at 7.6 in | 9128 psi | -1.05 % | +0.08 % | same |
-| Plate with a hole, peak stress | 3018 psi | +1.23 % | **-14.2 %** | Ansys Workbench Verification Manual, VM-WB-MECH-086 (Roark) |
-| Cook's membrane, tip deflection | 23.9 | +0.07 % | +0.25 % | ENERCALC verification C-04 (Bergan and Felippa 1985) |
-| Cook's membrane, S1 at A | 0.236 | -1.58 % | +0.03 % | same |
-| Cook's membrane, S2 at B | -0.201 | -0.20 % | +1.01 % | same |
-| Stepped shaft in bending, fillet stress | 110.96 MPa (Kt 1.743) | **-9.84 %** | **-8.77 %** | Pilkey's fit, amesweb.info |
+| Case | Published | Coarse before | now | Fine before | now | Source |
+|---|---|---|---|---|---|---|
+| NAFEMS LE1, elliptic membrane, stress at D | 92.7 MPa | +4.85 % | +1.85 % | -1.99 % | -1.38 % | Abaqus Benchmarks Guide, LE1; geometry from Autodesk Fusion "Static stress 01" |
+| Thick cylinder, radial stress at 4.4 in | -9984 psi | -4.29 % | +1.06 % | +1.55 % | +1.24 % | Ansys Mechanical APDL Verification Manual, VM38 |
+| Thick cylinder, hoop stress at 4.4 in | 18645 psi | -3.83 % | -0.24 % | +0.94 % | +0.64 % | same |
+| Thick cylinder, radial stress at 7.6 in | -468 psi | -12.25 % | +1.98 % | +6.75 % | +2.67 % | same |
+| Thick cylinder, hoop stress at 7.6 in | 9128 psi | -1.05 % | -0.37 % | +0.08 % | +0.14 % | same |
+| Plate with a hole, peak stress | 3018 psi | +1.23 % | -0.14 % | -14.20 % | -8.19 % | Ansys Workbench Verification Manual, VM-WB-MECH-086 (Roark) |
+| Cook's membrane, tip deflection | 23.9 | +0.07 % | +0.07 % | +0.25 % | +0.25 % | ENERCALC verification C-04 (Bergan and Felippa 1985) |
+| Cook's membrane, S1 at A | 0.236 | -1.58 % | -1.58 % | +0.03 % | +0.03 % | same |
+| Cook's membrane, S2 at B | -0.201 | -0.20 % | -0.20 % | +1.01 % | +1.01 % | same |
+| Stepped shaft in bending, fillet stress | 110.96 MPa (Kt 1.743) | -9.84 % | +1.24 % | -8.77 % | +0.61 % | Pilkey's fit, amesweb.info |
 
-Deflections are good. **Peak stress at a curved edge can read up to 14 % low, and a finer mesh does not always help.** For the plate, element sizes 2, 1, 0.8, 0.6, 0.4 and 0.25 give 3055, 3059, 2589, 3053, 3081 and 2789 psi. At 2, 0.8 and 0.4 the mesher
-keeps three flat facets on each quarter of the hole, elements have straight sides, and stress is averaged at the nodes. Until `solid_fea` handles this, leave about 20 % on top of the safety factor wherever a fillet or hole governs.
+**A nodal peak at a coarse hole can still read 8 % low** (0.8 in: three elements to a quarter of the hole). The check covers that with its second mesh and its band: docs/benchmarks/solid_fea.md.
 
 ## 4. Planted bad parts: when did PHLASMA say "pass"?
 
@@ -78,22 +78,16 @@ keeps three flat facets on each quarter of the hole, elements have straight side
 
 | | Cases (bad / good) | False passes before | now | False alarms before | now | Crashes before | now |
 |---|---|---|---|---|---|---|---|
-| dev | 32 (25 / 7) | 17 | 13 | 1 | 1 | 3 | 1 |
-| held out | 32 (25 / 7) | 15 | 11 | 1 | 1 | 1 | 0 |
+| dev | 32 (25 / 7) | 17 | 0 | 1 | 1, on purpose, see `good-two-solids-glued` | 3 | 0 |
+| held out | 32 (25 / 7) | 15 | 0 | 1 | 0 | 1 | 0 |
 
 Fixed here
 - `topopt` accepted zero loads, non-finite loads, negative weights, wrong weight counts, volume fractions outside 0 to 1 and supports that let the part move. It refuses them now, and checks that solid material joins load to support.
 - The section check read a pushing load as strength to spare and never looked at buckling. It now uses the lower of yield and Euler, about the weakest axis, with a column factor you can set.
 - `verify` dropped what a check had listed as not checked, and accepted an FEA run with no safety factor. The record now carries the first and refuses the second.
 
-Still open: 27 cases, all in `solid_fea`, which another lane owns (reasons in `tests/breakit/open.json`). In short, `solid_fea` says ok when
-- there is no load, loads cancel, or the load sits on the clamp;
-- the fixture covers the spot that would break;
-- the stiffness or strength is in the wrong unit, negative or impossible, or the safety-factor key is misspelled;
-- the material is brittle, the part is slender enough to buckle, or a sharp inside corner makes the peak meaningless;
-- the mesh is too coarse for the hole, or a second body floats free.
-
-It also fails two correct runs whose loads balance each other, such as internal pressure in a tube.
+`good-two-solids-glued` is open again since 2 Jan 2027, on purpose: a file with several solids is refused until the job says `bonded`: true, and the case does not. All 27 cases left open in `solid_fea` had been closed on 1 Jan 2027 by its new check (what it judges: docs/benchmarks/solid_fea.md). They were fixed with all 64 cases in view, **so the held-out half is no longer a blind test of `solid_fea`.**
+`finer-mesh-reads-lower` is now refused because its job has psi in MPa fields (E 30e6), not for its stress; the same plate in MPa is judged and fails in `tests/test_solid_fea.py`.
 
 Limits of this table: one author wrote the cases and the fixes. The held-out case `topopt-negative-weight` had no dev twin, and knowing it existed shaped the weights check. The dev case `finer-mesh-reads-lower` was added after the other fixes, from the plate
-result above; no fix was made for it. Modal, buckling and contact benchmarks belong to another lane.
+result above. Modal, buckling and contact benchmarks belong to another lane.
