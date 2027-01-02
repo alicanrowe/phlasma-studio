@@ -37,8 +37,8 @@ VENDOR = "SendCutSend's published limits, read December 2026"
 # group -> surface speed of a carbide mill and of an HSS drill in ft/min, chip load against aluminium's in the same table, share of this planner's depth per pass (OURS: no source gives one for these tools)
 CUT = {"aluminium": (600, 250, 1.0, 1.0, UPENN), "plastic": (600, 250, 1.0, 1.0, UPENN + "; the drill speed is aluminium's, ours"), "brass": (300, 250, 1.0, 1.0, UPENN), "mild steel": (250, 100, 1.0, 0.5, UPENN),
        "bronze": (250, 100, 1.0, 0.5, UFL), "medium steel": (150, 60, 1.0, 0.5, UFL), "stainless steel": (200, 20, 0.5, 0.5, UPENN), "titanium": (150, 20, 0.5, 0.5, UPENN)}
-GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "6082_T6": "aluminium", "6063_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
-         "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic",
+GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "6082_T6": "aluminium", "6063_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "304L_annealed": "stainless steel", "316L_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
+         "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic", "POM_C": "plastic",
          "acrylic_cast": "plastic", "birch_ply": "wood", **{k: "wood" for k in ("white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine")}}
 SHOP = {"6061_T6": "6061", "5052_H32": "5052", "304_annealed": "304", "A36": "A36"}          # material key -> name in buildable_rules.json
 # "From thick 20mm basswood and 25mm acrylic to fine fabrics": the maker's claim, xtool.com/pages/xtool-p3-the-flagship-80w-co2-laser-cutter (read 2 Jan 2027). The basswood figure is used for plywood, which xTool gives no figure for
@@ -715,7 +715,7 @@ def round_part(solid):
 
 def suggest(p, last, solid=None):
     """what to do instead of milling it"""
-    plastic = p["material"] in ("delrin", "acrylic_cast")
+    plastic = p["material"] in ("delrin", "POM_C", "acrylic_cast")
     if GROUP.get(p["material"]) == "wood":
         return ["Ask for the part again in one thickness, with no pocket, so that it can be sawn from a board or a sheet.", "A joiner can make it from the drawing in several pieces, glued together. Each joint then has to be as strong as the wood round it, and that was not checked."]
     out = []

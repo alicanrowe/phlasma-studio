@@ -32,7 +32,9 @@ INCH = {"#2": (.086, (56, 64), .089, .126), "#4": (.112, (40, 48), .116, .156), 
         "#10": (.190, (24, 32), .196, .250), "#12": (.216, (24, 28), .221, None), "1/4": (.25, (20, 28), .257, .311), "5/16": (.3125, (18, 24), .323, None), "3/8": (.375, (16, 24), .386, None),
         "7/16": (.4375, (14, 20), .4531, None), "1/2": (.5, (13, 20), .5305, None), "5/8": (.625, (11, 18), .6562, None), "3/4": (.75, (10, 16), .7812, None), "7/8": (.875, (9, 14), .9062, None),
         "1": (1.0, (8, 12), 1.0312, None)}          # from 1/2 up the close hole is the size and 1/32 in, as shops drill it. MY CHOICE, no table read
-
+# smallest and largest hole of the close, normal and loose class, inch: ASME B18.2.8 as printed by omnicalculator.com/construction/clearance-hole (read 2 Jan 2027; the standard itself was not)
+INCH_ROOM = {"#2": ((.094, .098), (.102, .108), (.116, .126)), "#4": ((.120, .124), (.128, .135), (.144, .156)), "#5": ((.141, .146), (.156, .163), (.172, .184)), "#6": ((.154, .159), (.170, .177), (.185, .197)),
+             "#8": ((.180, .185), (.196, .203), (.213, .225)), "#10": ((.206, .211), (.221, .228), (.238, .250)), "1/4": ((.266, .272), (.281, .290), (.297, .311))}
 
 FLAT = 0.35               # a part is a flat one when its thickness is at most this share of its width. MY CHOICE
 REACH_OVER = 0.10         # MY CHOICE
@@ -538,6 +540,7 @@ class _Checker:
                 raise Unmeasurable("a row without a pitch")
             want, how = need(2), f"longest straight row of holes {_f(mm)} mm apart"
             for p in pts:
+                rows = []
                 for i, j in itertools.permutations(range(len(p)), 2):
                     e = p[j] - p[i]
                     if abs(np.linalg.norm(e) - mm) <= FTOL:
@@ -545,6 +548,10 @@ class _Checker:
                         while (np.linalg.norm(p - (p[i] + k * e / np.linalg.norm(e) * mm), axis=1) <= FTOL * 1.5).any():
                             k += 1
                         best = max(best, (k, 0))
+                        rows.append((k, frozenset(int(np.linalg.norm(p - (p[i] + m * e), axis=1).argmin()) for m in range(k))))
+                two = {s for k, s in rows if k == best[0]}
+                if best[0] < want and best[0] > 2 and len(two) > 1 and re.search(r"\brows\b|\bline[sd] of\b|\beach (?:side|edge|long)|\bboth (?:sides|edges)|\btop\b.{0,40}\bbottom\b", " ".join(str(g.get("quote") or "") for g in self.fs if g["_kind"] in ("holes", "spacing")), re.I):          # "three along the top and three along the bottom": the count is of all the rows, which share no hole
+                    best = (len(frozenset().union(*two)), 0) if sum(map(len, two)) == len(frozenset().union(*two)) else best
         elif pat == "rect":
             a, b = f.get("dx") or mm, f.get("dy") or mm or f.get("dx")
             if not a or not b:
@@ -559,6 +566,9 @@ class _Checker:
                         k = [int(np.linalg.norm(p - x, axis=1).argmin()) for x in (p[i] + q, p[j] + q)]
                         if all(np.linalg.norm(p[m] - x) <= 1.5 * FTOL for m, x in zip(k, (p[i] + q, p[j] + q))):
                             on |= {i, j, *k}
+                            mid = int(np.linalg.norm(p - (p[i] + p[j] + q) / 2, axis=1).argmin()) if want % 4 == 1 else None
+                            if mid is not None and np.linalg.norm(p[mid] - (p[i] + p[j] + q) / 2) <= 1.5 * FTOL:          # "one dead centre and four around it"
+                                on.add(mid)
                 best = max(best, (len(on), 0))
         elif pat == "circle":
             D = f.get("bcd_mm") or mm

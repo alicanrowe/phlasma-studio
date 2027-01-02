@@ -600,7 +600,7 @@ def _soften(rows, warn):
 
 
 BEND_T = {"6061_T6": (3.0, "MY CHOICE: 3 t for 6061-T6, between the 2 to 4 t of Aircraft Spruce's cold-bend chart (extract)"), "7075_T6": (6.0, "MY CHOICE: 7075-T6 is normally not bent cold"),
-          "304_annealed": (1.0, "fictiv.com sheet metal table, stainless 304 1.0 to 2.0 t (extract)"), "5052_H32": (1.0, "sendcutsend.com 5052 page, as low as 1 t (extract)")}
+          "304_annealed": (1.0, "fictiv.com sheet metal table, stainless 304 1.0 to 2.0 t (extract)"), "304L_annealed": (1.0, "as 304, fictiv.com (extract)"), "5052_H32": (1.0, "sendcutsend.com 5052 page, as low as 1 t (extract)")}
 
 # plate and flat bar of A36 over 6 mm, where the sheet tables above stop: 1.5 t up to 3/4 in, whichever way the bend lies. AISI RP98-1, Fabrication Guidelines for Cold Bending, Table 7, "Suggested Minimum Inside Bend Radii for Cold
 # Forming" (buildusingsteel.org, republished May 2022; read 2 Jan 2027)

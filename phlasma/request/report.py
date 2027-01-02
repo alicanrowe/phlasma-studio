@@ -53,10 +53,18 @@ def report(doc, out="."):
               "There was no second reading, so a misreading of the request that keeps its numbers would not be noticed."), ""]
     if doc.get("grades"):
         L += ["Grades tried, because the request names none: " + "; ".join(f"{g['material']} {'passes' if g['passes'] else 'does not'}" for g in doc["grades"]) + ".", ""]
+    if doc.get("clearances"):
+        L += ["Screw holes: " + "; ".join(c["say"] for c in doc["clearances"]) + ".", ""]
+    if doc.get("asked"):
+        L += ["**Asked for in words.** What the request says beyond the shape, and what became of it:", "", "| the request says | kind | what became of it |", "|---|---|---|"] + [f"| {_cell(w['says'])} | {w['kind']} | {'**not done:** ' if w['state'] == 'open' else ''}{_cell(w['how'])} |" for w in doc["asked"]] + [""]
+    if doc.get("unread"):
+        L += ["**Words of the request that nothing here used:** " + "; ".join(f'"{x}"' for x in doc["unread"]) + ". If one of them matters to the part, say it with a size or a load.", ""]
     if doc.get("unmeasured"):
         L += ["**Not checked.** The request says this and no measuring tool here could confirm it on the part, so look at it yourself:", ""] + [f"- {_fact(u)}" for u in doc["unmeasured"]] + [""]
-    if doc.get("warnings"):
-        L += ["**Warnings.** These do not stop the part, because they follow from what the request states or from a limit of the simulation:", ""] + [f"- {w}" for w in doc["warnings"]] + [""]
+    told = [w["words"] for w in doc.get("asked") or []]
+    warn = [w for w in doc.get("warnings") or [] if not any(str(w).startswith('"') and t in str(w) for t in told)]          # those stand in the table above
+    if warn:
+        L += ["**Warnings.** These do not stop the part, because they follow from what the request states or from a limit of the simulation:", ""] + [f"- {w}" for w in warn] + [""]
     if doc.get("feedback"):
         L += ["What the reader needs to know for another try:", ""] + [f"- {x}" for x in doc["feedback"]] + [""]
     if doc.get("rows"):
