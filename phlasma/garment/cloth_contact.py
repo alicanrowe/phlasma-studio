@@ -155,6 +155,7 @@ class ClothContact:
         self.at = self.last = None
         self.sewn = False  # closed() sets it
         self.final = 0  # passes after the step's last body contact
+        self.first = 0.04  # m, reach of the first search where contact runs from the first step (always), see begin()
         self.always = False  # True: also in the steps that run without cloth-cloth spacing (self_r = 0, the first third of sewing)
 
     def closed(self):
@@ -164,23 +165,27 @@ class ClothContact:
 
     def begin(self):
         """Once per time step, before the iterations. Two bodies that close on each other each move at most m, so a pair farther apart
-        than reach cannot be within gap until 2 m > reach - gap; the last step's own motion is added for the step to come."""
+        than reach cannot be within gap until 2 m > reach - gap; the last step's own motion is added for the step to come.
+        The first step has no earlier motion to go by, and it can be a jump: a garment that starts at its place on the body is pushed off the
+        skin in one go (sleeve and side panel met from 30 mm apart, 2 Jan 2027). Their sides were then first read when they were already
+        through each other, and kept. So the first search looks farther, while every sheet is still where the job put it."""
         X = self.cl.x.numpy()
         if self.at is not None:
             m = np.sqrt(((X - self.at) ** 2).sum(1).max()) + np.sqrt(((X - self.last) ** 2).sum(1).max())
         self.last = X.copy()
         if self.at is None or 2 * m > self.reach - self.gap:
+            far = self.always and not self.searches
             self.at = self.last
-            self.search(X)
+            self.search(X, self.first if far else self.reach)
 
-    def search(self, X):
+    def search(self, X, reach=None):
         c, d = self.cl, self.cl.dev
         wp.copy(self.pts, c.x)
         self.mesh.refit()
         while True:
             n = wp.zeros(1, dtype=int, device=d)
             if self.room:
-                wp.launch(k_near, c.n, [c.x, self.tri, c.piece, c.root, self.skip, self.mesh.id, self.reach, self.room, n, self.pv, self.pt], device=d)
+                wp.launch(k_near, c.n, [c.x, self.tri, c.piece, c.root, self.skip, self.mesh.id, reach or self.reach, self.room, n, self.pv, self.pt], device=d)
                 if int(n.numpy()[0]) <= self.room:
                     break
             self.room = max(4 * c.n, int(1.5 * int(n.numpy()[0])))
