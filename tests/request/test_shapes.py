@@ -132,8 +132,59 @@ def test_more_room_is_a_design_that_was_judged_and_holds_a_quarter_more():
     assert R.roomier(won, rec, {"rows": _rows(20.0, 10.0, "final")}, won.judge) is None          # there is room already
 
 
-def test_the_stock_it_starts_from():
-    d = {"detail": {"process": "cnc", "geometry": {"bbox_mm": [[0, -15, -27], [180, 15, 34]]}}}
-    assert R.stock_of({"flat": None}, d)["size_mm"] == [184, 65, 34]
-    assert R.stock_of({"flat": {"normal": "x"}}, {"detail": {"process": "laser", "geometry": {"bbox_mm": [[0, 0, 0], [4.826, 80, 120]]}}})["text"] == "plate 4.826 mm thick, 120 \u00d7 80 mm or larger"
-    assert R.stock_of({}, {"detail": {"process": "fdm", "geometry": {"bbox_mm": [[0, 0, 0], [1, 1, 1]]}}}) is None
+def test_the_stock_is_the_one_on_the_shopping_list(tmp_path):
+    """one size everywhere: the window once said 124 x 84 x 39 beside a shopping list with 123 x 83 x 38"""
+    import json
+    put = lambda rows: (tmp_path / "buy.json").write_text(json.dumps(rows))
+    put([{"name": "Block, 6061-T6 aluminium", "spec": "at least 123 x 83 x 38 mm"}, {"name": "Screw M6", "spec": "M6"}])
+    assert R.stock_of(str(tmp_path)) == {"form": "block", "text": "Block, 6061-T6 aluminium: at least 123 x 83 x 38 mm"}
+    put([{"name": "Filament, PLA", "spec": "at least 20 g"}])
+    assert R.stock_of(str(tmp_path)) is None and R.stock_of(str(tmp_path / "no")) is None
+
+
+def _spec(text):
+    from phlasma.request.parse import parse
+    return parse(text)["job"]["spec"]
+
+
+def test_an_l_of_one_thickness_is_bent_from_sheet_when_no_process_is_named():
+    spec, cands = R._bent(_spec("A steel angle bracket 120 mm deep and 80 mm wide that holds 25 kg, three M6 screws"), R.default_stages(), {})
+    assert spec["process"] == "sheet" and {c["id"] for c in cands} == {"angle_plain"} and any(a["key"] == "process" and "one thickness" in a["why"] for a in spec["assumed"])
+    vs, fixed, _ = R.variables(cands[0], spec)
+    sold = next(v for v in vs if v["name"] == "t")["choices"]
+    assert set(sold) <= set(R.stock_mm("A36")[0])          # a sheet someone sells
+    for other in ("An oak shelf bracket 200 mm deep that holds 10 kg", "A 6061 aluminium angle bracket 120 mm deep and 80 mm wide that holds 5 kg, three M6 screws", "A steel angle bracket 120 mm deep with a rib that holds 25 kg, three M6 screws"):
+        assert R._bent(_spec(other), R.default_stages(), {}) is None, other
+
+
+def test_a_load_no_bendable_sheet_holds_is_not_searched_in_sheet():
+    opts = {}
+    assert R._bent(_spec("An aluminium shelf bracket 150 mm deep that holds 15 kg"), R.default_stages(), opts) is None and opts["not_bent"]
+
+
+def test_wood_gets_a_screw_whose_washer_spreads_the_pull():
+    a, b = (next(i for i in _spec(t)["interfaces"] if i["role"] == "fixed")["screw"] for t in ("An oak shelf bracket 8 inches deep that holds 40 kg", "An oak shelf bracket 8 inches deep that holds 40 kg, three M5 screws"))
+    assert int(a[1:]) > 5 and b == "M5"
+
+
+def test_cures_keep_the_material_and_say_how_far():
+    spec = R.defaults(_spec("An oak shelf bracket 200 mm deep and 20 mm thick that holds 40 kg, three M5 screws"))
+    c = next(c for c in R.default_stages()["candidates"](spec) if c["id"] == "angle_gussets")
+    t = R.Topology(c, spec, None, lambda *a, **k: None)
+    row = {"name": "strength (main)", "value": 1.5, "limit": 3.0, "op": ">=", "ok": False, "margin": 0.5, "method": "beside the washer of screw 1 of mount"}
+    t.seen["x"] = {"rows": [row], "mass_g": 1000.0, "params": {}}
+    moves, (share, *_) = R._moves(spec, [t])
+    by = {m[0]: m for m in moves}
+    assert share == 0.5 and moves[0][0].endswith(".screw") and {"loads.0.force_n", "stated_dims.0.value"} <= set(by)
+    _, was, tos, change = by["loads.0.force_n"]
+    assert all(v <= was * share / R.SPARE + 1e-6 for v in tos)
+    s2 = __import__("copy").deepcopy(spec)
+    change(s2, tos[0])
+    assert abs(s2["loads"][0]["force_n"][2] + tos[0]) < 1e-3 and s2["material"] == "white_oak"
+
+
+def test_a_hook_is_not_bent_into_a_bracket(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "_bent", lambda *a: pytest.fail("a hook has a turned-up end"))
+    monkeypatch.setattr(R, "_hunt", lambda spec, cands, *a, **k: (_ for _ in ()).throw(R.Refused(",".join(sorted({c["family"] for c in cands})))))
+    with pytest.raises(R.Refused, match="peg"):
+        R._make(_spec("A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws"), {}, str(tmp_path), lambda *a, **k: None, R.default_stages(), type("J", (), {})(), {})

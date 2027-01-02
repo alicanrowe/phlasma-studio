@@ -20,6 +20,7 @@ def _material(v):
 ROWS = [  # (key, words in the record's reason, the line: str.format with v (the value with mm), raw (as it is), m (the match in the reason)); "" says nothing
     (r"material$", r"names no material|no material stated", lambda v, m, k: f"Material: {_material(v)}, because you didn\u2019t name one." if v else ""),
     (r"material$", r"'(.+?)' is taken as", lambda v, m, k: f"Material: {_material(v)}, because you said only \u201c{m[1]}\u201d."),
+    (r"process$", r"one thickness throughout", lambda v, m, k: "How it\u2019s made: bent from sheet, because you didn\u2019t say and it is one thickness all over. Milling it from a block would turn most of the block into chips."),
     (r"process$", r"", lambda v, m, k: f"How it\u2019s made: {({'cnc': 'machined', 'laser': 'laser cut', 'sheet': 'bent from sheet', 'fdm': '3D printed'}).get(v, v)}, because you didn\u2019t say."),
     (r"loads$|context\.things$|units$|orientation$|size\.order$|base\.\w$|context\.(?:grid|held_mm|length_meaning|screw_length|clears_mm|pivot|motor|bearing|\w+_screw(?:_mm)?)$|approximate$", r"", lambda v, m, k: ""),
     (r"\.d[xy]$", r"spacing not stated", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. That is 8 times the screw\u2019s thickness, or less where there isn\u2019t room." if "8 screw" in m.string else f"Space between the screws: {_mm(v)}, because you didn\u2019t give one."),
@@ -28,6 +29,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"\.layout$", r"one above the other", lambda v, m, k: "Screws: one above the other, because that holds a load on the front best."),
     (r"\.layout$", r"direction of the row", lambda v, m, k: "Row of holes: along the longer side, because you didn\u2019t say which way."),
     (r"\.layout$", r"square", lambda v, m, k: "Four holes: in a square, because you gave one spacing."),
+    (r"\.screw$", r"washer spreads the pull", lambda v, m, k: f"Screws: {v}, because you didn\u2019t name a size, and in wood a smaller screw\u2019s washer would press and pull too hard on the grain."),
     (r"\.screw$", r"no screw size", lambda v, m, k: f"Screws: {v}, because you didn\u2019t name a size."),
     (r"\.count$", r"not stated", lambda v, m, k: f"Number of screws: {v}, because you didn\u2019t say."),
     (r"\.count$", r"", lambda v, m, k: ""),
@@ -60,6 +62,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"context\.left_out$", r"", lambda v, m, k: ""),
     (r"context\.finish$", r"", lambda v, m, k: f"Finish: {v}. It is written down, and doesn\u2019t change the shape."),
     (r"quantity$", r"", lambda v, m, k: f"How many: {v:g}. This is one of them; they are all alike." if isinstance(v, (int, float)) else ""),
+    (r"^t$", r"from stock", lambda v, m, k: f"Thickness: {_mm(v)}, a sheet that is sold." if v else ""),
     (r"start_angle_deg$|\.grid$|window\.depth_mm$|outline_[uv]$|\.at\.[xyz]$|\.along$", r"bolt circle on|square grid|pocket as deep|is taken along|taken as the origin|own face is the far one|slot direction|opening's axis", lambda v, m, k: ""),
     (r"\.at(?:\.[xyz])?$", r"in line with the first|set from|one in-plane", lambda v, m, k: "Place of the other end: in line with the first, because you didn\u2019t say."),
     (r"\.l_mm$", r"slot length", lambda v, m, k: f"Length of the slot: {_mm(v)}, three times its width, because you didn\u2019t say."),

@@ -105,6 +105,11 @@ Sizes are searched in whole mm (half where a range is short), so what is judged 
 together, up a ladder, until the design holds) and `effort` (how much dearer than a plain shape it is to machine; designs are compared by mass x effort). With `opts["start"]` the first listed candidate is searched alone,
 from its own sizes, and the others only when it does not hold or its mass moves by more than `NEAR`; `candidates` says so. `make.json` also has `process`, `material`, `flat` (true when one outline cut through a plate makes the part; `files.dxf` is that outline), `threads` (`[{"thread", "d", "count", "depth"}]`, `d` the drill size the hole is modelled at, `depth` null when through or unknown), `howto` (only with `--howto true`: what `phlasma/cad/howto.py` says about making the part; it never changes the status) and `stock` (`{"form": "plate"|"block", "size_mm", "text"}`, null for a printed or bent
 part) and, with `opts["watch"]`, `roomier` (`{"params", "set", "mass_g", "room"}` or null): the lightest design of the winning shape with about `ROOM` times what the load needs, by the quick mesh. It is an offer, not a verdict.
+`make.json` also has `stock` (`{"form", "text"}`: the first row of `buy.json`, so that one size is said everywhere), `pull` (`{"each_n", "total_n", "screws", "hardest", "arm_mm", "moment_nmm", "by": "leverage" | "simulation", "taller"?}`:
+how hard the worst wall screw is pulled; information, no check) and `not_bent: true` when a bent version was ruled out. A request that names no process and comes out as an L of one thickness in a metal a shop bends
+is bent from sheet (`run._bent`), at a thickness that is sold; when no such sheet holds the load it is milled as before. `would_pass_with` names changes as paths into the spec (`loads.0.force_n`,
+`interfaces.0.screw`, `stated_dims.0.value`, `size_mm.x`, `interfaces.load.at`), with `also` for a second one made together with it; `diagnosis.tried` lists the ones that were looked at.
+`opts["proved"]` (`{"candidate", "params"}`): a design an earlier run saw pass with exactly this spec.
 
 ## 6. Round 2: two outside readings, and parts described by their shape
 
