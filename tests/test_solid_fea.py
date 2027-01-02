@@ -441,3 +441,25 @@ def test_curved_points_on_the_surface():
     M, _ = SF.run(bd.Cylinder(10, 20), 8, fixes=[{"select": at("z", -10)}], loads=[{"select": at("z", 10), "pressure": -50}], E=2e5, nu=0.3, curved=True)
     p = [[10 * math.cos(a), 10 * math.sin(a), 5] for a in np.linspace(0, 6, 9)]
     assert np.allclose(M.stress_at(p)[:, 2, 2], 50, atol=1.5) and np.allclose(M.displacement_at(p)[:, 2], 50 / 2e5 * 15, rtol=0.05)
+
+
+def test_brittle_tension_and_compression_have_their_own_strength(tmp_path):
+    """a 10 x 10 iron bar pressed to 500 MPa by 50 kN (breaks at 250 in tension), and one pulled to 200: crushing is no tension. Torsion-like states follow modified Mohr"""
+    iron = {"E_mpa": 110e3, "nu": 0.26, "yield_mpa": 250, "material_kind": "brittle"}
+    push = [{"select": at("x", 30), "force": [-50e3, 0, 0]}]
+    free = [{"select": at(a, 0), "dofs": a} for a in "xyz"]
+    short = bar(30)
+    for k, factor in (({}, 1.5), ({"compressive_mpa": 1000}, 2.0), ({"compressive_mpa": 600}, 1.2)):
+        r, rows = judge(tmp_path, short, fixes=free, loads=push, symmetry=True, min_factor_of_safety=1, **iron, **k)
+        assert r["result"]["judged"]["before_band"] == pytest.approx(factor, rel=0.02)
+        assert ("ASSUMED" in rows["factor_of_safety"]["text"]) == (not k)
+    r, rows = judge(tmp_path, short, fixes=free, loads=[{"select": at("x", 30), "force": [20e3, 0, 0]}], symmetry=True, **iron)
+    assert r["result"]["judged"]["before_band"] == pytest.approx(1.25, rel=0.02) and not r["pass"]
+    r, rows = judge(tmp_path, short, fixes=free, loads=push, symmetry=True, min_factor_of_safety=1, **{**iron, "E_mpa": 3e3, "yield_mpa": 60})  # a brittle plastic: its compressive strength must be stated
+    assert not r["pass"] and not rows["compressive_strength"]["pass"]
+    S = np.zeros((3, 3, 3))
+    S[0, 0], S[1, 1] = [100, 100, 50], [-50, -100, -250]
+    got = SF._judged_stress(None, S, "brittle", 1 / 4)[0]
+    assert got == pytest.approx([100, 100, 50 + 200 / 4])
+    with pytest.raises(BadJob, match="crushing strength"):
+        judge(tmp_path, short, fixes=free, loads=push, **{**iron, "compressive_mpa": 100})
