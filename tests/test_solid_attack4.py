@@ -1,4 +1,4 @@
-"""Fourth adversarial review, 2 Jan 2027: solid_fatigue. Every test states the RIGHT answer and still fails (strict xfail): remove the mark with the fix. All on one bar, 60 x 10 x 10 mm, held at x = 0;
+"""Fourth adversarial review, 2 Jan 2027: solid_fatigue. Nine findings, all closed since. All on one bar, 60 x 10 x 10 mm, held at x = 0;
 a tip load F bends its root with 6 F 60 / 10^3 = 0.36 F MPa, which the tool reads right (0.3602 F). Simulation only, nothing built."""
 import pytest
 
