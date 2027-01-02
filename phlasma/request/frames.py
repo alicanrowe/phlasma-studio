@@ -10,7 +10,7 @@ from .units import G0, LBF, SCREWS
 AX = {"x": 0, "y": 1, "z": 2}
 UV = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}
 WOODS = ("oak", "white oak", "birch ply", "birch plywood", "plywood", "ply", "wood")
-TIP = 12.0          # mm from the tip of an arm to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for a lip or an edge. MY CHOICE
+TIP = 12.0          # mm from the tip of an arm that ends in a lip to the middle of a load at its end: half of a 16 mm wide contact and 4 mm for the lip. MY CHOICE. Without a lip the load sits at the tip itself
 
 
 def g(x):
@@ -817,8 +817,8 @@ def lever(fr):
     link(fr, lever=True)
 
 
-def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
-    """loads on a cantilever bracket: a pad whose centre is at the stated reach"""
+def arm_load(fr, normal, out, side, reach_dim=None, name="load", lip=False):
+    """loads on a cantilever bracket: a pad whose centre is at the stated reach, or at the very end of the arm (the judge lays the contact over what metal is there and keeps the force's line at the end)"""
     p = fr.p
     ld = p.find("load")
     reach, key = None, f"interfaces.{name}.at"
@@ -832,8 +832,16 @@ def arm_load(fr, normal, out, side, reach_dim=None, name="load"):
     elif rs and rs != {reach_dim}:
         reach = rs.pop()
     elif reach_dim:
-        reach = round(reach_dim - min(TIP, reach_dim / 4), 6)
-        p.assume(key, reach, ("the load acts at the end of the arm (the worst place)" if not any(f.get("tip") for f in ld) else "load at the end of the arm, as stated") + f"; its patch sits just inside the tip, centre {g(reach_dim - reach)} mm in, MY CHOICE")
+        said = any(f.get("tip") for f in ld)
+        if lip:
+            reach = round(reach_dim - min(TIP, reach_dim / 4), 6)
+            p.assume(key, reach, ("load at the end of the arm, as stated" if said else "the load acts at the end of the arm (the worst place)") + f"; it sits just inside the lip, its middle {g(reach_dim - reach)} mm in, MY CHOICE")
+        elif said:
+            reach = reach_dim
+            p.derive(key, reach, g(reach_dim), "load at the end of the arm, as stated")
+        else:
+            reach = reach_dim
+            p.assume(key, reach, "the load acts at the end of the arm (the worst place)")
     for f in ld:
         f["placed"] = True
     if reach is None:
@@ -857,7 +865,7 @@ def wall_screw(fr, f, R, side):
     if m["family"] != "wood" or not ld or any(f.get(k) for k in ("screw", "usc", "nominal", "d")):
         return "M5"
     from .synth._shared import SCREWS as tab
-    F, arm, n = sum(x["v"] if x["kind"] == "F" else x["v"] / 1000 * G0 for x in ld), max((x.get("reach") or 0 for x in ld), default=0) or (R - TIP if R else 0), max(1, f.get("n") or 2)
+    F, arm, n = sum(x["v"] if x["kind"] == "F" else x["v"] / 1000 * G0 for x in ld), max((x.get("reach") or 0 for x in ld), default=0) or (R if R else 0), max(1, f.get("n") or 2)
     pat = f.get("pat") or {}
     for s in ("M5", "M6", "M8", "M10", "M12"):
         d = tab[s]["d"]
@@ -997,7 +1005,7 @@ def bracket(fr):
                 p.assume(a["key"].replace("mount", "leg"), a["value"], a["why"])
         del leg
     if ld:
-        reach = arm_load(fr, normal, out, side, None if tgt else R, name=tgt or "load")
+        reach = arm_load(fr, normal, out, side, None if tgt else R, name=tgt or "load", lip=bool(p.find("lip")))
         if reach is None and tgt is None:
             p.ask("load.reach", "How far from the fixed face does the load act?")
             reach = 1.0
@@ -1235,7 +1243,7 @@ def hook(fr):
     ld = p.find("load")
     if not ld:
         p.ask("load", "How much weight hangs on the hook?")
-    r = arm_load(fr, normal, out, side, R["v"] if R else None)
+    r = arm_load(fr, normal, out, side, R["v"] if R else None, lip=True)
     if r is None:
         r = round(o["v"] / 2 + 10, 3) if o else 30.0
         p.assume("interfaces.load.at", r, ("half the opening plus 10 mm from the fixed face" if o else "30 mm from the wall, room for a strap or coat loop") + ", MY CHOICE")

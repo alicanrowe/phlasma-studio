@@ -1058,7 +1058,14 @@ def _joint_loads(W, found, fixed, cases, res):
     return out
 
 
-def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
+def _prised(w, d, N, Mo):
+    """the pull on one screw, N: the force along it, and the moment under its washer taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)"""
+    n = w["n"]
+    return abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (washer_d(w, d) / 2)
+
+
+def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
+    """`least` {interface: N}: the pull leverage alone gives its hardest-pulled screw; no screw there is checked for less"""
     worst = {}
 
     def put(name, factor, method, plain, assumes=""):
@@ -1086,7 +1093,7 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
         if w["kind"] != "bolt_pattern":
             continue
         D = washer_d(w, d)
-        T = abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (D / 2)
+        T = max(_prised(w, d, N, Mo), (least or {}).get(iid, 0.0))
         tau = T / (math.pi * D * t)
         put(f"{iid}: head pull-through", ty / max(tau, 1e-9), f"{T:.0f} N on a {D:g} mm ring x {t:.2f} mm: {tau:.1f} MPa shear against 0.577 x {sy:g}; case {case}", "Will the screw head pull through?",
             "the ring's share of the moment is taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)")
@@ -1278,6 +1285,12 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         N = [abs(float(F @ W[iid]["n"])) for rc in (r["reactions"], *r["also"]) for (iid, i), F, _, _ in rc if iid == (detail.get("pull") or {}).get("on") and i != WALL]
         if N and max(N) > detail["pull"]["each_n"]:
             detail["pull"].update(each_n=round(max(N), 1), case=c, by="simulation", hardest=sum(x > 0.98 * max(N) for x in N[:detail["pull"]["screws"]]))
+    joints, p = _joint_loads(W, found, fixed, cases, res), detail.get("pull")
+    if p:                                                         # the same pull everywhere: what the screws are checked for is what the plugs are chosen for
+        T = [(_prised(W[iid], found[iid][i]["d"], float(F @ W[iid]["n"]), Mo), c) for iid, i, c, F, Mo in joints if iid == p["on"] and i < len(found[iid])]
+        if T and max(T)[0] > p["each_n"]:
+            top, c = max(T)
+            p.update(each_n=round(top, 1), case=c, by="washer", hardest=sum(x > 0.98 * top for x, k in T if k == c))
     rows = []
     for c, r in res.items():
         s, held = r["von_mises_mpa"], base + _behind(W, fixed, r)
@@ -1289,7 +1302,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, _joint_loads(W, found, fixed, cases, res), sf, sf_src, sec, cases, res)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]

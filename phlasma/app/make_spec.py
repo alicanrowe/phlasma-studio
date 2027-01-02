@@ -32,7 +32,7 @@ HOLD = "hold_"          # a job key for a size the search chose: hold_t = [6, 6]
 OWN = ("text", "spec", "facts", "try")
 LIPS = ("lip_height", "hook_depth", "lip", "hook_height")          # request/synth/peg.py and angle.py
 THICKS = ("thickness", "plate_thickness")
-TIP = 12.0          # mm from the end of an arm to the middle of its load when nobody says where it is: request/frames.py
+TIP = 12.0          # mm from the end of an arm with a lip to the middle of its load when nobody says where it is (request/frames.py); runs saved before 2 Jan 2027 have it without a lip too
 THING = re.compile(r"\b(pipe|tube|rod|shaft|bar|pole|bearing|pin|axle|dowel|handle|cable|hose)s?\b", re.I)
 
 
@@ -362,16 +362,19 @@ def tape(s, v, up=False):
 
 def _settle(s, base, ch=()):
     """what follows from the values that were changed: a box's inside from its outside and walls, as the request module worked it out"""
-    for a in base.get("assumed") or []:          # a load nobody placed acts at the end of the arm, so it goes where the end goes
+    for a in [*(base.get("assumed") or []), *(base.get("derived") or [])]:          # a load nobody placed, or placed "at the end", acts at the end of the arm, so it goes where the end goes
         m = re.fullmatch(r"interfaces\.(\w+)\.at", str(a.get("key")))
         n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
         if n is None or f"i{n}_reach" in ch or not str(a.get("why")).startswith(("the load acts at the end of the arm", "load at the end of the arm")):
             continue
         for k, q in enumerate("xyz"):
             x, was, at = (s.get("size_mm") or {}).get(q, {}).get("eq"), (base.get("size_mm") or {}).get(q, {}).get("eq"), base["interfaces"][n]["at"][k]
-            if x and was and x != was and isinstance(at, (int, float)) and abs(abs(at) - tape(base, was - min(TIP, was / 4), up=True)) < 1e-6:
-                s["interfaces"][n]["at"][k] = math.copysign(tape(s, round(x - min(TIP, x / 4), 6), up=True), at)
-                next(q for q in s["assumed"] if q["key"] == a["key"])["value"] = abs(s["interfaces"][n]["at"][k])
+            in_ = next((f for f in (lambda q: 0.0, lambda q: min(TIP, q / 4)) if was and isinstance(at, (int, float)) and abs(abs(at) - tape(base, round(was - f(was), 6), up=True)) < 1e-6), None)
+            if x and in_ and x != was:
+                s["interfaces"][n]["at"][k] = math.copysign(tape(s, round(x - in_(x), 6), up=True), at)
+                for q in [*(s.get("assumed") or []), *(s.get("derived") or [])]:
+                    if q["key"] == a["key"]:
+                        q["value"] = abs(s["interfaces"][n]["at"][k])
     for a in base.get("assumed") or []:          # screws nobody gave a spacing stay where the leg on the wall has room for them
         m = re.fullmatch(r"interfaces\.(\w+)\.dy", str(a.get("key")))
         n = next((n for n, f in enumerate(s.get("interfaces") or []) if m and f["id"] == m[1]), None)
