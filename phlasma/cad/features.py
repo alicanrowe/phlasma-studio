@@ -10,7 +10,8 @@
         {"id": "row", "type": "pattern_linear", "of": "holes", "count": 3, "step": [20, 0, 0]}]}
 
 Any number may also be a parameter name or an expression string ("t + 2*e", functions as in design.py), and a parameter may be an expression
-of earlier parameters. Solids that need no sketch, all in mm in the part frame ("mode": "add" (default) or "cut"):
+of earlier parameters. Solids that need no sketch, all in mm in the part frame ("mode": "add" (default), "cut", or "intersect": keep only
+what lies inside both the body and this solid):
     box          min [x,y,z], size [a,b,c]
     cylinder     base [x,y,z] = centre of the start face, axis "+x".."-z" = growth direction, d, length
     prism        normal x|y|z, points [[u,v],...], from, depth       (u, v): x -> (y, z), y -> (x, z), z -> (x, y); from `from` to `from`+`depth`
@@ -45,6 +46,7 @@ import math
 from . import constraints as K
 from . import design as D
 from . import features_ext as X
+from . import kernel_ext as KX
 from . import model_ext as M
 from .threads import tap_drill
 
@@ -113,7 +115,7 @@ def _need(d, key, fid):
 
 _AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 _MODE = {"mode", "allow_overlap"}
-_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "arcs", "constraints"},
+_KEYS = {"sketch": {"plane", "offset", "points", "lines", "circles", "arcs", "ellipses", "ellipse_arcs", "constraints"},
          "extrude": {"sketch", "outer", "circle", "circles", "depth", "through", "symmetric", "mode", "holes_in_profile", "one_sided", "draft_deg"},
          "hole": {"sketch", "circle", "circles", "depth", "through", "symmetric", "one_sided"},
          "box": {"min", "size"} | _MODE, "cylinder": {"base", "axis", "dir", "d", "length"} | _MODE, "prism": {"normal", "points", "from", "depth", "round"} | _MODE,
@@ -139,8 +141,8 @@ def _known(f):
     odd = sorted(k for k in set(f) - _KEYS.get(t, set(f)) - _COMMON if not k.startswith("_"))
     if odd:
         raise FeatureError(f"feature {f['id']}: unknown key {odd}: {t} does not know {'it' if len(odd) == 1 else 'them'}; it knows {sorted(_KEYS[t])}")
-    if f.get("mode", "add") not in ("add", "cut"):
-        raise FeatureError(f"feature {f['id']}: mode must be 'add' or 'cut', got {f['mode']!r}")
+    if f.get("mode", "add") not in ("add", "cut", "intersect"):
+        raise FeatureError(f"feature {f['id']}: mode must be 'add', 'cut' or 'intersect', got {f['mode']!r}")
 
 
 def thread_drill(name):
@@ -766,6 +768,8 @@ def _sketch_numbers(sk, P, fid):
         sk["points"] = {k: [n(x), n(y)] for k, (x, y) in sk["points"].items()}
     if "circles" in sk:
         sk["circles"] = {k: [c, n(r)] for k, (c, r) in sk["circles"].items()}
+    if "ellipses" in sk:
+        sk["ellipses"] = {k: [v[0], *map(n, v[1:])] for k, v in sk["ellipses"].items()}
     if "constraints" in sk:
         sk["constraints"] = [{k: n(v) if k in ("x", "y", "d", "r", "deg", "k") else v for k, v in c.items()} for c in sk["constraints"]]
     return sk
@@ -780,7 +784,7 @@ def _body(x):
 def build(job, params=None, fast=False):
     """run the history. Returns {"solid", "history": [...], "params", "threads": [{"id", "callout", "count", "drill_mm", "major_mm", "depth_mm", "at", "dir"}], "ok", "error"}. history rows: id, type, volume_mm3, delta_mm3, bbox_mm, checks.
     fast=True leaves out the per-feature bounding box and validity check (the final solid is still checked); every add/cut/volume check stays."""
-    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, fillet, chamfer, Rot, Plane
+    from build123d import Pos, Cylinder, Polygon as BPoly, extrude, Rot, Plane
     from shapely.geometry import Polygon as SPoly
     try:
         P = resolve(job, params)
@@ -792,9 +796,10 @@ def build(job, params=None, fast=False):
     sketches, solid, hist, made, skipped = {}, None, [], {}, set()
     names, valid = {}, None          # extrudes and holes as edge names need them; validity of the solid so far, None when not looked at
     ok, err, volume, pending, at_fault = True, None, 0.0, [], None
+    merged = None          # how far apart the last boolean had to take surfaces as one
 
     def rec(f, new, extra=None, vol=None):
-        nonlocal solid, volume, valid
+        nonlocal solid, volume, valid, merged
         new = _body(new)
         vol, old = new.volume if vol is None else vol, volume
         row = {"id": f["id"], "type": f["type"], "volume_mm3": _round(vol), "delta_mm3": _round(vol - old)}
@@ -802,7 +807,8 @@ def build(job, params=None, fast=False):
         if not fast:
             sz = new.bounding_box().size
             row.update(bbox_mm=[round(v, 3) for v in (sz.X, sz.Y, sz.Z)], valid=valid)
-        row.update(extra or {})
+        row.update({**(extra or {}), **(merged or {})})
+        merged = None
         snaps.append((f["id"], solid, new))
         solid, volume = new, vol
         hist.append(row)
@@ -861,9 +867,27 @@ def build(job, params=None, fast=False):
             apply(*item)
 
     def boolean(tools, cut):
+        nonlocal merged
+        new, merged = KX.combine(solid, tools, "cut" if cut else "add", fast)
+        return new
+
+    def intersect(f, tool, V):
+        """keep what the body and this tool share; V is the tool's closed-form volume, and no result is larger than either"""
+        nonlocal merged
         if solid is None:
-            return _body(tools[0] + tools[1:] if tools[1:] else tools[0])
-        return _body(solid - tools if cut else solid + tools)
+            raise FeatureError(f"feature {f['id']}: an intersect needs a body before it")
+        was = volume
+        new, merged = KX.combine(solid, [tool], "intersect", fast)
+        if not new.solids() or new.volume <= 1e-6:
+            raise FeatureError(f"feature {f['id']}: the body and this solid share nothing")
+        row = rec(f, new)
+        made[f["id"]], names[f["id"]] = {"tools": [tool], "cut": True, "volume": V}, {**names.get(f["id"], {}), "tool": tool}
+        row["check_removes_material"] = was - volume > 1e-6
+        if not row["check_removes_material"]:
+            raise FeatureError(f"feature {f['id']}: the body lies wholly inside this solid, so the intersect does nothing")
+        row["check_closed_form"] = volume <= V * (1 + 1e-6) + 1e-6
+        if not row["check_closed_form"]:
+            raise FeatureError(f"feature {f['id']}: {volume:.3f} mm3 is left, more than the solid's own {V:.3f}")
 
     def apply(f, groups, V, cut, extra):
         nonlocal at_fault
@@ -920,12 +944,12 @@ def build(job, params=None, fast=False):
                 skip(f, f"{gone[0]} was skipped")
                 continue
             if t == "sketch":
-                s = K.from_job(_sketch_numbers({k: f[k] for k in ("points", "lines", "circles", "arcs", "constraints") if k in f}, P, fid), P)
+                s = K.from_job(_sketch_numbers({k: f[k] for k in ("points", "lines", "circles", "arcs", "ellipses", "ellipse_arcs", "constraints") if k in f}, P, fid), P)
                 rep = s.solve()
-                if rep["status"] != "fully_constrained":
+                if rep["status"] != "fully_constrained" and not (rep["status"] == "over_constrained" and rep["dof"] == 0):          # said twice, and both agree to 1e-9: one shape
                     raise FeatureError(f"sketch {fid} is {rep['status']} (dof {rep.get('dof')}, culprit {rep.get('culprit')}, free {rep.get('free')})")
                 sketches[fid] = (s, _plane(f, P))
-                hist.append({"id": fid, "type": "sketch", "status": rep["status"], "dof": rep.get("dof"), "plane": f.get("plane", "XY")})
+                hist.append({"id": fid, "type": "sketch", "status": rep["status"], "dof": rep.get("dof"), "plane": f.get("plane", "XY"), **({"said_twice": rep["redundant"]} if rep.get("redundant") else {})})
                 continue
             if t not in _BATCH:
                 flush()
@@ -953,10 +977,10 @@ def build(job, params=None, fast=False):
                     area, circles = v / depth, []
                 elif t == "extrude" and "outer" in f:
                     for ln in f["outer"]:
-                        if ln not in s.lines and ln not in s.arcs:
+                        if ln not in s.lines and ln not in s.arcs and ln not in s.ellipses and ln not in s.ellipse_arcs:
                             raise FeatureError(f"feature {fid}: sketch {sid} has no line {ln!r}")
-                    segs = X.chain(s, f["outer"])
-                    if any(g[0] == "arc" for g in segs):
+                    segs = X.chain(s, f["outer"], True)
+                    if any(g[0] != "line" for g in segs):
                         tool, area = extrude(X.face(segs), amount=depth, dir=(0, 0, 1)), X.moments(segs)[0]
                         X._same(tool, area * depth, f"feature {fid}")
                     else:
@@ -978,12 +1002,14 @@ def build(job, params=None, fast=False):
                 if tool is None:
                     raise FeatureError(f"feature {fid}: nothing to extrude (give outer and/or circles)")
                 tool = pl.location * tool
-                if cut:
-                    if solid is None:
-                        raise FeatureError(f"feature {fid}: a cut needs a body before it")
-                    new = solid - tool
-                else:
-                    new = tool if solid is None else solid + tool
+                if f.get("mode") == "intersect":
+                    if f.get("through") and not f.get("symmetric") and not f.get("one_sided"):
+                        raise FeatureError(f"feature {fid}: an intersect through everything has to say symmetric: true, or one_sided: true when what lies behind the sketch goes")
+                    intersect(f, tool, area * depth)
+                    continue
+                if cut and solid is None:
+                    raise FeatureError(f"feature {fid}: a cut needs a body before it")
+                new = boolean([tool], cut)
                 was = volume
                 row = rec(f, new)
                 d = volume - was          # the checks use this, not the rounded row
@@ -1020,6 +1046,9 @@ def build(job, params=None, fast=False):
                     if not row["check_changes_body"]:
                         raise FeatureError(f"feature {fid}: the {t} changed nothing")
                     continue
+                if f.get("mode") == "intersect":
+                    intersect(f, new, x)
+                    continue
                 cut = f.get("mode", "add") == "cut"
                 made[fid] = {"tools": [new], "cut": cut, "volume": x}
                 names.setdefault(fid, {})["tool"] = new
@@ -1027,6 +1056,10 @@ def build(job, params=None, fast=False):
                 continue
             if t == "loft" or _from_sketch(f):
                 tool, want = _sketched(f, sk, P)
+                if f.get("mode") == "intersect":
+                    flush()
+                    intersect(f, tool, want)
+                    continue
                 cut = f.get("mode", "add") == "cut"
                 made[fid] = {"tools": [tool], "cut": cut, "volume": want}
                 names.setdefault(fid, {})["tool"] = tool
@@ -1035,7 +1068,7 @@ def build(job, params=None, fast=False):
             if t in _SOLID:
                 a = _Args(f, P)
                 mode = "cut" if t == "hole_at" else f.get("mode", "add")
-                if pending and pending[0][3] != (mode == "cut"):
+                if pending and (mode == "intersect" or pending[0][3] != (mode == "cut")):
                     flush()
                 try:
                     tool, want, *spare = _SOLID[t](a, solid)
@@ -1046,6 +1079,9 @@ def build(job, params=None, fast=False):
                     tool, want, *spare = _SOLID[t](a, solid)
                 if not fast and abs(tool.volume - want - sum(spare)) > 1e-5 * want + 1e-6:
                     a.fail(f"the {t} came out as {tool.volume:.6g} mm3, not the closed-form {want + sum(spare):.6g}")
+                if mode == "intersect":
+                    intersect(f, tool, want)
+                    continue
                 made[fid] = {"tools": [tool], "cut": mode == "cut", "volume": want, "spare": sum(spare), "overlap": f.get("allow_overlap")}
                 names.setdefault(fid, {})["tool"] = tool
                 if t == "hole_at" and f.get("thread"):
@@ -1069,14 +1105,14 @@ def build(job, params=None, fast=False):
                 if isinstance(f.get("edges"), list):          # edges named from a sketch
                     try:
                         edges = X.named_edges(solid, f["edges"], names)
-                        new = X.dress(solid, t, edges, r)
+                        new, how = M.rounds_ext.named(solid, t, edges, r)
                     except X.ExtError as e:
                         if f.get("optional"):
                             skip(f, f"optional: {e}")
                             continue
                         raise
                     was = volume
-                    row = rec(f, new, {"edges": len(edges), "edge_length_mm": _round(sum(e.length for e in edges))})
+                    row = rec(f, new, {"edges": len(edges), "edge_length_mm": _round(sum(e.length for e in edges)), **how})
                     row["check_removes_material" if volume < was else "check_adds_material"] = True
                     continue
                 spec = _edge_spec(f.get("edges", "vertical"), a.fail)
@@ -1089,11 +1125,11 @@ def build(job, params=None, fast=False):
                     if not edges:
                         a.fail(f"no edge matches {f.get('edges', 'vertical')!r}")
                     try:
-                        new = _body(fillet(edges, r) if t == "fillet" else chamfer(edges, r))
+                        new, how = M.rounds_ext.named(solid, t, edges, r)
                         vol, (signs, want) = new.volume, _blend_volume(xs, r, t)
                         good = new.is_valid and (vol - volume) * (sum(signs) or vol - volume) > 0      # outside edges only lose material, inside edges only gain
                     except Exception as e:      # OpenCascade refuses a radius larger than the geometry allows
-                        raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:80]})")
+                        raise FeatureError(f"feature {fid}: {t} r={r:g} failed ({str(e)[:600]})")
                     if not good:
                         a.fail(f"{t} r={r:g} failed (the result is not a valid changed solid)")
                 except FeatureError as e:
@@ -1101,7 +1137,7 @@ def build(job, params=None, fast=False):
                         skip(f, f"optional: {e}")
                         continue
                     raise
-                row = rec(f, new, {"edges": len(edges)}, vol)
+                row = rec(f, new, {"edges": len(edges), **how}, vol)
                 if want is not None:
                     row["expected_mm3"] = _round(want)
                 row["check_removes_material" if row["delta_mm3"] < 0 else "check_adds_material"] = True
@@ -1143,22 +1179,25 @@ def build(job, params=None, fast=False):
             hist.append({"id": bad["id"], "type": bad.get("type"), "error": str(e)})
             break
     if ok and (solid is None or not (solid.is_valid if valid is None else valid)):
-        ok, err = False, "the history ends without a valid solid"
+        ill = next((h["id"] for h in hist if h.get("valid") is False), None)
+        ok, err = False, "the history ends without a valid solid" + (f": it is broken from feature {ill} on" if ill else "")
     if ok and len(solid.solids()) != 1:
         ok, err = False, f"the history ends with {len(solid.solids())} separate bodies"
+    if fast and not ok and err.startswith("the history ends with"):
+        return build(job, params)          # the quick booleans do not look for surfaces that coincide
     grown = [i for i, h in enumerate(hist) if h["type"] == "extrude" and h["id"] in made and not made[h["id"]]["cut"]]
     if ok and len(grown) > 1:
         for i in grown:
             fid = hist[i]["id"]
             if any(made.get(h["id"], {}).get("cut") for h in hist[i + 1:]):
                 tool = made[fid]["tools"][0]
-                left = solid & tool
-                if sum(s.volume for s in (left.solids() if left else [])) <= 1e-6 * tool.volume:
+                if KX.gone(solid, tool):
                     ok, err = False, f"feature {fid}: nothing of it is left in the finished part, a later cut took all of it"
                     break
     if ok and uneven:
         ok, err = False, f"FeatureError: {uneven[0]}"
-    return {"solid": solid, "history": hist, "params": P, "threads": [{"id": k, **v, "count": len(v["at"])} for k, v in threads.items()], "ok": ok, "error": err}
+    return {"solid": solid, "history": hist, "params": P, "threads": [{"id": k, **v, "count": len(v["at"])} for k, v in threads.items()], "ok": ok, "error": err,
+            "states": [(i, new) for i, _, new in snaps]}
 
 
 def rebuild(job, table):
