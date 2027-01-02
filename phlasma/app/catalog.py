@@ -44,7 +44,7 @@ CATALOG = {
     "spur_gear": {"module": "cad", "title": "Spur gear pair", "noun": ["gear pair", "spur gear", "gear reduction", "gear"], "blurb": "Two meshing gears with real involute teeth.",
                   "example": "A 3 to 1 gear pair for 5 N m at 600 rpm",
                   "inputs": [num("torque_nm", "Torque on the small gear", "N m", 5, 0.1, 500, 0.1, True, hint="The twist on the small gear, which is called the pinion."), num("pinion_rpm", "Speed of the small gear", "rpm", 600, 1, 10000, 10, True, hint="Turns a minute of the small gear."), num("ratio", "Ratio", ": 1", 3, 1, 8, 0.1, True, hint="Turns of the small gear for one turn of the large one."),
-                             num("design_factor", "Safety margin", "x", 3, 1, 6, 0.1, hint="How many times this torque the teeth hold before they stay bent."), choice("material", "Material", "1018_cold_drawn", STEELS)]},
+                             num("design_factor", "Safety margin", "x", 3, 1, 6, 0.1, hint="How many times this torque the teeth, keys and shafts hold before they stay bent. Wear of the tooth faces has a margin of its own."), choice("material", "Material", "1018_cold_drawn", STEELS)]},
     "pressure_vessel": {"module": "cad", "title": "Pressure tube", "noun": ["pressure vessel", "pressure tube", "pressure chamber", "pressure tank", "air tank", "tank"], "blurb": "A tube with two bolted end caps.",
                         "example": "A pressure tube for 1 MPa, 60 mm inside and 150 mm long",
                         "inputs": [num("pressure_mpa", "Pressure", "MPa", 1, 0.05, 30, 0.05, True, hint="1 MPa is 10 bar, or 145 psi."), num("inner_diameter_mm", "Inside diameter", "mm", 60, 10, 300, 1, True), num("length_mm", "Length", "mm", 150, 20, 1000, 5, True),

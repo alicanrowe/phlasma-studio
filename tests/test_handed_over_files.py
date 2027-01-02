@@ -185,7 +185,7 @@ def test_files_are_grouped_by_what_they_are_for():
     v = {"verb": "clamp", "title": "C-clamp", "status": "verified", "parts": [{"id": "frame", "name": "Frame"}],
          "files": [_file(p) for p in ("frame.svg", "frame.pdf", "verify/report/report.html", "buy.csv", "assembly.step", "frame.step", "cut/profile.dxf", "frame.dxf")]}
     got = H.files(v)
-    assert [(f["group"], f["label"]) for f in got] == [("cut", "DXF cutting file"), ("send", "STEP solid"), ("send", "PDF drawing"), ("send", "STEP whole assembly"), ("buy", "CSV shopping list"), ("proof", "HTML check report"), ("more", "SVG drawing"), ("more", "DXF drawing")]
+    assert [(f["group"], f["label"]) for f in got] == [("cut", "DXF cutting file"), ("send", "STEP solid"), ("send", "PDF drawing"), ("send", "STEP made parts in place"), ("buy", "CSV shopping list"), ("proof", "HTML check report"), ("more", "SVG drawing"), ("more", "DXF drawing")]
     assert len({f["save_as"] for f in got}) == len(got) and set(H.FOLDER) == set(H.GROUPS)
     assert {f["group"] for f in H.files({**v, "status": "failed"})} == {"proof", "more"}          # nothing to cut, send or buy
 
@@ -326,3 +326,11 @@ def test_a_cutting_file_can_be_looked_at(tmp_path):
     assert svg.startswith("<svg") and 'viewBox="0 0 112.000 62.000"' in svg
     (tmp_path / "bad.dxf").write_text("nothing")
     assert H.seen(str(tmp_path / "bad.dxf")) is None and H.seen(str(tmp_path / "x.step")) is None
+
+
+def test_a_cutting_file_says_which_holes_it_leaves_out():
+    from phlasma.app import handover
+    say = lambda *todo, verb="make": handover._lacks({"verb": verb, "todo": list(todo)}, "Plate")
+    assert say("If you saw the outline by hand, drill 4 holes 5 mm across, right through.") == ""
+    assert say("Drill 1 hole 12 mm across, 5 mm deep.").startswith("One hole isn") and say("Drill 2 holes 5 mm, 6 mm deep, and tap them M6.").startswith("2 holes aren")
+    assert say(verb="clamp").startswith("The holes aren")

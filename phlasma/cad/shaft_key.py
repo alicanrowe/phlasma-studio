@@ -79,12 +79,28 @@ def shaft_key(job, out, log, **opts):
     try:
         from build123d import Box
         from . import deliver as DL
-        DL.step(Box(L, b, h), os.path.join(out, "key.step"), "Key")
+        solid = Box(L, b, h)
+        DL.step(solid, os.path.join(out, "key.step"), "Key")
         files = {"key_step": os.path.join(out, "key.step")}
     except Exception as e:
         log("step_failed", error=str(e)[:120])
     summary = {"requirements": req, "key_width_mm": b, "key_height_mm": h, "key_length_mm": L, "shear_mpa": tau, "crushing_mpa": sig, "weakest_part": weak,
                "record_status": ver["metrics"]["record_status"], "verified": ver["checks"]["no_requirement_failed"]["pass"] and ver["checks"]["sealed_and_accepted"]["pass"]}
+    from .part_sheets import KEY_T1, key_sheet, seat_tolerances
+    from .spur_gear import KEY_T2
+    summary.update(shaft_seat_depth_mm=KEY_T1[b], hub_seat_depth_mm=KEY_T2[b])
     json.dump(summary, open(os.path.join(out, "shaft_key.json"), "w"), indent=1, default=float)
+    try:
+        key_sheet(summary, out, solid)
+        files["key_drawing"] = os.path.join(out, "key.svg")
+    except Exception as e:  # noqa: BLE001 - a sheet that fails is reported, the key stands
+        log("drawing_failed", part="key", error=str(e)[:200])
+    from . import deliver as DL
+    shaft_t, hub_t, over = seat_tolerances(b)
+    lim = lambda q: f"{q[1]:+.3f} / {q[0]:+.3f} mm".replace("+0.000", "0")
+    # key steel is sold in 1 m bars to DIN 6880, usually C45 (bossard.com, 6880 series; zoro.com, 8 x 7 x 1000 mm; read 2 Jan 2027)
+    files.update(DL.lists(out, [DL.item("Key steel, bright", 1, f"{b} x {h} mm, DIN 6880, a piece at least {L} mm long", f"Sold in 1 m bars. A ready-made key, DIN 6885 form B, {b} x {h} x {L} mm, does the same job. The check counts on a metal that gives way at {mk['sy']:g} MPa or more: ask for the figure.")],
+                          [f"Saw the key steel to {L} mm and file the ends square.", f"Cut the seat in the shaft {b} mm wide ({lim(shaft_t)}) and {KEY_T1[b]:g} mm deep, {L} mm long. Measured over the shaft, {d - KEY_T1[b]:g} mm is left.",
+                           f"Cut the seat in the hub {b} mm wide ({lim(hub_t)}) and {KEY_T2[b]:g} mm deep, right through: {d + KEY_T2[b]:g} mm across the bore and the seat.", f"Both seats may be up to {over:g} mm deeper, never shallower.", "Keep the hub from sliding along the shaft with a set screw or a collar. That is not checked."]))
     return {"outputs": {"summary": os.path.join(out, "shaft_key.json"), **files, **{f"verify_{k}": v for k, v in ver["outputs"].items()}},
             "checks": ver["checks"], "metrics": {"key": f"{b}x{h}x{L}", "verified": summary["verified"]}}

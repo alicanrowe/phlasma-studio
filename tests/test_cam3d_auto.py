@@ -160,7 +160,7 @@ def test_a_long_bar_is_shared_between_its_ends_and_gets_a_cutter_that_is_long_en
 @pytest.fixture(scope="module")
 def sharp(tmp_path_factory):
     t = tmp_path_factory.mktemp("sharp")
-    return A.solve(save(pocket(0, 0.7), t), str(t / "out"), crib=[t for t in A.default_crib() if 2 <= t["d"] <= 6], stock=SAWN, rounds=1)
+    return A.solve(save(pocket(0, 0.7), t), str(t / "out"), crib=[t for t in A.default_crib() if 2 <= t["d"] <= 6], stock=SAWN, rounds=1, trial=True)            # cut all the same, so that the judge has its say
 
 
 def test_round_pocket_passes(tmp_path):
@@ -246,3 +246,63 @@ def test_verb_writes_code_plan_and_report_and_an_impossible_part_is_not_ok(tmp_p
     for job in ({"mesh": "good.stl", "ops": []}, {}, {"mesh": "good.stl", "controller": "x"}, {"mesh": "none.stl"}, {"mesh": "good.stl", "crib": [{"d": 1.0, "kind": "ball"}]}):
         with pytest.raises(BadJob):
             verbs.VERBS["cam3d_auto"]({"_dir": str(tmp_path), **job}, str(tmp_path / "c"), log)
+
+
+def test_a_square_pocket_is_refused_before_any_program_is_tried(tmp_path):
+    """a sharp upright inside corner settles it in seconds; a pocket with room for a cutter, and a step a flat end mill makes, do not"""
+    import trimesh
+    from phlasma.cad import cam3d_auto as A
+    b = trimesh.creation.box
+    at = lambda m, *v: m.apply_translation(v)  # noqa: E731
+    square = trimesh.boolean.difference([b((40, 30, 12)), at(b((20, 12, 8)), 0, 0, 6)], engine="manifold")
+    step = trimesh.boolean.difference([b((40, 30, 12)), at(b((20, 40, 8)), 15, 0, 6)], engine="manifold")
+    for m, n in ((square, 4), (step, 0)):
+        f = str(tmp_path / "p.stl")
+        m.export(f)
+        c = A.corner_proofs(A.make_plan(f))
+        assert len(c) == n and all(x["cause"] == "sharp_internal_corner" and abs(abs(x["at"][0]) - 10) < 0.1 and abs(abs(x["at"][1]) - 6) < 0.1 for x in c)
+    square.export(f)
+    r = A.solve(f, str(tmp_path / "o"))
+    assert r["result"] == "impossible" and r["report"] is None
+
+
+def test_flat_cutters_go_round_the_walls_where_a_ball_left_strips(tmp_path):
+    """a thin plate with a window and a countersink: the ball that the countersink asks for left strips on every wall, and four repairs did not get them all"""
+    from build123d import Box, BuildPart, CounterSinkHole, Locations, Mode, export_step, fillet, Axis
+    with BuildPart() as b:
+        Box(30, 24, 1.6)
+        with Locations((5, 0, 0)):
+            Box(12, 12, 4, mode=Mode.SUBTRACT)
+        fillet(b.edges().filter_by(Axis.Z).filter_by(lambda e: abs(e.center().Y) < 7), 1.6)
+        with Locations((-8, 0, 0.8)):
+            CounterSinkHole(2.25, 4.0, counter_sink_angle=82)
+    export_step(b.part, str(tmp_path / "p.step"))
+    from phlasma.cad.howto import crib_for
+    r = A.solve(str(tmp_path / "p.step"), str(tmp_path), crib=crib_for("brass")[0] if crib_for("brass") else None)
+    assert r["result"] == "pass" and len(r["rounds"]) <= 3
+    print(r["rounds"], [[(o["op"], o["tool"]) for o in s["ops"]] for s in r["job"]["setups"]])
+
+
+@pytest.mark.parametrize("inside_round", [0, 2])
+def test_raw_block_past_the_end_is_cut_off_last(tmp_path, inside_round):
+    """a little handle: holes into its feet ask for the side, its rounded far corners for the top. What stood below the part outside its outline was nobody's.
+    With a round where the wall runs into the floor, flat cutters left a 0.09 mm ridge beside it, however often they came back: a ball has to go there"""
+    from build123d import Axis, Box, BuildPart, Cylinder, Locations, Mode, export_step, fillet
+    with BuildPart() as b:
+        Box(14, 30, 7)
+        with Locations((-3, 0, 0)):
+            Box(9, 20, 7, mode=Mode.SUBTRACT)
+        up = b.edges().filter_by(Axis.Z)
+        fillet(up.filter_by(lambda e: e.center().X > 6.9), 3)
+        if inside_round:
+            fillet(up.filter_by(lambda e: 1 < e.center().X < 2), inside_round)
+        with Locations(*[(-5, y, 0) for y in (-12.5, 12.5)]):
+            Cylinder(1.0, 4.1, rotation=(0, 90, 0), mode=Mode.SUBTRACT)
+    export_step(b.part, str(tmp_path / "p.step"))
+    r = A.solve(str(tmp_path / "p.step"), str(tmp_path))
+    print(r["rounds"], [(s["up"], s["floor_mm"]) for s in r["job"]["setups"]])
+    assert r["result"] == "pass", A.explain(r)
+
+
+def test_repairs_of_an_upright_wall_take_a_flat_cutter_a_few_levels():
+    assert A._deep({"d": 6.0, "flute_len": 20.0}) == 6.0 and A._deep({"d": 2.0, "flute_len": 1.5}) == 1.2

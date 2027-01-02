@@ -28,7 +28,7 @@ export class Dims {
     }).sort((a, b) => a.pr - b.pr);
     this.sized = false;
   }
-  size() { if (!this.sized) { for (const it of this.items) { it.w = it.lab.offsetWidth; it.hh = it.lab.offsetHeight; } this.sized = this.items.every((it) => it.w); } }
+  size() { const now = `${innerWidth}|${document.fonts?.status}`; if (now !== this.sizedAt) { this.sizedAt = now; this.sized = false; } if (!this.sized) { for (const it of this.items) { it.w = it.lab.offsetWidth; it.hh = it.lab.offsetHeight; } this.sized = this.items.every((it) => it.w); } }
   light(keys) { for (const it of this.items) { const on = !!it.d.input && keys.has(it.d.input); it.lab.classList.toggle('lit', on); it.g.classList.toggle('lit', on); } }
   /** the size is seen so nearly end on, or lies so wholly behind the cloth, that a line for it would mislead */
   lost(it, v, g) {
@@ -64,7 +64,9 @@ export class Dims {
   hide(x) { this.visible = !x; this.svg.style.display = this.box.style.display = x ? 'none' : ''; }
 
   /** a size that is being typed shows on the part at once, before the new shape is drawn */
-  typed(key, value) { for (const it of this.items) if (it.d.input === key) { const q = this.fmt?.({ ...it.d, value }) || { value, unit: it.d.unit }, b = it.lab.querySelector('b'); b.textContent = `${it.d.kind === 'diameter' ? '\u2300\u2009' : ''}${num(q.value)}${q.unit === 'deg' || q.unit === '\u00b0' ? '\u00b0' : `\u2009${q.unit}`}`; this.sized = false; } }
+  typed(key, value) { for (const it of this.items) if (it.d.input === key) { const q = this.fmt?.({ ...it.d, value }) || { value, unit: it.d.unit }, b = it.lab.querySelector('b'); this.stretch(it.d, value); b.textContent = `${it.d.kind === 'diameter' ? '\u2300\u2009' : ''}${num(q.value)}${q.unit === 'deg' || q.unit === '\u00b0' ? '\u00b0' : `\u2009${q.unit}`}`; this.sized = false; } }
+  /** the line between two holes opens or closes with the number, about its own middle */
+  stretch(d, v) { if (!/_d[xy]$/.test(d.id) || d.path || !(v > 0)) return; d.ends ||= [d.a, d.b, d.value]; const [a, b, was] = d.ends, k = v / was; d.a = a.map((x, i) => (x + b[i]) / 2 + ((x - b[i]) / 2) * k); d.b = b.map((x, i) => (x + a[i]) / 2 + ((x - a[i]) / 2) * k); }
   /** measured lines that run side by side keep a clear distance: the outer one steps further out */
   tiers(G) {
     const L = G.filter((g) => g.off && !g.pin && !g.cloth && g.len > 30), least = 30, out = (g) => { const x = g.m[0] - (g.a[0] + g.b[0]) / 2, y = g.m[1] - (g.a[1] + g.b[1]) / 2, l = Math.hypot(x, y) || 1; return [x / l, y / l, l]; }; L.sort((p, q) => p.len - q.len); // the shorter one stands nearer the part

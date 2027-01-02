@@ -21,42 +21,54 @@ class Sheet {
   }
   zoom(on, e) { const b = this.paper, r = this.img.getBoundingClientRect(), u = e?.clientX ? (e.clientX - r.left) / r.width : 0.5, v = e?.clientY ? (e.clientY - r.top) / r.height : 0.5; this.big = on; b.classList.toggle('big', on); b.setAttribute('aria-label', on ? 'Show the whole sheet' : 'Look closer'); if (on) { b.scrollLeft = u * b.scrollWidth - b.clientWidth / 2; b.scrollTop = v * b.scrollHeight - b.clientHeight / 2; } }
   show(n) {
-    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}`;
+    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}${f.says ? ` ${f.says}` : ''}`;
     Object.assign(this.save, { href: url, download: f.save_as || f.name }); this.save.textContent = `Save the ${k.ext}`; this.paper.hidden = false; this.no.hidden = true; this.img.src = src; this.img.alt = `${this.h1.textContent}, ${k.name}`; this.turn.hidden = l.length < 2; this.at.textContent = `${this.n + 1} of ${l.length}`; this.zoom(false);
   }
   open(list, f) { this.list = list; this.show(list.findIndex((x) => x.f === f)); this.d.showModal(); this.save.focus(); }
 }
 
-export class Files {
-  constructor() {
-    this.body = h('div', { class: 'dlg-body', onscroll: () => this.edge() }); this.top = h('h1', { id: 'files-t', text: 'Files for this part' });
-    const d = this.d = h('dialog', { id: 'files', class: 'dlg', closedby: 'any', 'aria-labelledby': 'files-t' }, h('div', { class: 'dlg-head' }, this.top, h('form', { method: 'dialog' }, h('button', { class: 'quiet', text: 'Close' }))), this.body);
+let sheet;
+/** the files of one run as a person meets them: each opens large when it can be looked at, and is saved at once when it can't. list: all of them, because a cutting file's picture may be another one. white: cutting files are drawn by the server, as on paper, whatever else lies beside them */
+export function shelf(id, list, white = false) {
+  const url = (f) => `${api.file(id, f.path)}?download`, have = new Set(list.map((f) => f.path)),
+    /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
+    src = (f) => { const cut = white && f.path.replace(/\.svg$/, '.dxf'); if (cut && /\.dxf$/.test(cut) && have.has(cut)) return `${api.file(id, cut)}?sheet`; const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(id, twin) : /\.dxf$/.test(f.path) ? `${api.file(id, f.path)}?sheet` : ''; }, look = (f) => { const l = list.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (sheet ||= new Sheet()).open(l, f); },
+    link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
+  /** one file on a line of its own: what it is, then how big */
+  const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
+  return { link, row };
+}
+
+/** a window over the page: a heading, Close, and a body that fades where there is more to see */
+export class Pane {
+  constructor(id, title) {
+    this.body = h('div', { class: 'dlg-body', onscroll: () => this.edge() }); this.top = h('h1', { id: `${id}-t`, text: title });
+    const d = this.d = h('dialog', { id, class: 'dlg', closedby: 'any', 'aria-labelledby': `${id}-t` }, h('div', { class: 'dlg-head' }, this.top, h('form', { method: 'dialog' }, h('button', { class: 'quiet', text: 'Close' }))), this.body);
     if (!('closedBy' in HTMLDialogElement.prototype)) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
     document.body.append(d);
   }
   edge() { this.body.classList.toggle('more', this.body.scrollHeight - this.body.clientHeight - this.body.scrollTop > 6); }
-  open(view, saved = false) {
+}
+
+export class Files extends Pane {
+  constructor() { super('files', 'Files for this part'); }
+  open(view, saved = false, extra = 0) {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
-    const url = (f) => `${api.file(view.id, f.path)}?download`, have = new Set(view.files.map((f) => f.path)),
-      /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
-      src = (f) => { const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(view.id, twin) : /\.dxf$/.test(f.path) ? `${api.file(view.id, f.path)}?sheet` : ''; }, look = (f) => { const list = view.files.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (this.sheet ||= new Sheet()).open(list, f); },
-      link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
-    /** one file on a line of its own: what it is, then how big */
-    const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
+    const { link, row } = shelf(view.id, view.files);
     /** one part on a line, with its files side by side */
     const byPart = (list) => { const m = new Map(); for (const f of list) m.set(f.part, [...(m.get(f.part) || []), f]); return h('ul', { class: 'f-rows' }, [...m].map(([p, l]) => h('li', {}, h('span', { class: 'f-name', text: p }), h('span', { class: 'f-kinds' }, l.map((f) => link(f, [kindOf(f).ext, h('span', { class: 'sr', text: `, ${p}, ${kindOf(f).name}` })], 'f-kind')))))); };
     const sec = (title, say, body) => h('section', {}, h('h2', { text: title }), say ? h('p', { class: 'f-say', text: say }) : null, body), cut = take('cut'), send = take('send'), print = take('print'), more = take('more'), proof = take('proof'), made = [];
-    if (cut.length) made.push(sec('Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : 'The outline at full size, for a laser, waterjet or router.', byPart(cut)));
+    if (cut.length) made.push(sec('Cut it', cloth ? 'Every piece at full size, for a laser or knife cutter.' : [cut[0].about?.includes('board') ? 'The outline at full size, as a pattern to saw along.' : 'The outline at full size, for a laser, waterjet or router.', ...new Set(cut.map((f) => f.lacks).filter(Boolean))].join(' '), byPart(cut)));
     if (print.length) made.push(sec(cloth ? 'Print it at home' : 'Print it', '', h('ul', { class: 'files' }, print.map(row))));
     if (send.length) made.push(sec('Send it to a shop', [send.some((f) => kindOf(f).ext === 'STEP') && 'STEP is the 3D solid a machine works from.', send.some((f) => kindOf(f).ext === 'PDF') && 'PDF is the drawing with its sizes.'].filter(Boolean).join(' '), byPart(send)));
     const shop = h('section', { hidden: !buy.length }, h('div', { class: 'f-head' }, h('h2', { text: 'Buy' }), ...buy.filter((f) => /csv$/.test(f.path)).slice(0, 1).map((f) => link(f, ['Save the list', h('span', { class: 'sr', text: ' as a spreadsheet' })], 'link'))), h('ul', { class: 'buy' }));
     const todo = (Array.isArray(view.todo) ? view.todo : []).map(regroup), left = todo.length ? todo : (regroup(view.context_note).match(/[^.]+\.(?=\s|$)/g) || []).map((x) => x.trim());
-    this.top.textContent = bad ? 'Files from a version that fails' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
+    this.top.textContent = bad ? 'Files from a version that fails' : cloth ? 'Files for this garment' : 'Files for this part'; const pic = h('span', { class: 'f-pic' });
     this.body.replaceChildren(...[
-      h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check. Look at these files, but don’t make the part from them.') : null, h('a', { class: 'solid', href: api.zip(view.id), download: '', autofocus: true, text: 'Save them all' }), h('p', { class: 'f-say', text: `${plural(view.files.length, 'file')} in one folder, sorted as below.` }))),
+      h('div', { class: 'f-top' }, pic, h('div', {}, bad ? h('p', { class: 'warn' }, mark('fail'), 'It fails a check, so don’t make it from these.') : null, h('a', { class: bad ? 'line' : 'solid', href: api.zip(view.id), download: '', autofocus: true, text: bad ? 'Save them to look at' : 'Save them all' }), h('p', { class: 'f-say', text: `${plural((view.packed || view.files.length) + extra, 'file')} in one folder${bad ? '. There is no cutting file in it, and nothing for a shop.' : extra || view.howto?.files?.length ? ', with the ones from “How to make it”.' : ', sorted as below.'}` }))),
       ...made, shop,
-      left.length ? sec(todo.length ? 'Do by hand' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
-      proof.length ? sec('Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
+      left.length && !bad ? sec(todo.length ? 'Do by hand' : 'Before you make it', '', h(todo.length ? 'ol' : 'ul', { class: 'todo' }, left.map((x) => h('li', { text: x })))) : null,
+      proof.length ? sec(bad ? 'What fails, and why' : 'Keep with it', '', h('ul', { class: 'files' }, proof.map(row))) : null,
       more.length ? h('details', { class: 'working f-more' }, h('summary', { text: 'More formats' }), h('p', { class: 'f-say', text: 'The same things again, for other programs.' }), byPart(more), h('p', { class: 'f-say' }, 'To run this again from the command line or an AI agent, ', h('a', { class: 'link', href: api.jobFile(view.id), download: '', text: 'save the inputs' }), '.')) : null].filter(Boolean));
     this.body.querySelector('.f-more')?.addEventListener('toggle', () => this.edge());
     this.d.showModal(); this.body.scrollTop = 0; this.edge();
@@ -116,7 +128,7 @@ export class Wall {
   apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
-    const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show && top.verb !== 'make') pic.style.setProperty('--ph', `url(/img/${top.verb}.webp)`); if (show) this.see.observe(pic);
+    const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show) this.see.observe(pic);
     const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: this.title(top) }), this.apart(l, top, twin) ? h('span', { class: 'card-apart', text: this.apart(l, top, twin) }) : null,
       h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), WORD[top.status] || top.status, h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
     if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: l.length === 2 ? 'Both versions' : `All ${count(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `${l.indexOf(r) + 1}` }), ` ${versionName(r)}${versionFrom(l, r) ? `, ${versionFrom(l, r)}` : ''}`)))))); li.append(d); }

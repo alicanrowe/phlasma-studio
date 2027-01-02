@@ -36,3 +36,18 @@ def test_dome_height_field():
     X, Y = np.meshgrid(hf.xc, hf.yc)
     want = np.maximum(np.sqrt(np.maximum(900 - X ** 2 - Y ** 2, 0)) - 20, 0)
     assert np.abs(hf.z - want).max() < 0.15 and np.abs(hf.z - want)[np.hypot(X, Y) < 20].max() < 2e-3
+
+
+@pytest.mark.parametrize("r, px", [(3.0, 0.25), (8.0, 0.25), (1.0, 0.1), (5.0, 0.3)])
+def test_the_quick_way_over_a_flat_cutter_gives_the_same_numbers(r, px):
+    from phlasma.cad import cam3d_core as K
+    h = np.random.default_rng(3).normal(size=(70, 53)) * 5
+    n = int(np.ceil(r / px))
+    di, dj = np.meshgrid(np.arange(-n, n + 1), np.arange(-n, n + 1))
+    m = np.hypot(di, dj) * px <= r + 1e-9
+    di, dj = di[m].astype(np.int64), dj[m].astype(np.int64)
+    a, b = np.empty_like(h), np.empty_like(h)
+    for dz in (np.zeros(len(di)), np.full(len(di), 0.3)):
+        K._dilate(h, di, dj, dz, a)
+        K._dilate_any(h, di, dj, dz, b)
+        assert (a == b).all()

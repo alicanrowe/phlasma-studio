@@ -10,6 +10,7 @@ import math
 
 from . import _shared as SH
 from ..schema import turn
+from ..timber import END, HEAD
 from ._shared import No
 
 AX = "xyz"
@@ -565,6 +566,8 @@ class Face:
         if self.blind:
             self.tneed = self.blind + p.tmin
         self.need = max(SH.edge_min(self.d, sc, p.tmin), self.head / 2, D / 2 + p.tmin if D else 0.0)
+        if i.get("wood_screw"):          # a wood screw near the end of a board splits it
+            self.head, self.need = _f(HEAD * self.d + 2 * CLR), UP(END * self.d, 0.5)
         self.hard = max(self.d, D) / 2 + p.tmin          # the least that leaves a wall: used along an axis whose stated size is too tight for the usual distance (the judge holds the edge rule)
 
     def _pad(self):
@@ -810,7 +813,7 @@ def family(name, variants):
         return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
-        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process")}, sort_keys=True))
+        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain")}, sort_keys=True))
 
     def match(spec):
         out, why = go(spec)

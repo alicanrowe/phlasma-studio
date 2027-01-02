@@ -174,8 +174,12 @@ def stock_move(ok, now, hi):
     return [v for side in ([t for t in PLATE if now < t <= hi], [t for t in reversed(PLATE) if t < now]) for v in [next((_tidy(t) for t in side if ok(t)), None)] if v is not None]
 
 
+def _g(v):
+    return f"{v:.6g}"
+
+
 def _text(label, unit, old, new):
-    return f"{label} from {old:g} to {new:g}" + (f" {unit}" if unit not in ("", "x", ": 1") else "")
+    return f"{label} from {_g(old)} to {_g(new)}" + (f" {unit}" if unit not in ("", "x", ": 1") else "")
 
 
 def _held(job, known):
@@ -187,7 +191,7 @@ def merged(job, change):
     return {k: v for k, v in {**job, **change}.items() if v is not None}
 
 
-def candidates(verb, job, q, stated=None):
+def candidates(verb, job, q, stated=None, unit=None):
     """yield every single change that works: {text, set, change, far}; `change` is how much of the request it gives up (0 when nothing that was asked for moves),
     `far` is true for a number that would have to more than double or halve. `q.none` collects the inputs that were tried and cure nothing."""
     asked = set(job) if stated is None else set(stated)
@@ -213,7 +217,11 @@ def candidates(verb, job, q, stated=None):
                 q.none.append(k)
     numbers = [(k, spec[k]["label"], spec[k]["unit"], float(job[k]), spec[k]["min"], spec[k]["max"], spec[k]["step"], ways, lambda v: v) for k, ways in HELPS.get(verb, {}).items() if isinstance(job.get(k), (int, float))]
     numbers += [(k, names[k], "mm", float(job[k][0]), 0.5, 4 * float(job[k][0]), 0.5, BOTH, lambda v: [v, v]) for k in held]
-    for k, label, unit, now, lo, hi, step, ways, wrap in numbers:
+    for k, label, base, now, lo, hi, step, ways, wrap in numbers:
+        if base == "mm" and units.pick(unit, base, k) == "in":          # a size on the tape the person reads: sixteenths of an inch
+            step = 25.4 / 16 if step <= 2 else 25.4 / 4
+        elif base == "N" and units.pick(unit, base, k) == "lb":          # and whole fives or tens of pounds
+            step = units.LBF * (1 if step < 10 else 5 if step < 50 else 10)
         moves, most = [], FAR if k in asked else UNASKED
         for room in (True, False):          # a cure that only just passes is offered only when none near the request has room to spare
             def ok(x):
@@ -227,7 +235,7 @@ def candidates(verb, job, q, stated=None):
         for v in moves:
             size = round(abs(v - now) / abs(now), 4) if now else 1.0
             far = k not in held and bool(now) and not 1 / most <= v / now <= most
-            yield {"text": _text(label, unit, now, v), "set": {k: wrap(v)}, "change": size if k in asked and k not in held else round(size / 2, 4), "far": far, **({} if room else {"tight": True})}
+            yield {"text": _text(label, base, now, v), "set": {k: wrap(v)}, "change": size if k in asked and k not in held else round(size / 2, 4), "far": far, **({} if room else {"tight": True})}
 
 
 def _label(key):
@@ -268,7 +276,7 @@ def _reach(app, fixes):
             C.pick_screw(most, T, fatigue_force_n=most, opening_mm=float(job["opening_mm"]))
         except BadJob:
             continue
-        return f"{num(T)} N m on the handle just reaches {num(most)} N, with nothing to spare. {num(less)} N keeps about a tenth in hand." if 1.02 < most / less < 1.3 else ""
+        return f"{num(T)} N m on the handle just reaches {num(most)} N, with nothing to spare. {num(less) if less == int(less) else less} N keeps about a tenth in hand." if 1.02 < most / less < 1.3 else ""
     return ""
 
 
@@ -289,7 +297,7 @@ def _told_apart(fixes):
         if k in HELD and isinstance(x, list):
             if k in got and abs(got[k] - x[0]) <= 1.0:
                 continue
-            f = {**f, "text": f"Keep the {HELD[k].lower()} fixed, at {x[0]:g} mm"}
+            f = {**f, "text": f"Keep the {HELD[k].lower()} fixed, at {_g(x[0])} mm"}
         out.append(f)
     return out
 
@@ -308,7 +316,7 @@ def _full(app, root, fix):
     from ..core.jobs import run_verb
     from . import sims, view
     job = merged(app["job"], fix["set"])
-    rid, new = runs.new_run(app["module"], app["verb"], job, origin="fix", parent=app["id"], request=app.get("request"), stated=app.get("stated", []), why=app.get("why", {}), title=app.get("title"))
+    rid, new = runs.new_run(app["module"], app["verb"], job, origin="fix", parent=app["id"], request=app.get("request"), stated=app.get("stated", []), why=app.get("why", {}), title=app.get("title"), **({"units": app["units"]} if app.get("units") else {}))
     runs.set_state(new, state="running", started=time.time())
     run = run_verb(app["module"], app["verb"], verbs(app["module"])[app["verb"]], {**job, "_dir": new}, os.path.join(new, "out"), echo=False)
     v = view.write(new, simulate=True)
@@ -333,7 +341,7 @@ def search(root):
     save("searching")
     if app["verb"] == "make":          # the run itself tried changes that cure it, each through the full check
         from . import make_view
-        got, note = make_view.cures(root, app["job"])
+        got, note = make_view.cures(root, app["job"], units.of_run(app))
         found += [{"result": "buildable", "run": None, **f} for f in got]
         note = note if found or note else "No single change that was tried cures this."
         save("done")
@@ -348,7 +356,7 @@ def search(root):
             if q.works(job):
                 note = "What failed here only shows in a full run, so there was no quick way to search for a fix."
             else:
-                for c in candidates(app["verb"], job, q, app.get("stated") or None):
+                for c in candidates(app["verb"], job, q, app.get("stated") or None, units.of_run(app)):
                     if c["far"]:
                         far.append(c)
                         continue
@@ -381,7 +389,7 @@ def search(root):
         note = f"No single change cures this. {tried} designs were tried, and safety margins were left alone."
         if far:
             note = f"It would take a big change: {' or '.join(c['text'][:1].lower() + c['text'][1:] for c in far[:2])}. That is another part, so it isn't offered here."
-    note = f"{note} {_reach(app, found)}".strip()
+    note = f"{note} {units.say(_reach(app, found), units.of_run(app))}".strip()
     save("done")
     return 0
 

@@ -23,6 +23,10 @@ def build(cand, params):
     return r["solid"]
 
 
+def _grams(g):
+    return f"{g:.3g} g" if g < 999.5 else f"{g / 1000:.3g} kg" if g < 99950 else f"{g / 1000:.0f} kg"
+
+
 def _slug(name):
     s = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(name or "part")).strip("-").lower()
     return s[:60] or "part"
@@ -177,14 +181,15 @@ def write_all(spec, cand, params, fin, out, log):
         q = WS.look(solid, spec, made, fin["mass_g"], th, flat)
         got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q)
         tapped, tol = WS.callouts(spec, solid, q)
+        gdt = WS.datums(solid, spec, made, q, tol)
         say = WS.note(spec, q)
         for t in th:          # a thread the holes themselves can't tell is said in words
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
         for t in spec.get("outside_threads") or []:
             say += f" Cut thread {t['thread']} on the {t['major_mm']:g} mm round."
-        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {fin['mass_g']:.3g} g."}
-        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None, main=WS.view(solid, spec, q))
+        meta = {**({"grain": spec["grain"]} if spec.get("grain") else {}), "part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {_grams(fin['mass_g'])}."}
+        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt=gdt, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = SC.check(solid, p(".drawing.svg")), []
         shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")

@@ -279,12 +279,17 @@
   },
   {
    "text": "walnut plate 300 x 120 x 20 mm with two 8 mm holes 200 mm apart",
-   "expect": "ask",
-   "holds": [],
+   "expect": "made",
+   "holds": [
+    300,
+    120,
+    20,
+    8,
+    200
+   ],
    "left_out": [],
-   "about": [
-    "walnut"
-   ]
+   "about": [],
+   "material": "walnut"
   },
   {
    "text": "solid oak bracket 6 in deep, 2 in wide, carries 30 lb, three #8 wood screws",
