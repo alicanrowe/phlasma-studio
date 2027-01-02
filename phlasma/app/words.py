@@ -266,7 +266,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
         c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = f"{c['value_text']}, needs {c['limit_text'].removeprefix('at least ')}" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = f"{c['value_text']}, needs {c['limit_text'].removeprefix('at least ')}".replace(" x t,", "\u00d7 thickness,").replace(" x t", "\u00d7") if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -350,7 +350,9 @@ def closest(checks, verb=None, job=None):
         return None
     r, c = min(near, key=lambda q: q[0])
     if r >= 2:
-        every = "every check of strength" if any(q["name"] in ("Key fits in the hub", "Fits the hole") and q["status"] == "pass" for q in checks) else "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
+        if any(q["name"] in ("Key fits in the hub", "Fits the hole") and q["status"] == "pass" for q in checks):          # the fit stands right below, with less to spare
+            return {"id": c["id"], "text": "Every check of strength has at least twice what's needed.", "tight": False, "more": None}
+        every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
     aside = ", rules of thumb aside" if any(q.get("rule") and q["status"] == "pass" and (room(q) or 9) < r for q in checks) else ""          # one of those stands below with less to spare
     err = figure_error(checks) if c["name"].startswith("Holds the load") else 0.0
