@@ -134,11 +134,32 @@ def _mid_nodes(ngm, tets):
     return np.vstack(ij), np.vstack(xyz)
 
 
+def _filled(path, maxh, grading):
+    """tets inside a closed surface mesh: an npz file with V, T and the group of each triangle. The corners of the surface keep their numbers"""
+    from netgen.meshing import FaceDescriptor, Mesh
+    with np.load(path) as z:
+        V, T, face = z["V"], z["T"], z["face"]
+    ngm = Mesh()
+    ngm.dim = 3
+    for i in range(int(face.max()) + 1):
+        ngm.Add(FaceDescriptor(surfnr=i + 1, domin=1, bc=i + 1))
+    ngm.AddPoints(V)
+    for i in np.unique(face):
+        ngm.AddElements(dim=2, index=int(i) + 1, data=T[face == i].astype(np.int32), base=0)
+    ngm.GenerateVolumeMesh(maxh=float(maxh), grading=float(grading))
+    p, t, f, fid = _netgen_mesh_to_arrays(ngm)
+    if len(t) == 0 or len(f) != len(T) or not np.array_equal(p[:len(V)], V):
+        raise ValueError("solid_fea: the mesher could not fill the surface")
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid}
+
+
 def _mesh_here(src, maxh, grading, curvature=None, local=(), mid=False):
     """mesh a CAD file path, a primitive (see _primitive, and slab) or a netgen.occ shape in THIS process. local = [(x, y, z, h)]. Returns arrays only, so that they fit
     in an npz file: points, tets, faces, face_ids; with `mid` also mid_edges, mid_points, solids, cad_volume (CAD only); for a slab plane_points and plane_tris."""
     from netgen.meshing import MeshingParameters
     from netgen.occ import OCCGeometry
+    if isinstance(src, dict) and "surface" in src:
+        return _filled(src["surface"], maxh, grading)
     slab, cad = isinstance(src, dict) and "slab" in src, True
     if slab:
         geo = OCCGeometry(_slab_face(src["slab"]), dim=2)
@@ -640,7 +661,7 @@ RIM_HOT, RIM_FINER = 0.5, 0.5  # MY CHOICE: where the rim of a support carries o
 MAX_RIM_SHARE = 0.15       # MY CHOICE: of the volume of the first mesh, in elements at the rim of a support; at 0.25 to 0.8 a short stub read its root stress 27 to 52 % low
 MAX_MESHES, MAX_ADAPT_DOFS = 5, 100000  # MY CHOICE: a third mesh when the peak has not settled, unless the second is this big already; two more, finer at the peak only, to earn the smaller error band
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "material_kind", "E_mpa", "nu", "yield_mpa", "fixes", "loads", "min_factor_of_safety", "stress_error_band", "max_mesh_change",
-         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "stl_flats_are_real", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 def _judged_stress(M, S, kind):
@@ -698,7 +719,7 @@ def _check(spec, base):
     low = band if "stress_error_band" in spec else SC.STRESS_BAND_FACETS_SETTLED if stl else SC.STRESS_BAND_SETTLED
     radius = number("corner_radius_mm", CORNER_RADIUS_MM, 0.01)
     grading = number("grading", 0.3, 0.01, 1.0)
-    flags = {k: SC.flag(spec, k, where="solid_fea") for k in ("symmetry", "bonded", "deep_support")}
+    flags = {k: SC.flag(spec, k, where="solid_fea") for k in ("symmetry", "bonded", "deep_support", "stl_flats_are_real")}
     kind = spec.get("material_kind", "ductile" if spec.get("material") else None)
     if kind not in (None, "ductile", "brittle"):
         raise BadJob(f"solid_fea: material_kind must be ductile or brittle, got {kind!r}")
@@ -728,8 +749,14 @@ def _check(spec, base):
     if facts:  # before the mesher sees it: two shells on top of each other can take all its memory
         SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fea")
 
+    flat = False  # True once an STL had to be meshed on its flat facets
+
     def solved(h, local=()):
-        mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local)
+        nonlocal band, low, flat
+        mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local, flags["stl_flats_are_real"])
+        flat = flat or stl and "surface" not in mesh
+        if "stress_error_band" not in spec:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
+            band, low = (SC.STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat else (SC.STRESS_BAND, SC.STRESS_BAND_SETTLED)
         if facts:
             mesh["stl_corners"], mesh["stl_arcs"] = facts["corners"], facts["arcs"]
         SC.require_bonded(mesh.get("solids", 1), flags["bonded"], "solid_fea")

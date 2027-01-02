@@ -5,6 +5,7 @@ A straight-sided tet beside a hole leaves material inside the hole, so a thin we
 curvature rule so a second mesh is finer at curved faces too."""
 import math
 import os
+import tempfile
 
 import numpy as np
 
@@ -163,7 +164,46 @@ def require_bonded(solids, bonded, where):
 
 
 # ---------------------------------------------------------------- mesh with mid-edge nodes on the CAD surface
-def _mesh_once(src, maxh, grading, curvature, local):
+_read = {}  # the last few STL files: surface found in them, or why none was
+
+
+def stl_surface(path, real_flats=False):
+    """the surface that the facets of an STL stand for, as solid_surface.Surface with .put; None (and the reason) when it cannot be used. Slivers, facets lower than SLIVER x the part,
+    are taken out first, which moves the surface by less than that: .cleaned = (facets before, facets after, mm)"""
+    from . import solid_surface as SS
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size, bool(real_flats))
+    if key not in _read:
+        while len(_read) >= 4:
+            _read.pop(next(iter(_read)))
+        try:
+            _read[key] = SS.from_file(path, SLIVER, real_flats), ""
+        except (ValueError, ImportError, np.linalg.LinAlgError) as e:
+            _read[key] = None, str(e)
+    return _read[key]
+
+
+def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
+    """mesh of an STL on the surface its facets stand for, or None and the reason"""
+    from . import solid_surface as SS
+    S, why = stl_surface(path, real_flats)
+    if S is None:
+        return None, why
+    try:
+        V, T, face, mid = SS.remesh(S, maxh, curvature, grading, local)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, "surface.npz")
+            np.savez(f, V=V, T=T, face=face)
+            m = SF.mesh_apart({"surface": f}, maxh, grading)
+    except (ValueError, np.linalg.LinAlgError) as e:
+        return None, str(e)
+    return {**m, "mid": mid, "solids": 1, "cad_volume": S.volume, "surface": S}, ""
+
+
+def _mesh_once(src, maxh, grading, curvature, local, real_flats=False):
+    if isinstance(src, (str, os.PathLike)) and str(src).lower().endswith(".stl") and os.path.isfile(src):
+        m, why = _mesh_surface(src, maxh, grading, curvature, local, real_flats)
+        return m if m is not None else {**SF.mesh_apart(src, maxh, grading, local=[(*q, h) for q, h in local]), "surface_error": why}
     local = [(*q, h) for q, h in local]
     if isinstance(src, (str, os.PathLike)) and os.path.splitext(str(src))[1].lower() not in SF.CAD_FILES or type(src).__module__.startswith("netgen"):
         return SF.mesh_apart(src, maxh, grading, local=local)  # STL: facets are the geometry; an unknown file type raises there
@@ -172,14 +212,16 @@ def _mesh_once(src, maxh, grading, curvature, local):
     return SF.mesh_apart(src, maxh, grading, curvature, local, mid=True)
 
 
-def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
+def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=(), real_flats=False):
     """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose
     mid-node lies off the chord (curved CAD faces), `cad_volume`, and `maxh_used`: a mesh whose volume is off the CAD volume by more than
     MAX_VOLUME_ERROR is another part, so it is made again finer, and SolidError is raised if that does not help.
-    `local` = [((x, y, z), h)]: element size at most h around that point."""
+    `local` = [((x, y, z), h)]: element size at most h around that point.
+    An STL is meshed on the smooth surface that its facets stand for (solid_surface.py), and then also has `surface`; where none can be found, on its flat facets as before.
+    real_flats: the flats of the STL are the part, not the steps of a round."""
     h, tried = float(maxh), []
     for _ in range(6):
-        m = _mesh_once(src, h, grading, curvature, local)
+        m = _mesh_once(src, h, grading, curvature, local, real_flats)
         m["maxh_used"] = h
         if not m.get("mid"):  # an STL (its facets are the geometry) or flat faces only
             return m
@@ -387,11 +429,14 @@ class CurvedModel(SF.Model):
     tool = "solid_fea"  # the name in front of its messages
     part_facets = False  # True: a load on part of a CAD face also covers the part of a triangle that its selector covers
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, cad_volume=None, stl_corners=None, stl_arcs=None, **_):  # **_: so that a mesh dict can be passed whole
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, cad_volume=None, stl_corners=None, stl_arcs=None, surface=None, **_):  # **_: so that a mesh dict can be passed whole
         super().__init__(points, tets, faces, face_ids)
         self._mid = mid or {}
         self.from_cad = cad_volume is not None and self._face_of is not None  # mesh_curved gives it for STEP/BREP only: face_ids are then real CAD faces
+        if self.from_cad:  # an STL whose surface was found has faces as a CAD file has
+            stl_corners = stl_arcs = None
         self.stl_corners, self.stl_arcs = stl_corners, stl_arcs
+        self.free_faces = [] if surface is None else surface.free  # faces of an STL that fit no simple shape: rounded through their corners, so less sure
         self.exact_facets = mid is None and faces is None  # a mesh built by hand, not by a mesher from a file: its facets are the part
         from skfem import Basis
         self.straightened, self.curved = 0, bool(mid)
@@ -839,7 +884,14 @@ class CurvedModel(SF.Model):
             x = np.concatenate([x[:, keep], z["mid"][g].T], axis=1)
             ok = np.concatenate([ok[keep], ~coarse[z["cell"][:2, g]].any(axis=0)])
             e = np.concatenate([e[keep], np.where(coarse[z["cell"][0, g]], *z["cell"][:2, g])])
-        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e]}
+        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e], "free": self._at_free()[e]}
+
+    def _at_free(self):
+        """elements with a corner on a free-form face of an STL"""
+        at = np.zeros(self.mesh.nvertices, dtype=bool)
+        if len(self.free_faces):
+            at[self.mesh.facets[:, self.bfacets[np.isin(self._face_of, self.free_faces)]]] = True
+        return at[self.mesh.t[:4]].any(axis=0)
 
     def unread_rim(self):
         """is the rim of some support not read from a distance, so that its elements count with their mean and have to be small?"""
@@ -966,7 +1018,13 @@ def read_peak(M, states, judge):
         v = judge(q["S"])
         J = {**q, "v": v} if J is None else {**J, "v": np.maximum(J["v"], v)}
     k = int(J["v"].argmax())
-    return {"v": J["v"], "x": J["x"], "ok": J["ok"], "blind": J["blind"], "e": J["e"], "S": J["S"], "peak": float(J["v"][k]), "at": J["x"][:, k].tolist()}
+    return {"v": J["v"], "x": J["x"], "ok": J["ok"], "blind": J["blind"], "free": J["free"], "e": J["e"], "S": J["S"], "peak": float(J["v"][k]), "at": J["x"][:, k].tolist()}
+
+
+def _large_band(now, band):
+    """band of every place while it is not settled"""
+    band = np.where(now["free"], max(band, STRESS_BAND_FACETS), band)
+    return np.where(now["blind"], np.maximum(band, STRESS_BAND_BLIND), band)
 
 
 def judge_peak(now, before, settled_band, band):
@@ -975,14 +1033,15 @@ def judge_peak(now, before, settled_band, band):
     shift = 0.0 if before is None else abs(now["peak"] - before["peak"])
     still = before is not None and shift <= SETTLED * now["peak"]
     v, ok = now["v"] + shift, now["ok"] & still
-    judged = float((v * (1 + np.where(ok, settled_band, np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)))).max())
-    return {"moved": now["peak"] + shift, "judged": judged, "band": judged / max(now["peak"] + shift, 1e-300) - 1, "settled": bool(still and judged <= (now["peak"] + shift) * (1 + settled_band) * (1 + 1e-9))}
+    small = np.where(now["free"], max(settled_band, STRESS_BAND_FACETS_SETTLED), settled_band)
+    judged = float((v * (1 + np.where(ok, small, _large_band(now, band)))).max())
+    return {"moved": now["peak"] + shift, "judged": judged, "band": judged / max(now["peak"] + shift, 1e-300) - 1, "settled": bool(still and judged <= (now["peak"] + shift) * (1 + float(small[int(v.argmax())])) * (1 + 1e-9))}
 
 
 def finer_at(M, now, shift, limit, low, band):
     """[((x, y, z), size)] for a mesh that settles every place whose stress is over `limit` only because of the large error band, and how many elements that will make. Without such a place the
     change between the meshes stands in the way: then smaller elements at the peak"""
-    e = np.unique(now["e"][~now["ok"] & ((now["v"] + shift) * (1 + np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)) > limit)])
+    e = np.unique(now["e"][~now["ok"] & ((now["v"] + shift) * (1 + _large_band(now, band)) > limit)])
     coarse, want = M.coarse()
     e = e[coarse[e]]
     size = np.cbrt(6 * 2 ** 0.5 * M.basis.dx[e].sum(axis=1))
