@@ -240,7 +240,7 @@ export function linen({ mid = [0, 0], waist = 1000 } = {}) {
 /** bent: the load and bending of a stressed part (stressSurface), which its edges then follow */
 export function edgeLight(power = 1, thin = 1, bent = null) {
   return new ShaderMaterial({ transparent: true, depthWrite: false, side: DoubleSide, defines: bent ? { PH_BENT: '' } : {}, uniforms: { ...(bent && { uLoad: bent.uLoad, uBend: bent.uBend }), uRot: EDGE_ROT, uPower: { value: power }, uPx: EDGE_PX, uThin: { value: thin } },
-    vertexShader: `attribute vec3 along, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, H;
+    vertexShader: `attribute vec3 along, f1, f2; attribute float side; uniform float uPx, uThin; varying vec3 N, W; varying float S, H, O;
 #ifdef PH_BENT
 attribute vec3 _disp; uniform float uLoad, uBend;
 #endif
@@ -250,12 +250,12 @@ void main(){ vec3 P = position;
 #endif
  vec4 w = modelMatrix * vec4(P, 1.0); vec3 to = normalize(cameraPosition - w.xyz), d = normalize((modelMatrix * vec4(along, 0.0)).xyz), across = cross(to, d); N = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
       float px = length(cameraPosition - w.xyz) * uPx, s1 = dot((modelMatrix * vec4(f1, 0.0)).xyz, to), s2 = dot((modelMatrix * vec4(f2, 0.0)).xyz, to);
-      H = 0.5 * clamp(0.5 / px, 1.5 * uThin, 5.0); // half its width, in pixels
+      H = 0.5 * clamp(0.5 / px, 1.5 * uThin, 4.0); O = s1 * s2 < 0.0 ? 0.5 : 1.0; // on the outline itself it is fainter, or the part would look drawn round with a pen. // half its width, in pixels
       float r = s1 <= 0.0 && s2 <= 0.0 ? 0.0 : H + 0.75; S = side * r; w.xyz += across / max(length(across), 1e-4) * side * r * px + to * px * 1.6; W = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `varying vec3 N, W; varying float S, H; uniform float uRot, uPower;
+    fragmentShader: `varying vec3 N, W; varying float S, H, O; uniform float uRot, uPower;
       void main(){ vec3 V = normalize(cameraPosition - W), n = normalize(N), R = reflect(-V, n); float c = cos(uRot), s = sin(uRot); R = vec3(c * R.x + s * R.y, -s * R.x + c * R.y, R.z);
         float k = 0.95 * pow(max(0.0, dot(R, normalize(vec3(-0.55, 0.62, 1.0)))), 5.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(-1.0, -0.18)))), 24.0) + 0.9 * pow(max(0.0, dot(normalize(R.xy + 1e-5), normalize(vec2(1.0, 0.22)))), 40.0) + 0.45 * pow(max(0.0, dot(R, normalize(vec3(-0.50, -1.0, 0.24)))), 6.0);
-        gl_FragColor = vec4(vec3(1.0), clamp(0.16 + k * 0.6, 0.0, 0.72) * clamp(H + 0.5 - abs(S), 0.0, 1.0) * uPower); }` });
+        gl_FragColor = vec4(vec3(1.0), clamp(0.16 + k * 0.6, 0.0, 0.72) * clamp(H + 0.5 - abs(S), 0.0, 1.0) * uPower * O); }` });
 }
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };

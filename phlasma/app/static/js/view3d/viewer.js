@@ -103,6 +103,7 @@ export class Viewer {
   lines() { const out = []; this.root.traverse((x) => { if (x.isLineSegments || x.userData.noShadow) out.push(x); }); return out; }
 
   clear() {
+    this.glass = null; this.spotted = null;
     this.dressed = false; this.flat = false; this.strain = null;
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
     this.floor.group.visible = true; this.root.clear(); this.parts.clear(); this.pause(); this.loads = []; this.stress = null; this.cloth = null; this.peak = null; this.trim = []; this.wipe('arrows'); this.joints = []; this.values = {}; this.size = 0; this.framed = false;
@@ -178,6 +179,16 @@ export class Viewer {
 
   /** look at some parts with the rest out of the way; null brings everything back */
   hideOthers(ids) { const keep = ids && new Set(ids); for (const [id, g] of this.parts) g.visible = !keep || keep.has(id); this.dirtyShadow = true; this.draw(); }
+
+  /** show one small part that sits inside another: what it is fitted into turns to glass, so all of it can be seen. null puts the metal back */
+  spot(id) {
+    if (this.spotted === (id || null)) return; this.unspot(); const g = id && this.parts.get(id), host = g && this.parts.get(id.replace(/_key$/, '')); if (!host || host === g || host.userData.context) { this.draw(); return; }
+    this.spotted = id; const was = [...host.children], keep = was.map((x) => ({ x, m: x.material, o: x.renderOrder, c: x.castShadow, r: x.receiveShadow, n: x.userData.noShadow }));
+    this.faint(host, 0.05, 0.34); for (const x of was) if (x.userData.edge) x.visible = false;
+    this.glass = () => { for (const x of [...host.children]) if (!was.includes(x)) { host.remove(x); x.material.dispose(); } for (const k of keep) { if (k.x.material !== k.m) k.x.material.dispose(); Object.assign(k.x, { material: k.m, renderOrder: k.o, castShadow: k.c, receiveShadow: k.r, visible: true }); k.x.userData.noShadow = k.n; } };
+    this.dirtyShadow = true; this.draw();
+  }
+  unspot() { this.glass?.(); this.glass = null; this.spotted = null; this.dirtyShadow = true; }
 
   home(glide = true) { if (this.orbit.home) this.orbit.set(this.orbit.home, glide); }
   get moved() { return this.orbit.moved; }
@@ -501,10 +512,12 @@ export class Viewer {
     v.applyMatrix4(this.root.matrix).project(this.cam);
     const out = [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h, v.z]; out.x = out[0]; out.y = out[1]; out.visible = v.z < 1 && v.x > -1 && v.x < 1 && v.y > -1 && v.y < 1; return out;
   }
+  /** the box round everything, in the run's own axes */
+  near3() { const M = this.root.matrix.clone().invert(), b = new Box3(); for (const l of this.hull.values()) for (const p of l) b.expandByPoint(p.clone().applyMatrix4(M)); return { min: b.min.toArray(), max: b.max.toArray() }; }
   /** is there metal between the camera and this point? */
-  hidden(at) {
+  hidden(at, near = 0.02) {
     const p = new Vector3(...at).applyMatrix4(this.root.matrix), d = p.clone().sub(this.cam.position), ray = (this._ray ||= new Raycaster()), far = d.length(), ms = []; for (const g of this.parts.values()) for (const m of g.children) if (solid(m)) ms.push(m);
-    ray.set(this.cam.position, d.normalize()); ray.far = far - this.size * 0.02; const hit = ray.intersectObjects(ms, false).length > 0; ray.far = Infinity; return hit;
+    ray.set(this.cam.position, d.normalize()); ray.far = far - this.size * near; const hit = ray.intersectObjects(ms, false).length > 0; ray.far = Infinity; return hit;
   }
   /** each part's outline on screen, as a convex polygon */
   outlines() { const out = []; for (const pts of this.hull?.values() || []) { const q = pts.map((p) => { const v = (this._v ||= new Vector3()).copy(p).project(this.cam); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h]; }); if (q.length > 2) out.push(hull2(q)); } return out; }
