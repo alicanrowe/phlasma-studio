@@ -302,6 +302,16 @@ def _labels(tiles, tile, cuts, k, to):
     return out
 
 
+def _wrapped(title, h, room):
+    """a title as lines of its bold face, none wider than the room, a number kept with its unit"""
+    row, rows = "", []
+    for w in re.sub(r"(?<=\d) (?=(?:mm|cm|in)\b)", "\u00a0", title).split(" "):
+        if row and BP.wide(BP.Name(f"{row} {w}".replace("\u00a0", " ")), h) > room:
+            rows.append(row), (row := "")
+        row = f"{row} {w}".strip()
+    return [BP.Name(t.replace("\u00a0", " ")) for t in [*rows, row]]
+
+
 def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
     """-> number of sheets, the cover included. key = the seams from marks(), listed on the cover"""
     from shapely.geometry import LineString, Polygon, box
@@ -313,8 +323,11 @@ def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
     lo, hi = (np.array([f(t[2] + a * tile[0] for t in tiles), f(t[3] + a * tile[1] for t in tiles)]) for f, a in ((min, 0), (max, 1)))
     pages, mx, top = [], 15.0, ph - 21.0
     # cover: how to check the scale, which sheet goes where, the sewing order
+    named = _wrapped(title, 4.6, pw - 2 * mx)
+    s = [_text(mx, top - 6.2 * i, 4.6, t) for i, t in enumerate(named)]
+    top -= 6.2 * (len(named) - 1)
     square, side = _square(mx, top - 18, unit)
-    s = [_text(mx, top, 4.6, BP.Name(title)), _text(mx, top - 7, 3.0, "Print every sheet at 100 %, never fit to page."), _text(mx, top - 12, 3.0, f"Measure this square first: it must be exactly {'4 in' if unit == 'in' else '100 mm'} on each side."), *square]
+    s += [_text(mx, top - 7, 3.0, "Print every sheet at 100 %, never fit to page."), _text(mx, top - 12, 3.0, f"Measure this square first: it must be exactly {'4 in' if unit == 'in' else '100 mm'} on each side."), *square]
     ox, oy = mx + side + 8, top - 18
     k = min((pw - mx - ox) / (hi[0] - lo[0]), 95.0 / (hi[1] - lo[1]))
     to = np.array([ox - lo[0] * k, oy - hi[1] * k])
@@ -380,13 +393,8 @@ def write_large(path, drawn, title, unit="cm"):
     n, a, x, y = place[-1]
     x0, y0 = turn([[0, 0], [124, 124]], a).min(0) + [x, y]
     square, side = _square(x0 + 2, y0 + 104, unit)
-    row, rows = "", []
-    for w in re.sub(r"(?<=\d) (?=(?:mm|cm|in)\b)", "\u00a0", title).split(" "):          # a number keeps its unit
-        if BP.wide(BP.Name(f"{row} {w}".replace("\u00a0", " ")), 4) > 106:
-            rows.append(row), (row := "")
-        row = f"{row} {w}".strip()
-    rows.append(row)
-    pages[n][2].extend([*square, *(_text(x0 + 2, y0 + 108 + 7 * (len(rows) - 1 - i), 4, BP.Name(t.replace("\u00a0", " "))) for i, t in enumerate(rows))])
+    rows = _wrapped(title, 4, 106)
+    pages[n][2].extend([*square, *(_text(x0 + 2, y0 + 108 + 7 * (len(rows) - 1 - i), 4, t) for i, t in enumerate(rows))])
     _save(path, pages)
     usual = all(w <= paper["roll"][0] and h <= paper["roll"][1] for w, h in sheets)
     return {"paper": paper["large"] if usual else f"a roll {BP.cm(sheets[0][0], unit)} wide", "sheets": len(pages)}

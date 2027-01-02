@@ -2052,7 +2052,7 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
             *(["Sizes are in inches, with millimetres in brackets." + (" The note below is in millimetres." if meta.get("note") and meta.get("place") else "")] if inch else []), *([FREE] if meta.get("free") else []), *([meta["note"] if meta.get("place") else both(meta["note"])] if meta.get("note") else []), *([both(info)] if info else [])]
     if meta.get("only"):          # a thing that is ordered, not cut: the notes about cut faces and general tolerances are not for it
         note = [note[0], *(["Sizes are in inches, with millimetres in brackets."] if inch else []), *map(both, meta["only"])]
-    for h in (2.5, 2.2):          # a part with much to say gets its notes a little smaller before it gets a larger sheet
+    for h in (2.5, 2.2, 2.1):          # a part with much to say gets its notes a little smaller before it gets a larger sheet
         said, y = [], t + 5.0
         for para in note:
             for ln in _wrap(para, col[1] - col[0] - 5, h):

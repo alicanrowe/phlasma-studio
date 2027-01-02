@@ -23,7 +23,7 @@ import os
 
 from ..core.jobs import BadJob
 from . import deliver as DL, generator_contract as GC
-from .sheet import TAP_DRILL
+from .sheet import TAP_DRILL, _inch
 
 # ISO 261 coarse threads: (name, d mm, pitch mm, tensile stress area mm2, ISO 898-1 / Shigley Table 8-1)
 ISO_COARSE = [("M6", 6.0, 1.0, 20.1), ("M8", 8.0, 1.25, 36.6), ("M10", 10.0, 1.5, 58.0), ("M12", 12.0, 1.75, 84.3)]
@@ -359,8 +359,9 @@ def clamp(job, out, log, **opts):
     T, W, H, Ls = names["T"], names["W"], names["H"], names["L"]
     S = DL.size
     pin, fits = DL.spring_pin(max(1.5, round(d / 3 * 2) / 2), k["hub_d"])
+    inch = _inch()          # two units side by side leave no room for the longer words
     made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}"},
-             [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open with the pad on)"}, {**S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), "text": f"({T:g} throat)"},
+             [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open{'' if inch else ' with the pad on'})"}, {**S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), "text": f"({T:g} throat)"},
               {**S("Hole from the back", names["XS"], (0, H, t / 2), (names["XS"], H, t / 2), "top"), "basic": True}, {**S("Hole from face A", t / 2, (names["XS"], H, 0), (names["XS"], H, t / 2), "left"), "basic": True}, S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),
             ("screw", built["screw"]["solid"], "Clamp screw", "8.8_steel", None, f"Thread M{d:g} x {pitch:g}, 6g, over the full length, cut from threaded rod. Turn the groove at the tip.", {"bought": True},

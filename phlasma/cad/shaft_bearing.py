@@ -174,10 +174,11 @@ def _deliver(s, req, mat, out, log, rf, xs):
     long, x, top = L + 2 * B + 10, h["length"] / 2, h["R"]
     R, mid, half = seat_rules(s, L), L / 2, B / 2          # the seats lie round the middles of the bearings
     lim = lambda q: f"{SH.limit(q[1])}/{SH.limit(q[0])}"
+    br = "\n" if SH._inch() else " "          # two units side by side need a line of their own
     edge = [(z * mid + k * half) for z in (-1, 1) for k in (-1, 1)]
     seats = {"shaft": {"gdt": {"datums": {"A": {"at": [d / 2, 0, edge[0] + 0.3 * B], "out": [1, 0, 0]}, "B": {"at": [d / 2, 0, edge[3] - 0.3 * B], "out": [1, 0, 0]}}},
                        "zones": [((-d / 2, 0, a_), (-d / 2, 0, b_), (-1, 0, 0)) for a_, b_ in (edge[:2], edge[2:])],
-                       "notes": [{"text": f"2\u00d7 bearing seat \u00d8{SH.size(d)} {'j5' if d <= 18 else 'k5'} {lim(R['shaft'])}\nRa 0.8 \u00b5m", "at": [(d / 2, 0, z * mid) for z in (-1, 1)], "out": (1, 0, 0), "side": "bottom", "frames": [("cylindricity", [(SH._zone(R['shaft_form']), None)]), ("runout", [(SH._zone(R['line']), None), ("A\u2013B", None)])]}]},
+                       "notes": [{"text": f"2\u00d7 bearing seat \u00d8{SH.size(d)} {'j5' if d <= 18 else 'k5'}{br}{lim(R['shaft'])}\nRa 0.8 \u00b5m", "at": [(d / 2, 0, z * mid) for z in (-1, 1)], "out": (1, 0, 0), "side": "bottom", "frames": [("cylindricity", [(SH._zone(R['shaft_form']), None)]), ("runout", [(SH._zone(R['line']), None), ("A\u2013B", None)])]}]},
              "housing": {"gdt": {"datums": {}, "holes": [{"d_min": h["shoulder_d"] - 0.01, "d_max": h["shoulder_d"] + 0.01, "class": "", "size_tol": [0.0, 0.0], "position": R["line"], "datums": [], "_seat": [D, f"H6 {lim(R['housing'])}", "Ra 1.6 \u00b5m"]}]}}}
     files = {}          # the seats: j5 up to 18 mm, k5 over it, H6 in a housing that is not split: normal load, inner ring turning (nhbb.com, shaft and housing fits, tables II and III, read 1 Jan 2027)
     step = [S("Body", Db, (-Db / 2, 0, 0), (Db / 2, 0, 0), "diameter"), S("Body length", L - 2 * xs, (Db / 2, 0, xs - L / 2), (Db / 2, 0, L / 2 - xs), "right"), S("Shoulder fillet", rf, (d / 2, 0, L / 2 - xs), (d / 2 + rf, 0, L / 2 - xs), "radius")] if Db else []

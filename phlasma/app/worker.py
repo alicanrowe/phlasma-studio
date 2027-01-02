@@ -33,6 +33,14 @@ def finish(root):
     sims.stress(root)
 
 
+def paper(a):
+    """inches with millimetres in brackets on the drawings of somebody who asked in inches or feet (cad/sheet.py UNITS)"""
+    from . import units
+    got = units.of_run(a)
+    inch = isinstance(got, units.Units) and got.common("mm") in ("in", "ft")
+    os.environ["PHLASMA_DRAWING_UNITS"] = "in" if inch else "mm"
+
+
 def work(root):
     from ..core.cli import verbs
     from ..core.jobs import run_verb
@@ -48,6 +56,7 @@ def work(root):
             garment_view.cloth(root, a["job"])
             job["_unit"] = length_unit(a["verb"], a.get("request"))          # the words on the pattern and the lists are in what the person measures in
         os.environ["PHLASMA_DRAWING"] = runs.drawing(os.path.basename(root))          # cad/sheet.py SERIES: the number on its sheets
+        paper(a)
         fn = verbs(a["module"])[a["verb"]]
         if a["verb"] == "make":
             from . import make_view
