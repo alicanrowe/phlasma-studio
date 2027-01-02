@@ -41,6 +41,13 @@ def gather(notes):
                 out["sizes"].append({"axis": AXES.index(ax), "at": c, "dia": "\u00d8" in t or bool(re.match(r"\(?(M|Tr)\d", t)), "text": t})
             else:
                 out["wrong"].append(t)
+        if "also" in n:          # "2\u00d7 5": the second place the same view shows that thickness
+            ax, *c = n["also"].split()
+            c = [float(x) for x in c]
+            if _says(t, c) and re.match(r"2\u00d7 ", t):
+                out["sizes"].append({"axis": AXES.index(ax), "at": c, "dia": False, "text": t})
+            else:
+                out["wrong"].append(t)
         if "row" in n:          # a line of the hole table: places from the corner marked 0
             ax, zero, *c = n["row"].split()
             zero, c = float(zero), [float(x) for x in c]
@@ -82,7 +89,7 @@ def _says(text, c):
         return len(d) == int(m[1]) and bool((np.abs(d - float(m[2])) < NEAR).all()) and abs(d.sum() - float(m[3])) < NEAR
     if re.match(r"\(?(M|Tr)\d", text):          # a thread stands on its own diameter, or on the drill's
         return len(d) == 1
-    m = re.search(NUM, text)
+    m = re.search(NUM, re.sub(r"^2\u00d7 ", "", text))
     return bool(m) and len(d) == 1 and abs(d[0] - float(m[0])) < NEAR
 
 

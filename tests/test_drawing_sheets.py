@@ -270,3 +270,43 @@ def test_a_positioned_hole_has_its_exact_sizes_in_boxes(tmp_path):
     for want in ("83.5", "6.25"):
         q = next(q for t, q in texts if t == want)
         assert any(c == "f" and len(p) == 5 and min(x for x, _ in p) < q[0] and max(x for x, _ in p) > q[2] and min(y for _, y in p) < q[1] and max(y for _, y in p) > q[3] and max(x for x, _ in p) - min(x for x, _ in p) < 12 for c, p in lines), want
+
+
+def test_a_wall_bracket_is_drawn_as_it_hangs_and_says_its_thickness_once(tmp_path):
+    from phlasma.cad import sheet_check as SC
+    from phlasma.request import workshop as WS
+    wide = Pos(2.5, 0, -17.5) * Box(5, 80, 35) + Pos(60, 0, -2.5) * Box(120, 80, 5) - [Pos(0, y, -20) * Rot(0, 90, 0) * Cylinder(3, 20) for y in (-28, 0, 28)]
+    spec = {"interfaces": [{"id": "mount", "role": "fixed", "kind": "bolt_pattern", "normal": "-x"}]}
+    assert WS.view(wide, spec, {"flat": None, "round": False}) == "y" and WS.view(wide, spec, {"flat": {"normal": "x"}, "round": False}) is None
+    path = str(tmp_path / "b.svg")
+    rep = DR.sheet(wide, "Bracket", path, meta={"finish": "cut"}, main="y")
+    assert rep["clear"] and "2\u00d7 5" in rep["sizes"] and "5" not in rep["sizes"] and {"120", "35", "80"} <= set(rep["sizes"])
+    read = SC.check(wide, path)
+    assert not read["missing"] and not read["wrong"]
+    svg = open(path, encoding="utf-8").read().replace('data-also="', 'data-gone="')
+    open(path, "w", encoding="utf-8").write(svg)
+    assert SC.check(wide, path)["missing"]          # the other leg really hangs on that second place
+
+
+def test_title_block_has_a_number_a_revision_and_a_surface(tmp_path, monkeypatch):
+    s, path = Box(40, 30, 10), str(tmp_path / "p.svg")
+    a = DR.sheet(s, "Block", path, meta={"finish": "cut"})
+    text = open(path, encoding="utf-8").read()
+    assert all(w in text for w in ("Drawing number", "Revision", "Surfaces", "Ra 3.2", a["number"]))
+    assert DR.sheet(Box(40, 30, 11), "Block", path)["number"] != a["number"] == DR.sheet(s, "Block", path)["number"]
+    assert "Ra 3.2" not in open(path, encoding="utf-8").read()          # nothing asked for, nothing claimed
+    monkeypatch.setenv("PHLASMA_DRAWING", "PH-7D4E32 3")
+    b = DR.sheet(s, "Block", path, meta={"place": 2})
+    assert (b["number"], b["revision"]) == ("PH-7D4E32-02", "3")
+
+
+def test_a_bore_with_a_fit_carries_its_class_and_limits(tmp_path):
+    from phlasma.cad import fits
+    from phlasma.request import workshop as WS
+    assert [round(v, 3) for v in fits.limits(30, "P7")] == [29.965, 29.986] and [round(v, 3) for v in fits.limits(12, "P7")] == [11.971, 11.989]          # published ISO 286-2 tables: -14/-35 and -11/-29 um
+    assert fits.bore("plain", 30) is None and fits.bore("clearance", 300) is None
+    s = Box(60, 60, 10) - Cylinder(15, 10)
+    for fit, says in (("clearance", "\u00d830 H11 +0.13/0 through"), ("H7", "\u00d830 H7 +0.021/0 through"), ("press", "\u00d830 P7 -0.014/-0.035 through")):
+        spec = {"interfaces": [{"kind": "bore", "fit": fit, "d_mm": 30.0}]}
+        tapped, tol = WS.callouts(spec, s, {"threads": [], "stacks": [{"d": 30.0, "steps": [(30.0, 10, True)]}]})
+        assert says in DR.sheet(s, "Plate", str(tmp_path / "p.svg"), gdt={"holes": tol})["sizes"]

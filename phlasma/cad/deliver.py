@@ -259,7 +259,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
     files = {f"{name}_step": step(solid, os.path.join(out, name + ".step"), title)}
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
     shape, mat, qty = draw if draw is not None else solid, kw.get("material"), int(kw.get("quantity") or 1)
-    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}}
+    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": "cut" if mat in MATERIALS or mat in DENSITY else None}
     got = None
     try:
         got = None if bought or not mat else stock(shape, mat, kw.get("thickness"))
@@ -273,6 +273,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
             with open(path, encoding="utf-8") as f:
                 made = json.load(f)
         made[name] = {"title": title, "material": mat, "quantity": qty, "kg": round(float(solid.volume) * 1e-9 * MATERIALS[mat]["rho"], 4) if mat in MATERIALS else None, "stock": got}
+        meta["place"] = list(made).index(name) + 1          # its place in the set, for the drawing number
         with open(path, "w", encoding="utf-8") as f:
             json.dump(made, f, indent=1)
     except Exception as e:  # noqa: BLE001 - a shopping row is not worth a part
