@@ -155,7 +155,8 @@ def build(root, simulate=False):
         v["nearest"] = nearest.say(a["job"], summary["rounded"])
         v["context_note"] = f"{v['nearest']} The handle and swivel pad are drawn for scale and aren't checked."
     n = len(checks)
-    v["headline"] = {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
+    from . import words
+    v["headline"] = {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "A check failed", "refused": "Can't be built as asked", "error": "Something broke"}.get(status, "Finished")
     return v
 
 

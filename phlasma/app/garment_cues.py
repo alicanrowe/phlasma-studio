@@ -150,4 +150,5 @@ def parse(text, verb=None):
             got = settle(verb, {**job, "form": form}, length_unit(verb, text))
             assumed += [{"key": k, "value": v, "why": w} for k, (v, w) in got.items()]
         assumed += [{"key": k, "value": round_size(k, i["default"], length_unit(verb, text), i["min"], i["max"]), "why": COMMON} for k, i in keys.items() if i["type"] == "number" and i["required"] and k not in job and k not in gone and k not in {a["key"] for a in assumed}]
-    return {"verb": verb, "module": "garment", "job": job, "assumed": assumed, "missing": missing, "refused": None, "unread": unread}
+    return {"verb": verb, "module": "garment", "job": job, "assumed": assumed, "missing": missing, "refused": None, "unread": unread,
+            "unused": [f"{w[:1].upper()}{w[1:]}{', so this is ' + job[k] if k == 'colour' else ''}." for k, w in why.items() if "is not one of the" in w]}          # what was asked for and can't be had is said where it can be seen

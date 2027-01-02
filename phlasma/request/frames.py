@@ -21,6 +21,18 @@ def grid(pat):
     return [[round((i - (pat["nu"] - 1) / 2) * pat["d"], 6), round((j - (pat["nv"] - 1) / 2) * pat["d"], 6)] for i in range(pat["nu"]) for j in range(pat["nv"])]
 
 
+def spacing(d, full=None, gaps=1, corner=0.0):
+    """the distance between screws of size d when nobody gives one: 8 diameters, less when the stated size leaves no room for 2 diameters to each edge and for the `corner` of a bracket. MY CHOICE"""
+    return round(min(8 * d, max(2.5 * d, math.floor((full - 4 * d - corner) / gaps) if corner else (full - 4 * d) / gaps)) if full else 8 * d, 3)
+
+
+def corner(process, material=None, t=None):
+    """what the other leg of a bracket takes of the leg on the wall: its thickness and the corner; bent from sheet, the bend with the clear 2.5 t + r a hole needs beside it (judge.py "hole to bend")"""
+    from .synth._build import bend_least
+    t = t or 3.0          # a common thickness for a small bracket, when it isn't said. MY CHOICE
+    return (3.5 + 2 * bend_least({"material": material})) * t if process == "sheet" else t + max(3.0, t / 2) + 2.0
+
+
 class Frame:
     def __init__(self, p):
         self.p, self.ifs, self.loads, self.size, self.dims, self.feats, self.limits = p, [], [], {}, [], [], {}
@@ -220,7 +232,9 @@ class Frame:
             def space(w):          # 8 diameters, less when the stated size leaves no room for 2 diameters to each edge
                 full = self.size.get(u if w == "dx" else v, {})
                 full = full.get("eq") or full.get("max")
-                return round(min(8 * nom, max(2.5 * nom, (full - 4 * nom) / (1 if sq else n - 1))) if full else 8 * nom, 3)
+                made, of = self.p.find("process"), self.p.find("material")
+                t = next((x["v"] for x in self.p.find("dim") if x.a == "thickness"), next((x["value"] for x in self.dims if "thick" in x["what"]), None))
+                return spacing(nom, full, 1 if sq else n - 1, corner(made[0]["v"] if made else None, of[0]["v"] if of else None, t) if self.p.frame in ("bracket", "hook") and w == "dy" and normal == "-x" else 0.0)
             k.update(layout="rect" if sq else "line", **({"dx": space("dx"), "dy": space("dy")} if sq else {way: space(way)}))
             for w in ("dx", "dy") if sq else (way,):
                 p.assume(f"{key}.{w}", k[w], "hole spacing not stated: 8 screw diameters, or what the stated size leaves with 2 diameters to each edge, MY CHOICE")
@@ -623,7 +637,7 @@ def flange(fr):
     for b in p.find("bore"):
         b["center"] = True
     plate(fr, round_=True)
-    if not any(f["kind"] == "bore" for f in fr.ifs):
+    if not any(f["kind"] == "bore" for f in fr.ifs) and "blind" not in p.head["word"]:          # a blind flange has none
         p.ask("bore", "What does the flange fit on (bore diameter)?")
 
 
@@ -900,6 +914,23 @@ def legs(fr):
     return R, H, W, T
 
 
+def lip(fr, always=False):
+    """the edge turned up at the end of an arm, in stated_dims as `lip_height`: a hook always has one, a bracket when it is asked for"""
+    p = fr.p
+    got = p.find("lip")
+    if not got and not always:
+        return
+    for f in got:
+        f.used = True
+    vs = {f["v"] for f in got if f["v"]}
+    if len(vs) > 1:
+        p.unsupported.append("two heights for the lip")
+    deep = (fr.size.get("x") or {}).get("eq") or 40.0
+    fr.stated("lip_height", vs.pop() if vs else float(max(10, min(20, round(deep / 5)))))
+    if not any(f["v"] for f in got):
+        p.assume(f"stated_dims.{len(fr.dims) - 1}", fr.dims[-1]["value"], "height of the lip not stated: a fifth of the depth, between 10 and 20 mm, so that what hangs there stays on, MY CHOICE")
+
+
 def bracket(fr):
     p = fr.p
     word = p.head["word"]
@@ -987,6 +1018,7 @@ def bracket(fr):
             fr.add(id="load", role="mate", kind="pad", normal=up, at=at)
             p.assume("interfaces.load", "the free leg", "nothing is said about the other leg: a plain face")
     slots(fr)
+    lip(fr)
 
 
 def holder(fr):
@@ -1223,8 +1255,9 @@ def hook(fr):
     t = fr.dim("thickness", of=(None, "plate"))
     if t:
         fr.stated("plate_thickness", t)
-    fr.stated("hook", 1) if False else None
-    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the spec has no key for the lip, so the load pad stands for the inside of the hook")
+    if side == "wall":
+        lip(fr, always=True)
+    p.assume("shape.hook", "upturned end", "a hook keeps the load from sliding off; the load pad stands for the inside of the hook")
     fr.outer()
     for f in ld:
         fr.load(f, "load", {**BASIS, "away": out, "side": (0, 1, 0), "into": tuple(-c for c in out)})

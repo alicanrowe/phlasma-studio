@@ -189,7 +189,8 @@ def _face(r, N, iid, rest, yes):
     say = "Measured on the finished model."
     if rest == "holes found":
         n = int(r["limit"])
-        return yes(f"All {n} {hs} are there" if n > 1 else "The hole is there", f"Are there {n} holes where the screws go?" if n > 1 else "Is there a hole where the screw goes?", N.mine(iid, "count"), say)
+        every = "Both" if n == 2 else f"All {n}"
+        return yes(f"{every} {hs} are there" if n > 1 else "The hole is there", f"Are there {n} holes where the screws go?" if n > 1 else "Is there a hole where the screw goes?", N.mine(iid, "count"), say)
     if rest == "hole diameter error":
         want = f.get("d_mm")
         got = _measured(r)
@@ -411,7 +412,7 @@ def dims(spec, design, params, box, N, holds):
     D, out, ends, low = anchors.dim, [], {}, under(spec, design, params)
     by = {i["key"]: i for i in N.ins}
     size = hi - lo
-    round_ = by.get("outside_d")
+    unsaid = {i["key"] for i, _ in make_spec._fields(spec) if i.get("open")}          # a size nobody gave can still be fixed by clicking on it
     for k, a in enumerate("xyz"):
         key = next((q for q in (f"size_{a}", "outside_d") if q in by and abs(float(by[q]["value"]) - size[k]) < 0.06), None)
         key = key or next((q for q, i in by.items() if q.startswith("d_") and isinstance(i["value"], (int, float)) and abs(float(i["value"]) - size[k]) < 0.02 and i["label"] in ("Length", "Width", "Height", "Thickness") and q not in {d["input"] for d in out}), None)
@@ -449,7 +450,10 @@ def dims(spec, design, params, box, N, holds):
             r, c = size[0] / 2, (lo + hi) / 2
             a0[:2] = b0[:2] = (c[0] - 0.83 * r, c[1] - 0.56 * r)
             off = (-0.83 * g, -0.56 * g, 0)
-        out.append(D(f"size_{a}", lab, size[k], a0, b0, off, key))
+        out.append(D(f"size_{a}", lab, size[k], a0, b0, off, key, **({"pin": f"size_{a}", "step": 1} if key is None and f"size_{a}" in unsaid else {})))
+    lip = (by.get("lip") or {}).get("value")
+    if isinstance(lip, (int, float)) and 0 < lip < size[2]:          # stands at the far end, up from the loaded face
+        out.append(D("lip", "Lip", lip, (hi[0], hi[1], hi[2] - lip), (hi[0], hi[1], hi[2]), (0.6 * g, 0, 0), "lip"))
     for f in spec.get("interfaces") or []:
         n = N.fs.get(f["id"], (None,))[0]
         try:
@@ -650,6 +654,7 @@ def build(root, a, run):
         cs = checks(m, N, places)
         results = _results(m, spec, N, parts)
         sims = _sims(root, m, spec, N, bool(parts))
+    from . import words
     failed = [c for c in cs if c["status"] == "fail"]
     if status == "verified" and (failed or not cs):
         status = "failed"
@@ -659,7 +664,7 @@ def build(root, a, run):
     v = {"id": a["id"], "title": name, "module": a["module"], "verb": "make", "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request") or job.get("text"),
          "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
          "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
-         "headline": {"verified": f"All {n} checks pass", "failed": f"{len(failed)} of {n} checks fail" if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
+         "headline": {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
     if status == "verified" and not spec.get("loads"):
         v["unchecked"] = "strength"
         v["headline"] += ", strength not checked"
@@ -758,6 +763,7 @@ def refused(raw):
     """the request module's refusal, as one person says it to another"""
     s = re.sub(r"^no part family here can do this: ", "", raw)
     if s != raw:          # every family and why it will not do; the reasons repeat, and the family names are for whoever reads the source
+        s = "; ".join(w for w in s.split("; ") if not re.search(r"does not ask for|does not describe|family takes these|no cavity|there is no bore|parallel faces|is an L, not a U|which this shape is not", w)) or s          # a family that was never meant is not the nearest
         why = list(dict.fromkeys(re.sub(r"^[\w ]+: ", "", w).strip() for w in s.split("; ")))
         return "No shape here does this yet." + (f" The nearest one says: {_plainly(min(why, key=len))}" if why and why[0] else "")
     s = re.sub(r"^the request contradicts itself: ", "These can\u2019t both be true: ", s)

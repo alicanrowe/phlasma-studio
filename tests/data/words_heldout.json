@@ -1,0 +1,575 @@
+{
+ "note": "Held out: written by hand before the reader was opened for this round. Same fields as plain_requests.json, and: round = the outline is a disc; lip = the part ends in an upturned lip whose height is a size; unit = every size is shown in it; material, process = what was asked for, as a pattern. changes: want = what the change box must set, {key: value in mm or N, or a pattern for a word}; unread = words it must name and not act on.",
+ "requests": [
+  {
+   "text": "Round steel plate 120 mm across, six 9 mm holes on a 90 mm circle, 30 mm bore, 8 mm thick",
+   "expect": "made",
+   "holds": [
+    120,
+    9,
+    90,
+    30,
+    8
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true,
+   "material": "steel|A36|1018"
+  },
+  {
+   "text": "Round steel plate 120 mm across, six 9 mm holes on a 90 mm circle, 30 mm bore",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "thick"
+   ],
+   "round": true
+  },
+  {
+   "text": "a disc 80 mm in diameter and 5 mm thick, aluminium, 20 mm hole in the middle",
+   "expect": "made",
+   "holds": [
+    80,
+    5,
+    20
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true,
+   "material": "6061|alum"
+  },
+  {
+   "text": "circular plate 200 mm diameter 12 mm thick with eight 11 mm holes on a 160 mm bolt circle",
+   "expect": "made",
+   "holds": [
+    200,
+    12,
+    11,
+    160
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true
+  },
+  {
+   "text": "A steel disk, 4 in across, 1/4 in thick, with a 1 in hole in the center",
+   "expect": "made",
+   "holds": [
+    101.6,
+    6.35,
+    25.4
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true,
+   "unit": "in"
+  },
+  {
+   "text": "round aluminium cover 90 mm dia, 4 mm thick, four M5 holes on a 75 mm circle",
+   "expect": "made",
+   "holds": [
+    90,
+    4,
+    5,
+    75
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true
+  },
+  {
+   "text": "round base 150 mm wide, 10 mm thick, steel, three 6.5 mm holes on a 120 mm circle",
+   "expect": "made",
+   "holds": [
+    150,
+    10,
+    6.5,
+    120
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true
+  },
+  {
+   "text": "plate, round, diameter 110 mm, thickness 6 mm, centre bore 25 mm, 4 x 7 mm holes on 85 mm PCD",
+   "expect": "made",
+   "holds": [
+    110,
+    6,
+    25,
+    7,
+    85
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true
+  },
+  {
+   "text": "a 100 mm round brass plate, 3 mm thick, with a 12 mm hole in the middle",
+   "expect": "made",
+   "holds": [
+    100,
+    3,
+    12
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true,
+   "material": "brass|360"
+  },
+  {
+   "text": "blind flange 165 mm OD, 18 mm thick, four 18 mm holes on a 125 mm bolt circle, steel",
+   "expect": "made",
+   "holds": [
+    165,
+    18,
+    125
+   ],
+   "left_out": [],
+   "about": [],
+   "round": true
+  },
+  {
+   "text": "a steel hook 60 mm deep that holds 80 N",
+   "expect": "made",
+   "holds": [
+    60,
+    80
+   ],
+   "left_out": [],
+   "about": [],
+   "lip": true,
+   "material": "steel|A36|1018"
+  },
+  {
+   "text": "coat hook for a 15 lb bag, sticks out 2 1/2 inches, two #8 screws",
+   "expect": "made",
+   "holds": [
+    66.7,
+    63.5
+   ],
+   "left_out": [],
+   "about": [],
+   "lip": true,
+   "unit": "in"
+  },
+  {
+   "text": "wall hook that holds 12 kg, 70 mm out from the wall, with a 20 mm lip, two M5 screws",
+   "expect": "made",
+   "holds": [
+    117.7,
+    70,
+    20,
+    5
+   ],
+   "left_out": [],
+   "about": [],
+   "lip": true
+  },
+  {
+   "text": "aluminium shelf bracket 120 mm deep, holds 15 kg, 15 mm lip at the end, two M5 screws",
+   "expect": "made",
+   "holds": [
+    120,
+    147.1,
+    15,
+    5
+   ],
+   "left_out": [],
+   "about": [],
+   "lip": true
+  },
+  {
+   "text": "pegboard hook 50 mm deep that holds 30 N, two M4 screws",
+   "expect": "made",
+   "holds": [
+    50,
+    30,
+    4
+   ],
+   "left_out": [
+    "pegboard"
+   ],
+   "about": [],
+   "lip": true
+  },
+  {
+   "text": "a zorbic steel plate 90 x 60 x 5 mm with two 6 mm holes 60 mm apart",
+   "expect": "made",
+   "holds": [
+    90,
+    60,
+    5,
+    6
+   ],
+   "left_out": [
+    "zorbic"
+   ],
+   "about": []
+  },
+  {
+   "text": "steampunk shelf bracket 180 mm deep, holds 25 kg, two M6 screws",
+   "expect": "made",
+   "holds": [
+    180,
+    245.2,
+    6
+   ],
+   "left_out": [
+    "steampunk"
+   ],
+   "about": []
+  },
+  {
+   "text": "bracket for a greenhouse, 140 mm deep, carries 200 N, two M6 screws",
+   "expect": "made",
+   "holds": [
+    140,
+    200,
+    6
+   ],
+   "left_out": [
+    "greenhouse"
+   ],
+   "about": []
+  },
+  {
+   "text": "aluminium plate 100 x 50 x 6 mm for my espresso grinder, four 5.5 mm holes 8 mm from the edges",
+   "expect": "made",
+   "holds": [
+    100,
+    50,
+    6,
+    5.5,
+    8
+   ],
+   "left_out": [
+    "espresso"
+   ],
+   "about": []
+  },
+  {
+   "text": "oak shelf bracket, 8 inches deep, 1 1/2 inches thick, holds 40 lb, two #10 screws",
+   "expect": "made",
+   "holds": [
+    203.2,
+    38.1,
+    177.9
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in",
+   "material": "oak"
+  },
+  {
+   "text": "a birch plywood plate 12 x 8 x 3/4 inch with four 1/4 inch holes 1 inch from the edges",
+   "expect": "made",
+   "holds": [
+    304.8,
+    203.2,
+    19.05,
+    6.35,
+    25.4
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in",
+   "material": "ply|birch"
+  },
+  {
+   "text": "walnut plate 300 x 120 x 20 mm with two 8 mm holes 200 mm apart",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "walnut"
+   ]
+  },
+  {
+   "text": "solid oak bracket 6 in deep, 2 in wide, carries 30 lb, three #8 wood screws",
+   "expect": "made",
+   "holds": [
+    152.4,
+    50.8,
+    133.4
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in",
+   "material": "oak"
+  },
+  {
+   "text": "a leather washer 40 mm outside, 12 mm inside, 4 mm thick",
+   "expect": "ask",
+   "holds": [],
+   "left_out": [],
+   "about": [
+    "leather"
+   ]
+  },
+  {
+   "text": "bracket bent from 3 mm steel sheet, 100 mm deep, wall leg 60 mm tall, holds 10 kg, two M5 screws",
+   "expect": "made",
+   "holds": [
+    3,
+    100,
+    60,
+    98.1,
+    5
+   ],
+   "left_out": [],
+   "about": [],
+   "process": "bent|sheet"
+  },
+  {
+   "text": "2.5 mm aluminium sheet bracket, 80 mm deep, 40 mm wide, holds 60 N, two M4 screws",
+   "expect": "made",
+   "holds": [
+    2.5,
+    80,
+    40,
+    60,
+    4
+   ],
+   "left_out": [],
+   "about": []
+  },
+  {
+   "text": "An L bracket in steel, 90 mm deep, 70 mm tall, 30 mm wide, carries 35 kg, 2 M8 screws",
+   "expect": "made",
+   "holds": [
+    90,
+    70,
+    30,
+    343.2,
+    8
+   ],
+   "left_out": [],
+   "about": [],
+   "material": "steel|A36|1018"
+  },
+  {
+   "text": "plate 5 in by 3 in by 3/8 in, aluminum, four 9/32 in holes half an inch in from each edge",
+   "expect": "made",
+   "holds": [
+    127,
+    76.2,
+    9.525,
+    7.14,
+    12.7
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in"
+  },
+  {
+   "text": "a spacer 1 in outside, 3/8 in hole, 1 1/4 in long, brass",
+   "expect": "made",
+   "holds": [
+    25.4,
+    9.525,
+    31.75
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in",
+   "material": "brass|360"
+  },
+  {
+   "text": "shelf bracket 10 in deep that holds 60 lb with two 1/4 in screws",
+   "expect": "made",
+   "holds": [
+    254,
+    266.9
+   ],
+   "left_out": [],
+   "about": [],
+   "unit": "in"
+  }
+ ],
+ "bases": {
+  "bracket": "An aluminium shelf bracket 150 mm deep and 30 mm wide, holds 20 kg, two M6 screws",
+  "plate": "Plate 140 x 90 x 6 mm in 6061 with four 7 mm holes, 12 mm in from the corners",
+  "disc": "Round flange 120 mm diameter, 10 mm thick, 50 mm bore, six 9 mm holes on a 95 mm bolt circle",
+  "oak": "Oak shelf bracket, 6 in deep, 1.5 in thick, holds 30 lb, two #10 screws",
+  "hook": "A steel hook 60 mm deep that holds 80 N, two M5 screws"
+ },
+ "changes": [
+  {
+   "base": "bracket",
+   "text": "bend it from sheet and make the wall leg 60 mm tall",
+   "want": {
+    "process": "sheet|bent",
+    "size_z": 60
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "bent from sheet",
+   "want": {
+    "process": "sheet|bent"
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "height 60 mm",
+   "want": {
+    "size_z": 60
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "add a 15 mm lip at the end",
+   "want": {
+    "lip": 15
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "2 inches wider",
+   "want": {
+    "size_y": 80.8
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "hold 35 kg instead",
+   "want": {
+    "load0": 343.2
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "make it 50 lb and 8 inches deep",
+   "want": {
+    "load0": 222.4,
+    "size_x": 203.2
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "in oak, 40 mm wide",
+   "want": {
+    "material": "oak",
+    "size_y": 40
+   },
+   "unread": []
+  },
+  {
+   "base": "bracket",
+   "text": "make it sparkly and 200 mm deep",
+   "want": {
+    "size_x": 200
+   },
+   "unread": [
+    "sparkly"
+   ]
+  },
+  {
+   "base": "bracket",
+   "text": "use M8 screws, 180 mm deep and 30 kg",
+   "want": {
+    "screw": "M8",
+    "size_x": 180,
+    "load0": 294.2
+   },
+   "unread": []
+  },
+  {
+   "base": "plate",
+   "text": "8 mm thick and 6.5 mm holes",
+   "want": {
+    "size_z": 8,
+    "i0_d": 6.5
+   },
+   "unread": []
+  },
+  {
+   "base": "plate",
+   "text": "make it steel, 1/2 inch thick",
+   "want": {
+    "material": "steel|1018|A36",
+    "size_z": 12.7
+   },
+   "unread": []
+  },
+  {
+   "base": "plate",
+   "text": "height 60 mm",
+   "want": {
+    "size_[yz]": 60
+   },
+   "unread": []
+  },
+  {
+   "base": "disc",
+   "text": "140 mm across with a 110 mm bolt circle",
+   "want": {
+    "outside_d": 140,
+    "bcd": 110
+   },
+   "unread": []
+  },
+  {
+   "base": "disc",
+   "text": "eight holes",
+   "want": {
+    "i0_count": 8
+   },
+   "unread": []
+  },
+  {
+   "base": "disc",
+   "text": "bore 2 inches, 12 mm thick",
+   "want": {
+    "i1_d": 50.8,
+    "size_z": 12
+   },
+   "unread": []
+  },
+  {
+   "base": "oak",
+   "text": "7 1/2 in deep",
+   "want": {
+    "size_x": 190.5
+   },
+   "unread": []
+  },
+  {
+   "base": "oak",
+   "text": "make it from birch plywood and hold 45 lb",
+   "want": {
+    "material": "ply|birch",
+    "load0": 200.2
+   },
+   "unread": []
+  },
+  {
+   "base": "hook",
+   "text": "lip 25 mm high",
+   "want": {
+    "lip": 25
+   },
+   "unread": []
+  },
+  {
+   "base": "hook",
+   "text": "stick out 80 mm, hold 12 kg, and glow in the dark",
+   "want": {
+    "size_x": 80,
+    "load0": 117.7
+   },
+   "unread": [
+    "glow"
+   ]
+  }
+ ]
+}

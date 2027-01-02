@@ -63,12 +63,16 @@ const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, 
 /** one step of an input, a neat one in the unit it is shown in */
 export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
 export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : tidy(v / scaleOf(i)));
+/** the unit the sizes of a part are read in, for one that has no value of its own yet */
+export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
+/** the same as text: inches the way a tape reads them */
+export const inWriting = (i, v) => (typeof v === 'number' && i?.unit === 'mm' && i.show_unit === 'in' ? inches(shown(i, v)) : exact(shown(i, v)));
 /** an older value said beside a new one: in the new unit, unless that turns a round number into a long one (80 mm is 3.14961 in) */
-export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : exact(x); };
+export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : inWriting(i, v); };
 /** a size with its unit, in the person's unit when it has one */
-export const sized = (d) => (d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
+export const sized = (d) => (d.show_unit === 'in' && d.unit === 'mm' ? `${inches(shown(d, d.value))}${THIN}in` : d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
 /** inches as a tape reads them, when they fall on a sixteenth: 37.25 is "37 1/4". near: to the nearest eighth whatever they are, for what is measured off a pattern */
-export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && Math.abs(v * 16 - n) > 0.02) return exact(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
+export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && (Math.abs(v * 16 - n) > 0.02 || (!n && v))) return exact(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
 
 export function seconds(t) {
   const n = Math.round(t);
