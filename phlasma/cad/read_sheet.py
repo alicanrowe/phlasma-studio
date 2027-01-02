@@ -648,7 +648,8 @@ def read_sheet(job, out, log, **opts):
         d.text(tuple(s["tip"] + np.array([3, 2])), i, fill=(150, 0, 170), font=f)
     outputs["overview"] = os.path.join(out, "overview.png")
     o.save(outputs["overview"])
-    rep = {**_plain(F, scales), "readings": readings, **res}
+    left = checks["spans_read"]["not_read"] if "spans_read" in checks else {k: {"view": s["view"]} for k, s in F["spans"].items()}
+    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, **res}
     outputs["found"] = os.path.join(out, "found.json")
     with open(outputs["found"], "w") as fh:
         json.dump(rep, fh, indent=1)

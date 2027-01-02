@@ -14,7 +14,11 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
   plane     normal "+z", offset_mm (distance from the origin along the normal)
   distance  between [id, id] of holes / bosses / slots / plane requirements; value_mm
   wall      at [x, y, z] inside the wall, dir [x, y, z], t_mm
+  dimension value "35.51" as printed, of [feature, feature] (or every [[..], ..]), kind length|diameter|radius|angle, along: one printed dimension between two named features, held to
+            half its last printed digit. The way to put EVERY dimension of a sheet to the part; features and examples in stated_dims.py
   symmetry  plane "x"|"y"|"z" (the plane normal to that axis, through the middle of the bounding box or at offset_mm)
+"sheet": "found.json" (beside "step"): the report of read_sheet with your readings. Then every reading must be the `reads` of a dimension requirement with the same number, or stand in
+"left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
 slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
 bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
@@ -250,9 +254,9 @@ def measure(shape):
 KEYS = {"bbox": {"size_mm", "min_mm", "max_mm", "any_order"}, "volume": {"value_mm3", "tol_pct"}, "bodies": {"count"},
         "holes": {"d_mm", "count", "at", "axis", "through", "depth_mm", "opens", "side"}, "bosses": {"d_mm", "count", "at", "axis", "length_mm"},
         "slots": {"width_mm", "length_mm", "count", "at", "axis", "through", "depth_mm"}, "radius": {"r_mm", "kind", "count"}, "plane": {"normal", "offset_mm"},
-        "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "symmetry": {"plane", "offset_mm"}}
+        "distance": {"between", "value_mm"}, "wall": {"at", "dir", "t_mm"}, "dimension": {"value", "kind", "of", "every", "along", "reads"}, "symmetry": {"plane", "offset_mm"}}
 NEED = {"volume": ["value_mm3"], "bodies": ["count"], "holes": ["d_mm"], "bosses": ["d_mm"], "slots": ["width_mm", "length_mm"], "radius": ["r_mm"], "plane": ["normal", "offset_mm"],
-        "distance": ["between", "value_mm"], "wall": ["at", "dir", "t_mm"], "symmetry": ["plane"], "bbox": []}
+        "distance": ["between", "value_mm"], "wall": ["at", "dir", "t_mm"], "dimension": ["value"], "symmetry": ["plane"], "bbox": []}
 
 
 def _dir(v, what):
@@ -413,6 +417,11 @@ def _one(q, shape, m, found):
             return False, q["t_mm"], f"no material at {q['at']}", []
         th = min([x for x in w if x > 0]) - max([x for x in w if x < 0])
         return bool(abs(th - q["t_mm"]) <= _tol(q, TOL, q["t_mm"])), q["t_mm"], round(th, 4), []
+    if t == "dimension":
+        from .stated_dims import Part, dimension
+        part = m.setdefault("_part", None) or m.update(_part=Part(shape)) or m["_part"]
+        ok, want, got, faces = dimension(part, q, _dir)
+        return ok, want, got, [{"faces": faces}]
     if t == "symmetry":
         from build123d import Plane, mirror
         n = _dir(q["plane"], "plane")
@@ -431,7 +440,7 @@ def _same(f, g):
         else abs(f[w] - g[w]) < 1e-3 and np.linalg.norm(f["point"] - g["point"]) < 1e-2
 
 
-def check(shape, requirements, known=None):
+def check(shape, requirements, known=None, sheet=None, left_out=None):
     """{"checks": one row per requirement + valid_solid, unstated_features, coverage; "measured": plain summary}.
     known: measure() of the part before an edit; features it already had are not news, and the faces are then the edit check's business"""
     if not isinstance(requirements, list) or not requirements or not all(isinstance(q, dict) for q in requirements):
@@ -440,7 +449,7 @@ def check(shape, requirements, known=None):
     for i, q in enumerate(requirements):
         q = _inch(q)
         q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
-        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage"):
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed"):
             raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
         ids.add(q["id"])
         qs.append(q)
@@ -465,6 +474,9 @@ def check(shape, requirements, known=None):
         found[q["id"]] = feats
         claimed |= {n for f in feats for n in f["faces"] + f.get("dress", [])}
         checks[q["id"]] = {"pass": bool(ok), "status": "met" if ok else "not_met", "stated": want, "measured": got}
+    if sheet is not None:
+        from .stated_dims import against_sheet
+        checks["sheet_dimensions_listed"] = against_sheet(sheet, [q for q in qs if q.get("type") == "dimension" and "value" in q], left_out or {})
     extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
              if not set(f["faces"]) & claimed and not any(_same(f, g) for g in (known or {}).get(k, []))]
     if m["bodies"] > 1 and not any(q.get("type") == "bodies" for q in qs):
@@ -484,9 +496,9 @@ def check(shape, requirements, known=None):
                                            "radii_mm": sorted({(round(f["r_mm"], 4), f["kind"]) for f in m["radii"]})}}
 
 
-def check_file(path, requirements, out, name="part_check.json"):
+def check_file(path, requirements, out, name="part_check.json", **more):
     """re-read a written STEP, check it, write the report. Returns (checks, report path, measured)"""
-    r = check(read_step(path), requirements)
+    r = check(read_step(path), requirements, **more)
     f = os.path.join(out, name)
     with open(f, "w") as fh:
         json.dump(r, fh, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x))
@@ -504,11 +516,13 @@ def step_path(job, verb):
 
 
 def part_check(job, out, log, **opts):
-    """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file;
+    """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
     an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
-    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name"))
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out"))
     if odd:
-        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements")
-    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out)
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out")
+    f = job.get("sheet")
+    f = f if f is None or os.path.isabs(str(f)) else os.path.join(job.get("_dir", "."), str(f))
+    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out, sheet=f, left_out=job.get("left_out"))
     log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
     return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}
