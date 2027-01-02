@@ -203,8 +203,8 @@ def unsettle(spec):
 
 
 def corner(spec, f):
-    """what the arm and the curve under it take of the back: a fifth of the reach, MY CHOICE"""
-    return 0.2 * _reach(spec) + END * (f.get("d_mm") or 5.0)
+    """what the arm and the curve under it take of the back: a quarter of the reach, MY CHOICE"""
+    return 0.25 * _reach(spec)
 
 
 def spread(spec, f):
@@ -262,15 +262,19 @@ def settle(spec, text=None, word=None):
         gauge = re.match(r"#\s?(\d+)", str((why.get(f"context.{iid}_screw") or {}).get("value")))
         said = i.get("wood_screw") or ("#" + gauge[1] if gauge and i.get("hole") == "plain" else None)
         open_ = key + ".screw" in why and "no screw size" in str(why[key + ".screw"]["why"])
-        if i is f and wall and i.get("layout") == "line" and (key + ".dy" in why and str(why[key + ".dy"]["why"]).startswith("hole spacing not stated")):
-            i["dy"], reason = spread(spec, {**i, "d_mm": i.get("d_mm") or 5.0})
-            assume(key + ".dy", i["dy"], reason)
+        ours = i is f and wall and i.get("layout") == "line" and (key + ".dy" in why and str(why[key + ".dy"]["why"]).startswith("hole spacing not stated"))
         if said in SCREWS and not open_:
             if i.get("wood_screw") != said or i.get("d_mm") != SCREWS[said]:
                 i.update(wood_screw=said, screw=None, hole="plain", d_mm=SCREWS[said])
             drop(key + ".d_mm")
         elif open_ and i.get("hole") != "tapped" and not i.get("counterbored") and not i.get("countersunk") and i.get("role") == "fixed":
             s = screw(spec, i, inch)
+            if i is f and wall and ours:          # under a stated height a large screw may leave the others no room: the largest that stays clear of its neighbour
+                row = INCH if inch else METRIC
+                s = next((q for q in reversed(row[:row.index(s) + 1]) if spread(spec, {**i, "d_mm": SCREWS[q]})[0] >= END * SCREWS[q]), row[0])
             i.update(wood_screw=s, screw=None, hole="plain", d_mm=SCREWS[s])
             assume(key + ".screw", s, WHY["screw"])
+        if ours:
+            i["dy"], reason = spread(spec, i)
+            assume(key + ".dy", i["dy"], reason)
     return spec

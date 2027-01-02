@@ -88,7 +88,7 @@ DRIFT = 0.01                                                # share of the load 
 PRESS = 0.05                                                # share of a load that pushes a bolted part onto its base from which the base is not taken for granted. MY CHOICE
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
-WOOD_MESH = 3.0                                             # a wood screw has two ends where it loads the part, and a small head: so many times more elements before they are coarsened. MY CHOICE
+WOOD_MESH = 1.5                                             # a wood screw has two ends where it loads the part, and a small head: for each of them so many times the elements before they are coarsened. MY CHOICE
 WOOD_EDGE = 1.5                                             # the same distance in wood: FPL-GTR-282 page 8-16, bolts at least 1.5 diameters from an edge; asked of wood screws too, MY CHOICE
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
 
@@ -885,7 +885,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
     for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again. Curvature safety stays at 0.7 or more: at 0.4 Netgen crashed or hung on a pocketed plate
         m = F.mesh_part(src, h, max(min(0.7, target[1]), target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
-        over = len(m["tets"]) / (1.5 * target[0] * (WOOD_MESH if any(W[i].get("wood_screw") for i in held) else 1.0))
+        over = len(m["tets"]) / (1.5 * target[0] * max(1.0, WOOD_MESH * sum(len(found[i]) for i in held if W[i].get("wood_screw"))))
         if over < OVER / 1.5:
             break
         ease *= over
