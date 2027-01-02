@@ -180,7 +180,7 @@ def _heat(id_, title, r, row, spare_):
     _same(at(amps), row["value"], 1e-6)
     xs = _xs(0, 1.1 * amps * max(1.0, math.sqrt(max(0.0, row["limit"] - room) / (row["value"] - room))))
     return chart(id_, title, ("Current through the motor", "A", xs), [("Inside the motor", [at(i) for i in xs])], ("Temperature", "\u00b0C"), ("Most its insulation is made for", row["limit"], "below"), (amps, row["value"], f"At its {amps:.3g} A, {row['value']:.0f} \u00b0C"),
-                 f"Held on without a break, in still air at {room:g} \u00b0C. Its turning force is not what limits it: it has {spare_:.0f}\u00d7 what's needed.")
+                 f"Held on without a break, in still air at {room:g} \u00b0C. Turning force is not what limits it: there is {spare_:.0f}\u00d7 what's needed.")
 
 
 def stage(job, out, s):

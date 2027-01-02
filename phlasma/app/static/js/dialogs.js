@@ -90,7 +90,7 @@ export class Wall {
     const same = new Map(); for (const x of all) { const k = this.title(x.top).toLowerCase(); same.set(k, [...(same.get(k) || []), x]); }
     this.ul.replaceChildren(...hit.map(({ l, top }) => this.card(l, top, same.get(this.title(top).toLowerCase()).length > 1)));
   }
-  title(top) { return regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', ')); }
+  title(top) { return cap(regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', '))); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
   apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
