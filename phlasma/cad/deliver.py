@@ -138,7 +138,8 @@ def lists(out, buy, todo):
 
 
 def weight(kg):
-    return f"{1000 * kg:.0f} g" if kg < 1 else f"{kg:.3g} kg" if kg < 1000 else f"{kg:.0f} kg"
+    """a part's weight, written one way on the page, the drawing and the shopping list"""
+    return f"{1000 * kg:.1f} g" if kg < 0.00995 else f"{1000 * kg:.0f} g" if kg < 0.9995 else f"{kg:.2f} kg" if kg < 100 else f"{kg:.0f} kg"
 
 
 # ---------------------------------------------------------------- STEP

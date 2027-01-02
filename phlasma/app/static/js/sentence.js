@@ -50,7 +50,7 @@ export class Sentence {
     this.model = model; this.by = new Map(model.inputs.map((i) => [i.key, this.wear(i)]));
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
-    for (const el of this.el.querySelectorAll('.feel[data-feel]')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
+    for (const el of this.el.querySelectorAll('.feel[data-feel]')) el.textContent = this.by.get(el.dataset.feel)?.typed ? '' : feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit, this.by.get(el.dataset.feel)?.arm_mm);
     const assumed = model.inputs.some((i) => (['assumed', 'default'].includes(i.source) || i.type === 'choice' && inPart(i, choiceLabel(i, i.value))) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(

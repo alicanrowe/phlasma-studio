@@ -461,3 +461,37 @@ def test_a_stress_that_has_not_settled_is_said_plainly():
 
 def test_less_than_nothing_is_said_as_none():
     assert W.times(-0.09) == "0\u00d7" and W.times(0.41) == "0.41\u00d7" and W.times(1.1) == "1.10\u00d7"
+
+
+def test_figures_say_what_they_are_of():
+    """a cap's whole force stood at one bolt, a hand's push was said for a handle the clamp hasn't got, a rule met exactly hid its numbers, and cloth at 30 mm/s was called at rest"""
+    s = {"loads": [{"vec": [0, 0, 3986], "label": "Bolts pull, 3986 N"}]}
+    for _ in range(2):
+        W.as_asked(s, {"verb": "pressure_vessel", "results": [{"label": "Bolts per cap", "value": "4 of M6"}]})
+        assert s["loads"][0]["label"] == "4 bolts pull, 3986 N in all"
+    c = check(4, 4, unit="mm", name="Enough metal beside the screw hole")
+    W._check(c, {}, None, "clamp")
+    assert c["short"] == "4 mm, needs 4 mm"
+
+    def rest(value, limit, unit):
+        c = {**check(value, limit, op="<", unit=unit, name="Hanging still"), "id": "at_rest"}
+        W._check(c, {}, None, "skirt")
+        return c["short"]
+    assert rest(0.76, 1.0, "mm") == "nearly still, 30 mm/s" and rest(8.4, 10.0, "mm/s") == "still, 8 mm/s"
+    far = {**check(20, 2, name="Doesn\u2019t buckle"), "yes_no": True}
+    W._check(far, {}, None, "make")
+    assert far["short"] == "over 20\u00d7 your load"
+
+
+def test_a_weight_is_written_one_way():
+    from phlasma.app import units
+    from phlasma.cad import deliver
+    from phlasma.request import files
+    for g, text in ((4.26, "4.3 g"), (67.9, "68 g"), (3597, "3.60 kg")):
+        assert units.weighed(g) == deliver.weight(g / 1000) == files._grams(g) == text
+
+
+def test_the_leather_asked_for_covers_the_layout():
+    from phlasma.garment import block_pattern as BP
+    row = BP.shopping("vest", [], 10, 1500, 652, True, "x", "black", 0.598, 600, 9000, 0.8)[0]
+    assert "at least 1.0 m\u00b2" in row["spec"] and "150.0 x 65.2 cm" in row["note"]

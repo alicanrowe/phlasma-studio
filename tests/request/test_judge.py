@@ -607,8 +607,20 @@ def test_bracket_pulled_off_a_wall_keeps_its_wall():
     n, t, f = L(None), L(True), L(False)
     assert sag(n) == pytest.approx(sag(t), rel=1e-6) and sag(f) > sag(t)
     assert any(x["n"] == "wall" for x in n["detail"]["fea"]["reactions"]["main"])
-    told = float(rows(n)["b: screw strength"]["method"].split(": ")[1].split(" N pull")[0])          # 1,100 N stood above the checks and 3,173 N in the one about the screws
-    assert told == pytest.approx(n["detail"]["pull"]["each_n"], abs=1)
+    told = float(rows(n)["b: screw strength"]["method"].split(": ")[1].split(" N pull")[0])          # the rows about the screws may count on more than the figure for the plugs, and the record says how much
+    assert told == pytest.approx(n["detail"]["pull"]["checked_n"], abs=1) and told >= n["detail"]["pull"]["each_n"]
+
+
+def test_the_pull_told_for_wall_plugs_balances_the_load():
+    """4,461 N of pull and 3,158 N of side force stood in a bracket that carries 588 N (judge, 2 Jan 2027): hole rims held fast push against each other. What is told for the plugs is balanced by the wall alone"""
+    i = {"id": "b", "role": "fixed", "kind": "bolt_pattern", "normal": "-x", "at": [0, 0, 0], "screw": "M8", "hole": "clearance", "count": 2, "layout": "line", "dx": 0, "dy": 64, "backed": None}
+    part = cand([box("w", [0, -48, -78], [12, 96, 200]), box("a", [0, -48, 110], [220, 96, 12])] + [{"id": f"h{k}", "type": "hole_at", "at": [12, 0, z], "axis": "-x", "d": 9, "through": True} for k, z in enumerate((-32, 32))])
+    r = J.judge(spec([i, pad("l", "load", "+z", [210, 0, 122], 10, 90)], [{"on": "l", "force_n": [0, 0, -588]}]), part, level="final")
+    p = r["detail"]["pull"]
+    assert p["by"] == "balance" and p["side_n"] == pytest.approx(294, abs=0.1)
+    assert p["total_n"] == pytest.approx(p["push_n"], rel=0.01)
+    assert max(p["each"]) * p["below_mm"] == pytest.approx(588 * 210, rel=0.02)          # by hand: one screw pulls, so pull times its height above the wall's push is the load's moment
+    assert 588 * 210 / 110 < p["each_n"] < p["checked_n"]          # no lower than with the push at the leg's foot. How near the screw the push comes depends on the wall: 56, 49 and 38 mm below it at 5, 10 and 50 N/mm3
 
 
 def test_pillow_block_flat_on_a_bench():

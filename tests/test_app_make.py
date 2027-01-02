@@ -349,6 +349,10 @@ def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     assert v["caveat"] == "Wall plugs aren\u2019t checked: each must hold about 370\u202fN (38 kg)." and "54 mm taller it is about 110\u202fN (11 kg)" in v["caveat_more"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
     assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
     assert not seen()["caveat_more"] and "taller" not in seen()
+    even = {**pull, "each_n": 2097.3, "moment_nmm": 129447.8, "screws": 2, "hardest": 1, "by": "balance", "each": [0.0, 2097.3], "push_n": 2097.1, "below_mm": 61.7, "checked_n": 4460.7, "side_n": 294.2, "taller": None}
+    v = seen(pull=even)
+    assert "must hold about 2,100" in v["caveat"] and "turning moment of 130 N m" in v["caveat_more"] and "62 mm below it" in v["caveat_more"]
+    assert any("checked for more, 4,500 N" in x for n in v["notes"] for x in n["items"])
 
 
 def test_a_change_can_name_the_stock_it_starts_from():
@@ -394,8 +398,8 @@ def test_the_load_arrow_says_the_unit_that_was_asked_for():
         s = {"loads": [{"vec": [0, 0, -newtons], "label": f"{newtons:.0f} N"}]}
         W.as_asked(s, {"verb": "make", "inputs": [{"key": "load", "unit": unit, "show_unit": show, "value": value}]})
         return s["loads"][0]["label"]
-    assert said("N", "kg", 196.133, 196.133) == "20 kg" and said("kg", None, 20, 196.133) == "20 kg"
-    assert said("N", None, 300, 300) == "300 N" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
+    assert said("N", "kg", 196.133, 196.133) == "20 kg (196\u202fN)" and said("kg", None, 20, 196.133) == "20 kg (196\u202fN)"
+    assert said("N", None, 300, 300) == "300 N (31\u202fkg)" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
 
 
 def test_a_check_with_nothing_to_look_at_is_left_out_and_an_open_hole_gets_no_fit():

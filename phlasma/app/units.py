@@ -328,7 +328,10 @@ def weighed(g, unit=None):
     """the same in words: "1.26 kg", "262 g", "2.78 lb", "9.2 oz\" """
     from .words import num
     w = weight(g, unit)
-    return f"{w['value']:.2f} kg" if w["unit"] == "kg" else f"{num(w['value'])} {w['unit']}"
+    if w["unit"] in ("g", "kg"):
+        from ..cad import deliver
+        return deliver.weight(g / 1000)
+    return f"{num(w['value'])} {w['unit']}"
 
 
 def say(text, unit):

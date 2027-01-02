@@ -87,6 +87,7 @@ OVER = 2.5                                                  # a mesh with more t
 CONV_STRESS, CONV_DISP = 0.10, 0.05                         # largest change between the two final meshes. MY CHOICE
 CORNER = 0.25
 WALL, WALL_CELLS, WALL_K = -1, 40, 10.0                     # the wall behind a bolted part, N/mm3: a softwood stud, about 0.5 GPa across the grain and 50 mm deep. MY CHOICE, on the soft side: masonry, steel and aluminium help more
+E_SCREW = 210000.0                                          # MPa, EN 1993-1-1 clause 3.2.6
 REST_CELLS = 40
 DRIFT = 0.01                                                # share of the load the weak springs may carry. MY CHOICE
 PRESS = 0.05                                                # share of a load that pushes a bolted part onto its base from which the base is not taken for granted. MY CHOICE
@@ -1370,9 +1371,72 @@ def pull(M, W, found, fixed, cases):
         if T.sum() < P:
             T = np.maximum(0.0, P / len(H) + (size * y / float(y @ y) if float(y @ y) > 1e-9 else 0.0))
         if worst is None or T.max() > worst["each_n"]:
-            worst = {"on": ps[0], "case": case, "each_n": round(float(T.max()), 1), "total_n": round(float(T.sum()), 1), "screws": len(H), "hardest": int((T > 0.98 * T.max()).sum()), "arm_mm": round(float(d.max()), 2), "across": [round(float(x), 6) for x in e],
+            worst = {"on": ps[0], "case": case, "each_n": round(float(T.max()), 1), "total_n": round(float(T.sum()), 1), "screws": len(H), "hardest": int((T > 0.98 * T.max()).sum()), "arm_mm": round(float(d.max()), 2), "across": [round(float(x), 6) for x in e], "side_n": round(float(np.linalg.norm(F - n * (F @ n))) / len(H), 1),
                      "moment_nmm": round(size, 1), "screw": w.get("screw"), "by": "leverage"}
     return worst if worst and worst["each_n"] >= 1.0 else None
+
+
+def _balance(src, M, W, found, mat, cases, p):
+    """`p` from pull(), with the screws' pull worked out on the part as it bends: a second, quick solve in which every screw only pulls, sideways only what fixes the part's place is held, and the wall only pushes,
+    under the washers as well. So the pulls and the wall's push are all there is, and by hand they balance the load: sum of pull times height above the line where the wall pushes = the load's moment about it. This is
+    how anchor programs work: the wall a compression spring, each anchor a tension spring, the plate free to bend (Hilti, "Technical background on the advanced baseplate feature", part 1, read). MY CHOICES: the
+    wall is WALL_K, as in the strength rows; a screw is as stiff as its steel alone over twice the local thickness. A plastic plug gives far more, which moves the push lower and eases the pull; a wall
+    hard as concrete brings the push closer and raises it. Tried 2 Jan 2027 on a 12 mm steel and a 4 mm aluminium leg, N a screw: this way 2,097 and 385; concrete (300 N/mm3) with a plug of 10 kN/mm 1,184 and 396;
+    concrete with a screw as stiff as its steel 3,002 and 806, which is what the window's "up to twice" for a metal anchor in concrete is.
+    The rings of the strength solve are not used for this: they hold the rims of the holes against each other, and pairs of side forces many times the load came out of it (3,158 and 2,570 N under 588 N)"""
+    from . import fem as F
+    iid = p["on"]
+    w, hs = W[iid], found[iid]
+    n, names = w["n"], [c for c, ls in cases.items() if not _no_ground(W, [iid], sum(np.array(L.get("force_n") or (0, 0, 0), float) for L in ls))]
+    if not names or w.get("backed") is False:
+        return p
+    f = F.Fem(F.mesh_part(src, F.mesh_size(M.volume, M.area, MESH["coarse"][0][0]), 0.7, 0.7, []))
+    f.wood = mat.get("grain") and (mat["grain"], GR.AXES[mat["runs"]])
+    R = _Parts(f, M, W, found)
+    on = [h["at"] + n * (w["at"] @ n - h["at"] @ n) for h in hs]
+    far = max(range(len(on)), key=lambda i: np.linalg.norm(on[i] - on[0]))
+    f.clear()
+    for i, h in enumerate(hs):
+        r, _ = R.ring(w, h)
+        k = E_SCREW * math.pi / 4 * (_size(w) or min(h["d"], WOOD_SCREWS.get(w.get("wood_screw"), h["d"]))) ** 2 / (2 * h["length"])
+        f.support(r, 10.0 / r.area, ("drift", 0))                 # 10 N/mm: nothing beside the screw, and it keeps the solve well posed before anything touches
+        side = basis(n) if i == 0 else [np.cross(n, on[far] - on[0]) / np.linalg.norm(on[far] - on[0])] if i == far else []
+        if side:
+            f.hold(r, k, ("side", i), on[i], side)
+        f.pull(r, k, (iid, i), n, on[i])
+    f.wall(n, float(w["at"] @ n), None, WALL_K, (iid, WALL), 4 * WALL_CELLS)
+    vs = [np.asarray(sum(R.load(L) for L in cases[c]), float) for c in names]
+    best = None
+    for ci, (c, u, ap) in enumerate(zip(names, f.solve(mat["E"], mat["nu"], vs), f.applied)):
+        rc = f.reactions(u, ci)
+        if sum(float(np.linalg.norm(x[1])) for x in rc if x[0][0] == "drift") > DRIFT * max(float(np.linalg.norm(ap)), 1e-9) * len(hs):
+            raise ValueError("the part does not stand on its screws and the wall")
+        T = [abs(float(x[1] @ n)) for x in rc if x[0][0] == iid and x[0][1] != WALL]
+        push = next((x for x in rc if x[0] == (iid, WALL)), None)
+        if best is None or max(T) > max(best[1]):
+            best = (c, T, push)
+    c, T, push = best
+    top = max(T)
+    if top < p["each_n"]:                                         # never less than a stiff part that bears right at its edge
+        return {**p, "settled": True}
+    e, i = np.array(p["across"]), T.index(top)
+    out = {**p, "each_n": round(top, 1), "case": c, "by": "balance", "total_n": round(sum(T), 1), "each": [round(x, 1) for x in T], "hardest": sum(x > 0.9 * top for x in T)}
+    if push is not None and np.linalg.norm(push[1]) > 1:
+        out.update(push_n=round(float(np.linalg.norm(push[1])), 1), below_mm=round(float((on[i] - push[3]) @ e), 1))
+    return out
+
+
+def balance(spec, cand, params, p):
+    """`p` from a quick judgement with the screws' pull as the final one works it out"""
+    from ..cad import features as FT
+    b = FT.build(cand["design"], dict(params), fast=True)
+    solid, M, W = b["solid"], Measured(b["solid"]), wanted(spec, cand, b["params"])
+    mat = matdb.get(spec.get("material") or matdb.default_for(spec.get("process")))
+    mat["runs"] = runs(spec, cand, M, mat)
+    cases = {}
+    for L in spec.get("loads") or []:
+        cases.setdefault(L.get("case") or "main", []).append(L)
+    return _balance(solid, M, W, {i: _KIND[w["kind"]](M, w, i)[1] for i, w in W.items()}, mat, cases, p)
 
 
 # ---------------------------------------------------------------- the judge
@@ -1496,16 +1560,22 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
     res, info, sec = runs[-1]
     detail["fea"] = {"meshes": [r[1] for r in runs], "cases": {c: {k: v for k, v in r.items() if k not in ("reactions", "also")} for c, r in res.items()},
                      "reactions": {c: [{"at": n[0], "n": n[1] + 1 if n[1] != WALL else "wall", "force_n": np.round(F, 3).tolist(), "moment_nmm": np.round(Mo, 2).tolist()} for n, F, Mo, _ in r["reactions"]] for c, r in res.items()}}
-    for c, r in res.items():                                      # a thin leg bends, and its far end then helps less than that of a stiff one: the simulation's own pull counts when it is the larger
-        N = [abs(float(F @ W[iid]["n"])) for rc in (r["reactions"], *r["also"]) for (iid, i), F, _, _ in rc if iid == (detail.get("pull") or {}).get("on") and i != WALL]
-        if N and max(N) > detail["pull"]["each_n"]:
-            detail["pull"].update(each_n=round(max(N), 1), case=c, by="simulation", hardest=sum(x > 0.98 * max(N) for x in N[:detail["pull"]["screws"]]))
     joints, p = _joint_loads(W, found, fixed, cases, res), detail.get("pull")
-    if p:                                                         # the same pull everywhere: what the screws are checked for is what the plugs are chosen for
-        T = [(_prised(W[iid], found[iid][i]["d"], float(F @ W[iid]["n"]), Mo), c) for iid, i, c, F, Mo in joints if iid == p["on"] and i < len(found[iid])]
-        if T and max(T)[0] > p["each_n"]:
-            top, c = max(T)
-            p.update(each_n=round(top, 1), case=c, by="washer", hardest=sum(x > 0.98 * top for x, k in T if k == c))
+    if p and level == "final":
+        try:
+            p = detail["pull"] = _balance(src, M, W, found, mat, cases, p)
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError) as e:          # then what leverage gives, or the strength solve's own pull where that is more
+            detail["pull_note"] = str(e)[:160]
+    if p and p["by"] != "balance" and not p.pop("settled", None):
+        for c, r in res.items():
+            N = [abs(float(F @ W[iid]["n"])) for rc in (r["reactions"], *r["also"]) for (iid, i), F, _, _ in rc if iid == p["on"] and i != WALL]
+            if N and max(N) > p["each_n"]:
+                p.update(each_n=round(max(N), 1), case=c, by="simulation", hardest=sum(x > 0.98 * max(N) for x in N[:p["screws"]]))
+    if p:                                                         # what the rows about the screws count on: never less than the above, and with the rims of the holes held fast a good deal more
+        mine = [(i, F, Mo) for iid, i, c, F, Mo in joints if iid == p["on"] and i < len(found[iid])]
+        if mine:
+            n = W[p["on"]]["n"]
+            p.update(checked_n=round(max(p["each_n"], *(_prised(W[p["on"]], found[p["on"]][i]["d"], float(F @ n), Mo) for i, F, Mo in mine)), 1), checked_side_n=round(max(float(np.linalg.norm(F - n * (F @ n))) for _, F, _ in mine), 1))
     rows = []
     for c, r in res.items():
         s, held = r["von_mises_mpa"], base + _behind(W, fixed, r)
@@ -1527,7 +1597,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None, spec)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p.get("checked_n") or p["each_n"]} if p else None, spec)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]

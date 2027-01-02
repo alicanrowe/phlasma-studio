@@ -24,7 +24,8 @@ def build(cand, params):
 
 
 def _grams(g):
-    return f"{g:.3g} g" if g < 999.5 else f"{g / 1000:.3g} kg" if g < 99950 else f"{g / 1000:.0f} kg"
+    from ..cad import deliver
+    return deliver.weight(g / 1000)
 
 
 def _slug(name):

@@ -31,7 +31,7 @@ export class Proof {
   render(view, prev, sel, { tell, held = [], sizes = [] } = {}) {
     const fresh = this.id !== view.id; this.id = view.id; this.sel = sel; this.view = view; this.tell = tell; this.held = held; this.sizes = sizes;
     const before = new Map((prev?.verb === view.verb ? prev.checks || [] : []).map((c) => [c.name, c])), kids = [];
-    const rows = ranked(view), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !(x.c.back && pass(x)) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
+    const all = ranked(view), own0 = all.filter((x) => x.c.self && x.c.status === 'pass'), rows = all.filter((x) => !own0.includes(x)), pass = (x) => x.c.status === 'pass', rule = (x) => x.c.group === 'rule' && pass(x), barred = (x) => !rule(x) && !(x.c.back && pass(x)) && !x.c.yes_no && !match(x.c) && x.c.status !== 'open' && !(pass(x) && (x.r == null || x.r > 10));
     // the few closest to their limit are shown, and everything that fails. A rule of thumb that is only just met stays in sight under its own name
     const near = rows.filter(barred), cloth = view.module === 'garment', scaled = near.some((x) => !pass(x) || !broken(x.r)) ? near : [], // a scale that every bar runs off says nothing
       shown = cloth ? scaled.filter((x) => !pass(x) || !broken(x.r)) : scaled, bars = shown.filter((x, n) => n < MOST || !pass(x)), far = near.filter((x) => !bars.includes(x)), rest = rows.filter((x) => !near.includes(x));
@@ -52,6 +52,10 @@ export class Proof {
       const some = bars.length + (few ? asked.length : 0) + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
       const d = h('details', { class: 'more', open: this.more || [...far, ...folded, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
         h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${(far.length && ok.length) || folded.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, folded.length ? h('ol', { class: 'plainrows asked' }, folded.map((x) => this.row(x, before.get(x.c.name)))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
+      kids.push(d);
+    }
+    if (own0.length) { // the program's checks of its own work: about the files and the calculation, not about the part, so apart and not counted
+      const d = h('details', { class: 'more own-work', open: this.ownOpen || own0.some((x) => x.c.id === sel), ontoggle: () => { this.ownOpen = d.open; } }, h('summary', {}, h('span', { text: 'Not counted: the files and the calculation were checked too' })), h('ol', { class: 'plainrows' }, own0.map((x) => this.row(x, null, true))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);

@@ -65,12 +65,12 @@ def shaft_stress(F, a, L, T_nm, d):
     return M, sb, tau
 
 
-SLOPE_LIMIT_RAD = {"deep_groove_ball": (0.001, 0.003), "deep_groove_ball_alt": (0.004, 0.004)}   # two sources disagree (see slope_limit): study-guide table 7-2 summary 0.001-0.003; a lecture set 0.004
+SLOPE_LIMIT_RAD = 0.001          # MY CHOICE inside NSK's range. NSK, Technical Report E728g, section 2.9, page 36 (read 2 Jan 2027, nsk.com/content/dam/nsk/common/catalogs/ctrgPdf/bearings/e728.pdf): "The allowable misalignment is generally 0.0006 ~ 0.003 rad (2' to 10')" for deep groove ball bearings, and up to there fatigue life drops by 5 to 10 % or less
 
 
 def slope_limit():
-    """allowed shaft slope at a deep groove ball bearing: Shigley table 7-2 as summarised in a study guide gives 0.001 to 0.003 rad, a Shigley-based lecture set says 0.004 rad. The tightest figure (0.001) is used. Not read from the table itself."""
-    return min(v[0] for v in SLOPE_LIMIT_RAD.values())
+    """allowed shaft slope at a deep groove ball bearing, rad: see SLOPE_LIMIT_RAD"""
+    return SLOPE_LIMIT_RAD
 
 
 def beam_deflection(F, a, L, E, sections, n=2000):
@@ -297,7 +297,7 @@ def shaft_bearing(job, out, log, **opts):
                    {"name": "shaft static yield factor", "expr": f"{m['sy']} / sqrt({sb} ** 2 + 3 * {tau} ** 2)", "limit": 1.5, "op": ">=", "unit": "x",
                     "source": f"distortion energy, Sy {m['sy']} MPa ({mat}, materials.py), {shaft_desc}, M = F a (1 - a) L = {M:.0f} N mm; factor 1.5 chosen"},
                    {"name": "shaft slope at the bearings against the limit", "expr": f"{max_slope} / {max(sl1, sl2)}", "limit": 1.0, "op": ">=", "unit": "x",
-                    "source": f"numerical moment-area integration of M/EI (equals the closed form for one diameter; test), E {m['E']} GPa; limit {max_slope:g} rad = " + ("user input" if "max_slope_rad" in req else "tightest of 0.001 to 0.003 (Shigley table 7-2 as summarised in a study guide) and 0.004 (a lecture set), table not read")}]
+                    "source": f"numerical moment-area integration of M/EI (equals the closed form for one diameter; test), E {m['E']} GPa; limit {max_slope:g} rad = " + ("user input" if "max_slope_rad" in req else "my choice, inside the 0.0006 to 0.003 rad that NSK Technical Report E728g, section 2.9, allows a deep groove ball bearing")}]
                + ([{"name": "shaft deflection under the load against the limit", "expr": f"{max_defl} / {defl}", "limit": 1.0, "op": ">=", "unit": "x", "source": "same integration; limit is user input"}] if max_defl is not None else []) + [
                    {"name": "bearing speed against the grease limit", "expr": f"{b['n_grease']} / {rpm}", "limit": 1.0, "op": ">=", "unit": "x",
                     "source": f"NSK limiting speed with grease, {b['n_grease']} 1/min for {name}"}]}}

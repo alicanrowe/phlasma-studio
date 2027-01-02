@@ -274,7 +274,7 @@ def build_jobs(req, screw):
                 # the hand can pull harder than the rated force (the screw and its thread are already held to that): the frame must not bend for good when it does
                 {"name": "spine at the force the full hand torque makes", "part": "frame", "axis": "y", "at": "H / 2", "load_n": "Th / (0.2 * d)", "arm_mm": "T + a / 2", "bend_about": "v", "material": mat, "required_n": 1.0}],
             "fatigue": [{"name": "clamp screw, 0 to rated force each time it is tightened", "material": "8.8_steel", "area_mm2": screw["At"], "se_corrected_mpa": 129.0, "required_n": 1.5, "criterion": "goodman",
-                         "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley Table 8-17; the 129 MPa for class 8.8 is the value used in Shigley's published solutions manual, read from a search snippet of the Oakland University copy; the textbook table itself was not opened); includes the thread stress concentration",
+                         "se_source": "ISO class 8.8 bolts M5 to M36, rolled threads, fully corrected endurance strength 129 MPa (Shigley solutions manual ch. 8, table 8-17, as used in problem 8-64 of the 11th edition, secs.oakland.edu/~latcha/ME4300/SM_PDF/CH8.pdf page 52, read 2 Jan 2027); includes the thread stress concentration",
                          "loads": [{"name": "tighten and release", "max_n": float(req["force_n"]), "min_n": 0.0, "cycles": float(req.get("tighten_cycles", 20000))}]}],
             "formulas": [
                 {"name": "inside corners hold the load", "expr": f"Sy_frame / (F / (a * t) + {K_CORNER} * 6 * F * (T + a / 2) / (t * a ** 2))", "limit": n_frame, "op": ">=", "unit": "x",

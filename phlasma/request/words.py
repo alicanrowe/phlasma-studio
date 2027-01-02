@@ -140,6 +140,19 @@ def material(text, key):
     return [x if ": use " in x else x + ". Give material null and material_name with the request's words when the list has no such record" for x in out]
 
 
+def names_grade(text):
+    """do the words name a grade, a temper or a filling at all? "Steel" or "oak" does not: then there is nothing to hold the record against, and a check that looked at nothing is none"""
+    from . import matdb
+    grades = sorted({k.split("_")[0] for k in matdb.MATERIALS if re.fullmatch(r"[A-Z]?\d{2,4}[A-Z]?", k.split("_")[0])} | {k.split("_")[1] for k in matdb.MATERIALS if re.fullmatch(r"[A-Z]\d{2,4}", (k.split("_") + [""])[1])})
+    return bool(text) and bool(_FILL.search(text) or _BRASS.search(text) or _SOFT.search(text) or re.search(rf"(?<![\w.])(?:{'|'.join(re.sub(r'^([A-Z])', r'\1[ -]?', g) for g in grades)})(?!\d|\.\d|\s*(?:mm|n|kg|g|lb|rpm|x)\b)", text, re.I)
+                               or any(re.search(x, text, re.I) for x in (*_L.values(), *_ODD.values())))
+
+
+def names_thread(text):
+    """do the words name a pitch or a thread insert, which is what the row about threads reads for?"""
+    return bool(text) and bool(_CALL.search(text) or _TPI.search(text) or re.search(r"\bm ?\d+(?:\.\d+)?\b[^.;,\d]{0,12}\bfine\b|\bfine\b|\binserts?\b|heli-?coil|left[- ]?hand", text, re.I))
+
+
 # ---------------------------------------------------------------- threads
 _CALL = re.compile(r"(?<![\w.])m ?(\d+(?:\.\d+)?) ?[x\u00d7] ?(\d(?:\.\d+)?)(?![\d.]| ?mm| ?x|\s?(?:long|deep))", re.I)
 _TPI = re.compile(r"(?<![\w/])(#\d+|\d+/\d+|1)(?:\"| in)?[- ](\d\d?)(?: ?(unc|unf|uns|tpi))?(?![\d/.]|\s?(?:mm|in|\"|long|deep|x))", re.I)

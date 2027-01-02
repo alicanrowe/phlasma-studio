@@ -287,6 +287,12 @@ class Fem:
             np.add.at(v, r.nodes[ok], r.N[ok][:, :, None] * (n * (r.w[ok] / A)[:, None])[:, None, :])
             self.patches.append((v.ravel(), k * A, n, (r.w[ok][:, None] * r.x[ok]).sum(0) / A, name))
 
+    def pull(self, r, k, name, n, at):
+        """a screw that can pull the part toward `n` and never push it: one spring of k N/mm on the mean movement of r away from what it is screwed into"""
+        q, v = r.w * r.s, np.zeros((self.nn, 3))
+        np.add.at(v, r.nodes, r.N[:, :, None] * (-n * (q / q.sum())[:, None])[:, None, :])
+        self.patches.append((v.ravel(), k, -n, np.asarray(at, float), name))
+
     def _vec(self, r, t):
         f = np.zeros((self.nn, 3))
         np.add.at(f, r.nodes, r.N[:, :, None] * (t * r.w[:, None])[:, None, :])

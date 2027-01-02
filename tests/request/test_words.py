@@ -92,7 +92,8 @@ def test_a_finished_part_says_what_was_asked(tmp_path):
     assert d["status"] == "verified", d["reason"]
     assert d["quantity"] == 4 and {w["words"]: w["state"] for w in d["asked"]} == {"Black anodised": "drawing", "qty 4": "drawing", "food safe": "open"}
     assert [(c["screw"], c["count"], c["class"]) for c in d["clearances"]] == [("M6", 2, "medium")]
-    assert any("food safe" in w for w in d["warnings"]) and {"the request's own words: material", "the request's own words: threads"} <= {x["name"] for x in d["rows"]}
+    assert any("food safe" in w for w in d["warnings"])
+    assert {x["name"] for x in d["rows"] if "own words" in x["name"]} == {"the request's own words: material"}          # 6061 is named, a pitch is not: no row for what was not there to check
     sheet = next(tmp_path.glob("*.drawing.svg")).read_text()
     assert "4 pieces" in sheet and "nodised" in sheet and "medium" in sheet
     assert "not done" in (tmp_path / "report.md").read_text()
@@ -175,3 +176,9 @@ def test_run_can_be_the_first_thing_imported():
     import subprocess
     import sys
     subprocess.run([sys.executable, "-c", "import phlasma.request.run"], check=True)
+
+
+@pytest.mark.parametrize("text,grade,thread", [("An oak shelf bracket 8 inches deep that holds 40 kg, three screws", False, False), ("A steel wall bracket that holds 400 N, 150 mm deep", False, False), ("A bracket in 6061 with two M6 bolts", True, False),
+                                               ("A 1/4 inch thick A36 steel plate 6 by 4 inches", True, False), ("A 6061 block with an M6x0.75 tapped hole", True, True), ("304 stainless bracket, 1/4-20 tapped", True, True), ("A screw jack plate for 1018 N", False, False)])
+def test_what_the_words_do_not_name_is_not_a_check(text, grade, thread):
+    assert W.names_grade(text) is grade and W.names_thread(text) is thread
