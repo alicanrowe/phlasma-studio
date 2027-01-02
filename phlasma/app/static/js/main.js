@@ -204,10 +204,14 @@ async function told() {
   let p; try { p = await api.parse(text, v.id); } catch (e) { no(e.message); return; } if (get().view !== v || get().live) return;
   if (!p.edit && p.verb && !p.refused) { no('That reads as a different part. ', h('button', { type: 'button', class: 'link', text: 'Make it as a new one', onclick: () => { tellIn.value = ''; tellSay.replaceChildren(); go('/'); home.use(text); } })); return; }
   const list = (l) => l.map((x) => `“${String(x).replace(/^["“']|["”']$/g, '')}”`).join(' or '), lost = p.unread?.length ? `I didn’t understand ${list(p.unread)}` : '';
-  const out = Object.entries(p.set || {}).map(([k, x]) => [v.inputs.find((q) => q.key === k), x]).find(([i, x]) => i && typeof x === 'number' && (x < i.min || x > i.max)), ask = out ? (p.missing?.[0]?.question || judge(out[0], exact(shown(out[0], out[1]))).msg) : p.missing?.[0]?.question;
+  const out = Object.entries(p.set || {}).map(([k, x]) => [v.inputs.find((q) => q.key === k), x]).find(([i, x]) => i && typeof x === 'number' && (x < i.min || x > i.max)), some = Object.keys(p.set || {}).length > 0, open = p.missing?.[0]?.question, ask = out ? (open || judge(out[0], exact(shown(out[0], out[1]))).msg) : some || p.start ? '' : open;
   if (p.refused && p.offers?.length) { no(`${regroup(p.refused)} `, h('span', { class: 'offers' }, p.offers.map((o) => h('button', { type: 'button', class: 'line', onclick: () => { tellIn.value = ''; tellSay.replaceChildren(); tellIn.removeAttribute('aria-invalid'); ready(); for (const [q, x] of Object.entries(o.set)) sentence.draft(q, x); }, text: regroup(o.text) })))); tellIn.removeAttribute('aria-invalid'); return; } // a question, not a mistake
+  if (p.start && !p.refused && !ask) { // the part is read again as a whole, so it is solved at once
+    tellIn.removeAttribute('aria-invalid'); const note = [p.start.say, p.unread_say || (lost && `${lost}, so that part was left out.`), open].filter(Boolean).map(regroup).join(' ');
+    try { const info = await start({ verb: p.verb || v.verb, job: p.job, request: p.start.request, stated: [], why: {}, units: p.units || {}, parent: v.id }); tellIn.value = ''; tellSay.replaceChildren(); if (info && !known) known = { id: info.id, say: note }; say(note); } catch (e) { no(e.message); } return;
+  }
   if (p.refused || !p.edit || ask || !Object.keys(p.set || {}).length) { no(regroup(ask || p.refused || regroup(p.unread_say) || (lost && `${lost}. Nothing was changed.`) || 'I don’t see a change to this part in that. Name a size and its new value.')); return; }
-  set({ guess: Object.fromEntries((p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => [a.key, a.why])), note: regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : '') });
+  set({ guess: Object.fromEntries((p.assumed || []).filter((a) => a.key in p.set && a.why).map((a) => [a.key, a.why])), note: [regroup(p.unread_say) || (lost ? `${lost}, so that part was left out.` : ''), regroup(open || '')].filter(Boolean).join(' ') });
   for (const [k, x] of Object.entries(p.set)) { const i = v.inputs.find((q) => q.key === k); if (i) sentence.draft(k, x ?? i.default, p.units?.[k]); else pin(k, Array.isArray(x) ? x[0] : x); }
   tellIn.value = ''; tellIn.removeAttribute('aria-invalid'); ready(); say(`${regroup(p.understood)} Press Enter again to solve.`); // the changes, and what was guessed, are listed beside the part
 }
@@ -217,14 +221,14 @@ async function start(body, own, now) {
   const info = await api.start(body); if (info.job) body = { ...body, job: info.job, why: info.why }; // a garment's assumed sizes follow the one that changed
   if (!LIVE.includes(info.status)) { // these numbers have been worked out before: that version is the answer
     if (info.id === get().view?.id) { discard(); set({ live: null }); return go(`/run/${info.id}`); }
-    known = info.reused ? { id: info.id, say: body.parent ? `You’ve solved this before. It’s version ${info.version}.` : 'You’ve asked for this before, so here is the same part.' } : null; if (get().live) { stop?.(); stop = null; set({ live: null }); } return go(`/run/${info.id}`);
+    known = info.reused ? { id: info.id, say: body.parent ? `You’ve solved this before. It’s version ${familyOf(get().runs, info.id).findIndex((r) => r.id === info.id) + 1 || info.version}.` : 'You’ve asked for this before, so here is the same part.' } : null; if (get().live) { stop?.(); stop = null; set({ live: null }); } return go(`/run/${info.id}`);
   }
   const spec = get().catalog.find((c) => c.verb === body.verb), why = body.why || {}, old = new Map((now || (body.parent ? get().view?.inputs || [] : [])).map((i) => [i.key, i]));
   const inputs = own || (spec?.inputs || get().view?.inputs || []).map((i) => ({ ...i, show_unit: old.get(i.key)?.show_unit ?? body.units?.[i.key] ?? lengthUnit(spec, body.request), value: body.job[i.key] ?? i.default, source: i.key in why ? 'assumed' : i.key in body.job ? 'stated' : 'default', why: why[i.key] || '' }));
   const base = body.parent ? get().view : null;
   if (!base) { stage.clear(); set({ view: null, prev: null }); }
   follow({ ...info, inputs }, inputs, body); if (base) ahead(info, base, body.job);
-  go(`/run/${info.id}`);
+  go(`/run/${info.id}`); return info;
 }
 
 /** the same part with some values changed: ch is {key: value, [v, v] for a held size, null to drop it} */
@@ -279,7 +283,7 @@ async function ahead(info, base, job) {
   const want = job || await api.job(info.id).catch(() => null); if (!want || !ours() || noShape.has(base.verb)) return;
   try { const p = await api.preview({ verb: base.verb, job: want, base: base.id }); if (p.unsupported) noShape.add(base.verb); if (!p.parts || p.superseded || !ours()) return; await stage.preview(p); if (ours() && stage.sketching) stage.caption('', 'The new shape. It isn’t checked yet.'); } catch { await old(); }
 }
-const nameOf = (v) => `Version ${v.version || Math.max(0, familyOf(get().runs, v.id).findIndex((r) => r.id === v.id)) + 1}`;
+const nameOf = (v) => `Version ${familyOf(get().runs, v.id).findIndex((r) => r.id === v.id) + 1 || v.version || 1}`;
 
 /** a made part's search draws its best design so far; a heavier or failing one never comes after a lighter one that holds */
 async function soFar(d, info, inputs) {

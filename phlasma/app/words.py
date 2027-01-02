@@ -32,6 +32,8 @@ def num(v, digits=3):
     if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
         return "" if v is None else str(v)
     a = abs(v)
+    if digits == 3 and a < 0.01:          # no part is known to a hundredth of a hair: 0.00437 mm is 0.004 mm
+        digits = 1
     if a >= 10000:
         return f"{v:,.0f}" if digits <= 5 else f"{float(f'{v:.{digits}g}'):,}"
     if a >= 10 ** (digits - 1):
@@ -663,6 +665,21 @@ def caveat(v):
     return v.get("caveat") or ("" if not say or v.get("status") != "verified" or any(re.search(rx, c["name"], re.I) for c in v.get("checks") or []) else say)
 
 
+PULL = re.compile(r"(pulled out with about |taller it is about |Pull on the wall screws: up to )([\d.,]+) N\b")
+
+
+def plugs(text, unit):
+    """how hard a screw is pulled, in the unit plugs are chosen by as well: a packet says kilograms, or pounds where the request did"""
+    u = units.pick(unit, "N") if isinstance(unit, units.Units) else None
+    u = u if u in ("kg", "lb") else "lb" if isinstance(unit, units.Units) and units.pick(unit, "mm") in ("in", "ft") else "kg"
+
+    def one(m):
+        n = float(m[2].replace(",", "")) / units.SCALE["N"][u]
+        own, n = f"{m[2]}\u202fN", f"{float(f'{n:.2g}'):,.10g} {u}"          # the thin space keeps units.say from turning the newtons over as well
+        return m[1] + (f"{n} ({own})" if isinstance(unit, units.Units) and unit.common("N") == u else f"{own} ({n})")
+    return PULL.sub(one, text) if isinstance(text, str) else text
+
+
 def by(text):
     """8 x 7 and Tr10x2 with a real multiplication sign"""
     return re.sub(r"(?<=\d)( ?)x( ?)(?=\d)", "\\1\u00d7\\2", text) if isinstance(text, str) else text
@@ -764,13 +781,15 @@ def dress(v, root):
     v["closest"] = closest(v.get("checks") or [], verb, job)
     if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
         v["closest"]["more"] = v["roomier"]
-    v["caveat"] = caveat(v)
+    v["caveat"] = plugs(caveat(v), unit)
+    if (v.get("taller") or {}).get("text"):
+        v["taller"]["text"] = plugs(v["taller"]["text"], unit)
     v["weighs"] = weighs(v)
     bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
         v["headline"] = headline(bad, n)
     for q in v.get("notes") or []:
-        q["items"] = [units.work(x, unit, up=True) if q.get("id") == "stock" else units.say(MESHED.sub(_meshed, x), unit) for x in q["items"]]
+        q["items"] = [units.work(x, unit, up=True) if q.get("id") == "stock" else units.say(plugs(MESHED.sub(_meshed, x), unit), unit) for x in q["items"]]
     thread_sizes(v)
     if v.get("checks"):
         r = v.get("record") or {}

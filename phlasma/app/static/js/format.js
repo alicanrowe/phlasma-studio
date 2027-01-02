@@ -48,7 +48,7 @@ export function measure(text, base, k = 1) {
 }
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
-export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
+export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : typeof v === 'number' && v && Math.abs(v) < 0.01 ? String(Number(v.toPrecision(1))) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
 /** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
 const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
