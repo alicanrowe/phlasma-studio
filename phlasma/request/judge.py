@@ -1057,22 +1057,6 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                  "nodes_left_out": int(out.sum()), "local_sizes_x": round(ease ** 0.5, 3)}, sec
 
 
-SLENDER = 20.0           # a part that could only buckle at this many times its load or more isn't worked out. MY CHOICE
-BUCKLE_MIN = 2.0         # the least buckling factor, when the request asks for less than that against yield: a real bar is never quite straight, and the linear factor knows nothing of it. MY CHOICE
-
-
-def _buckles(f, M, mat, u, case):
-    """(factor on the load at which the part buckles, was it worked out). First a floor that costs nothing: the largest stress anywhere against Euler's for a strut as thin as the part's thinnest wall,
-    as long as the part's diagonal and free at one end, pi^2 E / 12 (t / 2 L)^2. Only when that is under SLENDER is the eigenvalue solved"""
-    size = np.asarray(M.size, float)
-    t = min([float(size.min())] + ([float(M._mw[0])] if getattr(M, "_mw", None) and M._mw[0] else []))
-    floor = math.pi ** 2 * mat["E"] / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(float(f.von_mises(u)[0].max()), 1e-9)
-    if floor >= SLENDER:
-        return (min(floor, 1e6), False)
-    v = f.buckle(u, case)
-    return (-1.0, False) if v is None else (min(v, 1e6), True)
-
-
 def _gather(rc):
     """a wood screw holds in two places: its forces are added up, at the place where it leaves the wall"""
     out = {}
@@ -1083,6 +1067,26 @@ def _gather(rc):
         else:
             out[n if n[1] != WALL else (n, len(out))] = (n, F, Mo, c)
     return list(out.values())
+
+
+SLENDER = 20.0           # a part that could only buckle at this many times its load or more isn't worked out. MY CHOICE
+BUCKLE_MIN = 2.0         # the least buckling factor, when the request asks for less than that against yield: a real bar is never quite straight, and the linear factor knows nothing of it. MY CHOICE
+
+
+def _buckles(f, M, mat, u, case):
+    """(factor on the load at which the part buckles, was it worked out). First a floor that costs nothing: the largest stress anywhere against Euler's for a strut as thin as the part's thinnest wall,
+    as long as the part's diagonal and free at one end, pi^2 E / 12 (t / 2 L)^2. Only when that is under SLENDER is the eigenvalue solved"""
+    size = np.asarray(M.size, float)
+    t = min([float(size.min())] + ([float(M._mw[0])] if getattr(M, "_mw", None) and M._mw[0] else []))
+    from . import fem as F
+    top = float(f.von_mises(u)[0].max())
+    if f.wood:                                               # worth() is a pull across the grain, far below the stress along it: take the stress itself, beside the softest modulus
+        top = float(F._vm(f.sig).max())
+    floor = math.pi ** 2 * mat["E"] / 12 * (t / (2 * float(np.linalg.norm(size)))) ** 2 / max(top, 1e-9)
+    if floor >= SLENDER:
+        return (min(floor, 1e6), False)
+    v = f.buckle(u, case)
+    return (-1.0, False) if v is None else (min(v, 1e6), True)
 
 
 def _no_ground(W, fixed, F):

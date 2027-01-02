@@ -23,10 +23,11 @@ def bad(part, text, *facts):
     return [r["name"] for r in K.fact_rows(part, f) if not r["ok"]]
 
 
-def strut(b, t, h, force):
+def strut(b, t, h, force, wood=None):
     s = Box(b, t, h, align=LOW)
     f = F.Fem(F.mesh_part(s, F.mesh_size(b * t * h, 2 * (b * t + (b + t) * h), 2000), 1.0, 0.35, []))
     f.support(f.flat(np.array([0, 0, -1.0]), 0.0), 1e7, ("x", 0))
+    f.wood = wood
     u = f.solve(70000.0, 0.33, [f.wrench(f.flat(np.array([0, 0, 1.0]), h), (0, 0, force))])
     return f.buckle(u[0])
 
@@ -36,6 +37,15 @@ def test_buckling_agrees_with_euler_and_a_pulled_bar_has_none(b, t, h):
     euler = math.pi ** 2 * 70000 * b * t ** 3 / 12 / (4 * h * h)
     assert strut(b, t, h, -100.0) == pytest.approx(euler / 100, rel=0.02)
     assert strut(b, t, h, 100.0) == math.inf
+
+
+@pytest.mark.parametrize("axis, e", [((0.0, 0.0, 1.0), "EL"), ((1.0, 0.0, 0.0), "ET")])
+def test_a_wooden_strut_buckles_by_the_stiffness_along_it(axis, e):
+    """with the stress of an isotropic material in it, a strut with upright grain came out more than ten times too safe"""
+    from phlasma.request import matdb
+    g = matdb.get("white_oak")["grain"]
+    euler = math.pi ** 2 * g[e] * 20 * 4 ** 3 / 12 / (4 * 300 ** 2)
+    assert strut(20, 4, 300, -10.0, (g, axis)) == pytest.approx(euler / 10, rel=0.03)
 
 
 def rod(d, kg):

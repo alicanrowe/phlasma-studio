@@ -85,6 +85,8 @@ def test_radial_holes_a_third_of_a_turn_apart():
     assert len(Measured(ring).holes()) == 4
     f = {"fact": "angle", "quote": "three holes 120 degrees apart"}
     assert ok(ring, {**f, "deg": 120}) and not ok(ring, {**f, "deg": 100})
+    spec["features"][3]["at"] = [0, 0.4, 0]          # copies a little shallower or deeper in the ring than the first, by more than a thousandth and less than 3 %: still said
+    assert not FT.build(spec)["ok"]
     spec["features"][3]["at"] = [0, 25, 0]          # a ring of holes off the centre: copies that run off
     assert not FT.build(spec)["ok"]
 

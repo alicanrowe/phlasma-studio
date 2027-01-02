@@ -1,4 +1,5 @@
 """NX hand-off tests: AP242 assembly out, STEP in, and the checker catches planted mistakes. Run: python3 tests/test_nx.py"""
+import pytest
 import json, os, re, sys, tempfile
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -277,3 +278,19 @@ if __name__ == "__main__":
             n += 1
             print("ok", k)
     print(f"{n}/{n}")
+
+
+def test_a_file_that_refers_to_what_it_does_not_hold_never_reaches_the_kernel(tmp_path):
+    """the kernel read such a file most times, and now and then ended the whole process with a segmentation fault (2 Jan 2027)"""
+    import re
+    from build123d import Box, export_step
+    from phlasma.cad import nx
+    from phlasma.core.jobs import BadJob
+    f = tmp_path / "q.step"
+    export_step(Box(40, 30, 10), str(f))
+    s = f.read_text()
+    f.write_text(s.replace("PRODUCT('", "PRODUCT('screw #99999 it''s ", 1))          # a number in a name is no reference
+    assert "#99999" in f.read_text() and len(nx.read_assembly(str(f))["parts"]) == 1
+    f.write_text(re.sub(r"#\d+ = CARTESIAN_POINT\([^;]*;\n", "", s, count=1))
+    with pytest.raises(BadJob, match="damaged: it refers to #"):
+        nx.read_assembly(str(f))
