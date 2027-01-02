@@ -227,3 +227,25 @@ def test_a_round_part_is_told_from_one_with_a_hole_beside_the_middle():
         with Locations((9, 0, 0)):
             Cylinder(3, 40, mode=Mode.SUBTRACT)
     assert not H.turned(c.part) and not H.turned(Box(5, 5, 5))
+
+
+def test_a_failed_program_names_the_metal_it_leaves(tmp_path, monkeypatch):
+    """not a proof, so it is said apart; the place is given on the part, not in the planner's own frame"""
+    with BuildPart() as b:
+        Box(20, 20, 30)
+    part = b.part.moved(__import__("build123d").Location((50, 60, 70)))           # its middle sits at 50, 60, 70
+    real = H._run_auto
+
+    def fails(job, out, minutes, log):
+        r, e = real(job, out, minutes, log)
+        rep = json.load(open(r["outputs"]["auto_report"]))
+        rep["left_by_the_planner"] = [[0.0, 0.0, 0.0]]
+        json.dump(rep, open(r["outputs"]["auto_report"], "w"))
+        r["checks"] = {**r["checks"], "leftover": False}
+        return r, e
+    monkeypatch.setattr(H, "_run_auto", fails)
+    d = ask(tmp_path, part, "6061_T6", process="cnc")
+    assert d["because"] == "planner" and d["files"] == [] and d["spots"][0]["kind"] == "place left uncut"
+    x, y, z = d["spots"][0]["at"]
+    assert 40 <= x <= 60 and 50 <= y <= 70 and 55 <= z <= 85, d["spots"]
+    assert d["spots"][0]["text"].startswith("The simulated cut leaves metal at x ")

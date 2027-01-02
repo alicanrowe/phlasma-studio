@@ -488,6 +488,9 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
     if rep["result"] == "impossible" and S:
         return {"ok": False, "because": "unreachable", "spots": S, "why": list(dict.fromkeys(KIND[c["cause"]][1] for c in rep["impossible"] if c["cause"] in KIND))}
     failed = [k for k, c in r["checks"].items() if not c and k not in ("result", "every_feature_has_a_cutter")]
+    home = _back(p["stl"], plan.get("rotate"))
+    for a in [home(a) for a in rep.get("left_by_the_planner") or []][:8]:             # a cutter gets there, the program did not
+        S.append({"kind": "place left uncut", "feature": None, "at": a, "text": f"The simulated cut leaves metal at x {_mm(a[0])}, y {_mm(a[1])}, z {_mm(a[2])} mm.", "needs_d_mm": None, "needs_reach_mm": None})
     return {"ok": False, "because": "planner", "spots": S, "failed_checks": failed, "why": ["A program was tried and failed its simulated cut. That is a limit of this planner, not proof that the part can't be milled."]}
 
 
