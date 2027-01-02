@@ -7,6 +7,7 @@ from ..cad import deliver as DL, fits
 from . import timber
 
 LENGTHS = (4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200)          # mm, lengths a socket head cap screw is sold in: ISO 4762, as tabulated at fasten.it (the page synth/_shared.py reads its heads from)
+LONG = 65.0           # mm of wood under the head past which its screw is hard to find. MY CHOICE
 WIDEST = 200.0        # mm, the widest board most yards sell without asking. MY CHOICE
 EDGE = 0.5            # mm taken off sharp edges, as on every other sheet here (ours)
 PLASTIC = ("fdm",)
@@ -137,7 +138,7 @@ def buy(spec, q, got, sc):
         if s["grip"] is None:
             continue
         if s["wood"]:
-            rows.append(DL.item(f"Wood screw {s['screw']}", s["count"], f"{s['screw']} wood screw, {_mm(s['d'])} mm thick at the shank", f"The first {_mm(s['grip'])} mm are used up by the part, so buy them that much longer than the thread needs in {s['on']}. What they bite into is not checked."))
+            rows.append(DL.item(f"Wood screw {s['screw']}", s["count"], f"{s['screw']} wood screw, {_mm(s['d'])} mm thick at the shank", f"The first {_mm(s['grip'])} mm are used up by the part, so buy them that much longer than the thread needs in {s['on']}. What they bite into is not checked." + (" That is long for a wood screw: see that you can get them before you cut." if s["grip"] > LONG else "")))
             continue
         t, d = s["tab"] or {}, float(s["screw"][1:])
         g = _mm(s["grip"])

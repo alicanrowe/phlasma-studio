@@ -1088,12 +1088,12 @@ def pictures(root, f, m, spec):
                 at, holes, *_ = _world(i)
                 fixed += [{"at": h.tolist(), "label": "screwed down"} for h in holes] or [{"at": at.tolist(), "label": "held"}]
         peak, sy = float(c["peak"]), float(mat["sy"])
-        way = {"yield": "gives way", "break": "breaks"}.get(mat.get("basis"), "gives way")
+        way = {"yield": "gives way", "break": "breaks"}.get(str(mat.get("basis")).split(" ")[0], "gives way")
         row = next((r for r in m.get("rows") or [] if r["name"] == f"strength ({case})"), None)
         solid_wood = timber.solid(spec)
         note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {peak:.3g} MPa. " if solid_wood else f"The highest stress is {peak:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(peak, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
         out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(peak, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
-                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or peak <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})
+                    "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or peak <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2), **({"breaks": True} if solid_wood else {})})
     return out
 
 
