@@ -196,8 +196,8 @@ export class Viewer {
   keepGhost(now) {
     if (this.solid) { this.old = new Map(); for (const [id, p] of this.parts) if (!p.userData.context && !p.userData.body) this.old.set(id, { M: p.matrix.clone(), B: p.userData.base.clone(), geos: p.children.filter(solid).map((m) => m.geometry) }); this.oldSize = this.size; }
     this.wipe('ghost'); const g = new Group(); g.name = 'ghost'; this.ghosted = true;
-    const all = [...(this.old || [])], differs = all.some(([id, o]) => { const n = now?.get(id); return !n || !same3(o, n); }) || (now && this.old && now.size !== this.old.size); // the same shape again needs no line
-    if (differs) for (const [k, mat, times] of outline(this.r)) for (const [, o] of all) for (const q of o.geos) { const x = times > 1 ? new InstancedMesh(q, mat, times) : new Mesh(q, mat); x.frustumCulled = false; x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = 20 + k; x.userData.noShadow = true; g.add(x); }
+    const was = [...(this.old || [])], all = was.filter(([id, o]) => { const n = now?.get(id); return !n || !same3(o, n); }).map(([, o]) => o), fresh = [...(now || [])].filter(([, n]) => n).map(([, n]) => ({ geos: n.geos, M: n.B })); this.differs = !!this.old && (all.length > 0 || [...(now?.keys() || [])].some((id) => !this.old.has(id)));
+    if (all.length) for (const [k, mat, times, over] of outline(this.r)) for (const o of over ? fresh : all) for (const q of o.geos) { const x = times > 1 ? new InstancedMesh(q, mat, times) : new Mesh(q, mat); x.frustumCulled = false; x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = 20 + k; x.userData.noShadow = true; g.add(x); }
     this.extra.add(g);
   }
   clearGhost() { this.ghosted = false; this.old = null; this.wipe('ghost'); this.draw(); }

@@ -63,9 +63,10 @@ export class Stage {
   caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line)); }
   url = (p) => api.file(this.view.id, p);
 
-  async show(view, prev) {
+  /** before: the version the list of changes compares with, when that isn't prev */
+  async show(view, prev, before = prev) {
     const same = this.view?.verb === view.verb && this.view?.parts?.length && !this.cmp;
-    this.typed_ = null; this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
+    this.typed_ = null; this.pause(); this.cmp = null; this.fig = null; this.view = view; this.prev = prev; this.before_ = before; this.message(); this.sketching = false; this.oldOn = false; this.old_ = false;
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
@@ -122,7 +123,7 @@ export class Stage {
     this.cut.hidden = !view.section; if (view.section) { this.cut.textContent = view.section.label; this.cut.setAttribute('aria-checked', String(!!this.sliced)); }
     if (!motion) {
       if (this.v.spread) this.caption('', 'Shown side by side, not put together.');
-      this.old.hidden = !(this.prev?.parts?.length && this.prev.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
+      this.old.hidden = !(this.before_?.parts?.length && this.before_.verb === view.verb); this.old.textContent = 'Show the old shape'; this.old.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -371,9 +372,9 @@ export class Stage {
   editing(on) { if (!!this.edit_ === on) return; this.edit_ = on; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   async toggleOld() {
-    const on = !this.oldOn, view = this.view, prev = this.prev; this.oldOn = on;
+    const on = !this.oldOn, view = this.view, prev = this.before_; this.oldOn = on;
     if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
-    if (this.view !== view) return; this.setDims(view, prev); this.old.textContent = on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
+    if (this.view !== view) return; this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
   async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 
