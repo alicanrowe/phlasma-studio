@@ -1246,7 +1246,7 @@ QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of 
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
 
-LOADED = re.compile(r"strength \(|deflection|buckling|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|thread length)$")          # the rows a thicker part has more of
+LOADED = re.compile(r"strength \(|deflection|buckling|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|screw withdrawal|thread length)$")          # the rows a thicker part has more of
 STRONG = re.compile(r"strength \(|.*: (?:strength at the fixed face|bolt bearing|bolt tear-out|bore bearing|bore tear-out|head pull-through|screw strength|screw withdrawal)$")          # the ones that say something breaks or bends for good
 ROOM = 1.25              # how many times over the limit "more room" means: a quarter more than the least that will do, which is also where the app stops calling a check close. MY CHOICE
 ENOUGH = 1.1             # who has this much already is not offered more. OUR CHOICE
@@ -1513,7 +1513,9 @@ def _moves(spec, tops):
                     timber.settle(s)
                 return change
             back = timber.way(spec, "back")
-            return [("material", spec["material"], ["birch_ply"], other("material")), *([("grain", spec["grain"], [back], other("grain"))] if spec.get("grain") not in (None, back) else []),
+            ply, more = other("material"), next((m for e in (".wood_screw", ".count") for m in out if m[0].endswith(e)), None)          # the thickest of the screws on offer holds most in the wood behind it
+            both = [("material", spec["material"], ["birch_ply"], lambda s, to: (more[3](s, more[2][-1]), ply(s, to)), (more[0], more[1], more[2][-1]))] if more else []          # the sheet holds, and the screws in the wall want help
+            return [("material", spec["material"], ["birch_ply"], ply), *both, *([("grain", spec["grain"], [back], other("grain"))] if spec.get("grain") not in (None, back) else []),
                     *out], (share, t, r)
         return out, (share, t, r)
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
@@ -1602,6 +1604,8 @@ def relaxations(spec, tops, stages, judge, log, seed):
         judge.tried_moves = [m[0] for m in moves]
         reach = {}
         for m in moves:
+            if len(m) > 4 and out:                                # two changes only where one of them isn't enough
+                continue
             if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log, reach)):
                 out.append(got)
         by = {m[0].split(".")[0]: m for m in moves}

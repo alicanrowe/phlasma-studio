@@ -1050,7 +1050,9 @@ def _put(w, by, spec):
     put = {}
     for c in [w, *([w["also"]] if w.get("also") else [])]:
         p, to = str(c["change"]).split("."), c["to"]
-        if p[0] == "loads" and p[-1] == "force_n":
+        if c["change"] in ("material", "grain"):
+            put[p[0]] = to
+        elif p[0] == "loads" and p[-1] == "force_n":
             i = by.get(f"load{p[1]}") or {}
             put[f"load{p[1]}"] = round(to / (G0 if i.get("unit") == "kg" else 1.0), 4)
         elif p[0] == "interfaces" and p[-1] == "screw":
@@ -1114,7 +1116,7 @@ def cures(root, job, unit=None):
     had = [w for w, k in tried.items() if any(re.match(k, str(t)) for t in d.get("tried") or [])]
     if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
         note = (note + f" Nothing {', '.join(had[:-1]) + ' or ' * (len(had) > 1) + had[-1]} that was tried in {material(m['spec']['material'])} passed every check.").strip()
-    if not out and not note and bad and d.get("tried") is not None:
+    if not out and not note and bad and d.get("tried"):
         note = f"Nothing that was tried makes this work in {material(m['spec']['material'])}: no single change of a size, the screws or the load, within reason, holds it."
     if wood:          # what nobody asked for gives way first, and the load last of all
         if bad and out and all(r["name"].startswith(("strength", "buckling")) or ": " in r["name"] for r in bad):

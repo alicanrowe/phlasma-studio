@@ -69,8 +69,8 @@ def test_cures_try_our_own_guesses_first_and_less_load_last():
         asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
     names = [m[0] for m in moves]
-    assert names[:3] == ["material", "grain", "interfaces.0.dy"] and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)
-    for name, was, tos, change in moves:          # each leaves a request that can be drawn
+    assert names[:4] == ["material", "material", "grain", "interfaces.0.dy"] and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)
+    for name, was, tos, change, *_ in moves:          # each leaves a request that can be drawn
         s2 = copy.deepcopy(s)
         change(s2, tos[0])
         assert s2 != s and (name.startswith("loads") or angle.make(s2))
@@ -140,7 +140,7 @@ def test_a_shelf_keeps_its_depth_and_plywood_comes_first():
         seen = {"a": {"rows": [row], "mass_g": 1.0, "params": {}}}
         asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
-    assert [m[2] for m in moves[:2]] == [["birch_ply"], ["z"]]
+    assert [m[2] for m in moves[:3]] == [["birch_ply"], ["birch_ply"], ["z"]]
     assert all(v >= 0.75 * m[1] for m in moves if m[0] == "size_mm.x" for v in m[2])
 
 
