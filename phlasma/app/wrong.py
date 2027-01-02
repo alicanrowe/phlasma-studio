@@ -48,6 +48,11 @@ def _low(s):
 
 def wrong(name):
     plain = str(name).replace("\u2019", "'")
+    row = re.match(r"(Wall|Shelf) screw", plain)
+    if row:          # a bracket with two rows of screws: the same check, and which row it is about
+        one = plain[len(row[1]) + 1:]
+        said = wrong(one[:1].upper() + one[1:])
+        return re.sub(r"\bscrew", f"{row[1].lower()} screw", said, count=1, flags=re.I) if said.replace("\u2019", "'") != one[:1].upper() + one[1:] else str(name).replace("'", "\u2019")
     got = SAYS.get(plain)
     for rx, say in RULES if got is None else ():
         m = re.fullmatch(rx, plain)

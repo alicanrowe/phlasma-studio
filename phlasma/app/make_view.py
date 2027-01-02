@@ -66,7 +66,8 @@ class Names:
 
     def holes(self, iid):
         n = sum(f["kind"] == "bolt_pattern" for _, f in self.fs.values())
-        return "Holes" if n < 2 else f"{make_spec._nice(iid)} holes"
+        row = make_spec.rows_of(self.spec).get(iid)
+        return "Holes" if n < 2 else f"{row[:-1]} holes" if row else f"{make_spec._nice(iid)} holes"
 
     def inside(self, f, side):
         """the room in a box, by the name its outside has the same way: the frame's `width` runs along x, which may be the box's length"""
@@ -179,7 +180,10 @@ def told(r, N):
         return {**yes(n, q, [f"feature_{int(m[1]) - 1}"], "Looked for on the finished model."), **({"yes_no": False, "said": {"actual": _mm(got + float(r["value"])) if r["value"] >= 0.005 else _mm(got), "asked": f"asked {_mm(got)}, within {_mm(r['limit'])}"}} if got and r.get("unit") == "mm" else {})}
     m = re.match(r"([\w.-]+): (.*)$", name)
     if m and m[1] in N.fs:
-        return _face(r, N, m[1], m[2], yes)
+        got, row = _face(r, N, m[1], m[2], yes), make_spec.rows_of(N.spec).get(m[1])
+        if got and row and re.match(r"Screw", str(got.get("name"))):          # two rows of screws: each check says which it is about
+            got = {**got, "name": row[:-1] + got["name"][5:].replace("Screw", "screw")}
+        return got
     if r.get("source") == "fact":
         said = re.sub(r"^[^:]*: ", "", name)
         return {"name": make_spec._nice(said).rstrip("?."), "question": q, "inputs": [], "yes_no": r.get("unit") in ("pass", "", None) or not isinstance(r.get("limit"), (int, float)), "say": "From the second reading of your words, which never saw the first one. Measured on the finished model." + (f" Your words: \u201c{r['quote']}\u201d." if r.get("quote") else "")}
@@ -536,7 +540,8 @@ def dims(spec, design, params, box, N, holds):
                         continue
                     other = np.cross(nn, ax)
                     s = -1.0 if (a - (lo + hi) / 2) @ other < 0 else 1.0
-                    out.append(D(f"{f['id']}_{key}", "Holes apart" if not (f.get("dx") and f.get("dy")) else "Holes apart, " + make_spec.way(f, key, f[key] >= f["dy" if key == "dx" else "dx"] and (f["dx"] != f["dy"] or key == "dx")), f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
+                    row = make_spec.rows_of(spec).get(f["id"])
+                    out.append(D(f"{f['id']}_{key}", f"{row} apart" if row else "Holes apart" if not (f.get("dx") and f.get("dy")) else "Holes apart, " + make_spec.way(f, key, f[key] >= f["dy" if key == "dx" else "dx"] and (f["dx"] != f["dy"] or key == "dx")), f[key], a, b, tuple(0.0 * other if len(P) == 2 else s * other * 0.0), f"i{n}_{key}" if f"i{n}_{key}" in by else None))
         d = f.get("d_mm")
         if f["kind"] == "bolt_pattern" and holes:
             from ..request.judge import SCREWS
@@ -546,7 +551,8 @@ def dims(spec, design, params, box, N, holds):
                 h = holes[-1] + lift
                 ax = u if abs(u[2]) < 0.5 else v
                 txt = {"text": f"{len(holes)} \u00d7 {f['screw']}" if len(holes) > 1 else f["screw"]} if f.get("screw") else {"text": f"{len(holes)} \u00d7 {_mm(hd)}"} if len(holes) > 1 else {}
-                out.append(D(f"{f['id']}_d", "Holes" if len(holes) > 1 else "Hole", hd, h - ax * hd / 2, h + ax * hd / 2, tuple(0.0 * ax), next((k for k in (f"i{n}_screw", f"i{n}_d") if k in by), None), kind="diameter", **txt))
+                row = make_spec.rows_of(spec).get(f["id"])
+                out.append(D(f"{f['id']}_d", f"{row[:-1]} hole{'s' if len(holes) > 1 else ''}" if row else "Holes" if len(holes) > 1 else "Hole", hd, h - ax * hd / 2, h + ax * hd / 2, tuple(0.0 * ax), next((k for k in (f"i{n}_screw", f"i{n}_d") if k in by), None), kind="diameter", **txt))
         if f["kind"] == "bore" and isinstance(d, (int, float)):
             ax = u if abs(u[2]) > 0.5 or abs(nn[2]) > 0.5 else v          # upright across a hole that is seen from the front
             c = at + lift
