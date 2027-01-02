@@ -846,9 +846,9 @@ class CurvedModel(SF.Model):
         return near[i, b], Y[:, i, b], inside[i, b] > -0.02
 
     def judged_points(self, u):
-        """what a verdict is based on: {"S": stress (3, 3, n), "x": places (3, n), "ok": settled there as far as the element sizes go, "e": an element at each}. As stress_points, but near the rim
-        of a support and a sharp inside corner the stress is led back to the edge from 0.4 and 1.0 wall thicknesses away wherever that can be read, instead of counting
-        elements that read more the smaller they are."""
+        """what a verdict is based on: {"S": stress (3, 3, n), "x": places (3, n), "ok": settled there as far as the element sizes go, "e": an element at each,
+        "R": radius of the hole or fillet it lies on, inf elsewhere}. As stress_points, but near the rim of a support and a sharp inside corner the stress is led back to the
+        edge from 0.4 and 1.0 wall thicknesses away wherever that can be read, instead of counting elements that read more the smaller they are."""
         sig = self._stress_q(u)
         S, x, e, node = self._stress_points(u, sig)
         coarse = self.coarse()[0]
@@ -884,7 +884,8 @@ class CurvedModel(SF.Model):
             x = np.concatenate([x[:, keep], z["mid"][g].T], axis=1)
             ok = np.concatenate([ok[keep], ~coarse[z["cell"][:2, g]].any(axis=0)])
             e = np.concatenate([e[keep], np.where(coarse[z["cell"][0, g]], *z["cell"][:2, g])])
-        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e], "free": self._at_free()[e]}
+            onR = np.concatenate([onR[keep], np.full(len(g), np.inf)])
+        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e], "free": self._at_free()[e], "R": onR}
 
     def _at_free(self):
         """elements with a corner on a free-form face of an STL"""
