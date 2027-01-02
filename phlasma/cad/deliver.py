@@ -79,7 +79,7 @@ def stock(shape, material, thickness=None, rho=None, turned=False, sold=None):
             D += TURNING if turned else 0.0
             got = next((b for b in BARS.get(_metal(material), ()) if b >= D - 0.01), None)
             L = math.ceil(ext[i] + FACING)
-            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
+            return {"shape": "round bar", "say": f"{fig(got)} mm across, {L:g} mm long" if got else f"at least {fig(D)} mm across, {L:g} mm long", "kg": kg(math.pi / 4 * (got or D) ** 2 * L), "d": got, "long": L, **({"spare": f"The size includes at least {TURNING:g} mm for turning the outside true, our choice."} if turned else {})}
     a, b, c = (math.ceil(e + FACING - 1e-6) for e in sorted(ext, reverse=True))
     return {"shape": "block", "say": f"at least {fig(a)} x {fig(b)} x {fig(c)} mm", "kg": kg(a * b * c), "spare": f"The size includes {FACING:g} mm on each size for facing, our choice."}
 
@@ -92,6 +92,16 @@ def size(label, value, a, b, side="", unit="mm"):
     return {"label": label, "value": round(float(value), 3), "from": [float(x) for x in a], "to": [float(x) for x in b], "unit": unit, "side": side}
 
 
+def _bar(mine, material):
+    """one row for everything sawn from round bar of one size: the length to buy, and what each piece of it becomes"""
+    from .sheet import _plain
+    d, n = mine[0]["stock"]["d"], sum(m["quantity"] for m in mine)
+    say = lambda m: f"{m['quantity']} x {m['title'][:1].lower() + m['title'][1:] if m['title'][1:2].islower() else m['title']}, {m['stock']['long']:g} mm" + (" each" if m["quantity"] > 1 else "")
+    kg = [m["stock"]["kg"] * m["quantity"] for m in mine if m["stock"].get("kg")]
+    return {**item(f"Round bar, {material(mine[0]['material'])}", 1, f"{_plain(d, 2)} mm across, {sum(m['stock']['long'] * m['quantity'] for m in mine):g} mm long",
+                   f"One length, sawn into {n} pieces: {'; '.join(map(say, mine))}. Each piece includes {FACING:g} mm for the saw and for facing its ends, our choice."), **({"kg": round(sum(kg), 3)} if len(kg) == len(mine) else {})}
+
+
 def lists(out, buy, todo):
     """write both lists -> {"buy": path, "todo": path}. The metal for every part made here (made.json, from `part`) comes first, then what the generator names; equal rows become one"""
     from .sheet import material
@@ -100,9 +110,17 @@ def lists(out, buy, todo):
             made = json.load(f)
     except (OSError, ValueError):
         made = {}
-    rows = []
+    rows, bars = [], {}
+    for m in made.values():
+        if (m.get("stock") or {}).get("d") and m["stock"].get("long"):          # round bar of one size is bought as one length, and the pieces are sawn from it
+            bars.setdefault((material(m["material"]), m["stock"]["d"]), []).append(m)
     for m in made.values():
         if m.get("stock"):
+            mine = bars.get((material(m["material"]), m["stock"].get("d")), [])
+            if sum(x["quantity"] for x in mine) > 1:
+                if m is mine[0]:
+                    rows.append(_bar(mine, material))
+                continue
             q, t = m["stock"], m["title"]
             rows.append({**item(f"{q['shape'].capitalize()}, {material(m['material'])}", m["quantity"], q["say"], f"For the {t[:1].lower() + t[1:] if t[1:2].islower() else t}." + (f" {'Each' if m['quantity'] > 1 else 'It'} weighs {weight(m['kg'])} when finished." if m.get("kg") else "") + (f" {q['spare']}" if q.get("spare") else "")), **({"kg": round(q["kg"] * m["quantity"], 3)} if q.get("kg") else {})})
     for r in buy:
