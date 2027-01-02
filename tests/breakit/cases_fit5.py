@@ -88,7 +88,7 @@ def yoke(seed, d=1):
     low = lambda x: cy - math.sqrt(big * big - (cx - x) ** 2)
     f = rnd.uniform(1.02, 1.2) * r
     true = {"left": a, "right": b, "r": r, "left top": top(a), "right top": top(b), "foot x": e, "foot y": top(e), "cx": cx, "cy": cy, "big": big, "f": f, "f top": low(f)}
-    say = {k: txt(v, d) for k, v in true.items()}
+    say = {k: txt(abs(v), d) for k, v in true.items()}          # a sheet prints no sign: an end below the axis is a height like any other
     P = {"O": [0, 0], "a0": jog(rnd, (-a, 0)), "a1": jog(rnd, (-a, 30)), "b0": jog(rnd, (b, 0)), "b1": jog(rnd, (b, 30)), "e0": jog(rnd, (e, -20)), "e1": jog(rnd, (e, 2)), "f0": jog(rnd, (f, 0)), "f1": jog(rnd, (f, 20)), "M": jog(rnd, (cx, cy))}
     lines = {"wa": ["a0", "a1"], "wb": ["b0", "b1"], "we": ["e0", "e1"], "wf": ["f0", "f1"]}
     meet = lambda w, c, near: {"meet": [w, c], "near": [round(v, 1) for v in near]}
@@ -102,7 +102,7 @@ def yoke(seed, d=1):
     up = lambda g, w: math.sqrt(R(g, "pin") ** 2 - X(g, w) ** 2)
     look = {"left": lambda g: -X(g, "wa"), "right": lambda g: X(g, "wb"), "r": lambda g: R(g, "pin"), "big": lambda g: R(g, "arch"), "left top": lambda g: up(g, "wa"), "right top": lambda g: up(g, "wb"),
             "foot x": lambda g: X(g, "we"), "foot y": lambda g: up(g, "we"), "cx": lambda g: g["points"]["M"][0], "cy": lambda g: g["points"]["M"][1], "f": lambda g: X(g, "wf"),
-            "f top": lambda g: g["points"]["M"][1] - math.sqrt(R(g, "arch") ** 2 - (g["points"]["M"][0] - X(g, "wf")) ** 2)}
+            "f top": lambda g: abs(g["points"]["M"][1] - math.sqrt(R(g, "arch") ** 2 - (g["points"]["M"][0] - X(g, "wf")) ** 2))}
     return job, look
 
 
