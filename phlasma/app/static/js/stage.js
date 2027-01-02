@@ -52,7 +52,7 @@ export class Stage {
     if (this.gl) {
       this.dims = new Dims(this.over, { onPick, fmt: (d) => ({ value: d.show_unit === 'in' ? inWriting(d, d.value) : shown(d, d.value), unit: shownUnit(d) }) }); this.dims.floor = 22;
       this.v = new Viewer(this.canvas, { onFrame: () => { this.dims.place(this.v, this.keep()); this.placeTags(); this.back.hidden = !this.v.moved || this.figure.hidden === false || this.mode === 'trial'; this.onFrame?.(); }, onRest: () => { if (this.mode === 'stress') this.v.spotPeak(); if (this.v.moved && this.mode === 'part' && (this.view || this.cmp) && !this.figure.hidden === false) this.frame(true, true); }, onFit: () => { if (this.mode === 'trial') this.v.fit([], viewFor(this.kind, this.v.ext), false); else if (this.view || this.cmp) this.frame(false); } });
-      this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', () => { if (this.read) this.read.hidden = true; });
+      this.canvas.addEventListener('pointermove', (e) => this.probe(e)); this.canvas.addEventListener('pointerleave', (e) => { if (!this.over.contains(e.relatedTarget)) this.over.classList.remove('all'); if (this.read) this.read.hidden = true; });
     } else this.canvas.hidden = true;
     new ResizeObserver(() => { this.cover(); if (this.fig) this.drawFigure(); }).observe(this.main);
     let tall = 0; new ResizeObserver(() => { const H = this.figure.clientHeight; if (this.fig && H && Math.abs(H - tall) > 1) { tall = H; this.drawFigure(); } }).observe(this.figure); // a chart under words is as tall as they leave it
@@ -71,12 +71,14 @@ export class Stage {
   /** the part's outline box on the page */
   partBox() { if (!this.gl || !this.v.size) return null; const r = this.canvas.getBoundingClientRect(), q = this.v.screenBox(); return [q[0] + r.left, q[1] + r.top, q[2] + r.left, q[3] + r.top]; }
 
-  blank() { this.first.hidden = true; this.labels = []; this.notches = null; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.beside.hidden = true; this.beside.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
-  clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
+  /** the outline of a request gives way to the part itself */
+  fade() { const f = this.first; if (f.hidden || f.classList.contains('going')) return; f.classList.add('going'); setTimeout(() => { if (f.classList.contains('going')) { f.hidden = true; f.classList.remove('going'); } }, 480); }
+  blank() { this.fade(); this.labels = []; this.notches = null; this.tags.replaceChildren(); this.ctl.replaceChildren(); this.say.replaceChildren(); this.beside.hidden = true; this.beside.replaceChildren(); this.fig = null; this.figure.hidden = true; this.read = null; this.el.classList.remove('has-say'); }
+  clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.first.hidden = true; this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
   /** the words at the top left of a view: one heading, at most one line, the rest folded away */
   caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line));
-    if (this.mode === 'part' && this.under_ != null && this.v?.w && !this.v.orbit.moved && (this.say.offsetHeight > this.under_ + 4) && (title || line)) this.frame(true); } // words that come after the part was framed: it makes room, so that no line runs through them
+    if (this.mode === 'part' && this.under_ != null && (this.view || this.cmp) && this.v?.w && !this.v.orbit.moved && (this.say.offsetHeight > this.under_ + 4) && (title || line)) this.frame(true); } // words that come after the part was framed: it makes room, so that no line runs through them
   url = (p) => api.file(this.view.id, p);
 
   /** before: the version the list of changes compares with, when that isn't prev */
@@ -153,6 +155,11 @@ export class Stage {
   }
   /** the load a bracket is made for, and the place on its face where it lands */
   push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
+  /** a load at the very end of what carries it: one line says both */
+  one(dims) {
+    const r = dims.find((d) => /_reach$/.test(d.id)), s = r && dims.find((d) => /^size_/.test(d.id) && Math.abs(d.value - r.value) < 0.01 && d.a && r.a && [0, 1, 2].every((k) => Math.abs(Math.abs(d.b[k] - d.a[k]) - Math.abs(r.b[k] - r.a[k])) < 0.5)); if (!s) return dims;
+    return dims.filter((d) => d !== s).map((d) => (d === r ? { ...(r.keep ? { ...r, id: s.id, input: s.input, pin: s.pin, held: s.held } : s), label: `${s.label} and load` } : d));
+  }
   /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
   reach(view, dims) {
     const l = this.push(view); if (!l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec)) return dims; const s = -Math.sign(l.vec[2]), S = this.v.size;
@@ -176,28 +183,28 @@ export class Stage {
   async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) { this.v.setting(this.wall(view)); this.v.draw(); } }
   setDims(view, prev) {
     if (this.edit_) prev = null;
-    const list = this.v.spread ? sideDims(view, this.v) : this.reach(view, this.local(view, view.dims)), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
-    this.dims.set(list, before); this.dims.light(this.lit || new Set()); this.typed();
+    const list = this.v.spread ? sideDims(view, this.v) : this.one(this.reach(view, this.local(view, view.dims))), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
+    this.dims.set(list, before); this.over.classList.toggle('few', view.verb === 'stage' && !this.v.spread); this.dims.light(this.lit || new Set()); this.typed();
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
   /** a small window opened over the picture (its box on the page; null when it has gone): the part moves and shrinks as much as it must to stay clear of it, and comes back into its room if any of it was cut off */
-  makeRoom(q) {
+  makeRoom(q, must = false) {
     const P = this.partBox(); if (!this.gl || this.mode !== 'part' || !P || this.v.orbit.zoom_ < 0.99) return; const c = this.canvas.getBoundingClientRect(), A = this.v.area, was = this.room; this.room = null;
-    if (q && Math.min(q[2], P[2]) - Math.max(q[0], P[0]) > 2 && Math.min(q[3], P[3]) - Math.max(q[1], P[1]) > 2) { const l = q[2] - c.left - A.x0, r = A.x1 - (q[0] - c.left), W = A.x1 - A.x0; if (Math.min(l, r) < W * 0.5) this.room = l < r ? { l: l + 14 } : { r: r + 14 }; } else if (q && was) this.room = was;
+    if (q && (must || Math.min(q[2], P[2]) - Math.max(q[0], P[0]) > 2 && Math.min(q[3], P[3]) - Math.max(q[1], P[1]) > 2)) { const l = q[2] - c.left - A.x0, r = A.x1 - (q[0] - c.left), W = A.x1 - A.x0; if (Math.min(l, r) < W * 0.5) this.room = l < r ? { l: l + 14 } : { r: r + 14 }; } else if (q && was) this.room = was;
     const out = P[0] - c.left < A.x0 - 2 || P[1] - c.top < A.y0 - 2 || P[2] - c.left > A.x1 + 2 || P[3] - c.top > A.y1 + 2; if (out || JSON.stringify(was || null) !== JSON.stringify(this.room)) this.frame(true, this.v.orbit.moved);
   }
   /** the whole part in its room, labels and all. keep: from the side it's looked at now, as close as it is now */
   frame(glide, keep = false) {
     if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
-    const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight; this.under_ = say || 0;
+    const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight; this.under_ = say || 0; this.dims.top = say && this.mode === 'part' ? say + 8 : 0;
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 84 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'part' && this.room) for (const k of ['l', 'r']) this.v.pad[k] = Math.max(this.v.pad[k], this.room[k] || 0);
     if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(132, w * 0.13);
-    let pts = this.mode === 'part' ? this.dims.points() : []; let view = this.mode === 'stress' && this.facing_ ? this.facing_ : this.mode === 'drape' ? viewFor('drape', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
-    const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
+    let pts = this.mode === 'part' ? this.dims.points() : this.mode === 'compare' && this.pair ? this.pair.flat().filter((p) => p.bbox).flatMap((p) => [0, 1, 2, 3, 4, 5, 6, 7].map((n) => { const q = [0, 1, 2].map((k) => p.bbox[(n >> k) & 1][k]); return [0, 1, 2].map((k) => p.pose[4 * k] * q[0] + p.pose[4 * k + 1] * q[1] + p.pose[4 * k + 2] * q[2] + p.pose[4 * k + 3]); })) : [], both = this.mode === 'compare' ? pts : null; let view = this.mode === 'stress' && this.facing_ ? this.facing_ : this.mode === 'drape' ? viewFor('drape', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
+    const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (both) { go(glide, keep, home); return; } if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); const P = this.partBox(), C = this.column() && this.ctl.getBoundingClientRect(), on = C && P && P[0] < C.right + 16 && P[2] > C.left && P[3] > C.top - 30; if (o.dist > d || on) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     const set = (l, r, t, b) => { const p = this.v.pad; this.v.pad = { l: p.l + l, r: p.r + r, t: p.t + t, b: p.b + b }; this.v.fit(pts, view, false, how); };
     for (let k = 0; k < 6 && pts.length; k++) { // labels stay on the stage: step back until each has its first place. Half-way, what was left over goes back to the part
@@ -291,7 +298,7 @@ export class Stage {
       const { own, most, q } = limit(); kind = x; this.v.stressScale(x, most, k); const y = this.v.limitAt, top = this.v.scaleTop, mark = (p, text, cls = '') => h('span', { class: cls, style: { left: `${p * 100}%` }, text }), ring = h('i', { class: 'ramp-ring', style: { left: `${Math.min(100, (100 * own) / top)}%` } }); bar.style.setProperty('--ramp', this.v.rampCSS());
       key.textContent = `${sim.sag ? 'How far it sags' : 'Stress'}${x === 'part' ? ' in this part' : most ? `, red past what’s allowed` : ''}`; bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null, ring].filter(Boolean)); ends.replaceChildren(mark(0, '0'), y ? mark(y, `${withUnit(most, U)}${q || sim.design_mpa ? ' allowed' : ''}`, 'mid') : mark(1, withUnit(top, U), 'end'));
       spot.replaceChildren(h('i', { class: 'ramp-ring' }), `${withUnit(own, U)} at the worst spot`);
-      sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour by what’s allowed' : 'Colour by this part’s own range';
+      sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour by what’s allowed' : 'Exaggerate the colours';
     };
     const pick = cases && h('div', { class: 'picker', role: 'group', 'aria-label': 'Load' }, cases.map((q) => h('button', { type: 'button', onclick: () => this.setCase(q), text: regroup(q.label), 'aria-pressed': 'false' })));
     const set = (x) => this.v.load(x * k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Pause'], 0.4);
@@ -324,6 +331,7 @@ export class Stage {
   glass() { if (this.gl && this.v.size) this.v.spot(['part', 'motion'].includes(this.mode) && /_key$/.test(this.check?.place?.part || '') ? this.check.place.part : null); }
   /** the stress under the pointer */
   probe(e) {
+    if (this.over.classList.contains('few')) { const P = this.partBox(), on = !!P && e.clientX > P[0] && e.clientX < P[2] && e.clientY > P[1] && e.clientY < P[3]; this.over.classList.toggle('all', on); }
     if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }
     const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = `${v.clipped ? 'over ' : ''}${withUnit(v.mpa, this.v.sim.sag ? 'mm' : 'MPa')}`; this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
   }
@@ -426,7 +434,7 @@ export class Stage {
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
     this.sketching = true; this.dims.name = this.was(base); const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
-    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); const now = { ...base, parts, dims }; this.v.setting(this.wall(now)); this.dims.set(this.reach(now, this.local(base, dims)), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
+    this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); const now = { ...base, parts, dims }; this.v.setting(this.wall(now)); this.dims.set(this.one(this.reach(now, this.local(base, dims))), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     const late = Object.entries(this.typed_ || {}).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]).filter(([k, x]) => typeof x === 'number' && dims.some((d) => isFor(d, k) && Math.abs(x - d.value) > 1e-3)); for (const [k, x] of late) this.dims.typed(k, x); // a size this drawing couldn't follow says so
     if (late.length) this.caption('', this.still(dims));
     this.frame(true, this.v.orbit.moved); this.v.draw();
@@ -446,20 +454,24 @@ export class Stage {
     if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
     if (this.view !== view) return; this.v.setting(this.wall(view)); this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
-  async over_(a, b) { this.dims.name = 'Before'; const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
+  async over_(a, b) {
+    this.dims.name = 'Before'; const url = (x) => x, A = fullPaths(a); if (b.verb === 'clamp') { // a clamp is drawn from its screw: laid over another one, it's the outside corner of the frames that should meet
+      const at = (v) => { const p = v.parts.find((q) => q.id === 'frame'); return p?.bbox && [0, 1, 2].map((k) => p.bbox[0][k] + p.pose[4 * k + 3]); }, [p, q] = [at(a), at(b)]; if (p && q) for (const x of A) { x.pose = [...x.pose]; for (const k of [0, 1, 2]) x.pose[4 * k + 3] += q[k] - p[k]; }
+    }
+    this.pair = [A, b.parts]; await this.v.showParts(A, a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 
   /** two versions, one over the other or next to each other at the same scale */
   async compare(a, b, how) {
     if (!this.gl) return; this.pause(); this.blank(); this.message(); this.cmp = b; this.mode = 'compare'; this.tab = null; this.shown = null; this.sketching = false; this.old.hidden = true; this.canvas.style.visibility = ''; this.tabs.replaceChildren();
     this.cut.hidden = true; this.v.clearGhost(); this.dims.set([]); this.dims.hide(true);
     const names = this.cmpNames || ['before', 'now'];
-    if (how === 'over') { await this.over_(a, b); this.caption('', `Solid: ${names[1].toLowerCase()}. Outline: ${names[0].toLowerCase()}.`); } else {
+    this.pair = null; if (how === 'over') { await this.over_(a, b); this.caption('', `Solid: ${names[1]}. Outline: ${names[0]}.`); } else {
       const A = fullPaths(a), B = fullPaths(b), box = (l) => l.reduce((o, p) => { for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) { const x = p.pose[4 * k] * p.bbox[i][0] + p.pose[4 * k + 1] * p.bbox[i][1] + p.pose[4 * k + 2] * p.bbox[i][2] + p.pose[4 * k + 3]; o[0][k] = Math.min(o[0][k], x); o[1][k] = Math.max(o[1][k], x); } return o; }, [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]]);
       const v0 = viewFor(b.verb, { x: 1, y: 1, z: 1 }), rx = -Math.sin(v0.az), ry = Math.cos(v0.az), ax = Math.abs(rx) > Math.abs(ry) ? 0 : 1, sg = (ax ? ry : rx) > 0 ? 1 : -1, ba = box(A), bb = box(B), gap = 0.18 * Math.max(...[0, 1, 2].map((k) => bb[1][k] - bb[0][k])); // apart along whichever way runs across the screen
       const by = sg > 0 ? ba[1][ax] - bb[0][ax] + gap : ba[0][ax] - bb[1][ax] - gap, move = (p, d) => { const q = [...p.pose]; q[4 * ax + 3] += d; return q; };
       await this.v.showParts([...A.map((p) => ({ ...p, id: `a-${p.id}` })), ...B.map((p) => ({ ...p, id: `b-${p.id}`, pose: move(p, by) }))], [], (x) => x);
       const far = (q, d) => [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [0, 1, 2].map((k) => q[(n >> k) & 1][k] + (k === ax ? d : 0)));
-      this.labels = [[far(ba, 0), names[0]], [far(bb, by), names[1]]].map(([pts, text]) => { const el = h('div', { class: 'tag name', text }); this.tags.append(el); return { pts, at: pts[0], el, kind: 'name' }; });
+      this.labels = [[far(ba, 0), names[0]], [far(bb, by), names[1]]].map(([pts, text]) => { const el = h('div', { class: 'tag name', text: text.charAt(0).toUpperCase() + text.slice(1) }); this.tags.append(el); return { pts, at: pts[0], el, kind: 'name' }; });
     }
     if (this.cmp === b) { this.frame(false); this.v.draw(); }
   }
@@ -469,10 +481,9 @@ export class Stage {
     if (!this.gl) return;
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
-    this.first.hidden = true; this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
-    const own = lengthIn(base);
-    this.dims.set(this.local(this.view, (p.dims || []).map((d) => (d.show_unit || !own || d.unit !== 'mm' ? d : { ...d, show_unit: own })), false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
-    this.caption('', words || 'A first shape. Only the sizes you asked for are settled.');
+    this.fade(); this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
+    const own = lengthIn(base); this.el.dataset.tab = 'part'; this.caption('', words || 'A first shape. Only the sizes you asked for are settled.'); // the words first: the part is framed clear of them
+    this.dims.set(this.one(this.local(this.view, (p.dims || []).map((d) => (d.show_unit || !own || d.unit !== 'mm' ? d : { ...d, show_unit: own })), false))); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
   }
   /** the frame the search is trying, drawn from the sizes it reports */
   trial(sizes) {
@@ -487,7 +498,7 @@ export class Stage {
     if (verb === 'clamp' && O && T) { const a = Math.max(12, Math.sqrt(O * T) * 0.4); this.v.showFrame({ O, T, a, t: a * 0.45 }); put(); say(true); return; }
     if (verb === 'make') { // it can be any kind of part, and a picture of another kind is worse than none: what was asked for is drawn in lines
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (!still() || this.mode === 'part') return; this.v.resize(); const A = this.v.area, o = outline(inputs, A.x1 - A.x0, A.y1 - A.y0);
-      if (o) { this.first.replaceChildren(o.el); Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${A.x1 - A.x0}px` }); } this.first.classList.add('lines'); this.first.hidden = !o;
+      if (o) { this.first.replaceChildren(o.el); Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${A.x1 - A.x0}px` }); } this.first.classList.add('lines'); this.first.hidden = !o; this.first.classList.remove('going');
       this.caption('', !o ? 'Your part is drawn here as soon as there is a first design to show.' : o.dashed ? 'An outline of what you asked for. The dashed lines are still being worked out.' : 'An outline of what you asked for. The part is being drawn.'); return;
     }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (!still() || this.mode === 'part') return; this.v.resize(); const A = this.v.area, k = Math.min(1, (A.x1 - A.x0) / 760, (A.y1 - A.y0) / 560); this.first.classList.remove('lines'); this.first.replaceChildren(h('img', { src: `/img/${verb}.webp`, alt: '', onerror: () => { this.first.hidden = true; } })); Object.assign(this.first.style, { left: `${(A.x0 + A.x1) / 2}px`, top: `${(A.y0 + A.y1) / 2}px`, width: `${640 * k}px` }); this.first.hidden = false; this.caption('', 'A part of this kind, not yet yours. Its sizes are being worked out.'); // its home picture, faint, until there is a shape

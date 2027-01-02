@@ -80,7 +80,7 @@ const WHY = [
   // gears
   [/pinion lewis|^pinion teeth|^small gear.s teeth/i, 'One tooth can carry the whole load. It must not stay bent.'],
   [/gear lewis|^gear teeth|^large gear.s teeth/i, 'One tooth can carry the whole load. It must not stay bent.'],
-  [/contact ratio|teeth hand over|next teeth meet/i, 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
+  [/contact ratio|teeth hand over|teeth overlap|next teeth meet/i, 'The next pair of teeth has to meet before the last pair lets go, or it runs rough.'],
   [/outlines do not overlap|mesh without clash/i, 'The gears were turned through a full tooth and their shapes never cut into each other.'],
   [/tooth thickness|right thickness/i, 'Measured where the two gears roll on each other.'],
   [/at least 17 teeth|has enough teeth/i, 'Fewer than 17 teeth weakens each tooth at its root.'],

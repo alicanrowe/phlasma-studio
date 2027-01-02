@@ -92,7 +92,7 @@ export function family(runs) {
 }
 export const familyOf = (runs, id) => [...family(runs).values()].find((l) => l.some((r) => r.id === id)) || [];
 /** what a version is: its number, where it came from when that isn't the one before, and what was changed */
-export const versionName = (r) => regroup(r.label);
+export const versionName = (r) => (r.label === 'First version' && r.fixed ? cap(regroup(r.fixed)) : regroup(r.label));
 export function versionFrom(l, r) { const n = l.indexOf(r), q = l.findIndex((x) => x.id === r.parent), p = q >= 0 ? q : (r.from_version || 0) - 1; return p >= 0 && p !== n - 1 ? `from version ${p + 1}` : ''; }
 
 const at = (r) => { const w = when(r.created); return w.day === 'Today' ? w.time : `${w.day === 'Yesterday' ? 'yesterday' : w.day} at ${w.time}`; };
@@ -128,8 +128,8 @@ export class Wall {
     this.el = h('main', { class: 'parts', id: 'main' }, h('div', { class: 'parts-head' }, h('h1', { text: 'Earlier parts' }), h('search', {}, this.q)), this.count, this.ul, this.cut);
     this.see = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { this.see.unobserve(e.target); this.show(e.target, e.target.run); } }, { rootMargin: '300px' });
   }
-  /** the photograph when there is one or one can be taken; the sketch when there is none, or while it is being taken */
-  show(el, { show, top }) { if (!show) { lines(el, top); return; } if (!show.thumb) lines(el, show); picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
+  /** the photograph when there is one or one can be taken, and nothing until it is there: lines would pass for the part. The sketch only when there is no photograph to take */
+  show(el, { show, top }) { if (!show) { lines(el, top); return; } picture(show.id, (u) => { if (u) el.replaceChildren(h('img', { src: u, alt: '' })); else lines(el, show); }, !!show.thumb); }
   open(runs) { this.q.value = ''; this.load(runs); this.q.focus({ preventScroll: true }); clearInterval(this.t); this.t = setInterval(() => { if (!this.el.isConnected) return clearInterval(this.t); api.runs().then((r) => this.load(r)).catch((e) => { this.count.textContent = e.message; }); }, 4000); }
   load(runs) { const sig = JSON.stringify(runs.map((r) => [r.id, r.status, r.label, r.unchecked, r.thumb])); if (sig === this.sig && this.ul.childNodes.length) return; this.sig = sig; this.runs = runs; this.list(); }
   list() {
@@ -142,7 +142,7 @@ export class Wall {
   }
   title(top) { return cap(regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', '))); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
-  apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
+  apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
     const show = ['verified', 'failed', 'done'].includes(top.status) ? top : [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status)), w = when(top.created);
     const pic = h('span', { class: 'pic' }); pic.run = { show, top }; if (show?.thumb) this.show(pic, pic.run); else this.see.observe(pic);

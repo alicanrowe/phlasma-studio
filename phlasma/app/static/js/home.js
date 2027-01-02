@@ -6,7 +6,7 @@ import { count, lengthUnit, regroup } from './format.js';
 import { Sentence } from './sentence.js';
 import { picture } from './thumbs.js';
 
-const FEW = 6, BESIDE = 3; // what fits above the fold: the rest is a click away. With parts of one's own, three of them stand beside three examples
+const wide = matchMedia('(min-width:1600px)'), FEW = () => (wide.matches ? 5 : 6), BESIDE = 3, MINE = () => (wide.matches ? 2 : 3); // what fits above the fold: the rest is a click away. With parts of one's own, three of them stand beside three examples
 const SAMPLE = 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2,000 N'; // the grey line, which Solve makes while the box is empty
 const glue = (t) => t.replace(/(\d) (?=(?:N m|N|kN|mm|cm|m|in|kg|g|lb|rpm|MPa|bar)(?![\w]))/g, '$1\u00a0'), cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -38,9 +38,9 @@ export class Home {
     this.el = h('main', { class: 'home', id: 'main' }, this.form, h('div', { class: 'rows' }, this.past, h('section', { 'aria-labelledby': 'ex' }, h('div', { class: 'row-head' }, this.ex = h('h2', { id: 'ex' }), this.more), this.grid)), this.foot = h('p', { class: 'dim-text home-foot', hidden: true }));
     this.ta.addEventListener('input', (e) => { this.join(e); this.size(); this.err.textContent = ''; clearTimeout(this.t); this.t = setTimeout(() => this.parse(), 260); });
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
-    new ResizeObserver(() => this.size()).observe(this.form);
+    new ResizeObserver(() => this.size()).observe(this.form); wide.addEventListener('change', () => { this.sig = ''; this.examples(); });
   }
-  hint() { return h('p', { class: 'hint' }, 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.', h('span', { class: 'can', text: 'It makes brackets, plates, boxes and the kinds of parts below, but not furniture.' })); }
+  hint() { return h('p', { class: 'hint' }, 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.', h('span', { class: 'can', text: 'It makes brackets, plates, boxes and the kinds of parts below.' })); }
   /** a number never parts from its unit at the end of a line: the space between them is swapped for one that holds, as it is typed. insertText keeps the browser's own undo */
   join(e) {
     if (this.joining || e?.isComposing || /^history/.test(e?.inputType || '')) return; const ta = this.ta, was = ta.value, now = glue(was); if (now === was) return;
@@ -59,15 +59,15 @@ export class Home {
     this.runs = runs; if (!this.cat) return;
     const same = (t) => String(t || '').toLowerCase().replace(/(\d),(?=\d{3})/g, '$1').replace(/[^a-z0-9.]+/g, ' ').trim();
     const mark_ = [this.cat.find((c) => c.free), this.cat.find((c) => c.verb === 'stage'), this.cat.find((c) => c.module === 'garment'), ...['spur_gear', 'spring', 'clamp'].map((v) => this.cat.find((c) => c.verb === v))], rank = (c) => (mark_.includes(c) ? mark_.indexOf(c) : 9), order = [...this.cat].sort((a, b) => rank(a) - rank(b)), list = order.map((c) => ({ c, run: runs.find((r) => r.verb === c.verb && r.status === 'verified' && same(r.request) === same(c.example)) })), mine = this.lately(runs, same), sig = JSON.stringify([list.map((x) => [x.c.verb, x.run?.id]), mine.map((r) => [r.id, r.unchecked]), this.all]); if (sig === this.sig) return; this.sig = sig;
-    const some = this.all ? list : list.slice(0, mine.length ? BESIDE : FEW); this.ex.textContent = mine.length ? 'Or start from an example' : 'Open one to start from it'; this.more.textContent = this.all ? 'Show fewer' : `Show all ${count(list.length)}`; this.more.setAttribute('aria-expanded', String(this.all)); this.more.hidden = list.length <= (mine.length ? BESIDE : FEW); this.el.classList.toggle('pair', !!mine.length && !this.all);
-    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); if (!r.thumb) lines(pic, r); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); }, !!r.thumb); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', title: r.request || null, text: cap(regroup(r.request || r.title)) }), r.fixed || r.unchecked || r.status === 'failed' ? h('small', { text: [r.fixed && cap(r.fixed), r.status === 'failed' ? 'Fails a check' : r.unchecked && `${cap(r.unchecked)} not checked`].filter(Boolean).join('. ') }) : null)); }));
+    const some = this.all ? list : list.slice(0, mine.length ? BESIDE : FEW()); this.ex.textContent = mine.length ? 'Or start from an example' : 'Open one to start from it'; this.more.textContent = this.all ? 'Show fewer' : `Show all ${count(list.length)}`; this.more.setAttribute('aria-expanded', String(this.all)); this.more.hidden = list.length <= (mine.length ? BESIDE : FEW()); this.el.classList.toggle('pair', !!mine.length && !this.all);
+    this.past.hidden = !mine.length; this.mine.replaceChildren(...mine.map((r) => { const pic = h('span', { class: 'pic' }); picture(r.id, (u) => { if (u) pic.replaceChildren(h('img', { src: u, alt: '' })); else lines(pic, r); }, !!r.thumb); return h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, pic, h('span', { class: 'say', title: r.request || null, text: cap(regroup(r.request || r.title)) }), r.fixed || r.unchecked || r.status === 'failed' ? h('small', { text: [r.fixed && cap(r.fixed), r.status === 'failed' ? 'Fails a check' : r.unchecked && `${cap(r.unchecked)} not checked`].filter(Boolean).join('. ') }) : null)); }));
     this.grid.replaceChildren(...some.map(({ c, run }) => h('li', {}, h('button', { type: 'button', onclick: () => (run ? this.onOpen(run.id) : this.use(c.example, true)) },
       h('img', { src: `/img/${c.verb}.webp`, alt: '', width: 640, height: 480, onerror: (e) => e.target.classList.add('none') }), h('span', { text: regroup(c.example) }), run ? null : h('small', { text: c.free ? 'Makes it now, in about a minute' : c.slow ? 'Makes it now, in about half a minute' : 'Makes it now, in a few seconds' })))));
   }
   /** the last few parts this person made, the newest version of each. A part that is only an example, opened as it came, isn't one */
   lately(runs, same) {
     const own = new Set(this.cat.map((c) => same(c.example)));
-    return [...family(runs).values()].map((l) => [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status))).filter((r) => r && r.origin !== 'agent' && !own.has(same(r.request))).sort((a, b) => b.created - a.created).slice(0, BESIDE);
+    return [...family(runs).values()].map((l) => [...l].reverse().find((r) => ['verified', 'failed', 'done'].includes(r.status))).filter((r) => r && r.origin !== 'agent' && !own.has(same(r.request))).sort((a, b) => b.created - a.created).slice(0, MINE());
   }
   async use(text, now) { this.ta.value = glue(text); this.size(); scrollTo({ top: 0, behavior: 'instant' }); if (now) return this.submit(); await this.parse(); this.go.focus({ focusVisible: false }); }
   /** why it can't be made. What can be is in the pictures right below */

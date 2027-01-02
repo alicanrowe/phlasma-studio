@@ -66,12 +66,16 @@ export const foreign = (u, i) => OTHER.includes(u) !== OTHER.includes(shownUnit(
 export const own = (v, base) => { const u = inches_ && typeof v === 'number' && US[base]; if (!u) return withUnit(v, base); const x = v / SCALE[base][u]; return withUnit(Number(x.toPrecision(3)), u); };
 /** the weight of a design, from grams */
 export const mass = (g) => { const oz = (g / 1000) * 16 * 9.80665 / LBF; return inches_ ? (oz >= 16 ? withUnit(oz / 16, 'lb') : withUnit(oz, 'oz')) : g >= 1000 ? `${(g / 1000).toFixed(2)}${THIN}kg` : withUnit(g >= 10 ? Math.round(g) : Number(g.toFixed(1)), 'g'); };
+/** two weights set side by side, in one unit: ounces beside pounds can't be compared at a glance. a: the older one, in grams. -> [as a number, or with its unit when it has its own] */
+export const masses = (a, b) => { const u = (g) => mass(g).split(THIN)[1], k = { oz: 1000 * LBF / 9.80665 / 16, lb: 1000 * LBF / 9.80665, g: 1, kg: 1000 }, to = u(b); return u(a) === to ? [mass(a).split(THIN)[0], mass(b)] : [withUnit(Number((a / k[to]).toPrecision(3)), to).split(THIN)[0], mass(b)]; };
 export const shownUnit = (i) => (scaleOf(i) === 1 ? i?.unit : i.show_unit);
 /** a converted number as a person would write it: a 64th stays exact (3/8 in is 0.375), anything else gets two places */
 const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, Math.abs(x) / 10) ? Math.round(x * 64) / 64 : Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3)));
 /** one step of an input, a neat one in the unit it is shown in */
 export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; if (i.show_unit === 'in') for (const q of [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 5]) if (q * k >= st * 0.75) return q * k; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
-export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : tidy(v / scaleOf(i)));
+/** a load that was converted, as a person would say it: 2,000 N is 450 lb, not 449.62. One typed in this unit is exact to two places and stays as typed (units.py force) */
+const load = (x) => (Math.abs(x) < 10 || Math.abs(x - Number(x.toFixed(2))) < 1e-7 * Math.abs(x) ? tidy(x) : Number(x.toPrecision(3)));
+export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : (i.unit === 'N' ? load : tidy)(v / scaleOf(i)));
 /** the unit the sizes of a part are read in, for one that has no value of its own yet */
 export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
 /** the same as text: inches the way a tape reads them */

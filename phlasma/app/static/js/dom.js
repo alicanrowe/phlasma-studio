@@ -36,11 +36,11 @@ export const rectOf = (el, g = 0) => { const r = el.getBoundingClientRect(); ret
 /** how much of anything that must stay readable a box at [x, y] would hide */
 export const hides = (box, at, solid) => { const q = [at[0], at[1], at[0] + box.offsetWidth, at[1] + box.offsetHeight]; return solid.reduce((n, o) => n + both(q, o), 0); };
 /** where a small window stands: inside `walls`, over nothing in `solid` (words and sizes), over as little of `soft` (the part) as can be, and near what it belongs to */
-export function perch(box, near, { walls, solid = [], soft = [] }) {
+export function perch(box, near, { walls, solid = [], soft = [], pull = 1 }) {
   const w = box.offsetWidth, t = box.offsetHeight, [x0, y0, x1, y1] = walls, X = Math.max(x0, x1 - w), Y = Math.max(y0, y1 - t); let best = [x0, y0], least = Infinity;
   for (let y = y0; ; y = Math.min(Y, y + 12)) {
     for (let x = x0; ; x = Math.min(X, x + 12)) {
-      const q = [x, y, x + w, y + t], far = Math.hypot(Math.max(near[0] - q[2], q[0] - near[2], 0), Math.max(near[1] - q[3], q[1] - near[3], 0)), n = far + hides(box, [x, y], solid) * 2 + soft.reduce((a, o) => a + both(q, o), 0) / 90;
+      const q = [x, y, x + w, y + t], far = Math.hypot(Math.max(near[0] - q[2], q[0] - near[2], 0), Math.max(near[1] - q[3], q[1] - near[3], 0)), n = far * pull + hides(box, [x, y], solid) * 2 + soft.reduce((a, o) => a + both(q, o), 0) / 90;
       if (n < least) { least = n; best = [x, y]; } if (x >= X) break;
     }
     if (y >= Y) break;
@@ -66,13 +66,13 @@ export function mark(status) {
 
 /** what a word means, shown when the pointer rests on anything with data-hint */
 export function hints() {
-  const tip = h('div', { class: 'tip', popover: 'manual', 'aria-hidden': 'true' }); document.body.append(tip); let on = null, t;
+  const tip = h('div', { class: 'tip', popover: 'manual', 'aria-hidden': 'true' }); document.body.append(tip); let on = null, t, quiet = null; // quiet: where a key was last pressed with the pointer resting on it: nothing opens there until the pointer has left
   const hide = () => { clearTimeout(t); on = null; if (tip.matches(':popover-open')) tip.hidePopover(); };
   addEventListener('pointerover', (e) => {
-    const el = e.pointerType !== 'touch' && e.target.closest?.('[data-hint]'); if (el === on) return; hide(); if (!el?.dataset.hint) return; on = el;
+    const el = e.pointerType !== 'touch' && e.target.closest?.('[data-hint]'); if (el !== quiet) quiet = null; if (el === on || (el && el === quiet)) return; hide(); if (!el?.dataset.hint) return; on = el;
     const said = el.dataset.hint; t = setTimeout(() => { if (!el.isConnected || el.dataset.hint !== said || e.buttons || document.querySelector('.peek:popover-open') || document.activeElement?.closest('[data-hint]') === el) return; tip.textContent = el.dataset.hint; tip.showPopover(); const r = el.getBoundingClientRect(); Object.assign(tip.style, { left: `${Math.max(12, Math.min(innerWidth - tip.offsetWidth - 12, r.left))}px`, top: `${r.bottom + 8 + tip.offsetHeight < innerHeight ? r.bottom + 8 : r.top - tip.offsetHeight - 8}px` }); }, 350);
   });
-  addEventListener('pointerdown', hide, true); addEventListener('keydown', hide, true); addEventListener('scroll', hide, true); addEventListener('popstate', hide);
+  addEventListener('pointerdown', hide, true); addEventListener('keydown', () => { quiet = document.querySelector('[data-hint]:hover') || document.activeElement?.closest?.('[data-hint]'); hide(); }, true); addEventListener('scroll', hide, true); addEventListener('popstate', hide);
   new MutationObserver(() => { if (on && (!on.isConnected || tip.textContent !== on.dataset.hint) && tip.matches(':popover-open')) hide(); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hint'] });
 }
 

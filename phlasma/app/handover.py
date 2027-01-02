@@ -16,7 +16,7 @@ ONE = {  # files with a name of their own -> (part, group, label, about)
     "pattern.dxf": ("Pattern pieces", "cut", "DXF pattern to cut", "Every piece at full size, in mm, for a laser or knife cutter. Cut lines, stitch lines and marks are on layers of their own."),
     "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "The same pieces at full size, black on white."),
     "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render."),
-    "assembly.step": ("Made parts, in place", "send", "STEP made parts in place", "Every part you make, named and in its place. Bought parts aren't in it."),
+    "assembly.step": ("Whole assembly", "send", "STEP made parts in place", "Every part you make, named and in its place. Bought parts aren't in it."),
     "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
     "sealed_record.json": ("Check data", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
 KIND = {  # ending -> (group, label, about)

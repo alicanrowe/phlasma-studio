@@ -40,12 +40,12 @@ export class Proof {
     if (one.size) { // one cause is one line, with everything it breaks inside
       const top = (mine.filter((x) => !x.c.yes_no).length ? mine.filter((x) => !x.c.yes_no) : mine).reduce((a, x) => ((x.r ?? 9) < (a.r ?? 9) ? x : a)), d = h('details', { class: 'cause check fail', open: this.causeOpen, ontoggle: () => { this.causeOpen = d.open; } }, h('summary', { class: 'check-head' }, h('span', { class: 'check-name' }, mark('fail'), h('span', { text: `${blame(cause)}: ${mine.length} checks` })), h('span', { class: 'check-fig' }, h('small', { text: 'the worst' }), h('b', { text: figure(top.c) })),
         h('span', { class: 'track', 'aria-hidden': 'true' }, h('span', { class: 'bar', style: { '--to': at(top.r), '--from': at(top.r) } }), h('span', { class: 'gap', style: { left: `${at(top.r) * 100}%`, width: `${Math.max(0, LINE - at(top.r)) * 100}%` } }))), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, mine.map((x) => this.row(x, before.get(x.c.name)))));
-      kids.push(scale(), h('div', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, d));
+      kids.push(h('div', {}, scale(), h('div', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, d)));
     }
     let beyond = []; const few = cloth || (!bars.length && !bad.length); const loose = (l) => l.filter((x) => !one.has(x)), askedRows = () => { if (asked.length) kids.push(h('ol', { class: 'plainrows asked' }, asked.map((x) => this.row(x, before.get(x.c.name))))); };
     if (few) { const first = fitOf(view); if (cloth) asked.sort((a, b) => first.includes(b.c) - first.includes(a.c)); beyond = asked.splice(MOST); askedRows(); }
     if (loose(bad).length) kids.push(h('ol', { class: 'plainrows' }, loose(bad).map((x) => this.row(x, before.get(x.c.name)))));
-    if (loose(bars).length) kids.push(...(one.size ? [] : [scale()]), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, loose(bars).map((x) => this.row(x, before.get(x.c.name)))));
+    if (loose(bars).length) kids.push(h('div', {}, one.size ? null : scale(), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, loose(bars).map((x) => this.row(x, before.get(x.c.name)))))); // the scale stays in sight only as long as its bars do
     if (thumb.length) kids.push(h('h3', { class: 'group', text: thumb.length === 1 ? 'Rule of thumb' : 'Rules of thumb' }), h('ol', { class: 'plainrows' }, thumb.map((x) => this.row(x, null, true))));
     const folded = few ? beyond : asked, kept = far.length + folded.length + ok.length;
     if (kept) {
