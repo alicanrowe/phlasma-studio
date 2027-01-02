@@ -220,6 +220,23 @@ def off_seams(glue, pairs, n):
     return glue[root[glue[:, 0]] != root[glue[:, 1]]]
 
 
+def _crease_limits(meshes):
+    """Per vertex, the fold in degrees above which a piece keeps its starting fold (spec crease_deg; inf = none). With spec
+    crease_in, outlines on the piece in mm, only folds wholly inside one of them stay; the rest of the piece rests flat."""
+    out = []
+    for M in meshes:
+        spec, uv = M["piece"].spec, np.asarray(M["uv"], float) * 1000.0
+        lim = np.full(len(uv), float(spec.get("crease_deg") or np.inf))
+        within = spec.get("crease_in")
+        if within:
+            keep = np.any([_in_poly(uv, np.asarray(q, float)) for q in within], 0)
+            if not keep.any():
+                raise ValueError(f"{M['name']}: no vertex lies inside crease_in")
+            lim[~keep] = np.inf
+        out.append(lim)
+    return np.concatenate(out)
+
+
 def _in_poly(P, Q):
     """Which points (n, 2) lie inside the closed polygon Q (m, 2): even-odd rule."""
     a, b = Q, np.roll(Q, -1, 0)
@@ -599,7 +616,7 @@ def drape(job, out, log, **opts):
             hinges.append((H6, np.full(len(H6), Gs * CLOTH_Q_SCALE), np.full(len(H6), float(o.get("bend_seam_dtheta", 0.0))), np.zeros(len(H6), bool)))
             cl.sbend = SeamBending(cl, H6, uv, X, *hinges[0][1:3])
         log("bend_seam", rest_deg=[round(float(np.percentile(cl.sbend.rest_deg, q)), 1) for q in (5, 50, 95)] if len(H6) else None, hinges=int(len(H6)), G=Gs, dtheta_deg=float(o.get("bend_seam_dtheta", 0.0)))
-    crease = np.array([float(G["meshes"][i]["piece"].spec.get("crease_deg") or np.inf) for i in pid])
+    crease = _crease_limits(G["meshes"])
     if o.get("bend_G") and np.isfinite(crease).any():  # spec crease_deg: folds sharper than this in the start shape stay folded at rest
         from .fabric_calib import CLOTH_Q_SCALE, SeamBending, crease_hinges
         Hc = crease_hinges(cl, tris, X, crease)

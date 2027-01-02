@@ -225,3 +225,19 @@ def test_creased_seam(monkeypatch, tmp_path):
         rest.append(np.degrees(seen[-1].phi0.numpy()))
     assert np.allclose(np.abs(rest[0]), 180, atol=0.1) and np.allclose(np.abs(rest[2]), 180, atol=0.1)
     assert np.allclose(np.abs(rest[1]), 90, atol=0.1) and len(set(np.sign(rest[1]))) == 1
+
+
+def test_crease_in_keeps_folds_only_inside_its_outlines():
+    """crease_in beside crease_deg: a limit inside the outlines, none outside, and an outline that holds nothing is refused"""
+    pytest.importorskip("warp")
+    from types import SimpleNamespace as NS
+    from phlasma.garment.drape import _crease_limits
+    uv = np.array([[x, y] for x in range(0, 101, 10) for y in range(0, 101, 10)], float) / 1000
+    mesh = lambda **spec: dict(name="p", uv=uv, piece=NS(spec=spec))
+    low = [[-1, -1], [101, -1], [101, 45], [-1, 45]]
+    lim = _crease_limits([mesh(crease_deg=9.0, crease_in=[low]), mesh(crease_deg=12.0), mesh()])
+    n, inside = len(uv), uv[:, 1] < 0.045
+    assert (lim[:n][inside] == 9.0).all() and np.isinf(lim[:n][~inside]).all()
+    assert (lim[n:2 * n] == 12.0).all() and np.isinf(lim[2 * n:]).all()
+    with pytest.raises(ValueError, match="crease_in"):
+        _crease_limits([mesh(crease_deg=9.0, crease_in=[[[300, 300], [310, 300], [310, 310]]])])
