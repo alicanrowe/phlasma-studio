@@ -12,8 +12,11 @@ What is judged: n, the factor by which ALL loads could be multiplied before the 
   3. S-N curve at the asked reliability: MIL-HDBK-5G equations with their standard error, an estimate from the tensile strength for steel, or the job's own sourced curve. Strength falls with
      roughness (FKM), size (Shigley) and, for a part weaker than the specimens, with its tensile strength.
   4. Palmgren-Miner over all cycles with the allowed sum 0.3 (FKM) when there is more than one kind; then the curve goes on falling below the fatigue limit.
-No answer, but a refusal that says what is missing: a material without fatigue data, aluminium for infinite life, lives beyond the tests, sharp inside corners without a radius.
-Not covered: welds, threads, fretting at clamps and press fits, corrosion, temperature, residual stress, cast or printed metal, plastic strain (low-cycle fatigue), crack growth.
+     The entries of `cycles` are taken in their worst order, so the swing from one to another counts.
+  5. Several solids in one file, or a weld: the whole part is also held to the class of the stated joint (stress range at 2e6 cycles, slope 3).
+No answer, but a refusal that says what is missing: a material without fatigue data, aluminium for infinite life, lives beyond the tests, sharp inside corners without a radius, a joint without a class,
+a load case that a cycle does not mention, a strength or modulus that is not that of the named metal.
+Not covered: the local stress of a weld toe, threads, fretting at clamps and press fits, corrosion, temperature, residual stress, cast or printed metal, plastic strain (low-cycle fatigue), crack growth.
 Sources, comparisons with tests and their errors: docs/benchmarks/solid_fatigue.md.
 """
 import json
@@ -51,6 +54,14 @@ RZ = {"polished": 1.0, "ground": 12.0, "machined": 100.0, "cold-drawn": 100.0, "
 TORSION = 1 / math.sqrt(3)  # MY CHOICE: torsion / bending fatigue strength, FKM's 0.577 for steel and aluminium; the lowest of common metals in NACA TN 3495 fig. 4 is just over 0.5
 MINER_SUM = 0.3            # FKM, for steel and aluminium; failures were seen at sums from 0.15 to 1.06 (same source)
 RELIABILITY = 99.0         # MY CHOICE, %
+KNEE = 1e6                 # cycles that tests must reach before `endless` is believed: Shigley eq. 6-8 puts the fatigue limit of steel at 1e6
+E_OF = {"steel": (180e3, 220e3), "stainless": (180e3, 220e3), "aluminium": (65e3, 80e3)}  # MPa, MY CHOICE: round the values in materials.py and MIL-HDBK-5G; outside it the metal is not what the job calls it
+MORE_THAN_NAMED = 1.1      # MY CHOICE: a strength typed beside a material name may be this much above the table; lower is always taken
+SKIN_RZ = 200.0            # um, FKM's roughness of a rolled, forged or cast skin. Such a skin is weaker than a cut surface as rough (scale, decarburised steel), so for steel it has to be named
+_EN = "nominal stress classes of EN 1993-1-9 as given by Bartsch et al., Steel Construction 13 (2020) 280, https://publikationen.bibliothek.kit.edu/1000136968/136587964"  # opened 2 Jan 2027
+JOINT_M, JOINT_N = 3.0, (1e4, 1e8)  # slope of weld classes, and their finite life from 1e4 to 5e6 cycles (_EN, p. 280-281). MY CHOICE: the line goes on falling to 1e8, below any standard; no life for ever
+JOINT_TOP = 125.0          # MPa at 2e6 cycles: the highest class of a weld in _EN, tab. 3
+JOINT_SD = 0.3             # MY CHOICE: standard deviation of log10 life of a weld class, to go from its 95 % of the parts to a higher share
 LEVELS = (90.0, 99.99)
 GRID = 200                 # directions over half a sphere, about 10 degrees apart; the principal planes come on top, and the worst two are followed in STEPS (degrees)
 STEPS = (6.0, 3.0, 1.5)   # with them it reads at most 1.1 % low and 8.5 % high (circle round the shear path) against 4000 directions on random out-of-phase stress
@@ -103,6 +114,87 @@ def closed(series):
     return x[k:] + x[:k + 1]
 
 
+def turning(F):
+    """[(states (T, C), count)] of one pass of a repeated path F (states, load cases). States on one line: rainflow along it. Else no single order of size exists, so the whole path counts as
+    often as the busiest sum of the loads swings: every stress is such a sum, so none has more cycles or a larger one. Swings below 1 % of the largest (MY CHOICE) are left out of that count"""
+    d = F - F[0]
+    move, x = np.ptp(F, axis=0) > 0, on_line(F)
+    if not move.any():
+        return [(F, 1.0)]
+    if x is not None:
+        return [(np.stack([F[int(np.abs(x - hi).argmin())], F[int(np.abs(x - lo).argmin())]]), c) for lo, hi, c in rainflow(closed(x))]
+    if len(F) < 4:
+        return [(F, 1.0)]
+    d = d[:, move] / np.ptp(F[:, move], axis=0)
+    C = d.shape[1]
+    if C == 2:
+        edge = np.roll(d, -1, axis=0) - d
+        a = np.unique(np.concatenate([np.arange(0, math.pi, 0.01), (np.arctan2(edge[:, 1], edge[:, 0]) + math.pi / 2) % math.pi]))
+        a = (a + np.append(a[1:], a[0] + math.pi)) / 2
+        W = np.stack([np.cos(a), np.sin(a)], axis=1)
+    else:
+        W = np.concatenate([np.eye(C), np.random.default_rng(0).normal(size=(1000, C))])
+    most = 1.0
+    for x in (d @ W.T).T:
+        most = max(most, sum(c for lo, hi, c in rainflow(closed(x)) if hi - lo > 0.01 * np.ptp(x)))
+    return [(F, float(round(most)))]
+
+
+def on_line(F):
+    """position of each state along the line that all of them lie on, or None"""
+    d = F - F[0]
+    if np.linalg.matrix_rank(d, tol=1e-9 * max(np.abs(F).max(), 1e-300)) > 1:
+        return None
+    x = d @ d[np.abs(d).max(axis=1).argmax()]
+    return (x / max(np.ptp(x), 1e-300)).round(12)
+
+
+def between(entries, infinite):
+    """the cycles of a whole life in the worst order of its entries, so with the swings from one entry to another. entries: [([(states, count per time), ...], times)]; infinite: times do not matter.
+    Loads that change in step: highest peak with lowest valley, then the next ones; no order makes more cycles that span any given range. Else: the rarest entry takes part, as often as it happens, in a cycle
+    through its own states and those of all others, then the next one with the rest, and so on: for any stress that is at least as much (docs/benchmarks/solid_fatigue.md).
+    Returns ([(states, count)], True if that adds or widens a cycle)"""
+    own = [np.unique(np.concatenate([F for F, _ in todo]), axis=0) for todo, _ in entries]
+    both = np.concatenate(own)
+    x = on_line(both)
+    if infinite:  # a cycle through more states is never milder
+        F = np.unique(both, axis=0) if x is None else both[[int(x.argmax()), int(x.argmin())]]
+        return [(F, 1.0)], not any(len(F) == len(q) and all((q == f).all(axis=1).any() for f in F) for todo, _ in entries for q, _ in todo)
+    out = [(F, c * n) for todo, n in entries for F, c in todo]
+    if x is None:
+        order, wider = sorted(range(len(entries)), key=lambda i: entries[i][1]), False
+        for j, i in enumerate(order[:-1]):
+            F = np.unique(np.concatenate([own[q] for q in order[j:]]), axis=0)
+            if len(F) > len(own[i]):  # else the others have no state that this entry lacks
+                y = on_line(F)
+                out.append((F if y is None else F[[int(y.argmax()), int(y.argmin())]], entries[i][1]))
+                wider = True
+        return out, wider
+    x = np.split(x, np.cumsum([len(q) for q in own])[:-1])
+    out, ends = [], []
+    for (todo, n), y, q in zip(entries, x, own):
+        hi, lo = q[int(y.argmax())], q[int(y.argmin())]
+        ends.append([float(y.max()), float(y.min()), hi, lo, n])
+        once = False
+        for F, c in todo:  # one swing from end to end leaves each pass, and comes back below with its best partner
+            if not once and np.array_equal(np.unique(F, axis=0), np.unique(np.stack([hi, lo]), axis=0)):
+                c, once = c - 1, True
+            if c > 1e-9:
+                out.append((F, c * n))
+    top, low = sorted(([e[0], e[2], e[4]] for e in ends), key=lambda e: -e[0]), sorted(([e[1], e[3], e[4]] for e in ends), key=lambda e: e[0])
+    wider = False
+    while top and low and top[0][0] > low[0][0]:
+        n = min(top[0][2], low[0][2])
+        F = np.stack([top[0][1], low[0][1]])
+        out.append((F, n))
+        wider = wider or not any(np.array_equal(F[0], e[2]) and np.array_equal(F[1], e[3]) for e in ends)
+        for q in (top, low):
+            q[0][2] -= n
+            if q[0][2] <= 1e-9 * n:
+                q.pop(0)
+    return out, wider
+
+
 # ---------------------------------------------------------------- strength
 class Law:
     """S-N curve in equivalent fully reversed stress (MPa): straight lines in log-log through (N, s)."""
@@ -130,10 +222,16 @@ class Law:
         return np.where(q > x[-1] + 1e-12, y[-1] + last * (q - x[-1]) if falling else np.inf, out)
 
 
+def spread(reliability):
+    """share of the median strength left at a reliability, by the spread of strength itself. The spread of life says nothing where a curve is flat: moved sideways, a flat line stays where it is"""
+    return 1 - COV * max(z_of(reliability), 0.0)
+
+
 def mil_law(d, reliability=50.0):
-    """Law from a MIL-HDBK-5 equation, at a reliability (50 = the best fit as printed)"""
+    """Law from a MIL-HDBK-5 equation, at a reliability (50 = the best fit as printed): the lower of the curve moved by the spread of life and the one moved by the spread of strength"""
     N = np.geomspace(*d["n"], 60)
-    seq = d["C"] + 10 ** ((d["A"] - z_of(reliability) * d["se"] - np.log10(N)) / d["B"])
+    seq = np.minimum(
+        d["C"] + 10 ** ((d["A"] - z_of(reliability) * d["se"] - np.log10(N)) / d["B"]), spread(reliability) * (d["C"] + 10 ** ((d["A"] - np.log10(N)) / d["B"])))
     return Law(N, seq * KSI / 2 ** d["m"], d["m"], d["family"], d["sut"] * KSI, d["source"], d["family"] != "aluminium", d["R"][1])
 
 
@@ -143,6 +241,14 @@ def estimate_law(sut, family, reliability=50.0, loading="axial"):
     top = min(LIMIT_SHARE[family] * sut, LIMIT_TOP) * (AXIAL if loading == "axial" else 1.0)
     return Law([1e3, 1e6], [F_1000 * sut * c, top * c], SWT, family, sut, f"estimated from Rm {sut:g} MPa: fatigue limit {LIMIT_SHARE[family]:.3g} Rm in bending, at most {LIMIT_TOP:g} MPa (Shigley eq. 6-8{'; ' + _FKM if family == 'stainless' else ''})",
                True, 0.5, "an estimate, not tests on this steel")
+
+
+def joint_law(joint, reliability):
+    """Law of a joint from its class: stress range at 2e6 cycles that 95 % of the joints survive. No credit for any mean stress (welding leaves tension in the part)"""
+    N = np.geomspace(*JOINT_N, 20)
+    low = 10 ** (-JOINT_SD * max(z_of(reliability) - z_of(95.0), 0.0))
+    return Law(N, joint["fat_mpa"] / 2 * (2e6 * low / N) ** (1 / JOINT_M), 1.0, "steel", joint["fat_mpa"], f"class {joint['fat_mpa']:g} MPa for {joint['what']!r} ({joint['source']}); {_EN}", False, 1.0,
+               "stress range at 2e6 cycles, slope 3, 95 % of the joints moved to the asked share")
 
 
 def roughness_factor(rz_um, sut, family):
@@ -312,7 +418,7 @@ NEAR = 0.25                # MY CHOICE: of the radius: a place this close to one
 MAX_SUPPORTED = 400        # places that get a support factor; the others count without one
 CORNER_KEY = "corner_radius_mm"
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
-         "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "bonded", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "bonded", "joint", "separate_blocks", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 _CYCLE = {"max", "min", "path", "history", "rotate", "with", "case", "count", "note"}
 
 
@@ -335,15 +441,18 @@ def read_cycles(spec, cases):
     if not isinstance(given, (list, tuple)):
         raise _bad("cycles must be a list")
 
-    def state(d, where):
+    def state(d, where, moving=()):
         SC.known_keys(d, set(cases), where + " (the names of the load cases)")
+        gone = [c for c in cases if c not in d and c not in moving]
+        if gone:
+            raise _bad(f"{where} does not say what {', '.join(map(repr, gone))} does meanwhile: give every load case its factor, 0 if it is off")
         return np.array([_number(d, c, 0.0, -math.inf, where=where + " ") for c in cases])
 
     def one_case(c, where):
         if c not in cases:
             raise _bad(f"{where}: {c!r} is not a load case; they are {', '.join(cases)}")
         return cases.index(c)
-    out, counts, words = {}, {}, []
+    words, entries = [], []
     for i, cy in enumerate(given):
         at = f"cycles[{i}]"
         SC.known_keys(cy, _CYCLE, "solid_fatigue: " + at)
@@ -353,8 +462,7 @@ def read_cycles(spec, cases):
         n = cy.get("count")
         if n != "infinite":
             n = _number(cy, "count", None, 1e-9, 1e15, at + ": how often it happens in the whole life, or \"infinite\"; ")
-        base = state(cy.get("with") or {}, f"{at} with")
-        if cy.get("with") and how[0] in ("max", "path"):
+        if cy.get("with") is not None and how[0] in ("max", "path"):
             raise _bad(f"{at}: with goes with history and rotate; in max, min and path give every case its factor")
         if cy.get("case") is not None and how[0] != "history":
             raise _bad(f"{at}: case goes with history")
@@ -363,21 +471,27 @@ def read_cycles(spec, cases):
         elif how[0] == "path":
             if not isinstance(cy["path"], (list, tuple)) or len(cy["path"]) < 2:
                 raise _bad(f"{at}: path needs at least two states")
-            todo = [(np.stack([state(s, f"{at} path[{j}]") for j, s in enumerate(cy["path"])]), 1.0)]
+            todo = turning(np.stack([state(s, f"{at} path[{j}]") for j, s in enumerate(cy["path"])]))
+            if len(todo) > 1 or todo[0][1] > 1:
+                words.append(f"{at} swings more than once in a pass: {sum(c for _, c in todo):g} cycles each time" + (" by rainflow counting (ASTM E1049)" if len(todo[0][0]) == 2 else
+                             ", each taken as large as the whole path, because its loads do not change in step (split it into single cycles for less)"))
         elif how[0] == "rotate":
             pair = cy["rotate"]
             if not isinstance(pair, (list, tuple)) or len(pair) != 2 or pair[0] == pair[1]:
                 raise _bad(f"{at}: rotate needs the names of two load cases, the load along x and the same along y")
+            turns = [one_case(c, at) for c in pair]
+            base = state(cy.get("with") or {}, f"{at} with", pair)
             a = 2 * math.pi * np.arange(TURN_STEPS) / TURN_STEPS
             F = np.repeat(base[None], TURN_STEPS, axis=0)
-            F[:, one_case(pair[0], at)] += np.cos(a) / math.cos(math.pi / TURN_STEPS)
-            F[:, one_case(pair[1], at)] += np.sin(a) / math.cos(math.pi / TURN_STEPS)
+            F[:, turns[0]] += np.cos(a) / math.cos(math.pi / TURN_STEPS)
+            F[:, turns[1]] += np.sin(a) / math.cos(math.pi / TURN_STEPS)
             todo = [(F, 1.0)]
         else:
             h = cy["history"]
             if not isinstance(h, (list, tuple)) or len(h) < 2 or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in h):
                 raise _bad(f"{at}: history must be a list of at least two factors of one load case. Several loads that change at different times cannot be counted this way: give their cycles as path")
             k = one_case(cy.get("case", cases[0] if len(cases) == 1 else None), at)
+            base = state(cy.get("with") or {}, f"{at} with", (cases[k],))
             todo = []
             for lo, hi, c in rainflow(closed(h)):
                 F = np.stack([base, base])
@@ -388,19 +502,50 @@ def read_cycles(spec, cases):
         for F, c in todo:
             if np.ptp(F, axis=0).max() == 0:
                 raise _bad(f"{at} does not change the load, so nothing can tire")
-            key = F.tobytes(), F.shape
-            out[key] = F
-            counts.setdefault(key, []).append(n if n == "infinite" else n * c)
-    flat = [v for c in counts.values() for v in c]
-    if any(v == "infinite" for v in flat) and not all(v == "infinite" for v in flat):
+        entries.append((todo, n))
+    forever = [n == "infinite" for _, n in entries]
+    if any(forever) and not all(forever):
         raise _bad('give every cycle a count, or every cycle "infinite": a mix has no life')
+    apart, kinds = SC.flag(spec, "separate_blocks", False, "solid_fatigue"), [(F, 1.0 if forever[0] else c * n) for todo, n in entries for F, c in todo]
+    if len(entries) > 1 and apart:
+        words.append("the job says that the entries of cycles never follow each other (separate_blocks: true), so the swing from one to another is NOT counted")
+    elif len(entries) > 1:
+        kinds, wider = between(entries, forever[0])
+        if wider:
+            words.append("the swings from one entry of cycles to another are counted too, in the worst order; if they never follow each other, set separate_blocks: true")
+    out, counts = {}, {}
+    for F, n in kinds:
+        key = F.tobytes(), F.shape
+        out[key], counts[key] = F, counts.get(key, 0.0) + n
     if len(out) > MAX_KINDS or sum(len(F) for F in out.values()) > 2 * MAX_STATES:
         raise _bad(f"more than {MAX_KINDS} kinds of cycle or {2 * MAX_STATES} states: put nearly equal ones together, rounding the ranges up")
-    return list(out.values()), None if flat[0] == "infinite" else np.array([sum(c) for c in counts.values()]), words
+    return list(out.values()), None if forever[0] else np.array(list(counts.values())), words
+
+
+def as_named(spec, mat, name):
+    """refuse a strength that the named material does not have"""
+    for key, k in (("sut_mpa", "sut"), ("yield_mpa", "sy")):
+        if k in mat and isinstance(spec.get(key), (int, float)) and spec[key] > MORE_THAN_NAMED * mat[k]:
+            raise _bad(f"{key} {spec[key]:g} MPa is not {name}, which has {mat[k]:g} MPa in materials.py (at most {100 * MORE_THAN_NAMED - 100:.0f} % more is taken). Another steel or temper: leave out material and give E_mpa, nu, yield_mpa, sut_mpa")
+
+
+def read_joint(spec, family):
+    """the joint of the job, checked, or None"""
+    from . import solid_common as SC
+    j = spec.get("joint")
+    if j is None:
+        return None
+    SC.known_keys(j, {"what", "fat_mpa", "source"}, "solid_fatigue: joint")
+    for k, hint in (("what", "what holds the solids together, e.g. transverse butt weld, as welded"), ("source", "where the class was read: standard, table, detail")):
+        if not isinstance(j.get(k), str) or len(j[k].strip()) < 8:
+            raise _bad(f"joint needs {k}: {hint}")
+    if family == "aluminium":
+        raise _bad("joint: the weld classes used here are for steel; an aluminium joint is not covered")
+    return {**j, "fat_mpa": _number(j, "fat_mpa", None, 10.0, JOINT_TOP, "joint: the stress range at 2e6 cycles, ")}
 
 
 def read_law(spec, reliability):
-    """(Law at the reliability before the part's own factors, tensile strength of the part, words)"""
+    """(Law at the reliability before the part's own factors, tensile strength of the part)"""
     from . import solid_common as SC
     from .materials import MATERIALS
     name, want = spec.get("material"), spec.get("fatigue")
@@ -408,6 +553,7 @@ def read_law(spec, reliability):
     sut = spec.get("sut_mpa", mat.get("sut"))
     if sut is not None:
         sut = _number({"sut_mpa": sut}, "sut_mpa", None, 1.0, 1e4)
+    as_named(spec, mat, name)
     loading = spec.get("loading", "axial")
     if loading not in ("axial", "bending"):
         raise _bad(f"loading must be axial or bending, got {loading!r}")
@@ -439,13 +585,19 @@ def read_law(spec, reliability):
             raise _bad("fatigue points start below 1000 cycles, where stress says little about life")
         if ("std_error_log_life" in want) == ("survival_pct" in want):
             raise _bad("fatigue needs either std_error_log_life (the spread of log10 of the life; points are the median) or survival_pct (the points already hold for that share of the parts)")
-        if "std_error_log_life" in want:
-            N = N * 10 ** (-max(z_of(reliability), 0) * _number(want, "std_error_log_life", None, 0.01, 2.0, "fatigue "))
-        elif _number(want, "survival_pct", None, 50.0, 99.9999, "fatigue ") < reliability - 1e-9:
-            raise _bad(f"the curve holds for {want['survival_pct']:g} % of the parts, the job asks for {reliability:g} %")
         endless = SC.flag(want, "endless", False, where)
         if endless and fam == "aluminium":
             raise _bad("aluminium has no fatigue limit: endless must stay false")
+        if endless and pts[-1][0] < KNEE:
+            raise _bad(f"endless is not believed: the curve stops at {pts[-1][0]:.3g} cycles, and steels go on falling to {KNEE:g} or later. Give points up to there, or a number of cycles within the tests")
+        if "std_error_log_life" in want:
+            early = 10 ** (-z_of(reliability) * _number(want, "std_error_log_life", None, 0.01, 2.0, "fatigue "))
+            grid = np.unique(np.concatenate([np.geomspace(N[0] * early, N[-1] * (1 if endless else early), 60), N * early]))
+            grid = grid[grid <= N[-1] * (1 if endless else early) * (1 + 1e-12)]
+            a = np.exp(np.minimum(np.interp(np.log(grid), np.log(N * early), np.log(a)), np.interp(np.log(grid), np.log(N), np.log(a)) + math.log(spread(reliability))))  # as in mil_law
+            N = grid
+        elif _number(want, "survival_pct", None, 50.0, 99.9999, "fatigue ") < reliability - 1e-9:
+            raise _bad(f"the curve holds for {want['survival_pct']:g} % of the parts, the job asks for {reliability:g} %")
         law = Law(N, (2 * a / (1 - R)) ** (1 - m) * a ** m, m, fam, _number(want, "sut_mpa", None, 1.0, 1e4, "fatigue "), want["source"], endless, max(0.5, R))
     elif want == "estimate":
         fam = spec.get("family", ESTIMATE.get(name))
@@ -480,8 +632,12 @@ def part_law(law, sut, spec, size):
             raise _bad(f"surface finish must be one of {', '.join(RZ)}, got {s['finish']!r}")
     finish = (s or {"finish": "machined"}).get("finish")
     rz = RZ[finish] if finish else _number(s, "rz_um", None, 0.01, 1000.0, "surface ")
+    if not finish and rz >= SKIN_RZ and law.family != "aluminium":
+        raise _bad(f"surface rz_um {rz:g} is a rolled or forged skin, which is weaker than a cut surface as rough: give finish hot-rolled or as-forged, or machine it")
     k = roughness_factor(rz, sut, law.family)
-    why = f"{finish or 'given'}, Rz {rz:g} um, FKM" + ("" if s else "; the job does not say, so machined is taken")
+    why = f"{finish or 'cut, not a rolled or forged skin'}, Rz {rz:g} um, FKM" + ("" if s else "; the job does not say, so machined is taken")
+    if not finish:
+        finish = "machined" if rz >= RZ["machined"] else "ground" if rz >= RZ["ground"] else None  # never better than the finish of that roughness by name
     if finish in SURFACE and law.family != "aluminium":
         ka = min(a * sut ** b for a, b in (q[finish] for q in (SURFACE, SURFACE_11TH) if finish in q))
         if ka < k:
@@ -679,6 +835,12 @@ def _check(spec, base):
     radius = _number(spec, CORNER_KEY, None, 0.01) if CORNER_KEY in spec else None
     grading = _number(spec, "grading", 0.3, 0.01, 1.0)
     flags = {k: SC.flag(spec, k, where="solid_fatigue") for k in ("bonded", "deep_support")}
+
+    def one_piece(solids):
+        SC.require_bonded(solids, flags["bonded"], "solid_fatigue")
+        if solids > 1 and joint is None:
+            raise _bad(f"the file holds {solids} solids, and a joint tires long before the metal beside it. Say what joins them: joint: {{what, fat_mpa, source}} with its class from EN 1993-1-9 or IIW "
+                       "(stress range at 2e6 cycles), or make them one solid in CAD if they are one piece of metal")
     support = spec.get("support", "none")
     if support not in ("none", "fkm"):
         raise _bad(f'support must be "none" or "fkm", got {support!r}')
@@ -697,6 +859,15 @@ def _check(spec, base):
     if not -1 < nu < 0.5:
         raise _bad(f"nu = {nu:g} is not possible for a solid: it lies between -1 and 0.5")
     law0, sut = read_law(spec, reliability)
+    lo, hi = E_OF[law0.family]
+    if not lo <= E <= hi:
+        raise _bad(f"the fatigue data are for {law0.family}, whose E is {lo:g} to {hi:g} MPa; this part has {E:g} MPa, so it is another metal")
+    joint = read_joint(spec, law0.family)
+    weld = joint_law(joint, reliability) if joint else None
+    if weld and counts is None:
+        raise _bad("a joint has no proven life for ever here: give the number of cycles")
+    if weld and counts.sum() > weld.N[-1] * (1 + 1e-9):
+        raise _bad(f"{counts.sum():.3g} cycles are more than the {weld.N[-1]:.3g} that the class of a joint is used for")
     if sut < sy:
         raise _bad(f"the tensile strength {sut:g} MPa is below the yield strength {sy:g} MPa")
     part_law(law0, sut, spec, 10.0)  # refuses a bad surface or size before anything is meshed
@@ -710,14 +881,14 @@ def _check(spec, base):
     k, grid = findley_k(ratio), directions()
     facts = SC.stl_facts(geo) if stl else None
     if facts:
-        SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fatigue")
+        one_piece(facts["pieces"])
     hard = states_of(cycles)
 
     def solved(h, local=()):
         mesh = SC.mesh_curved(geo, h, grading, SF.CURVATURE * h1 / h, local)
         if facts:
             mesh["stl_corners"], mesh["stl_arcs"] = facts["corners"], facts["arcs"]
-        SC.require_bonded(mesh.get("solids", 1), flags["bonded"], "solid_fatigue")
+        one_piece(mesh.get("solids", 1))
         return mesh
 
     def model(mesh):
@@ -765,6 +936,12 @@ def _check(spec, base):
                 law, factors = part_law(law0, sut, spec, float(math.sqrt(side[0] * side[1])))
             us = solve_cases(M, forces, E, nu)
             now, S, more = read_use(M, us, cycles, counts, law, k, D, support == "fkm", sut, low, band, grid)
+            leads = law
+            if weld:  # the class is taken everywhere: a mesh does not say where the joint ends. Its stress is the range on the worst plane, as Tresca (k = 0)
+                other, _, w_more = read_use(M, us, cycles, counts, weld, 0.0, D, False, sut, low, band, grid)
+                if other["peak"] > now["peak"]:
+                    more, leads, other, now = w_more, weld, now, other
+                now = {**now, "v": np.maximum(now["v"], other["v"])}
             if now["peak"] <= 0:
                 raise SC.SolidError("the loads make no stress")
             vm = np.stack([M.von_mises(np.einsum("c,cpij->ijp", F, S)) for F in hard]).max(axis=0) / sy
@@ -786,7 +963,7 @@ def _check(spec, base):
                     z = M.corner_read()
                     raise_ = SC.corner_raise(size, z(cx) if z else None) * np.maximum(size / radius, 1.0) ** SC.corner_power(turn)
                     cs = np.stack([np.moveaxis(c[0], 2, 0) for c in corner]) * np.reshape(raise_, (1, -1, 1, 1))
-                    w = use(np.stack([severity(np.einsum("tc,cpij->tpij", F, cs), law.m, k, law.R_top, grid) for F in cycles]), counts, law, D)
+                    w = np.max([use(np.stack([severity(np.einsum("tc,cpij->tpij", F, cs), q.m, kq, q.R_top, grid) for F in cycles]), counts, q, D) for q, kq in ((law, k), (weld, 0.0)) if q], axis=0)
                     r["corner_use"] = float(w.max())
                     cx = cx[:, [int(w.argmax())]]
                 else:
@@ -824,15 +1001,17 @@ def _check(spec, base):
         raise
     except (ValueError, KeyError, TypeError, IndexError) as e:
         raise BadJob(str(e) if str(e).startswith("solid_") else f"solid_fatigue: {e!r}")
-    return _report(spec, runs, fail, M, law, law0, factors, cycles, counts, words, D, bar, tol, band, low, reliability, ratio, radius, support, sy, src, flags,
+    if weld and runs and leads is weld:
+        law, factors = weld, {"joint": (1.0, "the class holds for the joint as made: no surface, size or strength factor")}
+    return _report(spec, runs, fail, M, law, joint, factors, cycles, counts, words, D, bar, tol, band, low, reliability, ratio, radius, support, sy, src, flags,
                    q_last if runs else None, [u for u in us] if runs else None, peaks[-1] if peaks else None)
 
 
-def _report(spec, runs, fail, M, law, law0, factors, cycles, counts, words, D, bar, tol, band, low, reliability, ratio, radius, support, sy, src, flags, q, us, now):
+def _report(spec, runs, fail, M, law, joint, factors, cycles, counts, words, D, bar, tol, band, low, reliability, ratio, radius, support, sy, src, flags, q, us, now):
     from . import solid_common as SC
     from . import solid_fea as SF
     name, rows, names = spec.get("name", "fatigue"), [], []
-    asm = f"linear elastic, small displacement, one piece, laboratory air at room temperature, no residual stress, no growth of bending under compression (solid_buckling); no welds, threads, fretting, corrosion, cast or printed metal; {LABEL}"
+    asm = f"linear elastic, small displacement, one piece, laboratory air at room temperature, no residual stress, no growth of bending under compression (solid_buckling); {'no welds but the stated joint' if joint else 'no welds'}, no threads, fretting, corrosion, cast or printed metal; {LABEL}"
 
     def row(key, text, plain, ok, value, limit, op, unit, assumes=asm):
         names.append(key)
@@ -864,6 +1043,11 @@ def _report(spec, runs, fail, M, law, law0, factors, cycles, counts, words, D, b
         f"{len(counts)} kinds of cycle, added up by Miner's rule with an allowed sum of {D:g}"
     fac = "; ".join(f"{k} {v:.3g} ({w})" for k, (v, w) in factors.items())
     note = (" " + "; ".join(words) + "." if words else "") + (f" The {b['solids']} solids of the file are taken as one piece where they touch (bonded: true)." if b["solids"] > 1 else "")
+    if joint:
+        note += f" The whole part is also held to the class of its joint, {joint['what']!r}, {joint['fat_mpa']:g} MPa range at 2e6 cycles, and that {'decides' if 'joint' in factors else 'does not decide'}."
+    s = spec.get("surface")
+    skin = f" The surface is not stated in the job and is taken as machined, Rz {RZ['machined']:g} um; a rolled or forged skin is weaker." if s is None else f" Surface: {s['finish']}." if "finish" in s else \
+        f" Surface: cut, Rz {s['rz_um']:g} um; a rolled or forged skin is weaker and has to be named."
     if b["wrapped"] > 0.1:
         note += f" At least {100 * b['wrapped']:.0f} % of the part lies inside a support" + (" (the job says deep_support: true)" if flags["deep_support"] else "") + "; nothing is judged in there."
     if reliability < RELIABILITY:
@@ -872,7 +1056,7 @@ def _report(spec, runs, fail, M, law, law0, factors, cycles, counts, words, D, b
     row("fatigue_factor", f"The loads may be multiplied by at least {bar:g} and {reliability:g} % of the parts still last {life}: it is {n:.3g}. Largest equivalent fully reversed stress {q.max():.4g} MPa at {at(b['at'])}, "
         + ("on the first mesh (the verdict is clear, so no finer one was made)" if once else f"on the finer mesh, moved up by the change between the meshes ({alone:.3g} x load)")
         + f", raised by the {100 * b['band']:.3g} % error band, against {judged}.{sup} At the loads as given the worst place lasts {cap} cycles; lives of equal parts scatter: one standard deviation is a factor of 2 to 4 in the test series behind this tool."
-        + (" Without the band it would pass, so the margin is INSIDE the known error: not shown to be safe." if n < bar <= alone else "") + default + note,
+        + (" Without the band it would pass, so the margin is INSIDE the known error: not shown to be safe." if n < bar <= alone else "") + skin + default + note,
         "Does it last as long as it has to?", n >= bar, n, bar, ">=", "x load",
         f"curve: {law.source}{' (' + law.note + ')' if law.note else ''}, at {reliability:g} % reliability; its factors: {fac}. Walker m {law.m:g}, Findley k {findley_k(ratio):.3g} (torsion / bending strength {ratio:.3g}). "
         f"Error band: {'set in the job' if 'stress_error_band' in spec else f'{100 * low:.3g} % where the peak has settled, {100 * band:.3g} % elsewhere (docs/benchmarks/solid_fea.md)'}. {asm}")
@@ -881,7 +1065,7 @@ def _report(spec, runs, fail, M, law, law0, factors, cycles, counts, words, D, b
         "Does it stay elastic?", b["yield_judged"] <= 1, b["yield_judged"], 1.0, "<=", "of yield", f"no safety factor in this row: static_check judges the largest load once. {asm}")
     if b["corners"]:
         if radius is None:
-            row("sharp_corners", f"A sharp inside corner is drawn at {at(b['corner_at'])}: its stress has no limit, so its life cannot be found. Draw the real fillet, or give {CORNER_KEY}. If it is a weld, it needs a weld class, which this tool does not have.",
+            row("sharp_corners", f"A sharp inside corner is drawn at {at(b['corner_at'])}: its stress has no limit, so its life cannot be found. Draw the real fillet, or give {CORNER_KEY}. If it is a weld, its toe has no radius to judge: draw the smooth part and give joint with the class of the weld.",
                 "Is every inside corner drawn as it is made?", False, 0.0, 1.0, ">=", "radius given")
         else:
             w = 1 / max(r.get("corner_use", 0.0) for r in runs[-2:])
@@ -911,12 +1095,14 @@ def solid_fatigue(job, out, log, **opts):
     job: {geometry, maxh_mm, refine?, fixes: [{select, dofs?, on?}] as in solid_fea,
           material (materials.py name) or E_mpa + nu + yield_mpa + sut_mpa,
           fatigue?: a name of FATIGUE (6061_T6, 2024_T4, 2024_T3_sheet, 2014_T6, 7075_T6, 4340_125ksi, 4340_150ksi, 4340_200ksi: MIL-HDBK-5G) | "estimate" (steel, from sut_mpa and family: steel | stainless) |
-            {source, sut_mpa, family: steel | stainless | aluminium, points: [[cycles, stress amplitude MPa], ...], R, std_error_log_life | survival_pct, walker_m? (0.5), endless? (false)};
+            {source, sut_mpa, family: steel | stainless | aluminium, points: [[cycles, stress amplitude MPa], ...], R, std_error_log_life | survival_pct, walker_m? (0.5), endless? (false; needs points up to 1e6 cycles)};
             known materials have a default; anything else without data is refused,
           load_cases: {"name": [{select, force | pressure}], ...},
-          cycles: [{max: {"name": factor, ...}, min: {...}, count} | {path: [{...}, ...], count}: any states, also out of phase | {rotate: [caseX, caseY], with?: {...}, count}: a load turning round the part |
+          cycles (every state names every load case, 0 if it is off): [{max: {"name": factor, ...}, min: {...}, count} | {path: [{...}, ...], count}: any states, also out of phase, counted by rainflow | {rotate: [caseX, caseY], with?: {...}, count}: a load turning round the part |
                    {history: [factors], case?, with?, count: repeats}: rainflow], count: how often in the whole life, or "infinite" for all of them,
-          min_factor? (1.3, on all loads), reliability_pct? (99), surface?: {finish: polished | ground | machined | cold-drawn | hot-rolled | as-forged} | {rz_um} (machined), size_mm?,
+          separate_blocks?: true if the entries of cycles never follow each other (else the swings between them count),
+          joint?: {what, fat_mpa, source}: class of a steel weld or joint, stress range at 2e6 cycles; needed, with bonded: true, for a file of several solids,
+          min_factor? (1.3, on all loads), reliability_pct? (99), surface?: {finish: polished | ground | machined | cold-drawn | hot-rolled | as-forged} | {rz_um: cut surface} (machined), size_mm?,
           loading?: "bending" for an estimate when the critical stress is known to be bending (else push-pull), support?: "fkm" to count the stress gradient at holes and fillets ("none"),
           torsion_ratio? (0.577), corner_radius_mm? (without it a sharp inside corner is refused), stress_error_band?, max_mesh_change? (0.15), bonded?, deep_support?, grading?}. Unknown keys are refused."""
     job = {**job, **opts}

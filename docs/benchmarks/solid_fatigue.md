@@ -65,8 +65,17 @@ Method in detail:
   metals in NACA TN 3495 fig. 4 [f] lie from just over 0.5 to 0.94, so cast iron type behaviour is on the safe side and the lowest metal there up to 15 % on the unsafe side in pure torsion. `torsion_ratio` sets it.
 - **Out-of-phase loads**: the shear path counts with the radius of a circle round it. Against 4000 directions and random paths the plane search reads 1.1 % low to 8.5 % high.
   No out-of-phase TEST data were compared; only proportional ones were.
-- **Reliability**: 99 % by default: 2.33 standard errors of log life for MIL-HDBK-5 curves, 1 - 0.08 z for estimates.
-- **Surface**: FKM K_R from Rz; for a named steel finish Shigley's k_a where lower. Without `surface` the part is taken as machined, Rz 100 um. **Size**: Shigley eq. 6-20, for aluminium too (own choice).
+- **Reliability**: 99 % by default. A curve is moved by z standard errors of log life and by 1 - 0.08 z in strength, and the lower of the two counts: where a curve is flat, its spread of life says nothing. Estimates: 1 - 0.08 z.
+  `endless` on an own curve is believed only with points up to 1e6 cycles or more.
+- **Order of the cycles**: the entries of `cycles` are taken in their worst order, so the swing from one entry to another counts. Loads that change in step: highest peak with lowest valley, then the next. Else: the
+  rarest entry takes part, as often as it happens, in a cycle through its own states and those of all others, then the next one with the rest. Against 1500 random sets of entries in random orders, rainflow over the
+  whole life: never too little for two or three load cases; for one load case up to 8 % in stress too little at a slope of 4 and 0.2 % at 6 (mean stress makes two middling cycles worse than a large and a small one), which
+  the Miner sum of 0.3 covers. `separate_blocks: true` switches it off, and the verdict says so. Starts from rest count only if they are listed.
+- **Paths** are counted by rainflow when their loads change in step. Otherwise the whole path counts as often as its busiest sum of loads swings (swings under 1 % left out): safe, and too much for long mixed paths.
+- **Joints**: a file of several solids is refused without `joint: {what, fat_mpa, source}`. The whole part is then also held to range = FAT (2e6 / N)^(1/3), no credit for mean stress, Tresca range for mixed stress. FAT
+  is the range that 95 % survive at 2e6 cycles, slope 3, finite life 1e4 to 5e6 [g]. Own choices: 0.3 standard deviation of log life from 95 to 99 %, the line falls on to 1e8, nothing for ever, steel only.
+- **Names and numbers**: `sut_mpa` or `yield_mpa` over 10 % above the named material, and a modulus that is not that of the metal family (steel 180 to 220 GPa, aluminium 65 to 80), are refused (own limits).
+- **Surface**: FKM K_R from Rz; for a named steel finish Shigley's k_a where lower. Without `surface` the part is taken as machined, Rz 100 um, and the verdict says so. `rz_um` is for cut surfaces: never better than the named finish of that roughness, and from 200 um a steel skin has to be named. **Size**: Shigley eq. 6-20, for aluminium too (own choice).
 - **Support** (off by default): FKM n from the smaller of 2 / r and the fall of stress read from the FE field under the surface, so a bore pulled along its axis gets none (checked: 1.000).
   Where two symmetry planes meet on a notch it is partly lost, which is safe.
 - **Miner**: allowed sum 0.3 (FKM) as soon as there is more than one kind of cycle, and the curve then keeps falling below the limit. Failures were seen at sums from 0.15 to 1.06 [d], so 0.3 is no lower bound.
@@ -83,12 +92,17 @@ or above its own tensile strength; a history whose largest cycle spans the end o
 (0 to 6 % above, by the polygon round the circle and the shear circle); small cycles under the limit beside big ones (counted); compression only (no credit); a steady torque under a turning load; an STL of the same plate (1.54 against 1.89, by its bands);
 a bore with no gradient and `support: "fkm"`.
 
+A second reader attacked it on 2 Jan 2027 and found nine holes, all closed (`tests/test_solid_attack4.py`): swings between entries, paths that swing many times, `endless` from 1e4 cycles, a fatigue limit that ignored the
+reliability, aluminium called steel, a load case left out of a cycle, a tensile strength against the named material, `bonded` joints as strong as the bar, and a surface nobody stated. His sound parts (pin, spring tab, strap with
+a hole, stepped bar, bracket, bolted bracket, hook, fork, link, lever, turning shaft), sized by hand formulas to a factor of 2.1: 11 of 11 pass. Sized to 1.8: 8 of 11; bracket 1.23, bolted bracket 1.30 and link 1.18 fail.
+A sound part therefore needs about 2.1 by hand formulas to pass here with certainty.
+
 ## Known limits
 
-- No welds (structural hot-spot classes could come later), threads, fretting at clamps, bearings and press fits, corrosion, temperature, residual stress, shot peening, castings, prints or plastics. The tool sees a sharp corner, but **not that a smooth shape is a weld, a thread or a casting**: that is for the job's author.
+- Welds only by the nominal class of a stated joint: no hot-spot or notch method, no aluminium welds, no thickness factor, no check that the class fits the joint, and nothing notices a weld that is drawn as one solid. No threads, fretting at clamps, bearings and press fits, corrosion, temperature, residual stress, shot peening, castings, prints or plastics. The tool sees a sharp corner, but **not that a smooth shape is a weld, a thread or a casting**: that is for the job's author.
 - Elastic stress only: no low-cycle fatigue, no crack growth, no damage tolerance.
 - Bending that grows under compression is not in the stress: run `buckling` too.
-- A history can move one load case; several loads that change at different times have to be given as explicit cycles.
+- A history can move one load case; several loads that change at different times have to be given as a path or as explicit cycles.
 - Two load cases are read one by one and then added. At the rim of a clamp the hot-spot reading picks the safer of its rules per case, so a mixture there may differ slightly from one combined solve.
 - Notched comparisons are of thin sheet; no notched multiaxial set (SAE shaft) was compared, because no table of it could be read.
 
@@ -102,4 +116,5 @@ Run times (one core, 2 Jan 2027): plate with a hole 2 to 4 s, bracket under a hi
 - [d] McKelvey, Lee, Barkey, J. Fail. Anal. Prev. 12 (2012) 445-484, https://mbarkey.eng.ua.edu/courses/AEM649/McKelvey-Lee-Barkey-2012.pdf ; the FKM guideline itself was not read
 - [e] MIL-HDBK-5G vol. 1 (1994), https://archive.org/details/DTIC_ADA295150 , pages in `FATIGUE`
 - [f] G. Sines, NACA TN 3495 (1955), fig. 4, https://archive.org/details/NASA_NTRS_Archive_19930087814
+- [g] Bartsch et al., Steel Construction 13 (2020) 280-281 and tab. 3, https://publikationen.bibliothek.kit.edu/1000136968/136587964 ; EN 1993-1-9 and the IIW recommendations themselves were not read
 - Shigley's factors: as in `lifecycle.py`; 0.77 Rm at 1000 cycles is the lowest value in the Oakland University solutions to his chapter 6, https://www.secs.oakland.edu/~latcha/ME4300/SM_PDF/CH6.pdf
