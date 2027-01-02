@@ -203,6 +203,16 @@ def softened(ink):
     return spline_filter(gaussian_filter(ink, 0.7), order=3)
 
 
+def untoned(ink):
+    """a shaded picture with its tones taken away: what is wider than any line (11 px) is tone, and the ink of a line is what is darker than the tone round it"""
+    from scipy.ndimage import grey_opening, uniform_filter
+    tone = grey_opening(ink, (11, 11))
+    if (tone > 0.05).mean() < 0.15:          # arrowheads and filled marks, no shading
+        return ink
+    a = np.clip(ink - uniform_filter(tone, 5), 0, 1)
+    return np.where(a > 0.06, a, 0.0)          # a step from one tone to the next is no line
+
+
 def fit(ink, E, o, k):
     """(origin px, px per mm): o + k (u, -v) laid on the ink, by the offsets across every edge, each weighted down the further it is off. Lines a few pixels apart make false resting places, so it starts
     from nine places round the given one and keeps the best"""
@@ -585,6 +595,9 @@ def compare(ink, shape, v, name, sheet=None, crease=None):
     if x1 - x0 < 20 or y1 - y0 < 20:
         raise BadJob(f"view {name}: box is [x0, y0, x1, y1] in px on a {Wd} x {H} sheet")
     a = ink[y0:y1, x0:x1].copy()
+    ink = ink.copy()
+    ink[y0:y1, x0:x1] = a = untoned(a)
+    a = a.copy()
     if v.get("within"):
         cx, cy, r = v["within"]
         yy, xx = np.mgrid[y0:y1, x0:x1]
