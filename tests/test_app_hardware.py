@@ -178,3 +178,23 @@ def test_what_is_only_drawn_says_so(tmp_path):
     assert sum(os.path.getsize(tmp_path / p["glb"]) for p in P.values()) < 3e6
     assert P["screw"]["thread"]["pitch"] == 1.25 and P["screw"]["volume_mm3"] == pytest.approx(math.pi * 16 * P["screw"]["thread"]["length"], rel=0.015)          # the groove for the pad takes 1 %
     json.dumps(P)
+
+
+@pytest.mark.parametrize("m, a, b, F, T", [(1.5, 28, 84, 19, 5), (2, 20, 60, 20, 20)])
+def test_the_large_gear_is_drawn_and_weighed_as_it_is_cut(m, a, b, F, T):
+    """the web, the hub and the broken tooth tips are in the STEP file, so the picture and the weight have them too"""
+    from phlasma.cad import gear_profile as GP, spur_gear as SG
+    w = SG.wheels({}, m, a, b, F, T)["gear"]
+    web = w["web"]
+    assert web and web["shear"] <= web["allow"] and web["thick"] + 2 * web["depth"] == pytest.approx(F) and web["r_out"] < m * (b - 2.5) / 2
+    mesh, said = assembly.toothed(GP.cut_outline(m, b), F, w)
+    s = SG.wheel_solid(w, m, F)
+    assert s.is_valid and len(s.solids()) == 1
+    assert solid(mesh).is_watertight and H.volume(mesh) == pytest.approx(said, rel=0.005) and said == pytest.approx(s.volume, rel=0.005)
+    old = {k: v for k, v in w.items() if k not in ("web", "tip")}          # a run saved before gears had a web still opens, solid
+    assert assembly.toothed(GP.cut_outline(m, b), F, old)[1] > said
+
+
+def test_a_small_gear_keeps_its_full_thickness():
+    from phlasma.cad import spur_gear as SG
+    assert all(w["web"] is None for w in SG.wheels({}, 1.0, 18, 20, 10, 0.5).values())
