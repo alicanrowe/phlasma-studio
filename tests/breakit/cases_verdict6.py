@@ -6,6 +6,7 @@ The verdict is the run's own status: only "ok" counts as passed.
 
 Before this round overlay_sheet took no `sheet`, part_check no `overlay` and read_sheet no `openings`: the frozen baseline refuses those cases, which is right for bad ones by accident and a false alarm for
 good ones. The three `old-...` cases use only what existed."""
+import hashlib
 import json
 import math
 import os
@@ -133,6 +134,22 @@ V_ISO = {"box": [1020, 380, 1720, 1010], "scale": 7.0, "anchor": [[0, 0, 0], [10
 VIEWS = {"top": V_TOP, "A-A": V_SEC, "iso": V_ISO}
 
 
+def once(f):
+    """the same sheet is drawn once: what is in the arguments decides what is on it"""
+    made = {}
+
+    def g(*a, **k):
+        key = repr((a, sorted(k.items())))
+        if key not in made:
+            made[key] = f(*a, **k)
+        return made[key]
+    return g
+
+
+READ = {}          # what read_sheet said about a sheet and a job it has seen before
+
+
+@once
 def plate_sheet(pictorial=True, more=(), callouts=True, thread=False):
     """more: extra lengths ((x, y, z), (x, y, z), off, text, view)"""
     s = Sheet(w=1850, h=1150)
@@ -181,11 +198,15 @@ def word(r):
 
 def full(part, sheet, rows=ROWS, views=VIEWS, edges=R63, read=None, old=None, overlay=True, **job):
     """(the run of part_check, or of the step that refused). old: the STEP the overlay was made with, when it is another one"""
-    f = sheet.save()
     dims = [dict(d, id=f"d{i}") for i, d in enumerate(sheet.dims)]
     tips = [d["at"] for d in dims if d["kind"] == "radius"]
     edges = [dict(e, at=e.get("at") or tips[i]) for i, e in enumerate(edges)]
-    r, o = run("read_sheet", {"image": f, "dimensions": [d for d in dims if d["kind"] != "radius"], "edges": edges, "general_notes": [], **(read or {})})
+    ask = {"dimensions": [d for d in dims if d["kind"] != "radius"], "edges": edges, "general_notes": [], **(read or {})}
+    key = (hashlib.sha256(sheet.im.tobytes()).hexdigest(), json.dumps(ask, sort_keys=True))
+    if key not in READ:
+        f = sheet.save()
+        READ[key] = (f, *run("read_sheet", {"image": f, **ask}))
+    f, r, o = READ[key]
     if r["status"] == "bad_job":
         return r
     found, step = os.path.join(o, "found.json"), step_of(part)
@@ -257,6 +278,7 @@ B_END = {"box": [720, 180, 1030, 530], "scale": 7.0, "anchor": [[0, 0, 0], [760,
 B_VIEWS = {"side": B_SIDE, "top": B_TOP, "end": B_END, "iso": B_ISO}
 
 
+@once
 def bracket_sheet(more=(), pictorial=True):
     s = Sheet(w=1800, h=1150)
     for v in (B_SIDE, B_TOP, B_END, B_ISO)[:4 if pictorial else 3]:

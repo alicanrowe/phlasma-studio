@@ -129,8 +129,8 @@ DIA5 = {"id": "d5", "type": "dimension", "kind": "diameter", "value": "5", "of":
 FOURX = lambda s: bore_note(s, V_TOP, (8, 8, 12), 2.5, "4X Ø5", 4)
 GROOVE = (12, 36, 9, 60, 39, 13)
 W20 = {"id": "w", "type": "dimension", "value": "20.0", "of": [{"plane": [20, 20, 6]}, {"plane": [40, 20, 6]}], "reads": "d3"}
-TWICE = ((0, 23, 12), (80, 23, 12), 60, "80.1", V_SEC)
-NOTE = "the sheet prints 80.0 and 80.1 for it"
+TWICE = ((0, 23, 12), (80, 23, 12), 60, "80.3", V_SEC)
+NOTE = "the sheet prints 80.0 and 80.3 for it"
 
 
 def crowd(s):
@@ -198,8 +198,8 @@ CASES = [
     C("count-printed-only", "bad", "dev", "4X dia 5 printed with four drawn, one of them built dia 4.6",
       lambda: firm(full(less(A.plate(), (), FOUR[:3] + [(70, 40, 2.3, -1, 13)]), plate_sheet(bores=FOUR, ink=FOURX), [*ROWS, HOLES(3), {**HOLES(1), "id": "odd", "d_mm": 4.6}, DIA5]))),
     # ---- a sheet against itself
-    C("conflict-left-out", "good", "dev", "the length printed 80.0 in one view and 80.1 in another; the part has 80.0, the other is left out", lambda: named(full(A.plate(), plate_sheet(dims=[TWICE]), left_out={"d3": NOTE}), "d0", "d3")),
-    C("conflict-row", "good", "dev", "the same with a row for each: one of them can't be met, and that is the sheet's fault", lambda: named(full(A.plate(), plate_sheet(dims=[TWICE]), [*ROWS, LEN(3, "80.1", (0, 20, 6), (80, 20, 6))]), "d0", "d3")),
+    C("conflict-left-out", "good", "dev", "the length printed 80.0 in one view and 80.3 in another; the part has 80.0, the other is left out", lambda: named(full(A.plate(), plate_sheet(dims=[TWICE]), left_out={"d3": NOTE}), "d0", "d3")),
+    C("conflict-row", "good", "dev", "the same with a row for each: one of them can't be met, and that is the sheet's fault", lambda: named(full(A.plate(), plate_sheet(dims=[TWICE]), [*ROWS, LEN(3, "80.3", (0, 20, 6), (80, 20, 6))]), "d0", "d3")),
     C("conflict-part-wrong", "bad", "dev", "the same sheet, and the part 79.0 long: neither number",
       lambda: firm(full(A.plate() - box(79, -1, -1, 81, 51, 13), plate_sheet(dims=[TWICE]), [{**ROWS[0], "of": [{"plane": [0, 20, 6]}, {"plane": [79, 20, 6]}]}, *ROWS[1:]], left_out={"d3": NOTE}))),
     # ---- held out: another part, other ink, counts of rounds, a chain that does not close

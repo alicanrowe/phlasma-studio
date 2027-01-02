@@ -30,6 +30,7 @@ from ._occ import occ
 
 VIEW = {"box", "direction", "up", "scale", "anchor", "anchors", "cut", "within", "limit_mm"}
 KEYS = {"step", "image", "page", "dpi", "views", "limit_mm", "name", "note", "sheet"}
+MANY = 150          # free-form faces: from here on hidden lines are found on flat pieces
 REACH, OFF, RUN = 3.0, 0.8, 6.0          # px: how far a line may be to count as the edge's own, how far beside is beside, the shortest run worth naming
 
 
@@ -44,16 +45,84 @@ def frame(d, up, what=""):
     return d, x, np.cross(x, d)
 
 
+def chain(segs):
+    """pieces [(p, q)] that share an end, and no third piece with it, strung together: [n x 2]"""
+    key = lambda p: (round(p[0], 4), round(p[1], 4))
+    at = {}
+    for i, s in enumerate(segs):
+        for p in s:
+            at.setdefault(key(p), []).append(i)
+    used, out = set(), []
+    for i, s in enumerate(segs):
+        if i in used:
+            continue
+        used.add(i)
+        q = [s[0], s[1]]
+        for _ in (0, 1):
+            while True:
+                n = [j for j in at[key(q[-1])] if j not in used]
+                if len(n) != 1 or len(at[key(q[-1])]) > 2:
+                    break
+                a, b = segs[n[0]]
+                e, c = (b, q[-1] - q[-2]) if key(a) == key(q[-1]) else (a, q[-1] - q[-2])
+                w = e - q[-1]
+                if c @ w < 0.8 * np.hypot(*c) * np.hypot(*w):           # a corner ends the line
+                    break
+                used.add(n[0])
+                q.append(e)
+            q.reverse()
+        out.append(np.array(q))
+    return out
+
+
+def faceted(shape, d, x, k):
+    """`project` for a part with many free-form faces, a cut thread above all: the kernel's exact hidden-line removal compares every edge with every face and takes a quarter of an hour where it looks along
+    a helix. Here the faces are first broken into flat pieces that lie within a tenth of a pixel, and the lines of those are sorted into visible and hidden in seconds"""
+    A, T, gp = occ("HLRBRep"), occ("HLRAlgo"), occ("gp")
+    from build123d import Shape
+    occ("BRepTools").BRepTools.Clean_s(shape)
+    occ("BRepMesh").BRepMesh_IncrementalMesh(shape, 0.1 / k, False, 0.1, False).Perform()
+    a = A.HLRBRep_PolyAlgo()
+    a.Load(shape)
+    a.Projector(T.HLRAlgo_Projector(gp.gp_Ax2(gp.gp_Pnt(0, 0, 0), gp.gp_Dir(*map(float, -d)), gp.gp_Dir(*map(float, x)))))
+    a.Update()
+    h = A.HLRBRep_PolyHLRToShape()
+    h.Update(a)
+    Ex, tool = occ("TopExp").TopExp, occ("BRep").BRep_Tool
+
+    def lines(*comps):
+        segs = []
+        for c in comps:
+            for e in Shape(c).edges() if c is not None and not c.IsNull() else []:
+                p, q = (np.array([v.X(), v.Y()]) for v in (tool.Pnt_s(f(e.wrapped, False)) for f in (Ex.FirstVertex_s, Ex.LastVertex_s)))
+                if np.hypot(*(q - p)) > 1e-6:
+                    segs.append((p, q))
+        out = []
+        for q in chain(segs):
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+            if s[-1] * k >= 0.5:
+                t = np.linspace(0, s[-1], max(2, int(s[-1] * k * 2) + 1))
+                out.append(np.c_[np.interp(t, s, q[:, 0]), np.interp(t, s, q[:, 1])])
+        return out
+    out = {"sharp": lines(h.VCompound(), h.OutLineVCompound()), "smooth": lines(h.Rg1LineVCompound(), h.RgNLineVCompound()), "hidden": lines(h.HCompound(), h.OutLineHCompound())}
+    occ("BRepTools").BRepTools.Clean_s(shape)
+    return out
+
+
 def project(shape, d, x, k):
     """{"sharp" | "smooth" | "hidden": [n x 2 arrays, mm on the sheet plane]}, points no further apart than about half a pixel"""
     A, T, gp, BA = occ("HLRBRep"), occ("HLRAlgo"), occ("gp"), occ("BRepAdaptor")
+    from build123d import Shape
+    G = occ("GeomAbs").GeomAbs_SurfaceType
+    plain = {G.GeomAbs_Plane, G.GeomAbs_Cylinder, G.GeomAbs_Cone, G.GeomAbs_Sphere, G.GeomAbs_Torus}
+    if sum(BA.BRepAdaptor_Surface(f.wrapped).GetType() not in plain for f in Shape(shape).faces()) > MANY:
+        return faceted(shape, d, x, k)
     a = A.HLRBRep_Algo()
     a.Add(shape)
     a.Projector(T.HLRAlgo_Projector(gp.gp_Ax2(gp.gp_Pnt(0, 0, 0), gp.gp_Dir(*map(float, -d)), gp.gp_Dir(*map(float, x)))))
     a.Update()
     a.Hide()
     h = A.HLRBRep_HLRToShape(a)
-    from build123d import Shape
 
     def lines(*comps):
         out = []
@@ -109,11 +178,11 @@ def normals(q):
     return np.c_[-t[:, 1], t[:, 0]]
 
 
-def ridge(ink, q, n, reach=REACH, near=None):
+def ridge(ink, q, n, reach=REACH, near=None, order=3):
     """for each point of an edge: how far along n the nearest line of ink stands (px), NaN when there is none within reach. `near`: look for the one nearest to this offset instead of 0"""
     from scipy.ndimage import map_coordinates
     w = W if reach <= REACH else np.arange(-reach - 1.5, reach + 1.51, 0.25)
-    v = map_coordinates(ink, [q[:, 1:2] + w * n[:, 1:2], q[:, 0:1] + w * n[:, 0:1]], order=3, mode="constant", prefilter=False)
+    v = map_coordinates(ink, [q[:, 1:2] + w * n[:, 1:2], q[:, 0:1] + w * n[:, 0:1]], order=order, mode="constant", prefilter=False)
     top = (v[:, 1:-1] >= v[:, :-2]) & (v[:, 1:-1] > v[:, 2:]) & (v[:, 1:-1] > np.maximum(0.02, 0.3 * v.max(1))[:, None])
     c = w[1:-1]
     a, b, e = v[:, :-2], v[:, 1:-1], v[:, 2:]
@@ -141,9 +210,9 @@ def fit(ink, E, o, k):
     thin = lambda n: np.linspace(0, len(P) - 1, min(len(P), n)).astype(int)
     cost = lambda o, k, i: float(np.minimum(np.nan_to_num(np.abs(ridge(ink, o + k * P[i], N[i])), nan=REACH), REACH).mean())
 
-    def go(o, k, i, reach, n):
+    def go(o, k, i, reach, n, order=3):
         for _ in range(n):
-            f = ridge(ink, o + k * P[i], N[i], reach)
+            f = ridge(ink, o + k * P[i], N[i], reach, order=order)
             ok = np.isfinite(f)
             if ok.sum() < 20:
                 break
@@ -157,12 +226,14 @@ def fit(ink, E, o, k):
             if np.hypot(*x[:2]) < 0.01 and abs(dk) * size < 0.02:
                 break
         return o, k
-    few, many = thin(1500), thin(6000)
+    few, many = thin(700), thin(4000)
     tries = []
     for dx in (0, -3, 3):
         for dy in (0, -3, 3):
-            q = go(*go(o + np.array([dx, dy], float), k, few, 6.0, 5), few, 3.0, 5)
+            q = go(*go(o + np.array([dx, dy], float), k, few, 6.0, 5, 1), few, 3.0, 5, 1)          # a straight line between pixels will do to choose by
             tries.append((round(cost(*q, few) + 10 * abs(q[1] / k0 - 1), 4), len(tries), q))          # between equals, the one that keeps the stated scale
+            if len(tries) == 1 and tries[0][0] < 0.3:            # a third of a pixel off on average, lines without any ink counted as three: no other place is better by more than that
+                return go(*q, many, 3.0, 8)
     return go(*min(tries)[2], many, 3.0, 8)
 
 
@@ -227,6 +298,43 @@ def clusters(items, reach):
 
 
 # ------------------------------------------------------------------------------------------------ drawn strokes that are not the part
+def dips(c):
+    """does the ink along a stroke come and go evenly? Short dashes blur into a line that never quite stops: their number, or 0"""
+    if len(c) < 40:
+        return 0
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+    low = np.nonzero((c == minimum_filter1d(c, 5)) & (c < 0.75 * maximum_filter1d(c, 15)))[0]
+    low = low[np.r_[True, np.diff(low) > 2]] if len(low) else low
+    g = np.diff(low)
+    return len(low) if len(low) >= 6 and np.median(g) < 25 and np.ptp(low) > 0.6 * len(c) and np.median(np.abs(g - np.median(g))) <= 0.3 * np.median(g) else 0
+
+
+def pen(ink, q, n):
+    """px: how wide the line along q is drawn, at half its height"""
+    from scipy.ndimage import map_coordinates
+    w = np.arange(-5, 5.01, 0.25)
+    v = map_coordinates(ink, [q[:, 1:2] + w * n[:, 1:2], q[:, 0:1] + w * n[:, 0:1]], order=1, mode="constant")
+    m = np.median(v, 0)
+    i = 16 + int(m[16:25].argmax())
+    on, a, b = m > 0.5 * m[i], i, i
+    while a > 0 and on[a - 1]:
+        a -= 1
+    while b < len(w) - 1 and on[b + 1]:
+        b += 1
+    return 0.25 * (b - a + 1)
+
+
+def meets(ink, p, back):
+    """does ink lead away from the end p of a stroke, other than back along the stroke itself? The tracer misses short pieces, and the end of a line that runs into one is not loose"""
+    from scipy.ndimage import map_coordinates
+    if not np.hypot(*back) > 0:
+        return False
+    a = math.atan2(*back[::-1]) + np.radians(np.r_[np.arange(40, 161, 8), np.arange(200, 321, 8)])
+    v = [map_coordinates(ink, [p[1] + r * np.sin(a), p[0] + r * np.cos(a)], order=1, mode="constant") for r in (3.5, 5.0, 6.5)]
+    top = float(map_coordinates(ink, [[p[1] + back[1] / 2], [p[0] + back[0] / 2]], order=1)[0])
+    return bool((np.min([np.maximum(np.maximum(x, np.roll(x, 1)), np.roll(x, -1)) for x in v], 0)[1:-1] > 0.4 * max(top, 0.1)).any())
+
+
 def strokes(ink, move):
     """every traced line and arc of a view with its points, and what is annotation about it"""
     from . import sheet_trace as T
@@ -250,11 +358,63 @@ def strokes(ink, move):
         v = map_coordinates(ink, [s["q"][:, 1:2] + w * n[:, 1:2], s["q"][:, 0:1] + w * n[:, 0:1]], order=1, mode="constant")
         s["peak"] = v.max(1)
         s["weight"] = float(np.median(v.max(1)))
+        s["own"] = v[:, 3:-3].max(1) > 0.35 * max(1e-6, s["weight"])          # ink on the stroke itself: an arc fitted across two lines close together has none
+        s["dips"] = dips(v[:, 2:-2].sum(1))          # summed across: a thin slanting line has dark and light pixels along it, and the same ink everywhere
         on = v[:, 2:-2].max(1) > 0.35 * max(1e-6, np.percentile(v.max(1), 80))
         s["solid"] = float(on.mean())
         s["gaps"] = len([1 for a, b in runs(~on, 0) if b - a >= 1])
+        s["go_on"] = [meets(ink, s["q"][e], s["q"][e] - s["q"][i]) for e, i in ((0, min(6, len(s["q"]) - 1)), (-1, -min(7, len(s["q"]))))]
         s["q"] = s["q"] + at
     return out, t
+
+
+def arrows(sheet, box):
+    """[(tip, the other tip or None, middle of an angle or None)] of every dimension and leader read_sheet found or was told of, in px of the view's box"""
+    out, o = [], np.array(box[:2], float)
+    p = lambda q: np.array(q, float) - o
+    for r in (sheet or {}).get("readings", {}).values():
+        if "a" in r:
+            m = p(r["vertex"]) if "vertex" in r else None
+            out += [(p(r["a"]), p(r["b"]), m), (p(r["b"]), p(r["a"]), m)]
+        elif "at" in r:
+            out.append((p(r["at"]), None, None))
+    for r in (sheet or {}).get("spans", {}).values():
+        if r["kind"] == "length":
+            out += [(p(r["from"]), p(r["to"]), None), (p(r["to"]), p(r["from"]), None)]
+    return out + [(p(r["tip"]), None, None) for r in (sheet or {}).get("leaders", {}).values()] + [(p(q[:2]), None, None) for e in ((sheet or {}).get("edges") or {}).values() for q in e.get("tips", [])]
+
+
+def told_by_arrows(S, A, explained, why, joined):
+    """what the arrows of the sheet say about the strokes that carry no edge of the part: {key: why} where it is certain, {key: why} where the stroke could be either"""
+    sure, maybe = {}, {}
+    if not A:
+        return sure, maybe
+    T = np.array([a[0] for a in A])
+    for s in S:
+        k = s["key"]
+        if k in why or s["kind"] != "line" or explained[k] > 0.93 or s["L"] < 5:
+            continue
+        a, b, u = s["q"][0], s["q"][-1], s["u"]
+        n = np.array([-u[1], u[0]])
+        for i in np.nonzero((np.abs((T - a) @ n) < 2.5) & ((T - a) @ u > -40) & ((T - b) @ u < 40))[0]:
+            tip, far, mid = A[i]
+            way = None if far is None else (far - tip) / max(1e-9, np.hypot(*(far - tip)))
+            along = way is not None and mid is None and abs(way @ u) > 0.996 or way is None
+            d = [np.hypot(*(e - tip)) for e in (a, b)]
+            if along:                                            # on the line of the two arrows, or a leader that ends at its arrow
+                if way is None and min(d) > 6:
+                    continue
+                (sure if explained[k] < 0.5 else maybe)[k] = "dimension or leader"
+            elif min(d) < 40:                                    # a line an arrow stands on, and that runs on a little past it
+                e = (a, b)[int(np.argmin(d))]
+                open_end = not joined(e, k)
+                if open_end and explained[k] < 0.5:
+                    sure[k] = "extension line"
+                else:
+                    maybe.setdefault(k, "an arrow stands on it: an extension line, or an edge")
+            elif -2 < (tip - a) @ u < s["L"] + 2:
+                maybe.setdefault(k, "an arrow stands on it: an extension line, or an edge")
+    return sure, {k: w for k, w in maybe.items() if k not in sure}
 
 
 def annotation(S, t, explained, cut, place):
@@ -290,8 +450,16 @@ def annotation(S, t, explained, cut, place):
             if min(np.hypot(*(e - p)) for p in tips) < 22 and not joined(e, k, [o for o in why]):
                 why[k] = "extension line"
     for s in S:
-        if s["key"] not in why and s["kind"] == "line" and s["L"] > 20 and s["gaps"] >= 2 and s["solid"] < 0.93 or s["kind"] == "arc" and s["gaps"] >= 4 and s["solid"] < 0.95:
+        if s["key"] not in why and s["kind"] == "line" and s["L"] > 20 and s["gaps"] >= 2 and s["solid"] < 0.93 or s["kind"] == "arc" and s["gaps"] >= 4 and s["solid"] < 0.95 or s["key"] not in why and s["dips"]:
             why.setdefault(s["key"], "dashed or chain line")
+    L = [s for s in S if s["kind"] == "line" and s["key"] not in why and explained[s["key"]] < 0.5]
+    for s in L:                     # three or more pieces end to end on one straight line, with even gaps: the long strokes of a centre line
+        n = np.array([-s["u"][1], s["u"][0]])
+        row = sorted((sorted(((o["q"][0] - s["q"][0]) @ s["u"], (o["q"][-1] - s["q"][0]) @ s["u"])), o["key"]) for o in L if np.abs((o["q"][[0, -1]] - s["q"][0]) @ n).max() < 1.2)
+        g = [b[0][0] - a[0][1] for a, b in zip(row, row[1:])]
+        if len(row) >= 3 and min(g) > 2 and np.median(g) < 30 and np.median(np.abs(np.array(g) - np.median(g))) < 0.3 * np.median(g):
+            for _, key in row:
+                why.setdefault(key, "dashed or chain line")
     if cut:
         L = [s for s in S if s["kind"] == "line" and s["key"] not in why and explained[s["key"]] < 0.5]
         ang = np.array([math.degrees(math.atan2(s["u"][1], s["u"][0])) % 180 for s in L])
@@ -350,7 +518,61 @@ def lettering(ink):
 
 
 # ------------------------------------------------------------------------------------------------ one view
-def compare(ink, shape, v, name):
+def drawn_lines(S, angle=5.0):
+    """points, 1 in 40 of its length apart, of the edges whose faces meet at less than `angle` degrees, and of the others"""
+    B = occ("BRepAdaptor")
+    out = [], []
+    for E, w in ((S.soft, None), (S.sharp, "turn")):
+        for e in E:
+            c = B.BRepAdaptor_Curve(e["edge"])
+            a, b = c.FirstParameter(), c.LastParameter()
+            out[1 if w else 0].append(np.array([[p.X(), p.Y(), p.Z()] for p in (c.Value(a + (b - a) * i / 40) for i in range(41))]))
+    return [np.concatenate([np.linspace(q[i], q[i + 1], 5)[:-1] for q in G for i in range(40)]) if G else np.zeros((0, 3)) for G in out]
+
+
+def judge(rows, groups, S, why, k, wide, told, crease, at):
+    """what each difference is worth: row["open"] says why it proves nothing, and a row without it is a line plainly absent, or plainly elsewhere. `wide`, px: two strokes of that width nearer than that to each
+    other still touch, so nothing nearer is told apart on this sheet"""
+    from scipy.ndimage import binary_dilation
+    from scipy.spatial import cKDTree
+    near = binary_dilation(told, np.ones((3, 3)), iterations=10) if told.any() else told
+    ink = [s for s in S if s["key"] in why and s["L"] > 12]
+    notes = cKDTree(np.concatenate([s["q"] for s in ink])) if ink else None
+    soft, sharp = (cKDTree(at(c)) if len(c) else None for c in crease)
+    line = {w: [(g["q"], normals(g["q"])) for r, G in zip(rows, groups) if r["what"] == w for g in G] for w in ("not_drawn", "no_edge")}
+    for r, G in zip(rows, groups):
+        q = np.concatenate([g["q"] for g in G])
+        n = np.concatenate([normals(g["q"]) for g in G])
+        if r["what"] == "beside":
+            r["open"] = "less than a line's width" if r["off_mm"] * k <= wide else None
+            off = np.concatenate([g["q"] + g["off"] * g["n"] for g in G])
+            if notes and np.mean(notes.query(off)[0] < 1.2) > 0.6:
+                r["open"] = "the line nearest to it belongs to a dimension"
+            continue
+        o = line["no_edge" if r["what"] == "not_drawn" else "not_drawn"]
+        if o:                                                    # the same line on the sheet and on the part, further apart than `beside` looks
+            Q, N = (np.concatenate([c[i] for c in o]) for i in (0, 1))
+            d, i = cKDTree(Q).query(q)
+            ok = (np.abs((N[i] * n).sum(1)) > 0.9) & (d < 40)
+            if ok.mean() > 0.5:
+                r["off_mm"] = round(float(np.median(d[ok])) / k, 3)
+        r["open"] = next((g["maybe"] for g in sorted(G, key=lambda g: -g["px"]) if g.get("maybe")), None)
+        if r.get("off_mm", np.inf) * k <= wide:
+            r["open"] = "less than a line's width"
+        if r["what"] == "not_drawn":
+            i = np.round(q).astype(int)
+            if all(g["edge"] == "smooth" for g in G):
+                r["open"] = "faces run into each other smoothly there, and not every sheet draws that"
+            elif soft and np.mean(soft.query(q)[0] < 1) > 0.5 and not (sharp and np.mean(sharp.query(q)[0] < 1) > 0.5):
+                r["open"] = "the faces meet at less than 5 degrees there, and not every sheet draws that"
+            elif near[i[:, 1].clip(0, near.shape[0] - 1), i[:, 0].clip(0, near.shape[1] - 1)].mean() > 0.5:
+                r["open"] = "a number or note stands over it"
+    for r in rows:
+        if r.get("open") is None:
+            r.pop("open", None)
+
+
+def compare(ink, shape, v, name, sheet=None, crease=None):
     d, x, y = frame(v["direction"], v["up"], name)
     H, Wd = ink.shape
     x0, y0, x1, y1 = (int(round(c)) for c in v["box"])
@@ -481,6 +703,10 @@ def compare(ink, shape, v, name):
         ok = np.array([bool(i) and bool((np.abs(D[i] @ m) > 0.9).any()) for i, m in zip(near, n)])
         free[s["key"]], explained[s["key"]] = ~ok, float(ok.mean())
     why, joined = annotation(S, t, explained, v.get("cut") is not None, name)
+    sure, either = told_by_arrows(S, arrows(sheet, (x0, y0)), explained, why, joined)
+    why.update(sure)
+    wide = [pen(a, q[2:-2], normals(q)[2:-2]) for c, q in edges if c == "sharp" and len(q) > 24 and np.hypot(*(q[-1] - q[0])) > 12]
+    wide = max(1.5, float(np.median(wide))) if wide else 2.0
     # is the part drawn darker or lighter than its dimensions? If clearly so, that tells them apart
     ep = [s["weight"] for s in S if explained[s["key"]] > 0.8 and s["L"] > 15]
     an = [s["weight"] for s in S if why.get(s["key"], "")[:4] in ("dime", "exte") and s["L"] > 15]
@@ -529,6 +755,8 @@ def compare(ink, shape, v, name):
         if L < RUN or explained[kx] > 0.93:
             continue
         w = why.get(kx)
+        if not w and s["own"][bad].mean() < 0.5:
+            w = "no ink of its own"
         if not w and kx in along:
             w = along[kx]
             maybe += [((s["q"][p] + s["q"][q]) / 2, float(q - p)) for p, q in runs(bad, 2) if q - p >= 2 * RUN and inside(s["q"][[p, q]]).all()]
@@ -540,7 +768,7 @@ def compare(ink, shape, v, name):
             closed = s["kind"] == "arc" and s["sweep"] > 300 and s["r"] > 5 and (s["c"] + move > lo - 4).all() and (s["c"] + move < hi + 4).all()
             if not closed:
                 skip = [o for o in why]
-                e = [joined(p, kx, skip) or not inside(p[None], 5.0)[0] for p in (s["q"][0], s["q"][-1])]
+                e = [joined(p, kx, skip) or g and not any(np.hypot(*(o["q"] - p).T).min() < 9 for o in S if o["key"] in why) or not inside(p[None], 5.0)[0] for p, g in zip((s["q"][0], s["q"][-1]), s["go_on"])]
                 touch = tree.query(s["q"])[0].min() < 3.5
                 if L < 14 and not touch:
                     w = "text or a mark"
@@ -553,13 +781,13 @@ def compare(ink, shape, v, name):
             continue
         for p, q in runs(bad & inside(s["q"], 0.0), 2):
             if q - p >= RUN:
-                finds.append({"what": "no_edge", "q": s["q"][p:q + 1], "px": float(q - p), "stroke": s["kind"], **({"r": s["r"]} if s["kind"] == "arc" else {})})
+                finds.append({"what": "no_edge", "q": s["q"][p:q + 1], "px": float(q - p), "stroke": s["kind"], "maybe": either.get(kx), **({"r": s["r"]} if s["kind"] == "arc" else {})})
     # text that slipped through: a find that touches nothing of the part and is small in both directions
-    out = []
+    out, groups_ = [], []
     ax = [None if abs(d[i]) > 0.999 else i for i in range(3)]
     flat = sum(i is None for i in ax) == 1
     for what in ("not_drawn", "beside", "no_edge"):
-        for g in clusters([f for f in finds if f["what"] == what], 5.0):
+        for g in [g for sort in (True, False) for g in clusters([f for f in finds if f["what"] == what and bool(f.get("maybe")) is sort], 5.0)]:
             q = np.concatenate([f["q"] for f in g])
             a0, b0 = q.min(0), q.max(0)
             if what == "no_edge" and max(b0 - a0) < 26 and tree.query(q)[0].min() > 4 and not any(f.get("stroke") == "arc" and f["r"] > 5 and f["px"] > 5 * f["r"] for f in g):
@@ -583,10 +811,12 @@ def compare(ink, shape, v, name):
                 r = [f["r"] / k for f in g if f.get("stroke") == "arc"]
                 row["say"] = "the sheet draws a line here and the part has no edge" + (f"; arcs of about R{', R'.join(f'{z:.3g}' for z in sorted(r)[:4])}" if r else "")
             out.append(row)
+            groups_.append(g)
+    judge(out, groups_, S, why, k, wide, told, [c @ np.c_[x, y] for c in crease] if crease else ([], []), at)
     out.sort(key=lambda r: -r["length_mm"])
     hidden = sum(len(q) for q in groups["hidden"])
     return {"rows": out, "origin_px": (o + off).tolist(), "scale": k, "given": given, "fit_px": float(np.median(np.abs(good))) if len(good) else None, "found": float(len(good) / max(1, sum(len(r[3]) for r in rows if r[0] == "sharp"))),
-            "edges_mm": tot / k, "set_aside_px": dropped, "smooth_skipped": bool(skip_smooth), "hidden": hidden > 0, "_part": E, "_shown": (Q + off, D, np.concatenate([r[3] for r in rows]), np.where(np.concatenate(tight), 2.0, OFF), np.concatenate([np.full(len(r[1]), not (r[0] == "smooth" and skip_smooth)) for r in rows])), "box": [x0, y0, x1, y1], "lines": [q + off for _, q in edges],
+            "edges_mm": tot / k, "line_px": wide, "set_aside_px": dropped, "smooth_skipped": bool(skip_smooth), "hidden": hidden > 0, "_part": E, "_shown": (Q + off, D, np.concatenate([r[3] for r in rows]), np.where(np.concatenate(tight), 2.0, OFF), np.concatenate([np.full(len(r[1]), not (r[0] == "smooth" and skip_smooth)) for r in rows])), "box": [x0, y0, x1, y1], "lines": [q + off for _, q in edges],
             "maybe": [{"at_px": [int(round(c)) for c in p + off], "length_mm": round(l / k, 2)} for p, l in sorted(maybe, key=lambda m: -m[1])]}
 
 
@@ -631,8 +861,8 @@ def measured(sheet, L, E, S):
         c = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         if not (w[0] <= c[0] <= w[2] and w[1] <= c[1] <= w[3]):
             continue
-        v, m, why = EV.angle(r, L, seen, axes) if r["kind"] == "angle" else EV.length(r, L, seen, E["hidden"], axes)
-        out[i] = {"verdict": v, "printed": r["read"], "measured": m, **({"why": why} if why else {})}
+        v, m, on, why = (lambda q: (q[0], q[1], None, q[2]))(EV.angle(r, L, seen, axes)) if r["kind"] == "angle" else EV.length(r, L, seen, E["hidden"], axes)
+        out[i] = {"verdict": v, "printed": r["read"], "measured": m, **({"on": on} if on else {}), **({"why": why} if why else {}), **(EV.on_axis(r, L, axes) if r["kind"] == "length" else {})}
     return out
 
 
@@ -668,7 +898,7 @@ def overlay_sheet(job, out, log, **opts):
     from . import sheet_evidence as EV
     from .edge_rounds import Skin
     S, rays, sheet, sizes = Skin(shape, _full(shape)), EV.Rays(shape), None, {}
-    edges = EV.border(S)
+    edges, crease = EV.border(S), drawn_lines(S)
     if job.get("sheet"):
         q = job["sheet"] if os.path.isabs(str(job["sheet"])) else os.path.join(job.get("_dir", "."), str(job["sheet"]))
         try:
@@ -680,7 +910,7 @@ def overlay_sheet(job, out, log, **opts):
     res, outputs, over, lost, drift = {}, {}, {}, {}, {}
     not_checked = [{"check": "hidden edges", "why": "dashed lines are set aside: nothing here compares what lies behind, or the depth along a view"}]
     for n, v in views.items():
-        R = compare(ink, shape, v, n)
+        R = compare(ink, shape, v, n, sheet if sheet and sheet.get("image_sha256") in (None, EV.sha(p)) else None, crease)
         f = os.path.join(out, f"compare_{''.join(c if c.isalnum() else '_' for c in n)}.png")
         picture(ink, R, f)
         outputs[f"compare_{n}"] = f
@@ -694,7 +924,7 @@ def overlay_sheet(job, out, log, **opts):
         if abs(R["scale"] / R["given"] - 1) > 0.005:
             drift[n] = f"fits best at {R['scale']:.4f} px per mm, the job says {R['given']:.4f}: {100 * (R['scale'] / R['given'] - 1):+.1f} %. A part of the wrong size, or a wrong scale"
         res[n] = {"px_per_mm": round(R["scale"], 4), "given_px_per_mm": round(R["given"], 4), "origin_px": [round(c, 1) for c in R["origin_px"]], "typical_distance_px": None if R["fit_px"] is None else round(R["fit_px"], 3),
-                  "edges_mm": round(R["edges_mm"], 1), **total, "limit_mm": round(lim, 2), "finds": [{a: b for a, b in r.items() if a[0] != "_"} for r in R["rows"]], "set_aside_px": R["set_aside_px"], "doubtful": R["maybe"],
+                  "edges_mm": round(R["edges_mm"], 1), **total, "limit_mm": round(lim, 2), "plain_mm": round(sum(r["length_mm"] for r in R["rows"] if "open" not in r), 2), "line_mm": round(R["line_px"] / R["scale"], 3), "finds": [{a: b for a, b in r.items() if a[0] != "_"} for r in R["rows"]], "set_aside_px": R["set_aside_px"], "doubtful": R["maybe"],
                   "placing": {"direction": list(map(float, v["direction"])), "up": list(map(float, v["up"])), "cut": v.get("cut"), "within": v.get("within"), "box": R["box"], "origin_px": R["origin_px"], "px_per_mm": R["scale"]}}
         L = EV.Look(res[n]["placing"], rays)
         res[n]["faces"] = EV.faces(shape, S, v, L, R["_shown"], edges) if n not in lost else {}

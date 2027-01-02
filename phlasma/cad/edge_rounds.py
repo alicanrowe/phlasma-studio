@@ -333,8 +333,9 @@ def under_arrows(S, C, places, under, done):
                 if not g and (c := next((c for v in L for c in [near.on_the_cut(v, p, reach)] if c), None)):
                     found = f"the cut runs over faces without a round, at {R3(S.on(min(c, key=c.get)))}"
             # a place given by hand that no arrowhead was found at may be a few px off: that is no proof against the part
-            (wrong if exact and found and not (g and g[0][1] in places[i]) else open_).append(f"{what}: under its arrow at [{x:g}, {y:g}] " + (found if found else f"no edge or round of the part stands within {reach:g} px")
-                                                                                              + ("" if exact else ". If that is not the arrow's tip, give the tip"))
+            by = any(near(v, p, places[i], 25.0) for v in L)       # one of the right size stands close by: then the tip may have been read off wrong, and that is no proof against the part
+            (wrong if exact and found and not by else open_).append(f"{what}: under its arrow at [{x:g}, {y:g}] " + (found if found else f"no edge or round of the part stands within {reach:g} px")
+                                                                                              + ("" if exact and not by else ". If that is not the arrow's tip, give the tip"))
         if hit and i in done:
             done[i]["under_its_arrows"] = hit
     return wrong, open_

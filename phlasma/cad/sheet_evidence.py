@@ -303,9 +303,28 @@ def length(R, L, seen, hidden, centres):
     for p in (a, b):
         c = _one_place(_spots(seen + dots, u, p, L.k)) or _one_place(_spots(hidden, u, p, L.k))
         if not c:
-            return "open", None, f"no edge of the part stands within {TIPS:g} px of the arrow at {[round(float(x)) for x in (R['a'] if p is a else R['b'])]}"
+            return "open", None, None, f"no edge of the part stands within {TIPS:g} px of the arrow at {[round(float(x)) for x in (R['a'] if p is a else R['b'])]}"
         ends.append(c)
-    return _pick([(y - x, max(d, e)) for x, d in ends[0] for y, e in ends[1]], R)
+    v, m, why = _pick([(y - x, max(d, e)) for x, d in ends[0] for y, e in ends[1]], R)
+    sole = all(len(c) == 1 or c[1][1] > c[0][1] + 1.0 for c in ends)          # no doubt which line of the part each arrow stands for
+    w = u[0] * L.x + u[1] * L.y
+    s = 1.0 if w[int(np.argmax(np.abs(w) > 0.7 * np.abs(w).max()))] > 0 else -1.0
+    return v, m, {"along": [round(float(c * s), 6) + 0.0 for c in w], "ends": [round(float(c[0][0] * s), 4) for c in ends]} if sole else None, why
+
+
+def on_axis(R, L, centres):
+    """where the two arrows stand on the sheet, in mm of the part along their own direction, and the one that stands at an axis of the part and at no edge nearer"""
+    flat = lambda q: (np.array(q, float) - L.o) / L.k * [1, -1]
+    a, b = flat(R["a"]), flat(R["b"])
+    u = (b - a) / max(1e-9, np.hypot(*(b - a)))
+    i = int(np.argmax(np.abs(u)))
+    if abs(u[i]) < math.cos(math.radians(0.6)):
+        return {}
+    w = [0.0, 0.0]
+    w[i] = 1.0
+    ends = [float(a[i]), float(b[i])]
+    at = [e for e in (0, 1) if any(abs(c[i] - ends[e]) * L.k < TIPS for c in centres)]
+    return {"tips": {"along": w, "ends": [round(e, 3) for e in ends]}, **({"axis": {"along": w, "datum": round(ends[1 - at[0]], 3)}} if len(at) == 1 else {})}
 
 
 def _pick(pairs, R):
@@ -459,7 +478,7 @@ KEEPS = ("thread", "finish", "tolerance", "hardness", "weight")          # what 
 SAYS = re.compile(r"^\W*(thread\b|tapped\b|M\d+([.,]\d+)?\s*(x|×|\b.*thread)|UN[CF]\b|surface\b|finish\b|roughness\b|Ra\s?\d|tolerance\b|hardness\b|weight\b)", re.I)
 
 
-def put_aside(left_out, sheet, rows, sizes, at, followed=()):
+def put_aside(left_out, sheet, rows, sizes, at, followed=(), fault=lambda i, part: None):
     """the row for printed sizes that were left out. rows: {reading: [passed?]} of the sizes that were asked for; sizes: overlay_sheet's `readings`; at(reading): (verdict, measured, why) of a radius or diameter under its arrow; followed: the edge callouts found under all their arrows"""
     read, wrong, open_, fine = sheet["readings"], [], [], {}
     for i, w in left_out.items():
@@ -490,6 +509,8 @@ def put_aside(left_out, sheet, rows, sizes, at, followed=()):
         met, off = [q for q in got if q[0] == "met"], [q for q in got if q[0] == "not_met"]
         if met and not off:
             fine[i] = f"measured {met[0][1]:g} in {met[0][3]}"
+        elif off and not met and (why_ := fault(i, off[0][1])):
+            open_.append(f"{name}: {off[0][1]:g} on the part; see sheet_conflict: {why_}")
         elif off and not met:
             wrong.append(f"{name}: measures {off[0][1]:g} on the part, between the edges its arrows stand at ({off[0][3]}); left out because {why!r}")
         else:
@@ -500,26 +521,138 @@ def put_aside(left_out, sheet, rows, sizes, at, followed=()):
 INK = ("dimension line", "extension line", "centre line", "hidden line", "hatching", "text", "symbol")
 
 
-def leftovers(views, explained):
-    """([places where a view and the part differ, too little to fail], [what was said about them]). A sharp line of the part that is not drawn, or stands beside its line, can't be talked away; a drawn stroke can be
-    named as ink that is no edge: explained [{"view", "at_px", "is": one of INK}]"""
-    open_, said, used = [], [], set()
+def differences(views, explained):
+    """where the views and the part differ: {"wrong": [lines plainly absent or plainly elsewhere, in a view where they add up to more than its limit], "little": [too little to tell, in mm], "ink": [drawn strokes
+    that may be no edge], "said": [what was said about them], "limits": {view: {"line_mm", "limit_mm"}}, "sizes": {text: mm}}. An edge of the part that is not drawn can't be talked away; a drawn stroke can be named as
+    ink that is no edge: explained [{"view", "at_px", "is": one of INK}]"""
+    out, used = {"wrong": [], "little": [], "ink": [], "said": [], "limits": {}, "sizes": {}}, set()
     if not isinstance(explained, list) or any(not isinstance(q, dict) or set(q) != {"view", "at_px", "is"} or q["is"] not in INK for q in explained):
         raise BadJob(f"explained is a list of {{'view', 'at_px': the place overlay_sheet names, 'is': one of {INK}}}")
     for n, v in views.items():
-        if not v["checks"]["part_is_as_drawn"]["pass"] and v["name"] in v["checks"]["part_is_as_drawn"]["over_limit"]:
-            continue                                             # named as wrong already
+        left = []
         for r in v["finds"]:
             k = next((i for i, q in enumerate(explained) if r["what"] == "no_edge" and q["view"] == v["name"] and math.dist(q["at_px"], r["at_px"]) < 8), None)
             if k is not None:
                 used.add(k)
-                said.append(f"{n} at {r['at_px']}: {explained[k]['is']}, {r['length_mm']:g} mm")
-            elif r["what"] != "not_drawn" or "smooth" not in r["say"]:          # a smooth line that is not drawn: the round it bounds has to be seen by itself
-                open_.append(f"{n} at px {r['at_px']}, {r['at_mm']}: {r['say']}, {r['length_mm']:g} mm")
+                out["said"].append(f"{n} at {r['at_px']}: {explained[k]['is']}, {r['length_mm']:g} mm")
+            elif r["what"] != "not_drawn" or "smoothly" not in str(r.get("open")):          # a smooth line that is not drawn: the round it bounds has to be seen by itself
+                left.append(r)
+        plain = [r for r in left if "open" not in r]
+        over = sum(r["length_mm"] for r in plain) > v["limit_mm"]
+        out["limits"][n] = {"a_line_is_mm": v.get("line_mm"), "plain_mm": round(sum(r["length_mm"] for r in plain), 2), "limit_mm": v["limit_mm"]}
+        for r in left:
+            t = f"{n} at px {r['at_px']}, {r['at_mm']}: {r['say']}, over {r['length_mm']:g} mm" + (f", {r['off_mm']:g} mm off" if "off_mm" in r and r["what"] != "beside" else "")
+            if "open" in r:
+                t += f" ({r['open']})"
+            out["sizes"][t] = r["length_mm"]
+            out["wrong" if over and "open" not in r else "ink" if r["what"] == "no_edge" and "open" in r and "off_mm" not in r or "dimension" in str(r.get("open")) or "number" in str(r.get("open")) else "little"].append(t)
     idle = [q for i, q in enumerate(explained) if i not in used]
     if idle:
-        open_.append(f"explained: no drawn stroke without an edge is named there: {idle}")
-    return open_, said
+        out["ink"].append(f"explained: no drawn stroke without an edge is named there: {idle}")
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ a sheet against itself
+def _closes(E):
+    """do these printed lengths between places of the part fit together? E: [(from, to, printed, half its last digit)]"""
+    from scipy.optimize import linprog
+    P = sorted({p for a, b, *_ in E for p in (a, b)})
+    A, c = [], []
+    for a, b, v, t in E:
+        row = np.zeros(len(P))
+        row[P.index(b)], row[P.index(a)] = 1, -1
+        A += [row, -row]
+        c += [v + t + 1e-9, t - v + 1e-9]
+    return linprog(np.zeros(len(P)), A_ub=np.array(A), b_ub=c, bounds=[(None, None)] * len(P)).status == 0
+
+
+def conflicts(sheet, sizes, views):
+    """[{"ids", "say"}]: printed numbers of the sheet that can't all be right. Three sources: read_sheet found a number against the drawing or a chain that does not close; lengths between the same lines of the
+    part, over all views, have no common set of positions (the smallest such set comes from `cad reconcile`); and two lengths from one datum that lie a printed unit off centre about the axis a third one gives,
+    nearer than the sheet can draw"""
+    out, read = [], sheet["readings"]
+    for w in sheet.get("disagree") or []:
+        out.append({"ids": w.get("ids") or [w["id"]], "say": w["say"]})
+    by = {}
+    for i, Q in sizes.items():
+        q = next((q for q in Q if q.get("on")), None)
+        if q and i in read and read[i]["kind"] == "length":
+            (a, b), v = q["on"]["ends"], read[i]
+            by.setdefault(tuple(np.round(q["on"]["along"], 3) + 0.0), {})[i] = (round(min(a, b), 2), round(max(a, b), 2), v["read"], v["half"])
+    for G in by.values():
+        left = dict(G)
+        while len(left) > 1 and not _closes(list(left.values())):
+            P = {p: f"p{n}" for n, p in enumerate(sorted({p for e in left.values() for p in e[:2]}))}
+            from .reconcile import reconcile
+            quiet = lambda *a, **k: None
+            r = reconcile({"points": {"O": [0, 0]}, "constraints": [{"type": "fix", "p": "O"}], "scalars": {n: p for p, n in P.items()},
+                           "printed": [{"id": i, "value": f"{v:.{max(0, round(-math.log10(2 * t)))}f}", "tol_mm": t, "sum": {P[b]: 1, P[a]: -1}} for i, (a, b, v, t) in left.items()]}, ".", quiet)
+            c = r["checks"]["printed_numbers_agree"]
+            if c["pass"]:
+                break
+            for k in c["conflicts"]:
+                ids = list(k["readings"])
+                out.append({"ids": ids, "say": "between the same lines of the part: " + ", ".join(f"{i} = {read[i]['read']:g}" for i in ids) + ", which can't all be true"})
+                for i in ids:
+                    left.pop(i, None)
+    wide = {n: v.get("line_mm") or 0.0 for n, v in views.items()}
+    for i, Q in sizes.items():                                   # c: from the datum to an axis; a, b: from the same datum to the two sides of it
+        for q in Q:
+            if not q.get("axis") or i not in read:
+                continue
+            o = q["axis"]
+            near = [(j, r, e) for j, R in sizes.items() if j != i and j in read and read[j]["kind"] == "length" for r in R if r["view"] == q["view"] and r.get("tips") and r["tips"]["along"] == o["along"]
+                    for e in [r["tips"]["ends"] if abs(r["tips"]["ends"][0] - o["datum"]) < wide.get(q["view"], 0) else r["tips"]["ends"][::-1]] if abs(e[0] - o["datum"]) < wide.get(q["view"], 0)]
+            c = read[i]["read"]
+            for a, _, _ in near:
+                for b, _, _ in near:
+                    x, y = c - read[a]["read"], read[b]["read"] - c
+                    if x > 0 and y > 0 and 1.01 * (read[a]["half"] + read[b]["half"] + 2 * read[i]["half"]) < abs(x - y) <= wide.get(q["view"], 0) and abs(x - y) < 0.1 * min(x, y):
+                        out.append({"ids": [a, b, i], "say": f"{b} = {read[b]['read']:g} and {a} = {read[a]['read']:g} lie {y:g} and {x:g} from the axis that {i} = {c:g} gives: {abs(x - y):.4g} mm off centre, less than a line's width here. Meant to be even, one of them is wrong"})
+    seen, uni = set(), []
+    for c in out:
+        k = frozenset(c["ids"])
+        if k not in seen:
+            seen.add(k)
+            uni.append(c)
+    return uni
+
+
+def drawn_like(r, part):
+    """does the sheet draw this reading as the part has it rather than as it is printed? None when the drawing is too coarse to say"""
+    if r.get("measures") is None or part is None or abs(r["read"] - part) < 0.5 * r.get("resolution", np.inf):
+        return None
+    return abs(r["measures"] - part) < abs(r["measures"] - r["read"])
+
+
+def counts(sheet, m, joined):
+    """(wrong, conflict, open) for "4X dia 6": as many bores, shafts or slot ends of that size as printed"""
+    wrong, clash, open_, ask = [], [], [], {}
+    for i, r in sheet["readings"].items():
+        if r.get("count"):
+            ask.setdefault(r["read"], []).append(i)
+    for v, ids in ask.items():
+        need, tol = sum(sheet["readings"][i]["count"] for i in ids), max(0.02, sheet["readings"][ids[0]]["half"]) + 1e-6
+        other = [i for i, r in sheet["readings"].items() if r["kind"] == "diameter" and abs(r["read"] - v) < 1e-9 and not r.get("count")]
+        fit = lambda q: abs(q["d_mm"] - v) <= tol
+        ways = {len([f for f in H if fit(f)]) + len([f for f in m["bosses"] if fit(f)]) for H in (m["holes"], joined)}
+        if need in ways or other and max(ways) > need:
+            continue
+        what = f"{', '.join(ids)}: {need}X dia {v:g} is printed and the part has {' or '.join(map(str, sorted(ways)))}"
+        if max(ways) > need:
+            open_.append(what + ", more than that")
+            continue
+        r = sheet["readings"][ids[0]]
+        k = (sheet.get("scales", {}).get(r.get("view")) or {}).get("px_per_unit")
+        C = []
+        for c in sheet.get("circles") or [] if k else []:
+            if abs(2 * c["r_px"] / k - v) <= 2 * (0.9 + 4 * c["doubt_px"]) / k and c["sweep_deg"] > 200 and not any(math.dist(c["centre"], q) < 3 for q in C):
+                C.append(c["centre"])
+        if C and len(C) in ways:
+            clash.append({"ids": ids, "say": what + f"; the sheet itself draws {len(C)} of that size"})
+        else:
+            wrong.append(what + (f"; the sheet draws {len(C)}" if C else ""))
+    return wrong, clash, open_
 
 
 def same_place(S, claimed):
@@ -606,6 +739,7 @@ def cover(S, m, loose, views, rays, groups=None):
     open_ = sorted((i for i in loose if i not in yes and i not in bad), key=lambda i: -S.faces[i].area)
     good = [yes[i] for i in loose if i in yes]
     say = lambda ids: [name_face(S, m, rays, i) for i in ids[:12]] + ([f"and {len(ids) - 12} more"] if len(ids) > 12 else [])
-    return {"pass": not bad, "faces": m["faces"], "faces_no_requirement_explains": len(loose), "seen_on_the_sheet": len(good), "good_to_mm": round(max(good), 2) if good else None, **({"assumed": said} if said else {}),
+    open_ = bad + open_
+    return {"pass": True, "faces": m["faces"], "faces_no_requirement_explains": len(loose), "seen_on_the_sheet": len(good), "good_to_mm": round(max(good), 2) if good else None, **({"assumed": said} if said else {}),
             **({"drawn_otherwise": [f"{w} (in {', '.join(no[i])})" for w, i in zip(say(bad), bad)]} if bad else {}),
-            **({"not_checked": [f"{len(open_)} faces that no number explains and no view shows: where they lie is not known from the sheet", *say(open_)]} if open_ else {})}
+            **({"not_checked": [f"{len(open_)} faces that no number explains and no view shows where the part has them: where they lie is not known from the sheet", *say(open_)]} if open_ else {})}

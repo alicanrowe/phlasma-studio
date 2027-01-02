@@ -10,6 +10,7 @@ def _root():
     return "nanocct" if "nanocct" in type(Solid.make_box(1, 1, 1).wrapped).__module__ else "OCP"
 
 
+@functools.lru_cache(None)
 def occ(name):
     return importlib.import_module(f"{_root()}.{name}")
 

@@ -35,7 +35,7 @@ import numpy as np
 from phlasma.core.jobs import BadJob
 
 KEYS = {"image", "page", "dpi", "views", "dimensions", "measure", "ignore", "sums", "tile_px", "edges", "general_notes", "openings", "name", "note"}
-DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note"}
+DIM = {"id", "value", "kind", "span", "from", "to", "vertex", "at", "leader", "view", "nts", "exact", "note", "count"}
 KINDS = ("length", "diameter", "radius", "angle")
 SNAP = 8.0
 
@@ -375,7 +375,9 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
         if d.get("kind", "length") not in KINDS:
             raise BadJob(f"dimension {i}: kind {d.get('kind')!r} is not one of {KINDS}")
         val, half = number(d.get("value"), f"dimension {i}")
-        R = {"id": i, "value": val, "half": half, "kind": d.get("kind", "length"), "nts": bool(d.get("nts"))}
+        if "count" in d and (d.get("kind") != "diameter" or not isinstance(d["count"], int) or isinstance(d["count"], bool) or d["count"] < 1):
+            raise BadJob(f"dimension {i}: 'count' is the 4 of \"4X\", for a diameter; a radius has its count in 'edges'")
+        R = {"id": i, "value": val, "half": half, "kind": d.get("kind", "length"), "nts": bool(d.get("nts")), "count": d.get("count")}
         sp = F["spans"].get(d.get("span")) if "span" in d else None
         if "span" in d and sp is None:
             raise BadJob(f"dimension {i}: there is no span {d['span']!r}; spans found: s1 to s{len(F['spans'])}")
@@ -426,7 +428,7 @@ def check(F, dims, ignore, ink, job_views=(), sums=()):
     not_checked, readings, scales = [], {}, {}
     for R in rows:
         v = R.get("vertex")
-        readings[R["id"]] = {"read": R["value"], "kind": R["kind"], "view": R["view"], "half": min(R["half"], 0.1 if R["kind"] == "angle" else 0.05), **({"nts": True} if R["nts"] else {}),
+        readings[R["id"]] = {"read": R["value"], "kind": R["kind"], "view": R["view"], "half": min(R["half"], 0.1 if R["kind"] == "angle" else 0.05), **({"nts": True} if R["nts"] else {}), **({"count": R["count"]} if R["count"] else {}),
                              **{k: [round(float(c), 2) for c in q] for k, q in (("a", R.get("a")), ("b", R.get("b")), ("at", R.get("at")), ("vertex", v)) if q is not None}}
 
     # one scale per view. Only lengths and diameters or radii drawn between two arrows say anything about it
@@ -798,7 +800,7 @@ def read_sheet(job, out, log, **opts):
     outputs["overview"] = os.path.join(out, "overview.png")
     o.save(outputs["overview"])
     left = checks["spans_read"]["not_read"] if "spans_read" in checks else {k: {"view": s["view"]} for k, s in F["spans"].items()}
-    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, "openings": openings(job, F["views"]), "image_sha256": hash_, **res}
+    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, "openings": openings(job, F["views"]), "image_sha256": hash_, "disagree": [*checks.get("readings_fit_the_drawing", {}).get("wrong", []), *checks.get("sums_close", {}).get("wrong", [])], **res}
     outputs["found"] = os.path.join(out, "found.json")
     with open(outputs["found"], "w") as fh:
         json.dump(rep, fh, indent=1)

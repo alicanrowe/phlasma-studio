@@ -525,7 +525,7 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
     for i, q in enumerate(requirements):
         q = _inch(q)
         q["id"] = str(q.get("id") or f"{q.get('type')}_{i + 1}")
-        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed", "edge_callouts_placed", "sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place"):
+        if q["id"] in ids or q["id"] in ("valid_solid", "unstated_features", "coverage", "sheet_dimensions_listed", "edge_callouts_placed", "sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place", "unprinted_shape", "sheet_conflict", "counts_met"):
             raise BadJob(f"requirement id {q['id']!r} is used twice or is reserved")
         ids.add(q["id"])
         qs.append(q)
@@ -567,12 +567,18 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
             looks = [EV.Look(v["placing"], rays) for v in views.values() if v.get("image_sha256") in (None, found_.get("image_sha256"))]
             under = (looks, EV.Under(S, shape))
             unseen = EV.unseen_views(found_, views)
-            off = {n: v for n, v in views.items() if not all(c["pass"] for c in v["checks"].values())}
-            wrong = stale + [f"{v['name']}: {w}" for n, v in off.items() for c in ("views_found", "scale_holds") for w in [v["checks"][c]["wrong"].get(v["name"])] if w]
-            wrong += [f"{v['name']}: {x}" for v in off.values() for x in v["checks"]["part_is_as_drawn"]["first"].get(v["name"], [])]
-            checks["views_laid_over"] = {"pass": not wrong, "views": sorted(views), "wrong": wrong, **({"not_checked": [f"views of the sheet nobody laid the part over: {', '.join(unseen)}"]} if unseen else {})}
-            left, said = EV.leftovers(views, explained or [])
-            checks["as_drawn_in_every_place"] = {"pass": True, **({"explained": said} if said else {}), **({"not_checked": left} if left else {})}
+            wrong, doubt = list(stale), [f"views of the sheet nobody laid the part over: {', '.join(unseen)}"] if unseen else []
+            for v in views.values():
+                wrong += [f"{v['name']}: {w}" for w in [v["checks"]["views_found"]["wrong"].get(v["name"])] if w]
+                w = v["checks"]["scale_holds"]["wrong"].get(v["name"])
+                c = v["placing"]["box"]
+                k = [found_["scales"][n]["px_per_unit"] for n, b in found_["views"].items() if n in found_.get("scales", {}) and b["box"][0] <= (c[0] + c[2]) / 2 <= b["box"][2] and b["box"][1] <= (c[1] + c[3]) / 2 <= b["box"][3]]
+                if w:                                              # against a scale that the printed sizes of the view gave, the part is wrong; against one that was guessed, the guess may be
+                    (wrong if any(abs(v["given_px_per_mm"] / s - 1) < 0.002 for s in k) else doubt).append(f"{v['name']}: {w}")
+            checks["views_laid_over"] = {"pass": not wrong, "views": sorted(views), "wrong": wrong, **({"not_checked": doubt} if doubt else {})}
+            D = EV.differences(views, explained or [])
+            checks["unprinted_shape"] = {"pass": not D["wrong"], "limits": D["limits"], "wrong": D["wrong"], **({"not_checked": D["little"]} if D["little"] else {})}
+            checks["as_drawn_in_every_place"] = {"pass": True, **({"explained": D["said"]} if D["said"] else {}), **({"not_checked": D["ink"]} if D["ink"] else {})}
             checks["openings_are_open"] = EV.look_through(found_, looks)
             at = lambda r: EV.round_at(S, under, r, m)
         checks["edge_callouts_placed"] = e = against_edges(shape, found_, m, claimed, edge_places, edge_exempt, under)
@@ -586,9 +592,36 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
         for q in asked:
             for i in [q["reads"]] if isinstance(q.get("reads"), str) else q.get("reads") or []:
                 rows.setdefault(i, []).append(checks[q["id"]]["pass"])
+        clash = []
+        if views:
+            clash = EV.conflicts(found_, sizes, views)
+            wrong, more, doubt = EV.counts(found_, m, _joined(m))
+            clash += more
+            checks["counts_met"] = {"pass": not wrong, "wrong": wrong, **({"not_checked": doubt} if doubt else {})}
+            read = found_["readings"]
+            good = lambda i: all(rows[i]) if i in rows else any(q["verdict"] == "met" for q in sizes.get(i, []))
+
+            def fault(i, part):
+                """why a printed size that the part misses is no fault of the part, or None"""
+                like = EV.drawn_like(read[i], part)
+                if like is True:
+                    return f"{i} is printed {read[i]['read']:g} and drawn {read[i]['measures']:g}, and the part has {part:g}"
+                return next((c["say"] for c in clash if i in c["ids"] and len(c["ids"]) > 1 and all(good(j) for j in c["ids"] if j != i)), None) if like is None else None
+            for q in asked:
+                i, c = q.get("reads"), checks[q["id"]]
+                part = c["measured"].get("worst") if isinstance(c.get("measured"), dict) else None
+                if isinstance(i, str) and i in read and not c["pass"] and isinstance(part, (int, float)) and (why := fault(i, part)):
+                    checks[q["id"]] = {**c, "pass": True, "status": "sheet_conflict"}
+                    if not any(i in x["ids"] for x in clash):
+                        clash.append({"ids": [i], "say": why})
+            unread = checks["sheet_dimensions_listed"]
+            if not unread["pass"] and unread["spans_nobody_read"] and not (unread["never_asked"] or unread["different_number"] or unread["unknown_ids"]):
+                checks["sheet_dimensions_listed"] = {**unread, "pass": True, "not_checked": [f"arrows on the sheet that nobody read: {', '.join(sorted(unread['spans_nobody_read']))}"]}
         if left_out:
-            checks["sizes_put_aside"] = EV.put_aside(left_out, found_, rows, sizes, at, {i for i, d in (e.get("placed") or {}).items() if d.get("under_its_arrows", -1) == len((found_.get("edges") or {})[i].get("tips", []))})
-        must = ["sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place"]
+            checks["sizes_put_aside"] = EV.put_aside(left_out, found_, rows, sizes, at, {i for i, d in (e.get("placed") or {}).items() if d.get("under_its_arrows", -1) == len((found_.get("edges") or {})[i].get("tips", []))}, *([fault] if views else []))
+        if clash:
+            checks["sheet_conflict"] = {"pass": True, "readings": sorted({i for c in clash for i in c["ids"]}), "not_checked": [f"{', '.join(c['ids'])}: {c['say']}" for c in clash]}
+        must = ["sheet_dimensions_listed", "sheet_conflict", "counts_met", "unprinted_shape", "sizes_put_aside", "views_laid_over", "openings_are_open", "arrows_followed", "edges_let_off", "as_drawn_in_every_place"]
     elif edge_places or edge_exempt:
         raise BadJob("edge_places and edge_exempt speak of the callouts of a sheet: give 'sheet' too")
     extra = [f"{k[:-1] if k != 'bosses' else 'boss'}: {_say(f)}" for k in ("holes", "bosses", "slots") for f in m[k]
