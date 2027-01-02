@@ -233,6 +233,7 @@ def plainly(v, root):
             c["method"] = ""          # a bare formula: it is set below the sentence, so it isn't said twice
         if c["name"] == "Full opening with the pad on" and c.get("value") is not None and c["kind"] != "match":
             c.update(kind="match", actual_text=c["value_text"], asked_text="asked " + c["limit_text"].removeprefix("at least "), short=c["value_text"], tight=False)
+            words.speak(c)
             if c.get("was"):
                 c["was"].update(kind="match", actual_text=c["was"]["value_text"], short=c["was"]["value_text"])
             moved = True

@@ -9,7 +9,7 @@ import os
 import re
 import statistics
 
-from . import catalog, handover, units, working
+from . import catalog, handover, units, working, wrong
 from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
@@ -122,7 +122,7 @@ def times(r):
         return f"{r:.0f}\u00d7"
     if 0.995 <= r < 1:
         return f"{math.floor(r * 1000 + 1e-9) / 1000:g}\u00d7" if r < 0.9999 else "just under 1\u00d7"
-    return f"{round(r, 2):g}\u00d7" if r < 3 else f"{num(r, 2)}\u00d7"
+    return f"{f'{r:.2f}' if abs(r - round(r)) >= 0.005 else round(r)}\u00d7" if r < 3 else f"{num(r, 2)}\u00d7"
 
 
 def short(c):
@@ -184,14 +184,23 @@ def _held_label(key):
 
 
 def fixed(job, unit=None):
-    """the same as words, for a list: "frame width fixed at 14 mm\""""
-    return joined([f"{h['label'].lower()} fixed at {size(h['value'], unit)}" for h in held_sizes(job)])
+    """the same as words, for a list: "frame width locked at 14 mm\""""
+    return joined([f"{h['label'].lower()} locked at {size(h['value'], unit)}" for h in held_sizes(job)])
 
 
 FULL = ("clamp", "stage", "spring", "shaft_bearing", "screw_jack", "spur_gear", "pressure_vessel", "shaft_key")          # the kinds whose checks are all named in checks.ROWS
 FRAME = ("Frame survives repeated use", "Back of the frame holds the load", "Top arm holds the load", "Back of the frame survives over-tightening", "Top arm survives over-tightening", "Frame threads don't strip", "Enough metal beside the screw hole", "Frame wide enough to cut", "Screw reaches the full opening")
 THICK = ("Enough metal beside the screw hole",)                 # only the plate's thickness moves it
 WIDE = ("Frame threads don't strip", "Screw reaches the full opening")          # only the frame's width does
+
+
+def speak(c):
+    """the sentences a check is told in: `wrong`, what goes wrong when it fails, and `answer`, what a check about being as asked came to"""
+    c.pop("wrong", None), c.pop("answer", None)
+    if c["status"] == "fail":
+        c["wrong"] = wrong.wrong(c["name"])
+    if c.get("kind") == "match" and c.get("actual_text"):
+        c["answer"] = wrong.answer(c)
 
 
 def _check(c, job, unit, verb=None, asked=None):
@@ -233,11 +242,12 @@ def _check(c, job, unit, verb=None, asked=None):
             c["short"] = short(c)
     if said:
         c.update(actual_text=said["actual"], asked_text=said["asked"], short=said["actual"])
+    speak(c)
     r = room(c)
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
         c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = "exactly enough" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = "meets the rule" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -368,7 +378,7 @@ def _clamp(job, m, say):
 
 
 def _frame(job, m, say):
-    held = [f"{h['label'].lower()} fixed at {h['value']:.6g} mm" for h in held_sizes(job)]
+    held = [f"{h['label'].lower()} locked at {h['value']:.6g} mm" for h in held_sizes(job)]
     return f"No frame here takes {say('force_n')} with a {say('throat_mm')} throat{' and the ' + joined(held) if held else ''}.", ["force_n", "throat_mm", "hand_torque_nm", "frame_material"], None
 
 
@@ -451,8 +461,13 @@ def changes(verb, old, new, unit=None):
     """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
+    first = {i["key"]: i["default"] for i in catalog.inputs(verb, old)} if verb == "make" and (old or {}).get("spec") != (new or {}).get("spec") else {}          # a made part whose request was read again, with a load it didn't have: what it had then is its own
     for k, i in spec.items():
-        a, b = (v[0] if isinstance(v, (list, tuple)) and len(v) == 2 else v for v in (old.get(k, i["default"]), new.get(k, i["default"])))
+        if first and k not in first and k not in old:
+            if re.fullmatch(r"load\d+", k):
+                out.append({"key": k, "label": i["label"], "from": "", "to": value_of(i, new.get(k, i["default"]), unit), "text": f"{i['label']} {value_of(i, new.get(k, i['default']), unit)}"})
+            continue
+        a, b = (v[0] if isinstance(v, (list, tuple)) and len(v) == 2 else v for v in (old.get(k, first.get(k, i["default"])), new.get(k, i["default"])))
         if a != b and i["type"] == "number" and None in (a, b):          # a size nobody had given, or one that is let go again
             x = value_of(i, b if a is None else a, unit)
             out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
@@ -468,8 +483,8 @@ def changes(verb, old, new, unit=None):
     for k, label in names.items():
         a, b = was.get(k), now.get(k)
         if a != b:
-            text = f"{label} fixed at {mm(b)}" if a is None else f"{label} no longer fixed" if b is None else f"{label} {mm(a)} \u2192 {mm(b)}"
-            out.append({"key": k, "label": label, **({"gone": "fixed"} if b is None else {}), "from": "" if a is None else mm(a), "to": "" if b is None else mm(b), "text": text})
+            text = f"{label} locked at {mm(b)}" if a is None else f"{label} no longer locked" if b is None else f"{label} {mm(a)} \u2192 {mm(b)}"
+            out.append({"key": k, "label": label, **({"gone": "locked"} if b is None else {}), "from": "" if a is None else mm(a), "to": "" if b is None else mm(b), "text": text})
     return out
 
 
@@ -482,9 +497,9 @@ def label(diff):
 
 
 def texts(diff):
-    """each change in words, ready to be joined; sizes that were let go together are said together: "Frame width and plate thickness no longer fixed\""""
+    """each change in words, ready to be joined; sizes that were let go together are said together: "Frame width and plate thickness no longer locked\""""
     out = []
-    for how in ("", "fixed", "set"):
+    for how in ("", "locked", "set"):
         mine = [d for d in diff if d.get("gone", "") == how]
         names = [d["label"] for d in mine]
         out += [d["text"] for d in mine] if not how or len(mine) < 2 else [f"{joined([names[0], *map(low, names[1:])])} no longer {how}"]
@@ -535,7 +550,7 @@ def compare(new, old, unit=None):
     if not new.get("checks") or not old.get("checks"):
         say = ""
     elif fails:
-        say = f"{joined([fails[0]['name'], *(low(r['name']) for r in fails[1:])])}: {'this check' if len(fails) == 1 else 'these checks'} passed before and {'fails' if len(fails) == 1 else 'fail'} now."
+        say = f"{joined([wrong.wrong(fails[0]['name']), *(low(wrong.wrong(r['name'])) for r in fails[1:])])}: {'this check' if len(fails) == 1 else 'these checks'} passed before and {'fails' if len(fails) == 1 else 'fail'} now."
     elif bad:
         say = f"{len(bad)} {'check still fails' if len(bad) == 1 else 'checks still fail'}."
     else:
@@ -727,7 +742,7 @@ def _cause(v, job, fixes, unit=None):
     first = next((c for c in v["checks"] if c["status"] == "fail"), None)
     k = next(iter(freed), None) or next((k for k in (first or {}).get("inputs", []) if k in held), None)
     both = [k, *(q for q in held if q != k and (q in freed if freed else q in (first or {}).get("inputs", [])))] if k else []
-    return {**held[k], "held": True, "keys": both, "text": f"You fixed {joined(['the ' + held[q]['label'].lower() + ' at ' + size(held[q]['value'], unit) for q in both])}."} if k and first else None
+    return {**held[k], "held": True, "keys": both, "text": f"You locked {joined(['the ' + held[q]['label'].lower() + ' at ' + size(held[q]['value'], unit) for q in both])}."} if k and first else None
 
 
 def dress(v, root):
@@ -792,7 +807,7 @@ def dress(v, root):
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [], unit) or f.get("weak")
         if bad:
-            f["reason"] = f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}: no, it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
+            f["reason"] = f"{bad[0]['wrong']}: only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['wrong']}. {bad[0]['answer']}" if bad[0].get("answer") else f"{bad[0]['wrong']}: it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
         err = _read(os.path.join(root, "out", "run.json"), {}).get("error", "") or f["reason"]
         said = refusal(verb, job, err, v.get("inputs") or [], unit)

@@ -357,12 +357,15 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         again = self.headers.get("Last-Event-ID") or ""
         pos, last, log = int(again) if re.fullmatch(r"[0-9]{1,15}", again) else 0, time.time(), os.path.join(root, "out", "log.jsonl")
-        state, told, sent = None, None, set()
+        state, told, sent, after = None, None, set(), None
         while not self.server.closing:
             i = runs.info(rid)
             if i is None:
                 return
             changed, state = i["status"] != state, i["status"]
+            moved, after = i.get("after") != after, i.get("after")          # the line before it got shorter
+            if moved and not changed and state in runs.LIVE:
+                self._ev("state", i)
             if changed and state in runs.LIVE:
                 self._ev("state", i)
                 if told is None:
