@@ -771,6 +771,8 @@ def test_sharp_contact_edge_needs_a_radius(solve_once, monkeypatch):
     res = check(250, 2)
     bad = [r["text"] for r in res["rows"] if not r["pass"]]
     assert len(bad) == 2 and all("PERFECTLY SHARP" in t and "edge_radius_mm" in t and "'pad' at (" in t for t in bad) and "pressure" in bad[0] and "yield" in bad[1]
+    assert all(t.startswith("not judged: edge drawn sharp") and '"edge_indentation": "accept"' in t and "at an edge)" not in t for t in bad)  # both ways out, no made-up peak
+    assert all(r["value"] == 1 and r["limit"] == 0 for r in res["rows"] if not r["pass"])
     res = check(250, 2, edge_radius_mm=1)
     assert res["pass"] and "radius 1 mm stated by the spec" in rows_with(res, "factor of safety")[0]["text"], [r["text"] for r in res["rows"]]
     peak = rows_with(res, "peak contact pressure")[0]["value"]
@@ -781,6 +783,83 @@ def test_sharp_contact_edge_needs_a_radius(solve_once, monkeypatch):
     for v in (0, -1, "1"):
         with pytest.raises(BadJob, match="edge_radius_mm"):
             check(250, 2, edge_radius_mm=v)
+
+
+def dented(top, bottom, load, hold=(), foot=None, sf=2, h=(3, 3), **kw):
+    """`top` pressed on `bottom` at z = 0 with the dent at its edges accepted."""
+    m = {"E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "ductile": True}
+    return {"min_factor_of_safety": sf, "bodies": {"pad": {**m, "geometry": {"fuse": [{"box": b} for b in top]} if len(top) > 1 else {"box": top[0]}, "maxh_mm": h[0], "loads": [load], "fixes": list(hold)},
+                                                   "base": {**m, "geometry": {"box": bottom}, "maxh_mm": h[1], "fixes": foot or [{"select": Z(bottom[0][2])}]}},
+            "contacts": [{"name": "c", "a": "pad", "select_a": Z(0.0), "b": "base", "select_b": Z(0.0), "edge_indentation": "accept", **kw}]}
+
+
+def strip_punch(pressure, sf=2):
+    """half of a 10 mm wide square punch on a wide, 20 mm deep block, plane strain"""
+    sides = [{"select": {"plane": "y", "at": v}, "dofs": "y"} for v in (0.0, 2.0)] + [{"select": {"plane": "x", "at": 0.0}, "dofs": "x"}]
+    return dented([[[0, 0, 0], [5, 2, 8]]], [[0, 0, -20], [40, 2, 0]], {"select": Z(8.0), "pressure": pressure}, sides, sides + [{"select": Z(-20.0)}], sf)
+
+
+def thin_flange(pressure):
+    """pad on a 2 mm flange that is held at x = 0 and sticks out 20 mm"""
+    return dented([[[10, 0, 0], [18, 10, 8]]], [[0, 0, -2], [20, 10, 0]], {"select": Z(8.0), "pressure": pressure}, [{"select": Z(8.0), "dofs": "xy"}],
+                  [{"select": {"plane": "x", "at": 0.0}}], h=(2, 2))
+
+
+def dent_rows(res):
+    return [r for r in res["rows"] if "edge indentation accepted" in r["text"]]
+
+
+def test_accepted_edge_indentation_is_judged_by_four_rows():
+    """limit load of this punch by solid_plastic: 288.6 MPa, where the punch itself is squeezed flat (1.154 x yield); 721 MPa for the block (Prandtl: 2.97 x yield = 742). Factor 2 asked."""
+    res = SC.contact_check(strip_punch(40))
+    rows = dent_rows(res)
+    assert res["pass"] and len(rows) == 4, [r["text"] for r in res["rows"] if not r["pass"]]
+    assert rows[0]["value"] == pytest.approx(42, rel=0.01) and rows[0]["limit"] == 125
+    assert 2.05 * 40 < rows[1]["value"] < 125  # a rigid punch has 2.05 x the mean pressure over the outer tenth of its width
+    assert 0.02 < rows[2]["value"] < 0.1 and "contact width" in rows[2]["text"]
+    assert all(w in rows[3]["text"] for w in ("fatigue", "fretting", "brittle", "hardened", "sealing"))
+    bad = dent_rows(SC.contact_check(strip_punch(225, 1)))  # mean pressure at 90 % of yield
+    assert [r["pass"] for r in bad] == [True, False, False, True]
+
+
+def test_accepted_dent_zone_against_the_punch_solution():
+    """elastic zone beyond yield under a rigid sharp punch, from its closed-form pressure: 0.0336 mm at 40 MPa, half-width 5 mm, yield 200; yielding doubles it."""
+    K = 400 / math.pi / math.sqrt(10)
+    x = -5 * np.cos((np.arange(100000) + 0.5) / 1e5 * np.pi)
+    far = 0.0
+    for r in np.linspace(0.02, 0.05, 61):
+        for t in np.radians(np.arange(60, 121, 6)):
+            X, y = 5 + r * math.cos(t), r * math.sin(t)
+            d, q = X - x, 2 * y / math.pi * 400 / 1e5 / ((X - x) ** 2 + y * y) ** 2
+            sx, sy, txy = np.sum(q * d ** 2), np.sum(q * y * y), np.sum(q * d * y)
+            sz = 0.3 * (sx + sy)
+            if math.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * txy ** 2) >= 200:
+                far = max(far, r)
+    assert SC._dent_zone(K, 200) == pytest.approx(2 * far, rel=0.03)
+
+
+def test_accepted_edge_indentation_opens_no_hole():
+    ok = SC.contact_check(thin_flange(0.4))
+    assert ok["pass"], [r["text"] for r in ok["rows"] if not r["pass"]]
+    res = SC.contact_check(thin_flange(1.0))  # the flange bends: limit load 2.7 MPa by solid_plastic
+    assert all(r["pass"] for r in dent_rows(res)) and not rows_with(res, "factor of safety")[0]["pass"] and "'base'" in rows_with(res, "factor of safety")[0]["text"]
+    guide = [{"select": {"plane": "y", "at": v}, "dofs": "y"} for v in (0.0, 10.0)]
+    boss = lambda x: dented([[[0, 0, 0], [20, 10, 10]], [[x, 0, 10], [x + 2, 10, 14]]], [[-20, 0, -20], [40, 10, 0]], {"select": Z(14.0), "force": [0, 0, -2000]}, guide, h=(4, 4), friction=0.3)  # noqa: E731
+    res = SC.contact_check(boss(18))  # carries on one edge
+    assert not dent_rows(res)[1]["pass"] and not dent_rows(res)[2]["pass"]
+    knife = dented([[[-0.25, 0, 0], [0.25, 4, 4]], [[-5, 0, 4], [5, 4, 10]]], [[-10, 0, -10], [10, 4, 0]], {"select": Z(10.0), "force": [0, 0, -300]}, [{"select": Z(10.0), "dofs": "xy"}])
+    assert [r["pass"] for r in dent_rows(SC.contact_check(knife))][:3] == [False, False, False]
+
+
+def test_edge_indentation_needs_a_ductile_part_of_known_yield():
+    s = strip_punch(40)
+    def spoil(**kw):
+        return {**s, "bodies": {**s["bodies"], "base": {k: v for k, v in {**s["bodies"]["base"], **kw}.items() if v is not None}}}
+    for kw, text in (({"ductile": None}, "ductile"), ({"ductile": False}, "brittle"), ({"yield_mpa": None}, "yield strength"), ({"yield_mpa": 1500}, "hardened")):
+        with pytest.raises(BadJob, match=text):
+            SC.contact_check(spoil(**kw))
+    with pytest.raises(BadJob, match="edge_indentation"):
+        SC.contact_check({**s, "contacts": [{**s["contacts"][0], "edge_indentation": True}]})
 
 
 def punch_on_half_plane(R, P, h, sy, E1=9e5, E2=7e4):

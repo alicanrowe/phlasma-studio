@@ -55,9 +55,15 @@ def cases():
         return {**SY, "loads": [{"select": at(axis, v), "force": list(f)}]}
 
     def pair(under, h_under, **k):
-        return {"name": "pad on " + under, "bodies": {"pad": {"geometry": "pad.step", "maxh_mm": 6, **ST, **SY, "fixes": guide, "loads": [{"select": at("z", 30), "pressure": 10}]},
-                                                     under: {"geometry": under + ".step", "maxh_mm": h_under, **ST, **SY, "fixes": foot}},
+        return {"name": "pad on " + under, "bodies": {"pad": {"geometry": "pad.step", "maxh_mm": 6, **ST, **SY, "ductile": True, "fixes": guide, "loads": [{"select": at("z", 30), "pressure": 10}]},
+                                                     under: {"geometry": under + ".step", "maxh_mm": h_under, **ST, **SY, "ductile": True, "fixes": foot}},
                 "contacts": [{"a": "pad", "select_a": at("z", 20), "b": under, "select_b": at("z", 20), **k}], "min_factor_of_safety": 2}
+    shapes["foot"] = bd.Pos(22, 14, 10) * bd.Box(16, 12, 12, align=MIN)
+    shapes["plate"] = bd.Box(60, 40, 10, align=MIN)
+    clamp = {"name": "clamp foot on plate", "min_factor_of_safety": 2, "bodies": {
+        "foot": {"geometry": "foot.step", "maxh_mm": 5, "material": "1018_cold_drawn", "fixes": [{"select": at("z", 22), "dofs": "xy"}], "loads": [{"select": at("z", 22), "pressure": 15}]},
+        "plate": {"geometry": "plate.step", "maxh_mm": 6, "material": "6061_T6", "fixes": foot}},
+        "contacts": [{"a": "foot", "select_a": at("z", 10), "b": "plate", "select_b": at("z", 10), "edge_indentation": "accept"}]}
     weldless = bd.Box(60, 30, 8, align=MIN) + bd.Pos(0, 0, 8) * bd.Box(8, 30, 40, align=MIN)
     shapes["bracket_r5"] = bd.fillet([e for e in weldless.edges().filter_by(bd.Axis.Y) if abs(e.center().X - 8) < 0.1 and abs(e.center().Z - 8) < 0.1], 5)
     shapes["arm"] = bd.Box(120, 20, 10, align=MIN) - rod(6, 20, 105, 10, -5)
@@ -84,7 +90,8 @@ def cases():
         ("tie bar at 20 MPa", "buckling", one("tie", 8, [{"select": at("x", 0)}], **push("x", 100, 2000, 0, 0))),
         ("sheet angle, 500 N end-on", "buckling", one("angle", 8, foot, **push("z", 150, 0, 0, -500))),
         ("sheet angle", "modal", one("angle", 8, foot, **RHO, min_hz=100)),
-        ("pad clamped on a wider jaw, 10 MPa", "contact", pair("jaw", 8, max_pressure_mpa=150)),
+        ("pad clamped on a wider jaw, 10 MPa", "contact", pair("jaw", 8, max_pressure_mpa=150, edge_indentation="accept")),
+        ("steel clamp foot on a 10 mm aluminium plate, 15 MPa", "contact", clamp),
         ("block on block, 10 MPa", "contact", pair("block", 6, must_stay_closed=0.9)),
     ]
 
