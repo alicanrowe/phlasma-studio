@@ -411,7 +411,8 @@ export class Stage {
     const url = (f) => api.file(base.id, f), ok = await this.v.showParts(p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material })), p.joints || base.joints, url);
     if (!ok || !still()) return;
     this.first.hidden = true; this.misty = false; this.canvas.style.visibility = ''; this.mode = 'part'; this.shown = null; const v = this.view; this.view = { verb: base.verb, module: base.module, inputs: base.inputs };
-    this.dims.set(this.local(this.view, p.dims, false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
+    const own = lengthIn(base);
+    this.dims.set(this.local(this.view, (p.dims || []).map((d) => (d.show_unit || !own || d.unit !== 'mm' ? d : { ...d, show_unit: own })), false)); this.dims.hide(false); this.v.resize(); this.frame(false); this.view = v; this.v.framed = true; this.v.draw();
     this.caption('', words || 'A first shape. Only the sizes you asked for are settled.');
   }
   /** the frame the search is trying, drawn from the sizes it reports */
