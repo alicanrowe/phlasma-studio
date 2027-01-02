@@ -1093,6 +1093,7 @@ class _Maker:
     def __init__(self, R):
         self.R, self.net = R, R.net
         self.B = occ("BRep").BRep_Builder()
+        self.split, self.half = {}, {}          # an edge in two halves, and which of them stays with the wall; a half -> its edge
         self.cut, self.whole, self.off = {}, set(), set()          # shortened edges; edges used up; (edge, face) used up in that face only
         X = occ("BRep").BRep_Tool.Pnt_s
         self.old = [k.s for k in self.net.at_corner]
@@ -1137,6 +1138,19 @@ class _Maker:
         if first in row:
             raise NoRoll("two rounds end on one corner")
         row[first] = (t, v)
+
+    def parted(self, edge, v, first):
+        """an edge cut in two at corner v: the half the round runs along (the first, or the second, in the edge's own way)"""
+        k, c, ends = self.net.key(edge), _Curve(edge), self.net.ends(edge)
+        if k in self.split:
+            raise NoRoll("two rounds end beside one edge")
+        t = c.near(self.at(v), (c.a + c.b) / 2)
+        if not c.a < t < c.b:
+            raise NoRoll("the round ends beside an edge, but not on it")
+        two = [self.part(edge, ends[0], t, v), self.part(edge, ends[1], t, v)]
+        self.split[k] = (two, 1 if first else 0)
+        self.half[self.net.key(two[0 if first else 1])] = k
+        return two[0 if first else 1].Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD)
 
     def at(self, v):
         return _xyz(occ("BRep").BRep_Tool.Pnt_s(v))
@@ -1427,6 +1441,12 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
             _inside(net.faces[f], [z[2] for z in inner])
             at, va, run = s0, a[k], []
             for sa, sb, e, along in [*_shared(R, q, k, s0, s1, gone), (s1, s1, None, True)]:
+                short = e is not None and (sa < s0 - 1e-6, sb > s1 + 1e-6)          # only part of that edge: the round ends beside it, and it is parted there
+                if short and any(short):
+                    if all(short):
+                        raise NoRoll("the round lies in the middle of an edge beside it")
+                    sa, sb = max(sa, s0), min(sb, s1)
+                    e = M.parted(e, (b if short[1] else a)[k], first=short[1] == along)
                 vb = b[k] if e is None else M.corner(e, along)
                 if sb == sa and s1 - at > 1e-6 or sa - at > 1e-6:          # a stretch of its own
                     some = [(x, y, z) for x, y, z in zip(S1, P1, [None, *[z[2] for z in inner], None]) if at + 1e-6 < x < sa - 1e-6]
@@ -1440,7 +1460,7 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
                     add.setdefault(f, []).append((new, k == 0, min(some, key=lambda z: abs(z[0] - (at + sa) / 2))[2]))          # side 0 walks the edge the way the run goes
                     run.append((new, True))
                 if e is not None:          # the round takes the wall away right up to this edge, and now borders on what lies behind it
-                    M.off.add((net.key(e), f))
+                    M.off.add((M.half.get(net.key(e), net.key(e)), f))
                     run.append((e, along))
                     at, va = sb, M.corner(e, not along)
             touch.append(run)
@@ -1462,7 +1482,7 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
     wire, as_face = getattr(TD, "Wire_s", None) or TD.Wire, getattr(TD, "Face_s", None) or TD.Face
     for i, f in enumerate(net.faces):
         lost = gone | {k for k, j in M.off if j == i}
-        uses = [k for k, u in net.of_edge.items() if (k in lost or k in cut) and any(j == i for j, _ in u)]
+        uses = [k for k, u in net.of_edge.items() if (k in lost or k in cut or k in M.split) and any(j == i for j, _ in u)]
         if not uses and i not in add:
             M.B.Add(shell, f)
             continue
@@ -1476,13 +1496,25 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
             while y.More():
                 es.append(net.as_edge(y.Current()))
                 y.Next()
-            (loose if any(net.key(e) in lost or net.key(e) in cut for e in es) else keep).append((x.Current(), es))
+            (loose if any(net.key(e) in lost or net.key(e) in cut or net.key(e) in M.split for e in es) else keep).append((x.Current(), es))
             x.Next()
         kept = []
         for w, es in loose:
             if len(es) != sum(1 for _ in _edges(w)):
                 raise NoRoll("a face beside the round has an outline that cannot be followed")
-            kept.append([None if (k := net.key(e)) in lost else net.as_edge(cut[k].Oriented(e.Orientation())) if k in cut else e for e in es])
+            ring = []
+            for e in es:
+                k = net.key(e)
+                if k in M.split:
+                    if k in cut or k in gone:
+                        raise NoRoll("two rounds end beside one edge")
+                    two, stays = M.split[k]
+                    two = [net.as_edge(z.Oriented(e.Orientation())) for z in two]
+                    two = [None if k in lost and n != stays else z for n, z in enumerate(two)]
+                    ring += two if e.Orientation() == FWD else two[::-1]
+                else:
+                    ring.append(None if k in lost else net.as_edge(cut[k].Oriented(e.Orientation())) if k in cut else e)
+            kept.append(ring)
         fresh, hints = [], {}
         for e, forward, uv in add.get(i, []):
             fresh.append(net.as_edge(e.Oriented(FWD if forward != flip else REV)))
@@ -1540,15 +1572,16 @@ def _shared(R, piece, k, s0, s1, gone):
         if e in gone or not any(i == f for i, _ in uses):
             continue
         c = _Curve(uses[0][1])
-        P = [c.at(c.a + (c.b - c.a) * q)[0] for q in (0, .5, 1, .25, .75)]
+        P = [c.at(c.a + (c.b - c.a) * q)[0] for q in (0, .5, 1, *np.linspace(0, 1, 25)[1:-1])]
         if all((p < lo).any() or (p > hi).any() for p in P):
             continue
         S = [station(p) for p in P]
         over = min(S) < s0 - 1e-6 or max(S) > s1 + 1e-6
-        if over and not any("name" in n or n.get("cross") == [] for n in (piece.lo, piece.hi)) or min(S) > s1 - 1e-6 or max(S) < s0 + 1e-6:
+        if min(S) > s1 - 1e-6 or max(S) < s0 + 1e-6:
             continue
-        if all(float(np.linalg.norm(R.ball(s, *piece.walls, _ahead(piece, s, piece.rows[min(piece.rows, key=lambda y: abs(y - s))], 1))[2 + k] - p)) < 1e-6 for s, p in zip(S, P)):
-            if over:
+        on = [(s, p) for s, p in zip(S, P) if s0 - 1e-6 <= s <= s1 + 1e-6][:: 1 if over else 5]
+        if len(on) > 2 and all(float(np.linalg.norm(R.ball(s, *piece.walls, _ahead(piece, s, piece.rows[min(piece.rows, key=lambda y: abs(y - s))], 1))[2 + k] - p)) < 1e-6 for s, p in on):
+            if over and any("name" in n or n.get("cross") == [] for n in (piece.lo, piece.hi)):
                 raise _Cut("the run is cut beside an edge that the line of touch follows")
             out.append((min(S[0], S[2]), max(S[0], S[2]), R.net.as_edge(e).Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD), S[0] < S[2]))
     return sorted(((a, b, R.net.as_edge(e), w) for a, b, e, w in out), key=lambda q: q[0])
