@@ -120,6 +120,8 @@ def room(c):
 
 def times(r):
     """a multiple, never rounded to the better side of the limit: 0.9996 is 0.999, not 1"""
+    if r <= 0:          # there is less than none of it, such as metal beside a hole that breaks out
+        return "0\u00d7"
     if r >= 10:
         return f"{r:.0f}\u00d7"
     if 0.995 <= r < 1:

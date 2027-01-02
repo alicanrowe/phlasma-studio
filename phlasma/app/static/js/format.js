@@ -109,7 +109,7 @@ export const nice = (x) => { const t = String(x ?? '').replace(/_+|-+(?!\w*\d)/g
 /** lower-case the first word, unless it's a name like X or M6 */
 export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 /** how many times what's needed, the one way every margin is said. A failure never rounds up to enough */
-export const times = (r) => (r == null ? '' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
+export const times = (r) => (r == null ? '' : r <= 0 ? '0×' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
 const ONES = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 export const count = (n) => ONES[n] || String(n);
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

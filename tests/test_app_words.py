@@ -397,3 +397,7 @@ def test_a_stress_that_has_not_settled_is_said_plainly():
     for raw in ("mesh convergence (stress): reached 0.2648, needs <= 0.1. Round it.", "mesh convergence (stress): reached 0.2648 , needs <= 0.1 (angle_plain). Round it."):
         said = _plainly(raw)
         assert "still changes by 26%, and 10% is the most" in said and "mesh convergence" not in said and "<=" not in said
+
+
+def test_less_than_nothing_is_said_as_none():
+    assert W.times(-0.09) == "0\u00d7" and W.times(0.41) == "0.41\u00d7" and W.times(1.1) == "1.10\u00d7"
