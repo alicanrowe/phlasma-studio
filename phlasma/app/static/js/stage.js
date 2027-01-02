@@ -128,10 +128,14 @@ export class Stage {
 
   /** a bracket on its own says little about its job: the wall it is screwed to, and the screws, from the sizes the run already has. Nothing here is checked, so it is only hinted at */
   wall(view) {
-    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0], at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!p?.bbox || !at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return null;
+    const p = view.verb === 'make' && view.parts?.length === 1 && view.parts[0]; if (!p?.bbox) return null; const load = this.push(view), at = view.sims?.flatMap((s) => s.fixed || []).filter((l) => l.label === 'screwed down').map((l) => l.at); if (!at?.length || !at.every((q) => Math.abs(q[0] - p.bbox[0][0]) < 0.05)) return load && { part: p.id, bbox: p.bbox, screws: [], load };
     const of = (k) => view.inputs?.find((i) => i.key === k)?.value, d = Number(/M(\d+(?:\.\d+)?)/.exec(view.dims?.find((x) => x.id === 'mount_d')?.text || '')?.[1]), t = view.dims?.find((x) => x.id === 'held_t_fixed')?.value;
-    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [] };
+    return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [], load };
   }
+  /** the load a bracket is made for, and the place on its face where it lands */
+  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec && Math.hypot(...q.at.map((x, i) => x - d.b[i])) < 0.5), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
+  /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
+  reach(view, dims) { const l = this.push(view); return !l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec) ? dims : dims.map((d) => (/_reach$/.test(d.id) ? { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, -Math.sign(l.vec[2]) * this.v.size * 0.1], keep: true } : d)); }
   /** a view whose controls stand in the left-hand column beside the part (app.css), so only the tabs are below it */
   column() { return innerWidth > 900 && ['stress', 'drape'].includes(this.tab) && this.ctl.childNodes.length > 0; }
 
@@ -148,7 +152,7 @@ export class Stage {
   async slice() { this.sliced = !this.sliced; const view = this.view; this.cut.setAttribute('aria-checked', String(this.sliced)); await this.v.showParts(this.solid(view), view.joints, this.url); if (this.view === view) this.v.draw(); }
   setDims(view, prev) {
     if (this.edit_) prev = null;
-    const list = this.v.spread ? sideDims(view, this.v) : this.local(view, view.dims), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
+    const list = this.v.spread ? sideDims(view, this.v) : this.reach(view, this.local(view, view.dims)), before = new Map((prev?.verb === view.verb && !this.v.spread ? this.local(prev, prev.dims) : []).map((d) => [d.id, d.value]));
     this.dims.set(list, before); this.dims.light(this.lit || new Set()); this.typed();
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
@@ -161,7 +165,7 @@ export class Stage {
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
-    let pts = this.mode === 'part' ? this.dims.points() : []; let view = viewFor(this.mode === 'drape' ? 'drape' : this.mode === 'stress' && this.v.sim?.cut ? 'cut' : (this.view || this.cmp)?.verb, this.v.ext, (this.view || this.cmp)?.low); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
+    let pts = this.mode === 'part' ? this.dims.points() : []; let view = this.mode === 'drape' || (this.mode === 'stress' && this.v.sim?.cut) ? viewFor(this.mode === 'drape' ? 'drape' : 'cut', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
     const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); const P = this.partBox(), C = this.column() && this.ctl.getBoundingClientRect(), on = C && P && P[0] < C.right + 16 && P[2] > C.left && P[3] > C.top - 10; if (o.dist > d || on) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place

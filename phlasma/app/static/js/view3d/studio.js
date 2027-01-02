@@ -355,9 +355,6 @@ export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({
   fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))); gl_FragColor = vec4(vec3(0.92), uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f); }' });
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
 export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
-/** a piece of wall behind a part: lightest behind the middle and gone before its edge, and not there at all from behind */
-export const patch = () => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, vertexShader: 'varying vec2 P; void main(){ P = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec2 P; void main(){ float r = length(P), a = smoothstep(1.0, 0.15, r); float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); gl_FragColor = vec4(vec3(0.9), 0.10 * a * a + (n - 0.5) / 255.0); }' });
 /** one line round the outside of several meshes taken together. Their filled shape is marked first, then drawn again eight times a little to each side, and only what falls outside it is kept.
  *  A thin dark line outside the white one keeps it readable where it crosses bright metal. Each entry: [order, material, copies] */
 export const outline = (renderer) => {
