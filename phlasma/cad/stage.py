@@ -307,7 +307,7 @@ def stage(job, out, log, **opts):
             a, flip = ("y", True) if pn == "base" else ("x", False)
             sd, pts = lay[a]["side"], sorted(SP.place(a, *q) for q in lay[a]["rail"])
             dims.append(DL.size(f"Between {a.upper()} rails", 2 * sd, (-sd, pts[0][1], t_) if flip else (pts[0][0], -sd, t_), (sd, pts[0][1], t_) if flip else (pts[0][0], sd, t_), "top" if flip else "left"))
-        f, _ = DL.part(out, pn, built[pn]["solid"], title[pn], dims, info=what[pn] + " Break sharp edges 0.5 mm.", log=log, material="6061_T6", thickness=t_)
+        f, _ = DL.part(out, pn, built[pn]["solid"], title[pn], dims, info=what[pn] + " Break sharp edges 0.5 mm.", log=log, material="6061_T6", thickness=t_, finish="profile")
         files.update(f)
         pts = _outline(pn, lay)
         ids = [f"p{i}" for i in range(len(pts))]

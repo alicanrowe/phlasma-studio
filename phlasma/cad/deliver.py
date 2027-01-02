@@ -255,13 +255,14 @@ def threads(text):
 
 def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, log=None, bought=False, **kw):
     """<name>.step, and <name>.svg and .dxf of `draw` (the solid itself when left out) -> (files, sheet report). A drawing that fails is reported, never hidden.
+    finish="profile": an outline cut from plate whose edges may stay as cut, save the ones `fine` names.
     bought: the metal for it is already on the generator's own shopping list. data, rings: a gear's table and circles (drawing.sheet)"""
     from . import drawing as DR
     from .materials import MATERIALS
     files = {f"{name}_step": step(solid, os.path.join(out, name + ".step"), title)}
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
     shape, mat, qty = draw if draw is not None else solid, kw.get("material"), int(kw.get("quantity") or 1)
-    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": "cut" if mat in MATERIALS or mat in DENSITY else None}
+    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": kw.get("finish") or ("cut" if mat in MATERIALS or mat in DENSITY else None), "fine": kw.get("fine")}
     got = None
     try:
         got = None if bought or not mat else stock(shape, mat, kw.get("thickness"), turned=bool(kw.get("turned")))

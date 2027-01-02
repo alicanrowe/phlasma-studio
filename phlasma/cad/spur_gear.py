@@ -258,7 +258,7 @@ def tooth_table(m, N, mate=None):
 def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
     pts, N, S = GP.cut_outline(m, w["teeth"]), w["teeth"], DL.size
     d, ra = w["shaft_mm"], m * (w["teeth"] / 2 + 1)
-    data = "Tooth outline: see the cutting file and the solid. The views show the blank, with its pitch circle (chain line) and root circle (thin line)."
+    data = "Have the teeth hobbed or wire cut; the tooth outline DXF and the solid show their shape. The views show the blank, with its pitch circle (chain line) and root circle (thin line)."
     data += f" The teeth are {GP.BACKLASH / 2 * m:.3g} mm thinner than standard on the pitch circle, half of the pair's backlash." + (f" Break the tooth tips {w['tip']:g} mm x 45\u00b0 at both faces." if w.get("tip") else "")
     dims = [S("Outside", 2 * ra, (-ra, 0, face), (ra, 0, face), "diameter"), S("Face", face, (ra, 0, 0), (ra, 0, face), "right")]
     if w["kind"] == "shaft":

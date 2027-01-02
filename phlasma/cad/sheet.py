@@ -2098,10 +2098,12 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
         pg.text(x, y + 3.2, name, 2.0, grey=0.35)
         h = 4.4 if big else 3.2
         pg.text(x, y + (8.6 if big else 8.2), _fit(str(text), room, h, big), h, bold=big)
-    cut, inch = meta.get("finish") == "cut", _inch()
+    how, inch = meta.get("finish"), _inch()          # "cut": machined; "profile": an outline cut from plate, whose edges may stay as they come, save the ones in meta["fine"]; "wood"
+    cut, fine = how == "cut", meta.get("fine")
     rough = ROUGH + (" (125 \u00b5in)" if inch else "")
     note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.",
-            "General tolerance ISO 2768-m. No special fit unless a note says so. " + (f"Cut faces {rough}, faces of the stock as bought." if cut else "No surface finish asked for.") + (" Frames: ASME Y14.5." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else "") if gdt else ""),
+            "Keep every size within " + ("1/32 in." if inch else "1 mm.") + " Sand to 180 grit." if how == "wood" else          # what a hand-made wooden part is held to, and the last paper before oil or varnish (both ours)
+            "General tolerance ISO 2768-m. No special fit unless a note says so. " + (f"Cut faces {rough}, faces of the stock as bought." if cut else "Edges may stay as the laser or waterjet leaves them" + (f", except {fine}: {rough}." if fine else ".") if how == "profile" else "No surface finish asked for.") + (" Frames: ASME Y14.5." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else "") if gdt else ""),
             *(["Sizes are in inches, with millimetres in brackets." + (" The note below is in millimetres." if meta.get("note") and meta.get("place") else "")] if inch else []), *([FREE] if meta.get("free") else []), *([meta["note"] if meta.get("place") else both(meta["note"])] if meta.get("note") else []), *([both(info)] if info else [])]
     if meta.get("only"):          # a thing that is ordered, not cut: the notes about cut faces and general tolerances are not for it
         note = [note[0], *(["Sizes are in inches, with millimetres in brackets."] if inch else []), *map(both, meta["only"])]
@@ -2126,8 +2128,11 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
     cell(2, 2, "Make" if meta.get("quantity") else "Drawn by", meta.get("quantity") or "PHLASMA")
     x, y = col[3] + 2, t + 2 * row          # the surface symbol of ISO 1302: a tick, closed with a bar where the face is cut
     pg.text(x, y + 3.2, "Surfaces", 2.0, grey=0.35)
+    if how in ("profile", "wood"):
+        pg.text(x, y + 8.2, _fit("See the note" if fine else "As cut" if how == "profile" else "Sanded, 180 grit", col[4] - col[3] - 4, 3.2), 3.2)
     v = [(x + 0.4, y + 7.0), (x + 1.8, y + 9.4), (x + 4.6, y + 4.6)]
-    pg.line("f", [*v, (x + (14.5 if cut else 4.6), y + 4.6)])
+    if how not in ("profile", "wood"):
+        pg.line("f", [*v, (x + (14.5 if cut else 4.6), y + 4.6)])
     if cut:
         pg.line("f", [v[0], (v[0][0] + 2.8, v[0][1])])
         pg.text(x + 5.2, y + 8.6, ROUGH.replace(" \u00b5m", ""), 2.8)
