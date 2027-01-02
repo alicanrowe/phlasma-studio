@@ -91,6 +91,30 @@ def load_part(job):
     return m.triangles.astype(float), m
 
 
+def _again(memo, prog, hf, top, t, **kw):
+    """cam_rough.rough, which gives the same moves for the same input: with `memo` (a dict) the answer of an earlier call is played back. cam3d_auto plans a part several times and mostly changes the later ops"""
+    if memo is None:
+        return rough(prog, hf, top, t, **kw)
+    import copy
+    import hashlib
+    h = hashlib.sha256(repr((prog.pos, prog.safe_z, prog.clear_z, prog.tool is t, hf.x0, hf.y0, hf.px, hf.z.shape, top, t, sorted((k, v) for k, v in kw.items() if k != "stock"))).encode())
+    h.update(np.ascontiguousarray(hf.z).tobytes())
+    st = kw.get("stock")
+    h.update(b"" if st is None else repr((st.x0, st.y0, st.px)).encode() + np.ascontiguousarray(st.z).tobytes())
+    key = h.digest()
+    if key not in memo:
+        n = len(prog.moves)
+        r = rough(prog, hf, top, t, **kw)
+        while len(memo) >= 24:                                      # the oldest goes first
+            memo.pop(next(iter(memo)))
+        memo[key] = copy.deepcopy((r, prog.moves[n:], prog.pos))
+        return r
+    r, moves, pos = copy.deepcopy(memo[key])
+    prog.tools[t.id], prog.tool, prog.pos = t, t, pos
+    prog.moves.extend(moves)
+    return r
+
+
 def _opts(fn, op, skip):
     """planner options from an op, refusing names the planner does not know"""
     known = set(inspect.signature(fn).parameters) - skip
@@ -462,7 +486,7 @@ def plan(job, stock=None, pose=None):
             if only is not None:                                    # outside the region the stock itself is the surface to keep off
                 import shapely
                 hf = hf0.like(np.where(shapely.contains_xy(only, *np.meshgrid(hf0.xc, hf0.yc)), hf0.z, np.maximum(hf0.z, top if left is None else left.z)))
-            r = rough(prog, hf, top, t, **{"stock": left, "z_floor": floor, **_opts(rough, op, {"prog", "target", "stock_top", "tool"})})
+            r = _again(job.get("_memo"), prog, hf, top, t, **{"stock": left, "z_floor": floor, **_opts(rough, op, {"prog", "target", "stock_top", "tool"})})
             left = r["stock_after"]
             stats.append({"op": "rough", "tool": t.id, **{k: v for k, v in r.items() if k not in ("stock_after", "machinable")}})
         elif op["op"] == "drill":
@@ -488,7 +512,7 @@ def plan(job, stock=None, pose=None):
                     kr = {**_opts(rough, {q: v for q, v in base.items() if q != "region"}, {"prog", "target", "stock_top", "tool"}), "stepdown": sd, "stock": left, "z_floor": floor}
                     for q in ("stepover", "stepup", "feed", "plunge"):
                         kr.pop(q, None)
-                    r = rough(prog, hf, top, t, **kr)
+                    r = _again(job.get("_memo"), prog, hf, top, t, **kr)
                     left = r["stock_after"]
                     stats.append({"op": "rough", "tool": t.id, "added": f"{blocked:.1f} mm2 were out of reach of the next op", **{q: v for q, v in r.items() if q not in ("stock_after", "machinable")}})
                     prog.rapid(z=prog.safe_z)

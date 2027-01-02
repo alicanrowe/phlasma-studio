@@ -889,12 +889,12 @@ def _boxes(B, most=10):
         B = [b for k, b in enumerate(B) if k not in best[1:3]] + [best[3]]
 
 
-def run(job, out, log=None):
+def run(job, out, log=None, memo=None):
     """plan, post, replay, judge -> cam3d's report (dict)"""
     import json
     import os
     from . import cam3d as M
-    r = M.cam3d({**job, "_pictures": "when it passes"}, out, log or (lambda *a, **k: None))
+    r = M.cam3d({**job, "_pictures": "when it passes", "_memo": memo}, out, log or (lambda *a, **k: None))
     with open(os.path.join(out, "cam3d_report.json")) as f:
         rep = json.load(f)
     rep["pass"] = all(c["pass"] for c in r["checks"].values())
@@ -963,14 +963,14 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
     The same goes for a sharp inside edge that nothing gets into (corner_proofs). trial=True cuts what can be cut all the same."""
     say = log or (lambda *a, **k: None)
     P = mesh if isinstance(mesh, Plan) else make_plan(mesh, crib, controller, stock, sim, **opts)
-    tried, hist, orders = set(), [], set()
+    tried, hist, orders, memo = set(), [], set(), {}
     if not trial and (no := proofs(P) or corner_proofs(P)):
         say("cam3d_auto_proof", places=len(no))
         return {"result": "impossible", "job": P.job(), "report": None, "causes": no, "failed_checks": [], "rounds": [], "tools": {i: n for n, i in P.ids.items()}, "note": NOTE,
                 "crib": CRIB_NOTE, "plan": P}
     for r in range(rounds + 1):
         job = P.job()
-        rep = run(job, out)
+        rep = run(job, out, memo=memo)
         left = rep["finished_part"]["leftover"]
         bad = [k for k, c in rep["checks"].items() if not c["pass"] and k != "leftover"]
         cs = [{**trace(P, i["at"], i["box"]), "at": i["at"], "depth_mm": i["depth_mm"], "area_mm2": i.get("area_mm2"), "box": i["box"]} for i in left["islands"]]

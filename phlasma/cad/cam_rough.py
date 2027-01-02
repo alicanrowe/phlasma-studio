@@ -113,6 +113,36 @@ def _eng(x, y, ch, sh, S0, Ds, Ns, rr, rho, g):
 
 
 @nb.njit(cache=True)
+def _cuts(x, y, ch, sh, S0, Ds, Ns, rr, rho, g):
+    """_eng(...) > 1 degree, answered as soon as it is known: the sum over a ring only grows"""
+    lim = (NA - 1) / 180.0
+    for m in range(rho.shape[0]):
+        tot, prev = 0.0, 0.0
+        for k in range(NA):
+            px, py = x + rho[m] * (ch * _CA[k] - sh * _SA[k]), y + rho[m] * (sh * _CA[k] + ch * _SA[k])
+            s = _bil(S0[m], px, py, g)
+            for q in range(Ds.shape[0]):
+                if s <= EPS:
+                    break
+                if rr[q, m] > 0:
+                    s = min(s, _dist(Ds[q], Ns[q], px, py, g, rr[q, m]) - rr[q, m])
+            s -= EPS
+            if k:
+                if prev > 0 and s > 0:
+                    tot += 1.0
+                elif prev > 0:
+                    tot += prev / (prev - s)
+                elif s > 0:
+                    tot += s / (s - prev)
+                if tot > 1.0001 * lim:
+                    return True
+            prev = s
+        if tot * 180.0 / (NA - 1) > 1.0:
+            return True
+    return False
+
+
+@nb.njit(cache=True)
 def _eng2(x, y, c, s, step, S0, Ds, Ns, rr, rho, g):
     """largest engagement over a step from (x, y): a thin web can peak anywhere between the ends"""
     e = 0.0
@@ -242,7 +272,7 @@ def _back(x, y, hd, S0, Ds, Ns, rr, G, rho, g, step, nmax):
             qx, qy = x + step * c, y + step * s
             if not _feasible(x, y, qx, qy, G, g):
                 continue                                            # a wall on the left ends a front too, but the edge may go on beside it
-            if _eng(qx, qy, c, s, S0, Ds, Ns, rr, rho, g) > 1.0:
+            if _cuts(qx, qy, c, s, S0, Ds, Ns, rr, rho, g):
                 hit = True
                 continue
             found = True
