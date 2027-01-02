@@ -872,10 +872,9 @@ def _check(spec, base):
             vm = M.von_mises(now["S"])
             cs, cx, size, turn = M.sharp_corner_stress(M.u)
             p = SC.corner_power(turn)
-            raw, rest = (q * grow for q in M.corner_opening(cs, judge))
-            z = M.corner_read() if len(raw) else None
+            z = M.corner_read() if len(size) else None
             wall = z(cx) if z else None
-            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw + rest
+            raw, _, cv = (q * grow for q in M.corner_opening(cs, judge, size, turn, SC.corner_raise(size, wall), radius))
             if yielding and sy and len(cv):  # how far the elastic stress of the corner stays above yield at the required load
                 cz = size * (bar * raw / sy) ** (1 / p)
                 r["corner_zone"] = float((cz / wall).max()) if z else None
@@ -978,7 +977,7 @@ def _check(spec, base):
                 + (" (from the job)." if "corner_radius_mm" in spec else " (assumed: a sharp corner has no finite stress; give corner_radius_mm, or better draw the real fillet).")
                 + (' Or, if this is ductile metal under a load that does not repeat and a small yielded spot is acceptable, set corner_yielding: "accept"; the section beside the corner is then judged.' if f < bar else ""),
                 "Will it crack at an inside corner?", f >= bar, f, bar, ">=", "x load",
-                f"mean stress of the elements at the corner x {SC.CORNER_RAISE:g} ({SC.CORNER_RAISE_COARSE:g} where they are over half the wall) x (element size / radius)^{float(SC.corner_power(b['corner_turn'])):.3g}, the power from the angle of the corner (Williams 1952); {asm}")
+                f"mean stress of the elements at the corner x {SC.CORNER_RAISE:g} ({SC.CORNER_RAISE_COARSE:g} where they are over half the wall) x (element size / radius)^{float(SC.corner_power(b['corner_turn'])):.3g}, the power from the angle of the corner (Williams 1952), for what opens the corner; shear along it grows by pi / (pi + turn) - 1, a pull along it not at all; {asm}")
     if not once:
         change = abs(a["judged_stress_mpa"] / max(peak, 1e-300) - 1)
         dmove = abs(a["max_displacement_mm"] / max(b["max_displacement_mm"], 1e-300) - 1)

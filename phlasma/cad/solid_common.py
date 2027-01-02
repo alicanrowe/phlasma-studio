@@ -257,6 +257,7 @@ def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
 
 def _mesh_once(src, maxh, grading, curvature, local, real_flats=False):
     if isinstance(src, (str, os.PathLike)) and str(src).lower().endswith(".stl") and os.path.isfile(src):
+        require_closed(src)
         m, why = _mesh_surface(src, maxh, grading, curvature, local, real_flats)
         return m if m is not None else {**SF.mesh_apart(src, maxh, grading, local=[(*q, h) for q, h in local]), "surface_error": why}
     local = [(*q, h) for q, h in local]
@@ -398,9 +399,55 @@ def _on_segments(x, seg, tol):
     return ok
 
 
+OPEN_STL = 1e-3            # MY CHOICE: a gap in the skin of an STL that is longer than this share of the part is a hole; less than that is the rounding of the file
+_closed = {}
+
+
+def require_closed(path):
+    """an STL with a hole in its skin has no inside: the mesher looked for one for 10 minutes and then asked for bigger elements. BadJob says where the holes are and how big"""
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    if key not in _closed:
+        import trimesh
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        try:
+            T = np.asarray(trimesh.load(str(path), file_type="stl", process=False).triangles, float)
+        except Exception:  # noqa: BLE001 - not an STL at all: the mesher says so
+            return
+        if not len(T):
+            return
+        P = T.reshape(-1, 3)
+        low, size = P.min(axis=0), max(float(np.ptp(P, axis=0).max()), 1e-300)
+        V, F = np.unique(np.round((P - low) / (1e-5 * size)), axis=0, return_inverse=True)  # corners within the rounding of the file are one
+        F = F.reshape(-1, 3)
+        F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+        X = low + V * 1e-5 * size
+        E, n = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+        E = E[n % 2 == 1]
+        holes = []
+        if len(E):
+            lab = connected_components(coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(len(V), len(V))), directed=False)[1]
+            for c in np.unique(lab[E[:, 0]]):
+                e = E[lab[E[:, 0]] == c]
+                P = X[np.unique(e)]
+                if np.ptp(P, axis=0).max() > OPEN_STL * size:
+                    holes.append((float(np.ptp(P, axis=0).max()), P.min(axis=0), P.max(axis=0), len(e)))
+        while len(_closed) >= 8:
+            _closed.pop(next(iter(_closed)))
+        _closed[key] = sorted(holes, key=lambda h: -h[0])
+    holes = _closed[key]
+    if holes:
+        from phlasma.core.jobs import BadJob
+        at = lambda p: "(" + ", ".join(f"{v:.4g}" for v in np.round(p, 6) + 0.0) + ")"  # noqa: E731
+        raise BadJob(f"the STL {os.path.basename(str(path))} is not closed, so it has no inside: " + "; ".join(f"an open edge of {k} sides runs from {at(a)} to {at(b)} mm" for _, a, b, k in holes[:3])
+                     + (f"; and {len(holes) - 3} more" if len(holes) > 3 else "") + ". A face is missing or does not meet its neighbours there. Close the skin in the CAD program and export it again")
+
+
 def stl_facts(path):
     """{"corners": inside edges of the file that turn by more than CORNER_FACETS, (m, 2, 3); "slivers": facets lower than SLIVER x the part; "thinnest_mm"}"""
     import trimesh
+    require_closed(path)
     m = trimesh.load(str(path), file_type="stl", process=False)
     t = m.triangles
     high = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / np.maximum(np.linalg.norm(t - np.roll(t, 1, axis=1), axis=2).max(axis=1), 1e-300)
@@ -639,13 +686,18 @@ class CurvedModel(SF.Model):
         self._cornered = np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
         return self._cornered
 
-    def corner_opening(self, S, judge):
+    def corner_opening(self, S, judge, size=None, turn=None, raised=1.0, radius=None):
         """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
-        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised"""
+        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised.
+        With the element sizes, turns, raise (corner_raise) and the radius there really is, a third array: the whole stress estimated at that radius. What opens the corner grows by corner_power, shear
+        along the edge line by the power of the same wedge in longitudinal shear, pi / (pi + turn) - 1 = 1/3 at 90 degrees, and the pull along the edge stays; the sum is judged as one state of stress"""
         e, edges = self._at_corner(), self._sharp()[1]
-        grows, rest = np.zeros(len(e)), np.zeros(len(e))
+        grows, rest, est = np.zeros(len(e)), np.zeros(len(e)), np.zeros(len(e))
         if not len(e):
-            return grows, rest
+            return (grows, rest) if size is None else (grows, rest, est)
+        if size is not None:
+            q = np.maximum(size / radius, 1.0)
+            up, skew = raised * q ** corner_power(turn), raised * q ** (1 - 180.0 / (180.0 + turn))
         d = (self.mesh.p[:, edges[:, 1]] - self.mesh.p[:, edges[:, 0]]).T
         d /= np.linalg.norm(d, axis=1)[:, None]
         o = np.argsort(edges.T.ravel(), kind="stable")
@@ -665,7 +717,13 @@ class CurvedModel(SF.Model):
                 g = np.maximum(judge(flat), judge(flat + self.nu * trace * aa))  # free to narrow along the edge, or held by the metal beside it
                 new = g > grows[k]
                 grows[k[new]], rest[k[new]] = g[new], np.abs(along - self.nu * trace)[new]
-        return grows, rest
+                if size is not None:
+                    shear = np.einsum("ijn,nj->in", s, a) - along * a.T
+                    shear = np.einsum("in,nj->ijn", shear, a)
+                    shear = shear + np.transpose(shear, (1, 0, 2))
+                    full = along * aa + up[k] * (flat - shear) + skew[k] * shear
+                    est[k] = np.maximum(est[k], np.maximum(judge(full), judge(full + self.nu * (up[k] - 1) * trace * aa)))
+        return (grows, rest) if size is None else (grows, rest, est)
 
     def _corner_edges(self):
         """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a

@@ -196,3 +196,37 @@ def test_a_failed_row_is_printed(bar, tmp_path, capsys):
     from phlasma.core.jobs import run_verb
     run_verb("cad", "solid_fea", SF.solid_fea, {**BAR, "geometry": bar, "yield_mpa": 10, "E_mpa": 2e5, "nu": 0.3}, str(tmp_path / "o"))
     assert "factor of safety must be at least" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("tool", ["solid_fea", "solid_buckling", "solid_plastic"])
+def test_a_missing_face_is_found_before_meshing(tmp_path, tool):
+    """a box without its end face took the mesher 10 minutes, and the answer was to use bigger elements"""
+    import time
+    from phlasma.cad import solid_buckling as SB
+    from phlasma.cad import solid_plastic as SP
+    m = trimesh.creation.box((100, 20, 10))
+    m.update_faces(m.face_normals[:, 0] < 0.9)
+    m.export(tmp_path / "open.stl")
+    job = {"geometry": str(tmp_path / "open.stl"), "maxh_mm": 5, "E_mpa": 2e5, "nu": 0.3, "yield_mpa": 235, "fixes": [{"select": {"plane": "x", "at": -50}}], "loads": [{"select": {"plane": "z", "at": 5}, "force": [0, 0, -50]}]}
+    t = time.time()
+    with pytest.raises(BadJob, match=r"not closed.*from \(50, -10, -5\) to \(50, 10, 5\)"):
+        {"solid_fea": SF.static_check, "solid_buckling": SB.buckling_check, "solid_plastic": SP.plastic_check}[tool]({**job, **({"min_collapse_factor": 1.2} if tool == "solid_plastic" else {})}, "")
+    assert time.time() - t < 5
+
+
+def test_shear_along_an_inside_corner_grows_by_its_own_power(tmp_path):
+    """angle bar 15 x 15 x 3 twisted by a couple: truth = the same bar with an r 0.4 fillet on a mesh that has settled, von Mises 105.9 MPa half way. Shear along a 90 degree corner grows as distance^-1/3,
+    not ^-0.46 (longitudinal shear of a wedge, pi / (pi + turn) - 1)"""
+    s = bd.Box(15, 3, 24, align=LOW) + bd.Box(3, 15, 24, align=LOW)
+    bd.export_step(s, str(tmp_path / "a.step"))
+    M = SC.CurvedModel(**SC.mesh_curved(str(tmp_path / "a.step"), 1.5, 0.3, 2))
+    M.part_facets = True
+    M.fix({"plane": "z", "at": 0})
+    M.load({"box": [[-1, 10, 23.99], [4, 16, 24.01]]}, force=[100, 0, 0])
+    M.load({"box": [[10, -1, 23.99], [16, 4, 24.01]]}, force=[0, -100, 0])
+    M.D = np.array(sorted(M.fixed))
+    M.solve(2e5, 0.3)
+    S, x, size, turn = M.sharp_corner_stress(M.u)
+    k = np.abs(x[2] - 12) < 3
+    bare, raised = (M.corner_opening(S, M.von_mises, size, turn, q, 0.4)[2][k].max() for q in (1.0, SC.corner_raise(size, M.corner_read()(x))))
+    assert 0.59 < bare / 105.9 < 1.14 and 1.0 < raised / 105.9 < 2.05  # the range measured for corners that are pulled open
