@@ -2,6 +2,9 @@
 
 Simulation only, nothing built.
 
+Limits for screw holes, the size of a set and the plan for set 9: [exam-rules.md](exam-rules.md). The sets before it used limits each writer chose; two of the parts called wrong (r15 in set 6, v01 in set 8) have ordinary holes
+by the standard, and the scores stand as reported.
+
 **Method.** Requests were written by an agent that never saw the code, and hashed before the runs (`tests/request/HELDOUT*_SHA256`). Each set has 60 requests: 45 that can be made, 8 impossible
 or contradictory, 7 vague or not one rigid part. `tools/score_requests.py` re-opens the delivered STEP, measures what the sentence asked for and runs its own simple FEA on loaded parts; it does not
 trust the tool's own rows. The same agent wrote the requests and the scorer. The outside readings (spec and facts, two separate readers) were written by Claude agents that saw only the prompts.

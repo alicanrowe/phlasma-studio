@@ -279,7 +279,7 @@ def clearances(screws, holes):
                 continue
             if inch in INCH_ROOM:
                 bands, names, std = [(a * 25.4, b * 25.4) for a, b in INCH_ROOM[inch]], ("close", "normal", "loose"), "ASME B18.2.8"
-            elif inch:          # no inch table read above 1/4: the room ISO 273 gives the nearest metric size
+            elif inch:          # #12 is not in the inch table: the room ISO 273 gives the nearest metric size
                 near = min(SCREWS, key=lambda q: abs(q - D))
                 bands, names, std = [(D + v - near,) * 2 for v in SCREWS[near][:3]], ("close", "normal", "loose"), f"by the room ISO 273 gives M{near:g}; no inch table for this size was read"
             else:

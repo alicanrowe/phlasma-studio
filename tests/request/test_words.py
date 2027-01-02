@@ -60,7 +60,8 @@ def test_clearance_classes():
     assert [got("1/4 in", d) for d in (6.8, 7.2, 7.8)] == ["close", "normal", "loose"]
     assert got("#10", .225 * 25.4) == "normal"
     r = W.clearances(["3/8"], [(10.3, 2)])[0]
-    assert r["room_mm"] == 0.775 and "no inch table" in r["say"]
+    assert r["room_mm"] == 0.775 and "close" in r["class"] and "B18.2.8" in r["say"]
+    assert W.clearances(["3/8 in"], [(10.4, 2)])[0]["class"] == "normal"
     assert W.clearances(["M6"], [(12.0, 1)]) == []
 
 
