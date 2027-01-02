@@ -44,7 +44,8 @@ def test_one_bend_lands_where_trigonometry_puts_it(tmp_path, where, before, way,
 def test_outline_arc_and_holes_inside_the_bend(tmp_path):
     """a half-round R2 notch on the bend line's end and a dia 1 hole in the middle of the bend: both stretch with it, by the middle radius over the neutral one"""
     notch = [[0, 0], [100, 0], [100, 40], [62, 40, {"c": [60, 40], "ccw": False}], [58, 40], [0, 40]]
-    r = run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}])
+    assert run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}])["failed_checks"] == ["openings_clear_of_bends"]           # a hole in a bend has to be asked for by name
+    r = run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}], allow_near_bend=["hole 1"])
     assert r["status"] == "ok", r.get("failed_checks") or r.get("error")
     w = (3 + K * 2) * math.pi / 2
     want = 2 * (40 * (100 - w) + (40 * w - math.pi * 2 - math.pi / 4) * (math.pi / 2 * 4) / w)

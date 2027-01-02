@@ -12,7 +12,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `cam` | `verbs.py` | verb: {"part": "demo_bracket" / {"polygon", "holes"} / {"dxf"}, "pocket", "holes", "tools", "ops": [drill / adaptive / pocket_offset / profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only) |
 | `cam3d` | `verbs.py` | mesh or STEP, stock, tools and ops (rough / finish / raster / waterline / rest / pencil / drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine) |
 | `check` | `verbs.py` | checks only (fast loop while designing): same job as build, no exports |
-| `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "stones": [...]} |
+| `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "checks": {...}, "material"} |
 | `clamp` | `clamp.py` | `phlasma cad clamp requirements.json`: plain requirements in, a verified C-clamp out, with no hand edits. |
 | `cut_nest` | `lasercut.py` | Verb `cut_nest`: laser-cut parts with kerf, tab-and-slot joints, and a sheet nest that respects grain. Simulation only; nothing is cut. |
 | `design` | `verbs.py` | multi-part parametric design (phlasma.cad.design): parts from feature histories, joints whose origins are expressions of the parameters |

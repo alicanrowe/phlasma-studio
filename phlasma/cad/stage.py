@@ -91,6 +91,11 @@ def stage(job, out, log, **opts):
             raise BadJob(f"stage: requirements need {k!r}")
     GC.check_requirements("stage", req, positive=("x_travel_mm", "y_travel_mm", "max_speed_mm_s", "accel_mm_s2", "max_plate_deflection_mm"), zero_ok=("payload_kg", "process_force_n", "process_force_height_mm", "resolution_mm", "rolling_mu"),
                           factors=("required_margin", "rail_static_factor"), fractions=("run_current_fraction",), known=("motors", "friction_mu", "screw_nut",))
+    nut, mu = req.get("screw_nut", ["steel", "bronze", "dry"]), req.get("friction_mu", [0.1, 0.1])
+    if not isinstance(nut, (list, tuple)) or len(nut) != 3:
+        raise BadJob(f"stage: screw_nut is [screw, nut, lubrication], got {nut!r}")
+    if not (isinstance(mu, (list, tuple)) and len(mu) == 2 and all(isinstance(x, (int, float)) and x > 0 for x in mu)):
+        raise BadJob(f"stage: friction_mu is [low, high], two numbers above zero, got {mu!r}")
     unknown = [k for k in req.get("motors", []) if k not in V.PULLOUT]
     if unknown or not req.get("motors", ["x"]):
         raise BadJob(f"stage: motors must be named in the vendor chart table {sorted(V.PULLOUT)}; unknown: {unknown or 'none given'}")

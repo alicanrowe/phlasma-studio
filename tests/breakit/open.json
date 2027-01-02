@@ -1,6 +1,9 @@
 {
  "blind/good-fall-collar": "drape: the free edge of a turned-down collar ends up through the fronts and back (100 edges on a 20 mm mesh). The check is right, the simulation is not: nothing keeps the collar outside the body pieces. Owner: garment sim",
  "blind2/cross-drilled-oil-gallery": "good part, left rejected: step_edit cannot confirm a blind drilled hole once it breaks into the bore, and a drill that breaks into a cavity by accident is scrap. The op has no way to say the break-through is meant",
+ "blind3/me_stops_short": "good part, left rejected: 0.05 mm to the stop is inside the default 0.15 mm running clearance. The case should have stated its own margin (min_clear_mm or allow); the default stays",
+ "blind3/ve_bolt_ok": "good part, left rejected: factor against slip 1.26 after a 1.6 tightening scatter, and the default asks 1.3. The case should have stated the margin it wants; the default stays",
+ "cadgen2/good-fold-relief-on-the-bend": "good part, rejected since the third blind round: a 6 mm hole in the middle of a bend, called a relief here, is the same shape that blind3/fo_hole_on_bend calls torn. Only the job can say which is meant: allow_near_bend: [\"hole 1\"] passes it. The case does not, and was not edited",
  "engineering/brittle-held-sideways": "solid_fea.py:313 von Mises against yield for a brittle material; the first principal stress is never judged (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/brittle-pulled-three-ways": "solid_fea.py:313 same: von Mises is zero under equal pull on three axes (owner: 'Add contact, buckling and vibration simulation')",
  "engineering/coarse-mesh-hides-the-hole": "solid_fea.py:389 one mesh gives a pass with no discretisation error and no note that refine was not asked for (owner: 'Add contact, buckling and vibration simulation')",
