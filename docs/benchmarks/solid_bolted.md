@@ -4,7 +4,7 @@
 Coulomb friction). Verb `phlasma cad solid_bolted`, verify stage `bolted_fe` (the stage `bolted` stays the hand formula in lifecycle.py).
 A bolt is an elastic bar tied to the metal under head and nut or to the thread wall ("beam", default), or a real solid with a pretension cut ("solid").
 Tighten to F, lock the length, apply the loads; once at the smallest and once at the largest preload, each on two meshes. Numbers come from
-`tests/test_solid_bolted.py` unless marked (not in the test); 1 Jan 2027, Python 3.13; the file has 60 tests (run times at the end).
+`tests/test_solid_bolted.py` unless marked (not in the test); 1 Jan 2027, Python 3.13; the file has 64 tests (run times at the end).
 
 ## Summary
 
@@ -165,6 +165,42 @@ edges of lapped plates that are in fact open.
 - A contact that no bolt crosses had no pressure row and no edge check. It now has both; its slip and opening are not judged, and the row says so.
 - A NaN could lose against a number in min() or max(); it now comes first and fails.
 - `edge_indentation`, `edge_radius_mm` and `may_stay_open` were accepted and not read: refused. `"ductile": false` is refused.
+
+## 9b. Everyday joints, sound and faulty
+
+**Blind set** (`docs/benchmarks/blind_solid.md`, 10 joints by an author who had not seen the code): 9 of 10 right at first. The three faults it showed are fixed, and a rerun gives 10 of 10. That rerun is no longer blind.
+
+- A sound lap joint failed because its edge pressure moved 82 % between the meshes. The pressure was taken over three facets, 12.9 mm on one mesh and 5.6 on the other. It is now taken over one bolt diameter, or
+  half the contact's width if that is less, on every mesh. The change is then 57 % and excused, because the pressure stays under its limit even when moved by ten times that change; the row names it.
+- 3 mm of thread in aluminium was refused for a coarse mesh. Stripping is now judged from the numbers before any mesh (thick wall assumed, so only clear cases end there; the other rows are then not
+  judged). A threaded hole whose wall a coarse mesh does not show is meshed finer by itself, up to three times.
+- An open joint reported a change of "nan %".
+
+**Second set, NOT blind** (`tests/breakit/bolted_everyday.py`, written by the author of the solver): truths derived by hand and committed (c54c41d3) before the first run; each case ran once as written.
+8 of 8 sound joints passed, 8 of 8 faulty ones failed, each on the intended fault.
+
+| case | truth / asked | verdict | deciding row | s |
+|---|---|---|---|---|
+| `bev_r1_lap_2xM12` | 2.05 | ok | slip 2.76 of 1.3 | 70 |
+| `bev_w1_lap_2xM12` | 0.59 | check_failed | slips 51 um | 73 |
+| `bev_r2_lap_4xM6` | 2.21 | ok | slip 3.04 of 1.3 | 294 |
+| `bev_w2_lap_4xM6_loose` | 0.18 | check_failed | slips 26 um | 223 |
+| `bev_r3_flange_4xM8` | 2.95 | ok | 62 % clamp left | 164 |
+| `bev_w3_flange_4xM8` | 0.67 | check_failed | 1 % of the face closed | 262 |
+| `bev_r4_tapped_M10` | 1.81 | ok | slip 2.46 of 1.3 | 247 |
+| `bev_w4_tapped_M10_alu_5mm` | 0.80 | check_failed | strips at 17.2 of 23.4 kN, not meshed | 6 |
+| `bev_r5_L_foot_2xM8` | 2.17 | ok | slip 2.90 of 1.3 | 64 |
+| `bev_w5_L_foot_thin_leg` | 0.67 | check_failed | yield factor 0.66 | 56 |
+| `bev_r6_motor_mount_4xM5` | 2.96 | ok | slip 3.99 of 1.3 | 156 |
+| `bev_w6_motor_mount_4xM5` | 0.74 | check_failed | slip 0.99 of 1.3 | 131 |
+| `bev_r7_alu_on_steel_M16` | 1.88 | ok | slip 3.15 of 1.3 | 18 |
+| `bev_w7_alu_on_steel_M16` | 0.43 | check_failed | head pressure 798 of 345 MPa | 17 |
+| `bev_r8_bracket_2xM4` | 2.55 | ok | slip 3.34 of 1.3 | 34 |
+| `bev_w8_bracket_2xM4_torque` | 0.72 | check_failed | proof 0.79 of 1.1 | 52 |
+
+Times are for one run through the command line on 4 cores shared with other jobs (load 3-7). The lap with four M6 takes 89 s on its own process at load 3-4, nearly all of it in solid_contact's linear solver.
+"Truth" is the governing mode over what the check asks, by formulas that take the parts as an ideal cone; the friction factors of the check come out 1 to 6 % higher than these in the eight cases
+where both exist. A softer bolt (section 5) that loses less preload to embedding would explain that; it was not checked. If the formula is right, the difference is on the unsafe side. For the M16 the truth is the head pressure.
 
 ## 10. Long parts, and parts that start apart
 

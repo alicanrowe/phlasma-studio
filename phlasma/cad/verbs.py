@@ -1132,6 +1132,7 @@ _solid_modal = _lazy('solid_modal', 'solid_modal', 'phlasma cad solid_modal: nat
 _solid_bolted = _lazy('solid_bolted_fe', 'solid_bolted', 'phlasma cad solid_bolted: bolted joints with preload between solid parts (mortar contact, two meshes, smallest and largest preload). Simulation only, nothing built.')
 _solid_buckling = _lazy('solid_buckling', 'solid_buckling', 'phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built.')
 _solid_contact = _lazy('solid_contact', 'solid_contact', 'phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built.')
+_solid_fatigue = _lazy('solid_fatigue', 'solid_fatigue', 'phlasma cad solid_fatigue: fatigue of a STEP/STL part under repeated load (critical plane, sourced S-N data, rainflow, Miner; quadratic tets, two meshes). Simulation only, nothing built.')
 _solid_plastic = _lazy('solid_plastic', 'solid_plastic', 'phlasma cad solid_plastic: collapse load, plastic strain and permanent set of a STEP/STL part (von Mises, quadratic tets, two meshes). Simulation only, nothing built.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
@@ -1207,6 +1208,7 @@ VERBS = {
     "solid_bolted": _solid_bolted,
     "solid_buckling": _solid_buckling,
     "solid_contact": _solid_contact,
+    "solid_fatigue": _solid_fatigue,
     "solid_fea": _solid_fea,
     "solid_modal": _solid_modal,
     "solid_plastic": _solid_plastic,
