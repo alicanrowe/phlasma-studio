@@ -1352,7 +1352,7 @@ def _moves(spec, tops):
     inch = bool(re.search(r"\d\s*(?:in\b|inch|\"|\u201d)", str(spec.get("text") or "")))
     even = lambda v: inch and abs(v / 1.5875 - round(v / 1.5875)) < 0.02          # this size was given in inches
     long, thick = lambda v: 6.35 if even(v) else 5.0, lambda v: 1.5875 if even(v) else 1.0          # so it moves by a quarter, a sixteenth for a thickness
-    extra = max(t.need("strength (main)"), t.asked)               # how much lower the final mesh may read this kind of part
+    extra = max(t.need("strength (main)"), min(t.asked, MOVE_LOW))               # how much lower the final mesh may read this kind of part
 
     def put(name, was, tos, change, most=MOST_MOVE):
         tos = [v for v in dict.fromkeys(tos) if v > 0 and v != was and 1 / most <= v / was <= most]
@@ -1368,7 +1368,7 @@ def _moves(spec, tops):
         def round_(v):
             p = 10 ** math.floor(math.log10(v / unit))
             return down(v / unit, p * (0.5 if v / unit >= 5 * p else 0.1)) * unit
-        put("loads.0.force_n", was, [round_(was / lack), round_(was / lack / extra)], lambda s, to: s["loads"][0].update(force_n=[round(x * to / was, 6) for x in f]), LOAD_MOVE)
+        put("loads.0.force_n", was, [round_(was / (SPARE * max(1.0, extra) / share))], lambda s, to: s["loads"][0].update(force_n=[round(x * to / was, 6) for x in f]), LOAD_MOVE)
     for n, i in enumerate(spec.get("interfaces") or []):
         if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and i.get("screw") in tab and i.get("hole") != "tapped" and any("washer" in str(w.get("method")) or "bolt" in w["name"] or "head" in w["name"] for w in r["rows"] if not w["ok"]):
             a = tab[i["screw"]]
@@ -1402,10 +1402,11 @@ def _moves(spec, tops):
     return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
 
 
+MOVE_LOW = 1.3           # what a cure must show on the quick mesh before the final judge, which decides, is asked: less than a search asks of wood, because here one design is judged and not the lightest of many. MY CHOICE
 THINNER = (0.35, 0.5)     # of the range of its thickness: what a cure is tried at before the thickest. MY CHOICE
 
 
-def _moved(spec, top, move, stages, judge, log):
+def _moved(spec, top, move, stages, judge, log, reach=None):
     """one change, judged on the strongest design there is: the quick check, and the final one when that leaves what this kind of part needs -> would_pass_with entry or None"""
     name, was, tos, change, *also = move
     _, t, r = top
@@ -1419,18 +1420,25 @@ def _moved(spec, top, move, stages, judge, log):
             if c is None:
                 continue
             new = Topology(c, s2, judge, log)
+            new.corner = min(new.corner, MOVE_LOW)
             free = {} if not new.space else {s["name"]: new._value(s, min(s["_bins"] - 1, max(0, new._index(s, r["params"][s["name"]])))) if s["name"] in r["params"] and s["type"] != "cat" else new.point(1.0)[s["name"]] for s in new.space.specs}
             rec = new.ev(free)
+            if reach is not None:                                 # how far this change alone came
+                reach[name] = max(reach.get(name, 0.0), min(_loaded(rec.get("rows") or []).values(), default=0.0))
             if new.rank(rec)[0]:
                 continue
             tries = [rec]
             if new.space and "t" in free:                         # the strongest design is the thickest, and a stress beside a screw settles worse there: thinner ones that hold go first, and are lighter
                 v = next(v for v in new.space.specs if v["name"] == "t")
-                thin = [new.ev({**free, "t": new._value(v, int(new._index(v, free["t"]) * part))}) for part in THINNER]
-                tries = [r2 for r2 in thin if not new.rank(r2)[0]] + tries
-            for rec in tries[:2]:
+                tries = [lambda part=part: new.ev({**free, "t": new._value(v, int(new._index(v, free["t"]) * part))}) for part in THINNER] + tries
+            left = 2
+            for rec in tries:
+                rec = rec() if callable(rec) else rec
+                if new.rank(rec)[0]:
+                    continue
+                left -= 1
                 fin = judge(s2, c, rec["params"], "final")
-                if "error" not in fin and all(w["ok"] for w in fin["rows"]):
+                if not left or "error" not in fin and all(w["ok"] for w in fin["rows"]):
                     break
         except Exception as e:  # noqa: BLE001 - a change that can't be drawn is no cure
             log("relax_error", "warn", tried=name, error=f"{type(e).__name__}: {e}")
@@ -1475,13 +1483,18 @@ def relaxations(spec, tops, stages, judge, log, seed):
     if not out and spec.get("loads") and not spec.get("solid"):
         moves, top = _moves(spec, tops)
         judge.tried_moves = [m[0] for m in moves]
+        reach = {}
         for m in moves:
-            if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log)):
+            if len(out) < 3 and (got := _moved(spec, top, m, stages, judge, log, reach)):
                 out.append(got)
         by = {m[0].split(".")[0]: m for m in moves}
         if moves and {"interfaces", "stated_dims"} <= set(by) and not any(o["change"] != "loads.0.force_n" for o in out):          # neither is enough alone: larger screws in a thicker part
             (a, wa, ta, ca), (b, wb, tb, cb) = by["interfaces"], by["stated_dims"]
-            if a.endswith(".screw") and (got := _moved(spec, top, (b, wb, tb, lambda s, to: (ca(s, ta[-1]), cb(s, to)), (a, wa, ta[-1])), stages, judge, log)):
+            if a.endswith(".screw") and reach.get(a):             # only as much thicker as the larger screws leave to do
+                more = (SPARE * MOVE_LOW / reach[a]) ** 0.5
+                grid = 1.5875 if abs(wb / 1.5875 - round(wb / 1.5875)) < 0.02 and abs(wb - round(wb)) > 1e-6 else 1.0
+                tb = [round(math.ceil(wb * more * k / grid - 1e-9) * grid, 6) for k in (min(1.45, MOST_MOVE / more),) if 1.0 < more * k <= MOST_MOVE + 1e-9]          # with room, because a stress beside a washer settles only where it is low: one design and one final check
+            if a.endswith(".screw") and tb and (got := _moved(spec, top, (b, wb, tb, lambda s, to: (ca(s, ta[-1]), cb(s, to)), (a, wa, ta[-1])), stages, judge, log)):
                 out.append(got)
     size = spec.get("size_mm") or {}
     weak = bool(spec.get("loads")) and max((min(v.values()) for t in tops for r in t.seen.values() if "error" not in r for v in [_loaded(r.get("rows") or [])] if v), default=1.0) < HOPE          # a size half as large again mends no such lack

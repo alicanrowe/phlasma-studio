@@ -997,7 +997,9 @@ def cures(root, job):
     tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}
     had = [w for w, k in tried.items() if any(str(t).startswith(k) for t in d.get("tried") or [])]
     if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
-        note = (note + f" Nothing {' or '.join(had)} in {material(m['spec']['material'])} held the load.").strip()
+        note = (note + f" Nothing {' or '.join(had)} that was tried in {material(m['spec']['material'])} passed every check.").strip()
+    if not out and not note and bad and d.get("tried") is not None:
+        note = f"Nothing that was tried makes this work in {material(m['spec']['material'])}: no single change of a size, the screws or the load, within reason, holds it."
     return sorted(out, key=lambda f: f["change"]), note
 
 
