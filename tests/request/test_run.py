@@ -88,10 +88,11 @@ def nofiles(monkeypatch):
 
 
 def brute(k=1.0):
+    """the lightest of every design on the search's own grid: whole millimetres"""
     ok = []
-    for i in range(37):
-        for j in range(61):
-            t, w = 2 + i / 2, 30 + j / 2
+    for i in range(19):
+        for j in range(31):
+            t, w = 2 + i, 30 + j
             rows, m = _rows(spec(), t, w, k)
             if all(r["ok"] for r in rows):
                 ok.append(m)
@@ -103,7 +104,7 @@ def test_the_lightest_grid_design_is_found_and_repeats(tmp_path, nofiles):
     assert a["status"] == "verified" and a["verified"]
     assert a["mass_g"] <= 1.02 * brute()
     assert a["params"] == b["params"] and a["judge_calls"]["coarse"] == b["judge_calls"]["coarse"]
-    assert all(abs(v / 0.5 - round(v / 0.5)) < 1e-9 for v in a["params"].values())
+    assert all(abs(v - round(v)) < 1e-9 for v in a["params"].values())
     assert a["judge_calls"]["coarse"] <= R.BUDGET
 
 

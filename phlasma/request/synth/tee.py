@@ -1,5 +1,6 @@
 """T bracket: a plate screwed to a wall, with a shelf standing out from its middle, so that the screws sit above and below the shelf and both share the load. Built only when the request says T: for
 anything else an L is the lighter way to hold the same thing."""
+import math
 import re
 
 from ..judge import washer_d
@@ -49,7 +50,8 @@ def make(spec):
     top = round(min(0.5 * (dy - 2 * head) * 0.6, max(8.0, 0.2 * L)), 3)
     if top <= low or L - pl / 2 <= 0:
         return []
-    wide0 = max(dx + 2 * edge, pw)
+    edge = math.ceil(edge - 1e-6)
+    wide0 = math.ceil(max(dx + 2 * edge, pw) - 1e-6)
     free = {"t_wall": [low, max(6.0, min(20.0, 0.16 * L + 3))], "t_shelf": [low, top], "r": [1.0, max(1.5, round(0.5 * (dy - 2 * head) - top / 2, 1))]}
     P = {k: round(sum(v) / 2, 3) for k, v in free.items()}
     for name, axis, least in (("wide", "y", wide0), ("tall", "z", dy + 2 * edge), ("out", "x", L + pl / 2)):
@@ -58,7 +60,7 @@ def make(spec):
                 return []
             P[name] = size[axis]
         elif name == "wide":
-            free[name], P[name] = [least, 1.8 * least], round(1.3 * least, 3)
+            free[name], P[name] = [least, math.ceil(1.8 * least)], round(1.3 * least, 3)
         else:
             P[name] = round(least, 3)
     at = {"at": [L, w["at"][1] or 0, "t_shelf/2"], "w_mm": pl, "h_mm": pw}
