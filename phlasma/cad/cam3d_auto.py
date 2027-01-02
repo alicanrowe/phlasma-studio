@@ -1058,7 +1058,7 @@ def _repair(P, todo, tried, again=False):
     s = P.setups[-1]
     p = S3.on_part(S3.orient(s["up"]), P.mesh)
     z0, low = (float(p.to_setup(v)[:, 2].min()) for v in (P.mesh.vertices, S3.corners(block_of(P.stock, P.mesh))))
-    past = [c for c in todo if float(p.to_setup(np.array(c["at"]))[2]) < z0 - 2 * P.opts["lim"]]
+    past = [c for c in todo if float(p.to_setup(np.array(c["at"]))[2]) < z0 - 1.5 * P.opts["lim"]]
     if past and _up(low) < s["floor_mm"] - 1e-6:
         s["floor_mm"], new = _up(low), True
         todo = [c for c in todo if not any(c is q for q in past)]
@@ -1067,7 +1067,7 @@ def _repair(P, todo, tried, again=False):
             s = P.setups[i]
             p = S3.on_part(S3.orient(s["up"]), P.mesh)
             z0, low = (float(p.to_setup(v)[:, 2].min()) for v in (P.mesh.vertices, S3.corners(block_of(P.stock, P.mesh))))
-            past = [c for c in todo if c["setup"] == i and float(p.to_setup(np.array(c["at"]))[2]) < z0 - 2 * P.opts["lim"]]
+            past = [c for c in todo if c["setup"] == i and float(p.to_setup(np.array(c["at"]))[2]) < z0 - 1.5 * P.opts["lim"]]
             if past and _up(low) < s["floor_mm"] - 1e-6:
                 s["floor_mm"], new = _up(low), True
                 todo = [c for c in todo if not any(c is q for q in past)]

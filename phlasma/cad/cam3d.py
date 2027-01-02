@@ -292,7 +292,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         on = (hf.z - target.T > lim) & ~minimum_filter(m["stuck"], 3).repeat(3, 0).repeat(3, 1)
         if on.any():
             d = hf.z[on] - target.T[on]
-            on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), d)[0] > lim
+            on[on] = near(np.column_stack([X[on], Y[on], hf.z[on]]), np.minimum(d, 2 * lim))[0] > lim
         return on
 
     def inside(h):
@@ -329,7 +329,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
         if e_seen[0] != len(prog.moves):
             h = np.minimum(S3.Path(HERE, _with_tools(prog, 0, None)[0], tools).height(E), e_raw) if len(E) else np.zeros(0)
             on = np.flatnonzero(h - e_top > 0.94 * lim)             # the points are 0.1 mm apart: between two of them it can be a little more
-            on = on[near(np.column_stack([E[on], h[on]]), h[on] - e_top[on])[0] > 0.94 * lim] if len(on) else on
+            on = on[near(np.column_stack([E[on], h[on]]), np.minimum(h[on] - e_top[on], 2 * lim))[0] > 0.94 * lim] if len(on) else on
             e_seen[:] = len(prog.moves), on, h[on]
         return e_seen[1:]
     replayed()
@@ -392,7 +392,7 @@ def _cleanup(job, prog, tools, mesh, full, bx, low, top, floor, px, ppx, stock, 
 
             def off(k, z):
                 q = np.clip(z, zt[k], 1e6)
-                return near(np.column_stack([P[k], q]), q - zt[k] + 1e-9)[0]
+                return near(np.column_stack([P[k], q]), np.minimum(q - zt[k] + 1e-9, lim + 0.1))[0]       # reach() asks only whether it is under 0.9 lim + 0.05 or less: no search further than that
             C, after = F.reach(mesh, tool, P, h, zt, floor, off, 0.9 * lim, lifted)
             if not len(C):
                 idle[t] = len(prog.moves)
