@@ -79,7 +79,7 @@ def length_unit(verb, request):
 
 # ---------------------------------------------------------------- checks
 PLAIN = {  # garments name their checks in block.py; id -> what the window calls them
-    "no_penetration": ("Cloth stays outside the body", "Does the cloth stay clear of the body everywhere?"), "at_rest": ("Cloth has come to rest", "Has the cloth stopped moving?"),
+    "no_penetration": ("Cloth stays outside the body", "Does the cloth stay clear of the body everywhere?"), "at_rest": ("Cloth has come to rest", "Has the cloth all but stopped moving?"),
     "stretch": ("Cloth isn't stretched too far", "Is the cloth stretched no more than it can take?"), "seams_closed": ("Seams are closed", "Do the sewn edges meet?"), "length": ("Length is what you asked for", "Is the finished length close enough?"),
     "chest_ease": ("Room round the chest is as asked", "Is the room round the chest close enough to what was asked?"), "waist_ease": ("Room round the waist is as asked", "Is the room round the waist close enough to what was asked?"), "hip_ease": ("There is room round the hips", "Can the hips move inside it?")}
 MATCH = {  # about being as asked or as drawn, where "how many times over" says nothing: the words round the number that was reached, and round what is allowed
@@ -237,7 +237,7 @@ def _check(c, job, unit, verb=None, asked=None):
     c.pop("actual_text", None)
     c["short"] = short(c)
     if c["id"] == "at_rest" and c["status"] == "pass":
-        c["short"] = f"{'still' if speed <= 10 else 'nearly still'}, {max(speed, 1):.0f} mm/s"          # 10 mm/s: block_skin.STILL, which older runs were not held to
+        c["short"] = f"{'almost still' if speed <= 10 else 'still settling'}, {max(speed, 1):.0f} mm/s"          # 10 mm/s: block_skin.STILL, which older runs were not held to
     if c["yes_no"] and c["status"] == "pass" and c["name"].startswith("Doesn\u2019t buckle"):          # from 20 on it isn't worked out (judge.SLENDER), and that much is known
         c["short"] = "over 20\u00d7 your load"
     if c["yes_no"] or c["value"] is None:

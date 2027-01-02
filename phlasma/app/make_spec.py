@@ -351,7 +351,7 @@ def _fields(spec, like=None):
                     f = s["loads"][n]["force_n"]
                     s["loads"][n]["force_n"] = _turn(math.hypot(*f), v, fixed and fixed["normal"], f)
                 flat = fixed and fixed["normal"][1] == "z"
-                add(_choice(f"load{n}_dir", f"Load{more} direction", word, [(q, {"in": "straight down onto it", "out": "straight up off it"}.get(q, t) if flat else t) for q, t in DIRS.items() if not (flat and q in ("down", "up"))], plain_default=kg), put_dir, f"loads.{n}.direction")
+                add(_choice(f"load{n}_dir", f"Load{more} direction", word, [(q, ({"in": "straight up against it", "out": "hanging straight down"} if fixed["normal"][0] == "+" else {"in": "straight down onto it", "out": "straight up off it"}).get(q, t) if flat else t) for q, t in DIRS.items() if not (flat and q in ("down", "up"))], plain_default=kg), put_dir, f"loads.{n}.direction")
         elif num(w.get("pressure_mpa")):
             add(_num(f"load{n}", "Pressure" + more, "MPa", w["pressure_mpa"], 0.001, _hi(w["pressure_mpa"], 1), 0.01), at("loads", n, "pressure_mpa"), f"loads.{n}.pressure_mpa")
         elif w.get("moment_nmm"):
@@ -370,7 +370,7 @@ def _fields(spec, like=None):
 
                 def put_reach(s, v, j=fs.index(on), k=k, sg=sg):
                     s["interfaces"][j]["at"][k] = sg * v
-                add(_length(f"i{fs.index(on)}_reach", "Distance from the " + ("wall" if fixed["normal"][1] == "x" else "base"), abs(v), "From the mounting face to the middle of the load."), put_reach, f"interfaces.{on['id']}.at", f"interfaces.{on['id']}.at.{k}")
+                add(_length(f"i{fs.index(on)}_reach", "Distance from the " + ("wall" if fixed["normal"][1] == "x" else "top" if fixed["normal"] == "+z" else "base"), abs(v), "From the mounting face to the middle of the load."), put_reach, f"interfaces.{on['id']}.at", f"interfaces.{on['id']}.at.{k}")
     for n, f in enumerate(spec.get("features") or []):
         if num(f.get("value_mm")) and not described:
             add(_length(f"feature_{n}", {"fillet": "Inside corner radius", "chamfer": "Chamfer", "rib": "Rib thickness", "cutout": "Cutout", "corner_radius": "Corner radius"}[f["kind"]], f["value_mm"]), at("features", n, "value_mm"), f"features.{n}")

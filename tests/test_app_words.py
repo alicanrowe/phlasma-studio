@@ -477,7 +477,7 @@ def test_figures_say_what_they_are_of():
         c = {**check(value, limit, op="<", unit=unit, name="Hanging still"), "id": "at_rest"}
         W._check(c, {}, None, "skirt")
         return c["short"]
-    assert rest(0.76, 1.0, "mm") == "nearly still, 30 mm/s" and rest(8.4, 10.0, "mm/s") == "still, 8 mm/s"
+    assert rest(0.76, 1.0, "mm") == "still settling, 30 mm/s" and rest(8.4, 10.0, "mm/s") == "almost still, 8 mm/s"
     far = {**check(20, 2, name="Doesn\u2019t buckle"), "yes_no": True}
     W._check(far, {}, None, "make")
     assert far["short"] == "over 20\u00d7 your load"

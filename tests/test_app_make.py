@@ -437,3 +437,12 @@ def test_a_turned_part_has_no_laser_file_and_its_drawing_comes_first():
     v = {"verb": "make", "title": "Spacer", "status": "verified", "way": "turn", "inputs": [], "parts": [], "files": [{"name": n, "path": f"runs/1/{n}"} for n in names]}
     assert [f["name"] for f in handover.files(v)] == ["part.drawing.pdf", "part.step"]
     assert "part.dxf" in [f["name"] for f in handover.files({**v, "way": "mill"})]
+
+
+def test_a_load_under_a_bench_hangs_from_it():
+    """a part screwed to the underside of something carries its load below it: the words and the arrow both say down"""
+    r = parse.parse("a steel bracket for the underside of a workbench, 100 mm deep, holds 60 kg, two M8 bolts")
+    by = {i["key"]: i for i in r["inputs"]}
+    d = by["load0_dir"]
+    assert dict(d["options"] if isinstance(d["options"][0], (list, tuple)) else [(o["value"], o["label"]) for o in d["options"]])[d["value"]] == "hanging straight down"
+    assert by["i1_reach"]["label"] == "Distance from the top"

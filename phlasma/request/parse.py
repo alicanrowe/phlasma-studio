@@ -991,6 +991,12 @@ def _material(p, spec):
     for f in ms:
         if f["word"].lower() not in names:
             names.append(f["word"].lower())
+    if not ms:          # "a turned brass leg ferrule": a name the grammar takes whole may hold the one metal that was asked for, and it must never be dropped without a word
+        from .facts import materials
+        head = re.split(r"\d|[,.;:]|\b(?:for|that|which|with|to|from|on|in|into|under|over|round|around|between|of)\b", str(spec.get("text") or ""), maxsplit=1, flags=re.I)[0]
+        w = materials(head.lower())
+        if len(w) == 1:
+            names, ms = [w[0]], [Fact("material", v=_lookup(w[0]), word=w[0])]
     if not ms:
         p.assume("material", None, "no material stated: the generator chooses")
         return

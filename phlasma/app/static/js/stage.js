@@ -155,7 +155,7 @@ export class Stage {
     return { part: p.id, bbox: p.bbox, screws: d && t && of('i0_hole') === 'clearance' && of('i0_head') === 'flat' ? at.map((q) => ({ at: q, d, t })) : [], load };
   }
   /** the load a bracket is made for, and the place on its face where it lands */
-  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
+  push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? (d.hangs && vec[2] < 0 ? { vec, at: d.b, hangs: true } : { vec, at: this.v.touch(d.b, vec) }) : null; } // what hangs under a bench pulls from below: its arrow starts at the part
   /** a load at the very end of what carries it: one line says both */
   one(dims) {
     const r = dims.find((d) => /_reach$/.test(d.id)), s = r && dims.find((d) => /^size_/.test(d.id) && Math.abs(d.value - r.value) < 0.01 && d.a && r.a && [0, 1, 2].every((k) => Math.abs(Math.abs(d.b[k] - d.a[k]) - Math.abs(r.b[k] - r.a[k])) < 0.5)); if (!s) return dims;
@@ -163,7 +163,7 @@ export class Stage {
   }
   /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
   reach(view, dims) {
-    const l = this.push(view); if (!l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec)) return dims; const s = -Math.sign(l.vec[2]), S = this.v.size;
+    const l = this.push(view); if (!l || l.hangs || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec)) return dims; const s = -Math.sign(l.vec[2]), S = this.v.size;
     return dims.map((d) => { if (/_reach$/.test(d.id)) return { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, s * S * 0.1], keep: true };
       // the whole depth runs beside it, level with it and clear over the arrow, so the two never cross
       return Math.abs(d.b[0] - d.a[0]) > 1 && Math.abs(d.b[1] - d.a[1]) < 1e-6 && Math.abs(d.b[2] - d.a[2]) < 1e-6 && s * d.off[2] > 0 && d.b[0] >= l.at[0] && /^size_/.test(d.id) ? { ...d, a: [d.a[0], l.at[1], l.at[2]], b: [d.b[0], l.at[1], l.at[2]], off: [0, 0, s * S * 0.215], keep: true } : d; });

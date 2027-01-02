@@ -612,7 +612,7 @@ def dims(spec, design, params, box, N, holds):
                 a[k0] = 0.0
                 top = np.zeros(3)
                 top[2 if k0 != 2 else 1] = (hi[2] - at[2] if k0 != 2 else lo[1] - at[1]) + (0.8 * g if k0 != 2 else -0.8 * g)
-                out.append(D(f"{f['id']}_reach", "From the " + ("wall" if k0 == 0 else "base"), abs(at[k0]), a, b, top, f"i{n}_reach"))
+                out.append(D(f"{f['id']}_reach", "From the " + ("wall" if k0 == 0 else "top" if first["normal"] == "+z" else "base"), abs(at[k0]), a, b, top, f"i{n}_reach", **({"hangs": True} if first["normal"] == "+z" else {})))
     have = [round(d["value"], 2) for d in out if d["kind"] == "linear"]
     got = set()
     for b in boxes(design, params):

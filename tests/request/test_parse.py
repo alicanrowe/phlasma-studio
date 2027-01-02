@@ -246,3 +246,9 @@ def test_dev_set_verdicts():
 @pytest.mark.parametrize("text, hole", [("Standoff tapped M5, 20 mm long, 10 mm OD", "tapped"), ("M6 spacer, tapped, 12 mm OD 10 mm long aluminium", "tapped"), ("M3 standoff, 20 mm long, 8 mm OD, threaded", "tapped"), ("M6 spacer 12 mm OD 10 mm long aluminium", "clearance")])
 def test_threaded_or_clear(text, hole):
     assert spec(text)["interfaces"][0]["hole"] == hole
+
+
+@pytest.mark.parametrize("text, key", [("A turned brass leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "brass_C360"), ("A brass leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "brass_C360"), ("a steel leg ferrule 30 mm outside, 25 mm bore, 40 mm long", "A36"),
+                                       ("A spacer for a brass tube, 30 mm outside, 25 mm bore, 40 mm long", None)])
+def test_a_metal_inside_the_name_of_the_part_is_kept(text, key):
+    assert spec(text)["material"] == key
