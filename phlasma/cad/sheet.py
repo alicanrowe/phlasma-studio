@@ -17,12 +17,14 @@ import math
 import os
 import re
 import time
+import zlib
 
 import numpy as np
 
+from . import sheet_check as SC
 from .drawing import _bounds, _gt, _project_poly_dir, _safe_analytic, holes
 
-PAPER = {"A3": (420.0, 297.0), "A4": (297.0, 210.0)}
+PAPER = {"A2": (594.0, 420.0), "A3": (420.0, 297.0), "A4": (297.0, 210.0)}
 EDGE, TEXT, SMALL, TIER, BLOCK = 10.0, 3.5, 2.5, 8.0, 30.0          # mm on paper: margin, text heights, distance between dimension lines, height of the title block
 CELL = 0.4          # mm: raster used to rule out most places for a note at once
 SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
@@ -73,9 +75,9 @@ class Page:
         self.ops.append(("fill", [(float(x), float(y)) for x, y in pts]))
         self.segs += [(*a, *b) for a, b in zip(pts, pts[1:] + pts[:1])]
 
-    def text(self, x, y, s, h=TEXT, anchor="start", turn=False, bold=False, grey=0.0):
-        """(x, y) is the baseline at the anchor; turn: reads upwards"""
-        self.ops.append(("text", float(x), float(y), s, h, anchor, turn, bold, grey))
+    def text(self, x, y, s, h=TEXT, anchor="start", turn=False, bold=False, grey=0.0, tag=None):
+        """(x, y) is the baseline at the anchor; turn: reads upwards; tag: what on the part it speaks of, for sheet_check.py"""
+        self.ops.append(("text", float(x), float(y), s, h, anchor, turn, bold, grey, tag or {}))
         self.boxes.append(box(x, y, s, h, anchor, turn, bold))
 
     def arr(self):
@@ -342,6 +344,7 @@ class View:
         self.label, self.points = name, None
         self.dims, self.linked = [], {}          # linked is shared by the views of one sheet: a place fixed in one view is fixed in all
         self.threads = []          # (centre, radius, half its length along the axis, or None when seen end on): the thin lines of a thread
+        self.bored = False          # cut open along a bore: a turned part's view, with its diameters on it
         self.axes, self.off = [], {}          # off: a side whose dimensions start further out, to leave room for a datum
 
     def flat(self, P):
@@ -371,11 +374,13 @@ class View:
         self.linked[self._axis(way)[0]][x] = y
         return x != y
 
-    def add(self, way, a, b, text, pa=None, pb=None, side=None, ref=False, basic=False):
-        """a size between two places along "h" or "v"; pa, pb: the point each extension line starts from, across the other direction"""
+    def add(self, way, a, b, text, pa=None, pb=None, side=None, ref=False, basic=False, marks=None):
+        """a size between two places along "h" or "v"; pa, pb: the point each extension line starts from, across the other direction; marks: every place an even row passes"""
+        k, sg = self._axis(way)
+        tag = {"size": " ".join(["xyz"[k], *(f"{c * sg + 0.0:.3f}" for c in marks or (a, b))])}
         if a > b:
             a, b, pa, pb = b, a, pb, pa
-        self.dims.append({"way": way, "a": a, "b": b, "text": f"({text})" if ref else text, "pa": pa, "pb": pb, "side": side, "basic": basic})
+        self.dims.append({"way": way, "a": a, "b": b, "text": f"({text})" if ref else text, "pa": pa, "pb": pb, "side": side, "basic": basic, "tag": tag})
 
     def reach(self, way, c, side):
         """how near to this side of the view the part's own edges come at coordinate c: an extension line starts there"""
@@ -383,6 +388,8 @@ class View:
         if self.points is None:
             self.points = np.array([p for pl in self.vis for p in pl], float).reshape(-1, 2)
         v = self.points[np.abs(self.points[:, k] - c) < 0.02, o]
+        if not len(v):          # nothing to be seen there: a hidden edge has to do
+            v = np.array([p[o] for pl in self.hid for p in pl if abs(p[k] - c) < 0.02], float)
         if not len(v):
             return None
         return float(v.min() if side in ("bottom", "left") else v.max())
@@ -513,7 +520,7 @@ class View:
             E = np.asarray(lines, float).reshape(-1, 4)
             best = next((q for q in clear if not cuts(E, *box(*q, d["text"], TEXT, "middle", not h)).any()), None)
             ok = ok and bool(clear)
-            pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, "middle", not h)
+            pg.text(*(best or (clear or spots)[0]), d["text"], TEXT, "middle", not h, tag=d["tag"])
             if d.get("basic"):          # an exact size in a box: the frame on the feature gives the tolerance (ASME Y14.5)
                 x0, y0, x1, y1 = pg.boxes[-1]
                 x0, y0, x1, y1 = (x0 - 0.9, edge - 5.6, x1 + 0.9, edge - 1.3) if h else (edge - 5.6, y0 - 0.9, edge - 1.3, y1 + 0.9)
@@ -556,6 +563,7 @@ def _stacks(hs, shape):
         n = np.cross(ax, [0.0, 0.0, 1.0] if abs(ax[2]) < 0.9 else [1.0, 0.0, 0.0])
         q = np.array(h["at"]) + ax * (end - float(np.array(h["at"]) @ ax) + sign * 0.05)
         return any(inside(s, q + f * n * h["d"] / 2) for s in solids for f in (0.0, 0.85))
+    cones = [(c, [(np.array(P), r) for P, r in c["rims"]]) for c in SC.faces(shape) if c["kind"] == "CONE"] if any(_gt(f) == "CONE" for f in shape.faces()) else []
     for runs in lines.values():
         runs.sort(key=lambda r: r[:2])
         pack = [[runs[0]]]
@@ -571,7 +579,14 @@ def _stacks(hs, shape):
             ends = [metal(next(r[2] for r in p if r[i] == e), e, sg) for i, e, sg in ((0, lo, -1), (1, hi, 1))]
             ax = np.array(h0["axis"])
             at = np.array(h0["at"]) + ax * ((lo + hi) / 2 - float(np.array(h0["at"]) @ ax))
-            out.append({"at": at, "axis": h0["axis"], "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, (a, b) in sorted(steps.items())]})
+            sunk = None
+            for c, rims in cones:          # a countersink: a cone that opens from one end of the hole
+                (P, r), (Q, R_) = sorted(rims, key=lambda q: q[1])
+                deep = abs(float((Q - P) @ ax))
+                if float(np.linalg.norm(np.cross(P - at, ax))) < 0.03 and abs(float(c["n"] @ ax)) > 0.9999 and any(abs(r - h["d"] / 2) < 0.02 for _, _, h in p) and min(abs(float(P @ ax) - e) for e in (lo, hi)) < 0.05 and deep > 0.35 * R_ and R_ > r:
+                    sunk = (2 * R_, 2 * math.degrees(math.atan2(R_ - r, deep)))
+                    lo, hi = min(lo, float(Q @ ax)), max(hi, float(Q @ ax))
+            out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, (a, b) in sorted(steps.items())]})
     return out
 
 
@@ -579,7 +594,7 @@ def _groups(stacks):
     """equal holes, as one note each"""
     out = {}
     for h in stacks:
-        out.setdefault((h["through"], *((round(d, 2), round(n, 1)) for d, n, _ in h["steps"])), []).append(h)
+        out.setdefault((h["through"], tuple(round(c, 1) for c in h["sunk"] or ()), *((round(d, 2), round(n, 1)) for d, n, _ in h["steps"])), []).append(h)
     return list(out.values())
 
 
@@ -643,6 +658,11 @@ def _chamfers(shape):
 
 def _hole_note(group, places, spec, tapped):
     """what to make, in the order it is made; a second line for the steps of a bore. places: how many of them are seen apart (the rest stand behind)"""
+    text, sunk = _hole_words(group, places, spec, tapped), group[0].get("sunk")
+    return text + (f"\ncountersink \u00d8{size(sunk[0])} \u00d7 {sunk[1]:.0f}\u00b0" if sunk else "")
+
+
+def _hole_words(group, places, spec, tapped):
     h = group[0]
     n = f"{places}\u00d7 " if places > 1 else ""
     both = ", at both ends" if len(group) == 2 * places else f", {len(group)} in all" if len(group) > places else ""
@@ -664,6 +684,17 @@ def _hole_note(group, places, spec, tapped):
     return text
 
 
+def _hole_tag(v, g):
+    """what a hole note speaks of: every one of its holes, and the circle they stand on"""
+    tag = {"holes": SC.tag(g[0]["axis"], [h["at"] for h in g])}
+    pts = [v.flat(h["at"]) for h in g]
+    ring = next((r for r in getattr(v, "ring", []) if all(abs(math.dist(p, r[:2]) - r[2]) < 0.03 for p in pts)), None)
+    if ring:
+        c = ring[0] * v.V["x"] + ring[1] * v.V["u"] + np.dot(g[0]["at"], v.V["d"]) * v.V["d"]
+        tag["ring"] = " ".join(f"{q + 0.0:.3f}" for q in (*c, 2 * ring[2]))
+    return tag
+
+
 def _symbol(pg, kind, x, y):
     """a control-frame symbol centred on (x, y)"""
     if kind == "position":
@@ -675,11 +706,17 @@ def _symbol(pg, kind, x, y):
         pg.line("f", [(x - 1.5, y + 1.7), (x - 0.1, y - 1.7)]), pg.line("f", [(x + 0.3, y + 1.7), (x + 1.7, y - 1.7)])
 
 
+def _id(*what):
+    """a short name for a note, the same in every run: its lines carry it, so that a reader knows they belong together"""
+    return f"{zlib.crc32(repr(what).encode()):08x}"
+
+
 class Note:
     """a line of text and the control frames under it, with a leader to one of `targets` (page points on the feature, each with the way out of it)"""
 
-    def __init__(self, text, targets, frames=(), dot=False):
+    def __init__(self, text, targets, frames=(), dot=False, tag=None):
         self.text, self.targets, self.frames, self.dot = text, targets, list(frames), dot
+        self.tag = {"note": _id(text, tag), **tag} if tag else None
         self.cells = [[6.0] + [max(6.0, width(t) + 2.6 + (4.2 if m else 0)) for t, m in cs] for _, cs in self.frames]
         self.lines = text.split("\n")
         self.w = max([width(t) if t else 0.0 for t in self.lines] + [sum(c) for c in self.cells])
@@ -688,9 +725,9 @@ class Note:
     def put(self, pg, x, y, right):
         """draw it with its left edge at x and its first line's underline at y; `right`: the leader arrives at the left end"""
         if self.text:
-            pg.text(x, y - 1.2, self.lines[0])
+            pg.text(x, y - 1.2, self.lines[0], tag=self.tag)
             for i, t in enumerate(self.lines[1:]):
-                pg.text(x, y + 3.9 + 4.9 * i, t)
+                pg.text(x, y + 3.9 + 4.9 * i, t, tag=self.tag and {"note": self.tag["note"]})
         for i, ((kind, cs), ws) in enumerate(zip(self.frames, self.cells)):
             top, cx = y + 1.0 + self.drop + 6.0 * i, x
             pg.line("f", [(x, top), (x + sum(ws), top), (x + sum(ws), top + 6), (x, top + 6), (x, top)])
@@ -751,18 +788,22 @@ class Note:
 
 
 # ---------------------------------------------------------------- the sheet
-def _views(shape, hs, kind, V, fast):
-    """the projections this part needs: the main one, and a second or third only when it shows something the main one cannot"""
+def _views(shape, hs, kind, V, fast, extra=(), opened=False, drawn=None):
+    """the projections this part needs: the main one, and a second or third only when it shows something the main one cannot, or `extra` names it.
+    opened: cut the main view through a pocket, so that its floor and walls are seen; drawn: {name: projection} of views made before"""
+    drawn = {} if drawn is None else drawn
     bb = shape.bounding_box()
     mid = np.array([bb.center().X, bb.center().Y, bb.center().Z])
     top, right = _frame(V["u"], -V["d"]), _frame(V["x"], V["u"])
     section, body, name = None, shape, "Front"
     inner = [h for h in hs if h["kind"] == "hole" and abs(np.dot(h["axis"], V["x"])) > 0.999 and h["len"] > 0.5 * h["d"]]
-    if not fast and kind != "plate" and inner:
+    if not fast and (kind != "plate" and inner or opened):
         body, section = _cut(shape, V, mid)
         name = "Section A\u2013A"
     mesh = not fast and fits(shape) == "mesh"
-    out = [View(name, V, *_project(body, V, fast, hidden=section is None and not mesh), section)]
+    see = lambda n, *q, **k: drawn.setdefault(n, None) or drawn.__setitem__(n, _project(*q, **k)) or drawn[n]
+    out = [View(name, V, *see(name, body, V, fast, hidden=section is None and not mesh), section)]
+    out[0].bored = bool(section) and kind != "plate" and bool(inner)
     if mesh:
         out[0].straight = []          # pieces of a curve, not edges
         return out, mid
@@ -774,8 +815,9 @@ def _views(shape, hs, kind, V, fast):
         want = [("Right side", right)]
     elif kind == "round" and not any(n == "Right side" for n, _ in want):
         want.append(("Right side", right))
+    want += [(n, W) for n, W in (("Top", top), ("Right side", right)) if n in extra and n not in [w[0] for w in want]]
     for n, W in want:
-        out.append(View(n, W, *_project(shape, W, fast)))
+        out.append(View(n, W, *see(n, shape, W, fast)))
     return out, mid
 
 
@@ -826,7 +868,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
         for v in views:
             (ax_, ay), (bx, by) = v.flat(P), v.flat(Q)
             dx, dy, off = abs(bx - ax_), abs(by - ay), abs(np.dot(Q - P, v.V["d"]))
-            if v is not M and q.get("side") == "diameter" and not disc_ and (kind == "round" or M.section) and any(abs(h["d"] - float(q["value"])) < 0.05 and abs(np.dot(h["axis"], M.V["x"])) > 0.999 for h in hs):
+            if v is not M and q.get("side") == "diameter" and not disc_ and (kind == "round" or M.bored) and any(abs(h["d"] - float(q["value"])) < 0.05 and abs(np.dot(h["axis"], M.V["x"])) > 0.999 for h in hs):
                 continue          # a turned part's diameters stand on the view along its axis
             if off > 0.02 or max(dx, dy) < 0.05 or abs(max(dx, dy) - float(q["value"])) > 0.05 * max(1.0, float(q["value"])):
                 continue
@@ -856,7 +898,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
     v_span = lambda v, way: span(v.V["x" if way == "h" else "u"])
     if kind != "round" and not disc:
         overall("h", M), overall("v", M)
-    if kind == "round" or M.section:
+    if kind == "round" or M.bored:
         overall("h", M)
         for h in sorted((h for h in hs if (kind == "round" or h["kind"] == "hole") and abs(np.dot(h["axis"], M.V["x"])) > 0.999 and on_axis(h, {"x": M.V["u"], "u": M.V["d"]})), key=lambda h: h["d"]):
             c, r = M.flat(h["at"]), h["d"] / 2
@@ -887,7 +929,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
             sk = ([], [])
             for h in hs:
                 a = (abs(np.dot(h["axis"], v.V["x"])), abs(np.dot(h["axis"], v.V["u"])))
-                if h["kind"] == "hole" and max(a) > 0.999:
+                if (h["kind"] == "hole" or kind != "round") and max(a) > 0.999:
                     k = 1 if a[0] > 0.999 else 0
                     c = v.flat(h["at"])[k]
                     sk[k].extend((c - h["d"] / 2, c + h["d"] / 2))
@@ -904,7 +946,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
             skips[id(v)] = sk
         for v in views:          # every straight edge that is still loose
             for way, k in (("h", 0), ("v", 1)):
-                if kind == "round" and (way == "v" or v is not M) or disc and v is M or M.section and v is M and way == "v":
+                if kind == "round" and (way == "v" or v is not M) or disc and v is M or M.bored and v is M and way == "v":
                     continue
                 if v is not M and (way == "v") == (v.name == "Right side"):
                     continue          # this direction is already on the main view
@@ -916,13 +958,13 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 cs.sort()
                 if len(cs) > 10:
                     continue
-                if kind == "round" and M.section and len(cs) > 2:          # a bored part is measured from the end it is nearer to
+                if kind == "round" and M.bored and len(cs) > 2:          # a bored part is measured from the end it is nearer to
                     for c in sorted(cs[1:-1], key=lambda c: min(c - cs[0], cs[-1] - c)):
                         a, e = (cs[0], c) if c - cs[0] <= cs[-1] - c else (c, cs[-1])
                         if v.join(way, a, e):
                             v.add(way, a, e, size(e - a))
                     continue
-                for a, e in zip(cs, cs[1:]):
+                for a, e in sorted(zip(cs, cs[1:]), key=lambda q: 0 if kind == "round" or M.bored else round(q[1] - q[0], 2)):          # the thinnest first: a shop wants the thickness of an arm, not what is left beside it
                     if v.join(way, a, e):
                         v.add(way, a, e, size(e - a))
     if many:          # seen from the side, all those holes are a fence of dashes that says nothing the table doesn't; a step or a pocket keeps its lines
@@ -947,7 +989,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
         if disc and v is M:
             v.axes += [(v.b[0], (v.b[1] + v.b[3]) / 2, v.b[2], (v.b[1] + v.b[3]) / 2), ((v.b[0] + v.b[2]) / 2, v.b[1], (v.b[0] + v.b[2]) / 2, v.b[3])]
         v.axes = _longest(v.axes)
-        if M.section and v.name == "Right side":          # the line that says where the section is taken stands in for the centre line under it
+        if M.bored and v.name == "Right side":          # the line that says where the section is taken stands in for the centre line under it
             c = v.flat(mid)[0]
             v.axes = [a for a in v.axes if abs(a[0] - c) > 0.02 or abs(a[2] - c) > 0.02] + [(c, v.b[1], c, v.b[3])]
             v.over = 7.0
@@ -959,7 +1001,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                 q = v.flat(h["at"])
                 if not any(math.dist(q, o) < 0.03 for o in pts):
                     pts.append(q)
-            if (kind == "round" or M.section) and v is not M and on_axis(g[0], v.V) and abs(np.dot(g[0]["axis"], M.V["x"])) > 0.999:
+            if (kind == "round" or M.bored) and v is not M and on_axis(g[0], v.V) and abs(np.dot(g[0]["axis"], M.V["x"])) > 0.999:
                 mine = [q for q in M.dims if q["way"] == "v" and q["text"] == "\u00d8" + size(g[0]["d"])]
                 if mine and thread:
                     mine[0]["text"] = ", ".join(x for x in (_thread(thread) + " tapped", _drill(thread)) if x)
@@ -970,7 +1012,7 @@ def _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, thre
                     continue          # already a diameter on the section
             text = _hole_note(g, len(pts), spec, thread)
             if many and v is M:          # too many to give each a size of its own: a letter on the plate, and a table
-                M.table.append((text.split("\n"), pts, _spots(M, pts), g))
+                M.table.append((text.split("\n"), pts, _spots(M, pts), g, M))
                 continue
             ring = _ring_of(pts) if len(pts) != 4 or kind == "round" or disc else None
             if ring:
@@ -992,7 +1034,7 @@ def _noted(hs, kind, M, mid, P, Q):
     n = float(np.linalg.norm(v))
     at = lambda h, p: float(np.linalg.norm(np.cross(p - np.array(h["at"]), h["axis"])))
     square_ = [h for h in hs if h["kind"] == "hole" and abs(float(np.dot(v / n, h["axis"]))) < 1e-3]
-    main = lambda h: (kind == "round" or M.section) and abs(np.dot(h["axis"], M.V["x"])) > 0.999 and at(h, mid) < 0.02
+    main = lambda h: (kind == "round" or M.bored) and abs(np.dot(h["axis"], M.V["x"])) > 0.999 and at(h, mid) < 0.02
     mine = [h for h in square_ if at(h, c) < 0.03 and abs(h["d"] - n) < 0.05]
     if mine:
         return not any(main(h) for h in mine)
@@ -1004,7 +1046,7 @@ MANY = 12          # holes on one face from which a table says more than sizes d
 
 
 def _spots(v, pts):
-    """where the holes stand, from the lower left corner: [("X ...", "Y ...")], one row for every column of holes, equal columns together"""
+    """where the holes stand, from the lower left corner: [("X ...", "Y ...", the places themselves)], one row for every column of holes, equal columns together"""
     cols = {}
     for x, y in pts:
         k = next((q for q in cols if abs(q - x) < 0.02), x)
@@ -1016,7 +1058,7 @@ def _spots(v, pts):
     def say(c):
         step = {round(b - a, 2) for a, b in zip(c, c[1:])}
         return f"{size(c[0])}, then {len(c) - 1} \u00d7 {size(c[1] - c[0])} = {size(c[-1] - c[0])}" if len(c) > 3 and max(step) - min(step) < 0.03 else ", ".join(map(size, c))
-    return [(say(xs), say(ys)) for ys, xs in rows.items()]
+    return [(say(xs), say(ys), [x + v.b[0] for x in xs], [y + v.b[1] for y in ys]) for ys, xs in rows.items()]
 
 
 def _places(v, way, k, pts):
@@ -1037,7 +1079,7 @@ def _places(v, way, k, pts):
             if j - i >= 2:          # three steps or more alike
                 news = [v.join(way, x, y) for x, y in zip([prev, *cs[i:j]], cs[i:j + 1])]
                 if any(news):
-                    v.add(way, prev, cs[j], f"{j - i + 1} \u00d7 {size(c - prev)} = {size(cs[j] - prev)}", at(prev), at(cs[j]))
+                    v.add(way, prev, cs[j], f"{j - i + 1} \u00d7 {size(c - prev)} = {size(cs[j] - prev)}", at(prev), at(cs[j]), marks=[prev, *cs[i:j + 1]])
                 prev, i = cs[j], j + 1
                 continue
         a = lo if prev is None else prev
@@ -1091,7 +1133,7 @@ def _arcs(shape, v):
                 continue
             p, c = f.position_at(0.5, 0.5), s.Cylinder().Location()
             a, b = v.flat([p.X, p.Y, p.Z]), v.flat([c.X(), c.Y(), c.Z()])
-            out.setdefault(round(s.Cylinder().Radius(), 2), []).append((a, b))
+            out.setdefault(round(s.Cylinder().Radius(), 2), []).append((a, b, (c.X(), c.Y(), c.Z())))
         except Exception:  # noqa: BLE001, S112 - an odd face only loses its radius note, and the test over every sheet would show it
             continue
     return out
@@ -1123,6 +1165,193 @@ def _on_edge(views, face):
             at = [a + (b - a) * t for t in (0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9)]
             return v, [(*((v.at(c, q)) if k == 0 else v.at(q, c)), x, -y) for q in at]
     return None, []
+
+
+def _corner(shape, V, fast, plain):
+    """the small picture: from above and the right, unless another corner shows clearly more of the part (the rib under a shelf bracket)"""
+    views = []
+    for x, u in ((1, 1),) if plain or fast else ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+        d = V["d"] + V["x"] * 0.9 * x + V["u"] * 0.7 * u
+        d = d / np.linalg.norm(d)
+        w = V["u"] - d * np.dot(V["u"], d)
+        views.append(_frame(d, w / np.linalg.norm(w)))
+    if len(views) > 1:
+        seen = [sum(math.dist(a, b) for p in (_flatten(e) for e in _project_poly_dir(shape, I["d"], I["u"], 0.4)[0]) for a, b in zip(p, p[1:])) for I in views]
+        n = int(np.argmax(seen))
+        views = [views[n if seen[n] > 1.08 * seen[0] else 0]]          # 1.08: a real difference, not a rounded edge more or less
+    return View("", views[0], *_project(shape, views[0], fast, hidden=False))
+
+
+def _plan(shape, hs, kind, V, ax, fast, gdt, driving, tapped, threads):
+    """the views with every size that goes on them. What the usual sizes leave open is found by the same reading a finished sheet gets (sheet_check.py) and
+    given a size of its own; when no view shows it, one more is drawn"""
+    fs = None if fast or fits(shape) else SC.faces(shape)
+    best, drawn = None, {}
+    for extra, opened in [((), False)] if fs is None else [((), False), (("Right side",), False), (("Top",), False), (("Top", "Right side"), False), (("Top",), True), (("Top", "Right side"), True)]:
+        if opened and (kind == "round" or best and best[2] == 0):
+            continue
+        views, mid = _views(shape, hs, kind, V, fast, extra, opened, drawn)
+        names = (*(v.name for v in views),)
+        if best and names in best[3]:
+            continue
+        notes, used = _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, threads, [] if fast else [r for _, _, r in _fillets(shape)])
+        arcs, bevels = ({}, {}) if fast else _rounded(shape, views, fs)
+        gone, dashed = _complete(views, shape, fs, notes, arcs, bevels) if fs is not None else (0, 0)
+        got = (gone, dashed, len(views))
+        if best is None or (gone, dashed) < best[0][:2]:
+            best = [got, (views, mid, notes, used, arcs, bevels), dashed, (best[3] if best else set())]
+        best[3].add(names)
+        if best[0][0] == 0 and (best[0][1] == 0 or opened):
+            break
+    return best[1]
+
+
+def _rounded(shape, views, fs=None):
+    """-> (radii, bevels), each on the first view that shows it"""
+    arcs, said = {}, set()
+    for v in views:
+        way = tuple(np.round(np.abs(v.V["d"]), 3))
+        mine = {r: q for r, q in _arcs(shape, v).items() if (r, way) not in said}
+        said |= {(r, way) for r in mine}
+        arcs[id(v)] = (v, mine)
+    for f in fs or []:          # the rounded edge of something round
+        if f["kind"] in ("TORUS", "SPHERE"):
+            v = next((v for v in views if f["kind"] == "SPHERE" or abs(float(np.dot(f["n"], v.V["d"]))) < 1e-3), None)
+            if v:
+                m = min(f["ring"], key=lambda q: abs(float(np.dot(q - f["p"], v.V["d"]))))
+                e = m - f["p"] - (f["n"] * float((m - f["p"]) @ f["n"]) if "n" in f else m - f["p"])
+                c = f["p"] + (e / np.linalg.norm(e) * f["R"] if "R" in f and np.linalg.norm(e) > 1e-9 else 0)
+                arcs[id(v)][1].setdefault(round(f["r"], 2), []).append((v.flat(m), v.flat(c), tuple(f["p"])))
+    bevels = {}
+    for c in _chamfers(shape):
+        v = next((v for v in views if abs(np.dot(c["axis"], v.V["d"])) < 1e-3), None)
+        if v:
+            P, Q = (c["big"][0] + c["small"][0]) / 2, (c["big"][1] + c["small"][1]) / 2
+            n = np.cross(c["axis"], v.V["d"])
+            bevels.setdefault((id(v), round(c["size"], 2), round(c["angle"])), (v, []))[1].append(([(*v.flat(P + n * Q * sg), c["out"]) for sg in (1, -1)], c))
+    return arcs, bevels
+
+
+def _said_so_far(views, notes, arcs, bevels):
+    """the plan, in the words and places the sheet will carry"""
+    L = [(q["text"], q["tag"]) for v in views for q in v.dims]
+    L += [(text, _hole_tag(v, g)) for v, text, g, _ in notes]
+    L += [(f"R{size(r)}", {"arcs": SC.tag(v.V["d"], [p[2] for p in at])}) for v, q in arcs.values() for r, at in q.items()]
+    L += [(f"{size(h)} \u00d7 {a:g}\u00b0", {"bevels": SC.tag(at[0][1]["axis"], [c["big"][0] for _, c in at])}) for (_, h, a), (_, at) in bevels.items()]
+    for v in views:
+        for words, x, y, rest, of in _hole_rows(getattr(v, "table", None) or []):
+            L += [(t, q) for t, q in zip((rest, x, y), of) if q and len(q) > 1]
+    return {**SC.gather(L), "free": True}          # where a face has no size a sheet can give, the sheet says so itself (FREE)
+
+
+def _complete(views, shape, fs, notes, arcs, bevels):
+    """give a size to every face the sheet leaves open. -> (how many are still open, how many sizes had to stand on a hidden edge)"""
+    dashed, tried = 0, set()
+    while True:
+        said = _said_so_far(views, notes, arcs, bevels)
+        gone = SC.missing(shape, said, fs)
+        K = SC.Known(said["sizes"])
+        for g in sorted(gone, key=lambda g: g["kind"] != "PLANE" or len(g["need"]) != 1):          # the flat faces first: a slope runs into them
+            got = None
+            for k, c in g["need"]:
+                if (k, round(c, 2)) not in tried:
+                    tried.add((k, round(c, 2)))
+                    got = _give(views, fs, K, g, k, c)
+                    if got is not None:
+                        break
+            if got is None and not g["need"] and id(g["face"]) not in tried:
+                tried.add(id(g["face"]))
+                got = _name_it(views, g["face"], notes, arcs, fs)
+            if got is not None:
+                dashed += got
+                break
+        else:
+            return len(gone), dashed
+
+
+def _name_it(views, f, notes, arcs, fs):
+    """a round wall whose middle is known but not how wide it is: a diameter for a boss or a taper, a radius for a wall that is not a full circle. -> 0, or None when no view can carry it"""
+    if f["kind"] == "CYLINDER":
+        v = next((v for v in views if abs(float(np.dot(f["n"], v.V["d"]))) > 0.999), None)
+        if v is None:
+            return None
+        if f["turn"] > 6.2:
+            a, b = f["ends"]
+            at = f["p"] + f["n"] * ((a + b) / 2 - float(f["p"] @ f["n"]))
+            one = {"at": at, "axis": f["n"], "d": 2 * f["r"], "through": False, "len": b - a, "steps": [(2 * f["r"], b - a, True)]}
+            n = next((n for n, q in enumerate(notes) if q[0] is v and q[1].endswith(" boss") and abs(q[2][0]["d"] - one["d"]) < 0.01), None)
+            g = [*(notes.pop(n)[2] if n is not None else []), one]
+            notes.append((v, (f"{len(g)}\u00d7 " if len(g) > 1 else "") + f"\u00d8{size(one['d'])} boss", g, None))
+        else:
+            c, m = v.flat(f["p"]), v.flat(f["mid"])
+            arcs.setdefault(id(v), (v, {}))[1].setdefault(round(f["r"], 2), []).append((m, c, tuple(f["p"])))
+        return 0
+    if f["kind"] == "CONE":
+        for v in views:
+            w = np.array([np.dot(f["n"], v.V["x"]), np.dot(f["n"], v.V["u"])])
+            k = next((k for k in (0, 1) if abs(w[k]) > 0.999), None)
+            if k is not None:
+                for P, r in f["rims"]:
+                    c, way = v.flat(P), "v" if k == 0 else "h"
+                    if r > 0.02 and not any(q["way"] == way and abs(q["a"] - c[1 - k] + r) < 0.02 and abs(q["b"] - c[1 - k] - r) < 0.02 for q in v.dims):
+                        v.join(way, c[1 - k] - r, c[1 - k] + r)
+                        v.add(way, c[1 - k] - r, c[1 - k] + r, "\u00d8" + size(2 * r), c[k], c[k])
+                return 0
+    return None
+
+
+def _give(views, fs, K, g, k, c):
+    """put the size that fixes place c along axis k on the view that shows it best. -> 1 when it stands on a hidden edge, 0 when not, None when no view can carry it"""
+    f = g["face"]
+    ref = _from(fs, K, f, k, c)
+    if ref is None:
+        return None
+    best = None
+    for i, v in enumerate(views):
+        for way in ("h", "v"):
+            ax, sg = v._axis(way)
+            if ax != k or not square(v.V):
+                continue
+            a, b, j = ref * sg, c * sg, 0 if way == "h" else 1
+            seen = lambda q, lines: any(abs(p[j] - q) < 0.02 for pl in lines for p in pl)
+            if not (seen(b, v.vis) or seen(b, v.hid)) or not (seen(a, v.vis) or seen(a, v.hid)):
+                continue
+            edge = "n" not in f or abs(float(np.dot(f["n"], v.V["d"]))) < 1e-4 if f["kind"] == "PLANE" else abs(float(np.dot(f["n"], v.V["d"]))) > 0.999
+            hid = not seen(b, v.vis) + 0
+            cost = (hid, not edge, i)
+            if best is None or cost < best[0]:
+                best = (cost, v, way, a, b)
+    if best is None:
+        return None
+    (hid, *_), v, way, a, b = best
+    v.join(way, a, b)
+    v.add(way, a, b, size(abs(b - a)))
+    return int(bool(hid))
+
+
+def _from(fs, K, f, k, c):
+    """the place along axis k that c is measured from: for a flat face the other side of the metal it bounds, for the tip of a slope the face its other end runs into, else the nearer end of the part"""
+    base = K.base(k)
+    far = [q for q in (min(base, default=None), max(base, default=None)) if q is not None and abs(q - c) > 0.02]
+    if not far:
+        return None
+    if f["kind"] == "PLANE" and abs(f["n"][k]) > 0.9999:
+        sg = np.sign(f["n"][k])
+        over = [q for h in fs if h["kind"] == "PLANE" and h["n"][k] * sg < -0.9999 and (q := float(h["p"][k])) * sg < c * sg - 0.02 and K.has(k, q) and _facing(f, h, k)]
+        if over:
+            return max(over, key=lambda q: q * sg)
+    elif f["kind"] == "PLANE":
+        other = max((float(p[k]) for p in f["pts"]), key=lambda q: abs(q - c))
+        side = [q for q in far if (q - c) * (other - c) > 0]
+        if side:
+            return max(side, key=lambda q: abs(q - c))
+    return min(far, key=lambda q: abs(q - c))
+
+
+def _facing(f, h, k):
+    """do two parallel faces lie over each other?"""
+    A, B = np.array(f["pts"]), np.array(h["pts"])
+    return len(A) > 0 and len(B) > 0 and all(min(A[:, j].max(), B[:, j].max()) - max(A[:, j].min(), B[:, j].min()) > 0.02 for j in range(3) if j != k)
 
 
 def _tidy(title):
@@ -1162,35 +1391,20 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     _read_all(gdt or {})
     meta = dict(meta or {})
+    meta["free"] = not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape))
     tapped = {float(k): v for k, v in (tapped or {}).items()}
     hs = holes(shape) if not fast else []
     crowd = None if fast else fits(shape)
     kind, V, ax = look(shape, hs, main or ("y" if fast else crowd if crowd in ("x", "y", "z") else None))
     if crowd in ("x", "y", "z"):
         kind = "plate"
-    views, mid = _views(shape, hs, kind, V, fast)
-    notes, used = _dimension(views, shape, hs, kind, ax, mid, driving, fast, gdt, tapped, threads, [] if fast else [r for _, _, r in _fillets(shape)])
+    views, mid, notes, used, arcs, bevels = _plan(shape, hs, kind, V, ax, fast, gdt, driving, tapped, threads)
     lies = kind == "plate" and abs(V["d"][2]) > 0.999 and not any(h["kind"] == "hole" and abs(h["axis"][2]) < 0.9 for h in hs) and not (crowd or abs((views[0].b[2] - views[0].b[0]) - (views[0].b[3] - views[0].b[1])) < 1e-6 and not views[0].straight)
     if lies:          # a flat plate is seen from above, and its picture lies flat too
         for v in views:
             v.label = {"Front": "Top", "Top": "Back"}.get(v.name, v.name)
         V = _frame(*MAIN["y"])
-    d = V["d"] + V["x"] * 0.9 + V["u"] * 0.7
-    I = _frame(d / np.linalg.norm(d), V["u"] - d * np.dot(V["u"], d) / np.dot(d, d))
-    I = _frame(I["d"], I["u"] / np.linalg.norm(I["u"]))
-    iso = View("", I, *_project(picture if picture is not None else shape, I, fast, hidden=False))
-    arcs, said = {}, set()
-    for v in [] if fast else views:
-        mine = {r: q for r, q in _arcs(shape, v).items() if r not in said}
-        said |= set(mine)
-        arcs[id(v)] = (v, mine)
-    bevels = {}
-    for c in [] if fast else _chamfers(shape):
-        v = next((v for v in views if abs(np.dot(c["axis"], v.V["d"])) < 1e-3), None)
-        if v:
-            P, Q = (c["big"][0] + c["small"][0]) / 2, (c["big"][1] + c["small"][1]) / 2
-            n = np.cross(c["axis"], v.V["d"])
-            bevels.setdefault((id(v), round(c["size"], 2), round(c["angle"])), (v, []))[1].append([(*v.flat(P + n * Q * sg), c["out"]) for sg in (1, -1)])
+    iso = _corner(picture if picture is not None else shape, V, fast, lies or kind == "round" or crowd)
     for v in views:          # a gear's pitch and root circles, where it is seen on its face
         v.rings = [(d_, pen) for d_, pen in rings or [] if abs(v.V["d"][2]) > 0.999]
     T = {v.name.split()[0]: v for v in views}
@@ -1204,7 +1418,9 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     if M.section and right:
         right.off.update(top=17.0, bottom=17.0)
     got, only = {}, paper
-    for paper in [paper] if paper else ["A4", "A3"]:          # A4 when the part stands on it at full size or larger, or as large as on A3
+    for paper in [paper] if paper else ["A4", "A3", "A2"]:          # A4 when the part stands on it at full size or larger, or as large as on A3; A2 when a part has more to say than A3 holds
+        if paper == "A2" and not only and any(q[3] for q in got.values()):
+            break
         W, H = PAPER[paper]
         last = None
         for s in SCALES:
@@ -1283,7 +1499,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
             got[paper] = last
             if last[3] and last[2] >= 1 - 1e-9:
                 break
-    small, large = got.get("A4"), got.get("A3")
+    small, large = got.get("A4"), got.get("A2") or got.get("A3")
     last = small if small and small[3] and (not large or small[2] >= min(1.0, large[2]) - 1e-9 or not large[3]) else large or small
     if last is None:
         raise ValueError(f"no standard scale fits this part on a sheet")
@@ -1312,8 +1528,8 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
         x = right.px + (right.b[2] - right.b[0]) * s / 2
         t, b = right.py - 7.0, right.py + (right.b[3] - right.b[1]) * s + 7.0
         for y in (t, b):
-            arrow(pg, x - 5, y, -1, 0), pg.line("F", [(x, y), (x - 5, y)])
-            pg.text(x - 6.5, y + 1.3, "A", TEXT, "end", bold=True)
+            arrow(pg, x, y, 1, 0), pg.line("F", [(x - 6, y), (x - 1.5, y)])          # the way one looks at it: from the front, which is on the left of this view
+            pg.text(x - 7.5, y + 1.3, "A", TEXT, "end", bold=True)
     for face in [(k, f) for k, f in (gdt or {}).get("datums", {}).items()]:
         v, spots = _on_edge(views, face[1])
         facts["gdt"]["datums"][face[0]] = face[1]
@@ -1358,24 +1574,24 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
             mod = {"MMC": "M", "LMC": "L"}.get(spec.get("modifier"))
             frames.append(("position", [(f"\u00d8{size(spec['position'])}", mod)] + [(q, None) for q in spec.get("datums", [])]))
             facts["gdt"]["frames"].append({"feature": f"{len(g)} holes d={g[0]['d']}", "symbol": "position", "zone": spec["position"], "modifier": spec.get("modifier", "RFS"), "datums": spec.get("datums", []), "size_tol": list(spec.get("size_tol", [0.0, 0.0]))})
-        ok &= Note(text, targets, frames).place(pg, area)
-    for v, r, at in [(v, r, at) for v, q in arcs.values() for r, at in sorted(q.items())]:
+        ok &= Note(text, targets, frames, tag=_hole_tag(v, g)).place(pg, area)
+    for v, r, at, where in [(v, r, [p[:2] for p in at], [p[2] for p in at]) for v, q in arcs.values() for r, at in sorted(q.items())]:
         n = f"{len(at)}\u00d7 " if len(at) > 1 else ""
         targets = []
         for (px, py), (cx, cy) in at:
             x, y = v.at(px, py)
             q = math.hypot(cx - px, cy - py) or 1.0
             targets += [(x, y, (cx - px) / q, -(cy - py) / q), (x, y, -(cx - px) / q, (cy - py) / q)]
-        ok &= Note(f"{n}R{size(r)}", targets).place(pg, area)
+        ok &= Note(f"{n}R{size(r)}", targets, tag={"arcs": SC.tag(v.V["d"], where)}).place(pg, area)
     for (_, h, a), (v, at) in (bevels or {}).items():
         targets = []
-        for pair in at:
+        for pair, _ in at:
             for x, y, out in pair:
                 px, py = v.at(x, y)
                 mx, my = v.at((v.b[0] + v.b[2]) / 2, (v.b[1] + v.b[3]) / 2)
                 ux, uy = np.sign(px - mx) * 0.7071, np.sign(py - my) * 0.7071
                 targets.append((px, py, ux, uy) if out else (px, py, -ux, -uy))
-        ok &= Note(f"{len(at)}\u00d7 {size(h)} \u00d7 {a:g}\u00b0" if len(at) > 1 else f"{size(h)} \u00d7 {a:g}\u00b0", targets).place(pg, area)
+        ok &= Note(f"{len(at)}\u00d7 {size(h)} \u00d7 {a:g}\u00b0" if len(at) > 1 else f"{size(h)} \u00d7 {a:g}\u00b0", targets, tag={"bevels": SC.tag(at[0][1]["axis"], [c["big"][0] for _, c in at])}).place(pg, area)
     for spec in (gdt or {}).get("faces", []):
         sym = "flatness" if "flatness" in spec else "parallelism"
         if sym not in spec:
@@ -1387,19 +1603,23 @@ def _mark(pg, views, M, right, notes, arcs, gdt, s, area, facts, bevels=None):
     return ok
 
 
+FREE = "Curved and slanting faces without a size: make them from the STEP file."
 HOLES_W, HOLES_L = 96.0, 4.9          # the hole table: how wide, and from line to line
 
 
 def _hole_rows(table):
-    """the table's lines: [(letter or "", X, Y, a line of words instead)]"""
+    """the table's lines: [(letter or "", X, Y, a line of words instead, what the words, X and Y speak of)]"""
     out = []
-    for i, (text, _, spots, _) in enumerate(table):
+    for i, (text, _, spots, g, v) in enumerate(table):
+        t0 = _hole_tag(v, g)
         for n, t in enumerate(text):
-            out.append((chr(65 + i) if n == 0 else "", "", "", t))
-        for x, y in spots:
+            out.append((chr(65 + i) if n == 0 else "", "", "", t, ({"note": _id("hole", i), **(t0 if n == 0 else {})}, None, None)))
+        for j, (x, y, xs, ys) in enumerate(spots):
             a, b = _wrap(x, 32.0, 2.8), _wrap(y, 46.0, 2.8)
+            tx, ty = ({"note": _id("row", i, j, w), "row": " ".join(["xyz"[k], *(f"{c * sg + 0.0:.3f}" for c in (v.b[q], *cs))])} for w, q, cs in (("h", 0, xs), ("v", 1, ys)) for k, sg in [v._axis(w)])
             for n in range(max(len(a), len(b))):
-                out.append(("", a[n] if n < len(a) else "", b[n] if n < len(b) else "", ""))
+                keep = lambda q: q if n == 0 else {"note": q["note"]}
+                out.append(("", a[n] if n < len(a) else "", b[n] if n < len(b) else "", "", (None, keep(tx), keep(ty))))
     return out
 
 
@@ -1409,16 +1629,16 @@ def _holes_table(pg, rows, x, y):
     pg.line("F", [(x, y), (x + w, y)])
     pg.text(x + 1.5, y + 4.4, "Holes", 3.3, bold=True), pg.text(x + 14, y + 4.4, "X from corner 0", SMALL, grey=0.35), pg.text(x + 50, y + 4.4, "Y from corner 0", SMALL, grey=0.35)
     y += 6.2
-    for n, (tag, a, b, words) in enumerate(rows):
+    for n, (tag, a, b, words, of) in enumerate(rows):
         if tag:
             y += 1.2 if n else 0.0
             pg.line("f", [(x, y), (x + w, y)])
             pg.text(x + 1.5, y + 3.9, tag, 3.3, bold=True)
         if words:
-            pg.text(x + 14, y + 3.9, words, 3.0)
-        for c, t in ((14, a), (50, b)):
+            pg.text(x + 14, y + 3.9, words, 3.0, tag=of[0])
+        for c, t, q in ((14, a, of[1]), (50, b, of[2])):
             if t:
-                pg.text(x + c, y + 3.8, t, 2.8)
+                pg.text(x + c, y + 3.8, t, 2.8, tag=q)
         y += HOLES_L
     y += 1.2
     pg.line("F", [(x, y), (x + w, y)])
@@ -1428,7 +1648,7 @@ def _holes_table(pg, rows, x, y):
 def _letters(pg, v, s):
     """the letter of its kind beside every hole, and the corner the table measures from"""
     ok = True
-    for i, (_, pts, _, g) in enumerate(v.table):
+    for i, (_, pts, _, g, _) in enumerate(v.table):
         r = max([q[0] for q in g[0]["steps"]] + [g[0]["d"]]) / 2 * s
         last = None
         for p in pts:
@@ -1520,11 +1740,11 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
         h = 5.0 if big else 3.3
         pg.text(x, y + 11.4, _fit(str(text), room, h, big), h, bold=big)
     note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.", "General tolerance ISO 2768-m. No special fit or finish unless a note says so." + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
-            *([meta["note"]] if meta.get("note") else []), *([info] if info else [])]
+            *([FREE] if meta.get("free") else []), *([meta["note"]] if meta.get("note") else []), *([info] if info else [])]
     y = t + 5.0
     for para in note:
         for ln in _wrap(para, col[1] - col[0] - 5, 2.5):
-            pg.text(col[0] + 2.5, y, ln, 2.5)
+            pg.text(col[0] + 2.5, y, ln, 2.5, tag={"free": "1"} if para == FREE and "STEP" in ln else None)
             y += 3.5
         y += 1.0
     pg.low = y - 3.2          # where the last note ends: a part with more to say than this block holds needs the larger sheet
@@ -1571,14 +1791,13 @@ def svg(pg, title, desc=""):
         elif o[0] == "fill":
             L.append('<polygon points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in o[1]) + '"/>')
         else:
-            _, x, y, s, h, anchor, turn, bold, g = o
-            L.append(f'<text x="{x:.2f}" y="{y:.2f}" font-size="{h:g}"' + (f' text-anchor="{anchor}"' if anchor != "start" else "") + (f' transform="rotate(-90 {x:.2f} {y:.2f})"' if turn else "") + (' font-weight="600"' if bold else "") + (f' style="fill:{grey(g)}"' if g else "") + f' textLength="{width(s, h, bold):.2f}" lengthAdjust="spacingAndGlyphs">{_esc(s)}</text>')
+            _, x, y, s, h, anchor, turn, bold, g, tag = o
+            L.append(f'<text x="{x:.2f}" y="{y:.2f}" font-size="{h:g}"' + (f' text-anchor="{anchor}"' if anchor != "start" else "") + (f' transform="rotate(-90 {x:.2f} {y:.2f})"' if turn else "") + (' font-weight="600"' if bold else "") + (f' style="fill:{grey(g)}"' if g else "") + f' textLength="{width(s, h, bold):.2f}" lengthAdjust="spacingAndGlyphs"' + "".join(f' data-{k}="{_esc(v)}"' for k, v in tag.items()) + f">{_esc(s)}</text>")
     return "\n".join(L + ["</svg>"])
 
 
 def pdf(pg, title):
     """the same strokes as a one-page PDF with its type inside; written here, so nothing has to be installed"""
-    import zlib
     k = 72 / 25.4
     n = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") or "0"
     X, Y = (lambda x: n(x * k)), (lambda y: n((pg.h - y) * k))
@@ -1603,7 +1822,7 @@ def pdf(pg, title):
         elif o[0] == "fill":
             C.append("0 g " + f"{X(o[1][0][0])} {Y(o[1][0][1])} m " + " ".join(f"{X(x)} {Y(y)} l" for x, y in o[1][1:]) + " f")
         else:
-            _, x, y, s, h, anchor, turn, bold, g = o
+            _, x, y, s, h, anchor, turn, bold, g, _ = o
             a = {"start": 0.0, "middle": 0.5, "end": 1.0}[anchor] * width(s, h, bold)
             x, y = (x, y + a) if turn else (x - a, y)
             raw = s.encode("cp1252", "replace").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)").decode("cp1252")
@@ -1657,7 +1876,7 @@ def dxf(pg, path, s):
             p = [P(*c) for c in o[1]]
             msp.add_solid([p[0], p[1], p[2], p[2]], dxfattribs={"layer": "DIMENSIONS"})
         elif o[0] == "text":
-            _, x, y, t, h, anchor, turn, _, _ = o
+            _, x, y, t, h, anchor, turn, *_ = o
             msp.add_text(t, dxfattribs={"layer": "TEXT", "height": 0.72 * h * q, "rotation": 90 if turn else 0, "style": "SANS"}).set_placement(P(x, y), align={"start": A.LEFT, "middle": A.CENTER, "end": A.RIGHT}[anchor])
     doc.header["$INSUNITS"] = 4
     doc.saveas(path)
