@@ -20,8 +20,15 @@ FIT_MM = 2e-6          # MY CHOICE: how far a round that is neither straight nor
 SMOOTH = 1e-3          # as in features.select_edges: walls nearer to one surface than this are one
 
 
+CUTS = (.5, .37, .63, .24, .76, .11, .89)          # where a closed run may be cut: shares of its longest edge, and of the whole
+
+
 class NoRoll(ValueError):
     pass
+
+
+class _Cut(NoRoll):
+    """a closed run was cut at a bad place: the next one is tried"""
 
 
 def _xyz(p):
@@ -222,9 +229,9 @@ def _settle(A, B, h, p, t, x):
 
 
 class _Roll:
-    def __init__(self, solid, edges, r):
+    def __init__(self, solid, edges, r, cut=.5):
         from . import features as F
-        self.net, self.r = _Net(solid), r
+        self.net, self.r, self.split = _Net(solid), r, cut
         self.order(edges)
         xs = {self.net.key(x[0].wrapped): x for x in F._edge_sides(solid)}
         turn = set()
@@ -385,8 +392,8 @@ class _Roll:
         return _settle(self.w(ia), self.w(ib), self.out * self.r, p, t, x)
 
     def begin(self, i):
-        """the ball half way along edge i, found from the edge itself"""
-        s = (self.sigma[i] + self.sigma[i + 1]) / 2
+        """the ball half way along edge i (on a closed run: at its cut), found from the edge itself"""
+        s = self.sigma[i] + (self.sigma[i + 1] - self.sigma[i]) * (self.split if self.round else .5)
         p, t, _, q = self.along(s)
         ia, ib = (S.walls[S.of[i]] for S in self.side)
         x, n = [], []
@@ -534,7 +541,7 @@ def _travel(R):
     if R.round:
         a, b, name = out[0], out[-1], object()
         if a is b:          # two halves, so that no face closes on itself
-            m = min(a.rows, key=lambda q: abs(q - (s0 + stop) / 2))
+            m = min(a.rows, key=lambda q: abs(q - s0 - (stop - s0) * R.split))
             b = _Piece(list(a.walls), list(a.k))
             b.rows = {q: z for q, z in a.rows.items() if q >= m}
             a.rows = {q: z for q, z in a.rows.items() if q <= m}
@@ -604,12 +611,10 @@ def _until(R, piece, s, row, way, stop, watch, fin):
                 val[j] = v2
         hits.sort(key=lambda h: h[0] * way)
         if hits:
-            walls = [h for h in hits if watch[h[1]][1] == "wall"]
-            ends = [h for h in hits if watch[h[1]][1] == "end"]
+            kind = {j: "end" if watch[j][1] == "end" or _deeper(R, piece, row, way, watch[j], q, fin) else "wall" for q, j in hits}
+            walls, ends = ([h for h in hits if kind[h[1]] == z] for z in ("wall", "end"))
             first = hits[0]
-            if fin["how"] == "face" and not done and walls and ends and abs(walls[0][0] - ends[0][0]) < TIE and len(walls) == len(ends) == 1:
-                return _step_end(R, piece, row, way, watch[walls[0][1]], watch[ends[0][1]], walls[0][0], fin)
-            if watch[first[1]][1] == "wall" and not done:
+            if kind[first[1]] == "wall" and not done:
                 same = [h for h in walls if abs(h[0] - first[0]) < TIE]
                 q = first[0]
                 z = R.ball(q, *piece.walls, _ahead(piece, q, row, way))
@@ -625,35 +630,33 @@ def _until(R, piece, s, row, way, stop, watch, fin):
                 done[j] = (q, z, watch[j][2].t)
         piece.rows[s2] = row2
         s, row = s2, row2
-        if len(done) == len([w for w in watch if w[1] == "end"]) == 2:
-            a, b = (next(done[j] for j, w in enumerate(watch) if w[0] == k) for k in (0, 1))
-            for q, z, _ in (a, b):
+        if len(done) == 2 and {watch[j][0] for j in done} == {0, 1}:
+            a, b = (next((*done[j], watch[j]) for j in done if watch[j][0] == k) for k in (0, 1))
+            for q, z, _, _ in (a, b):
                 piece.rows[q] = z
             node = {"s": [a[0], b[0]], "how": "face", "faces": fin["faces"], "K": fin["K"], "t": [a[2], b[2]], "rows": [a[1], b[1]], "corner": R.corners[0 if way < 0 else -1]}
+            over = [k for k, w in enumerate((a[3], b[3])) if w[1] == "wall"]
+            if len(over) > 1:
+                raise NoRoll("walls change on both sides while the round runs out")
+            for k in over:
+                w = (a, b)[k][3]
+                node["t"][k] = None
+                node["deeper"] = (k, w[2].edge, (a, b)[k][2], w[3][0], fin["faces"][-1 if k else 0])
             setattr(piece, "lo" if way < 0 else "hi", node)
-            return s, row, [w for w in watch if w[1] == "end"]
+            return s, row, [w for w in watch if w[1] == "end"] or [watch[j] for j in done if watch[j][1] == "end"]
     if fin["how"] == "round":
         return s, row, "round"
     raise NoRoll("the round never meets the face at its end")
 
 
-def _step_end(R, piece, row, way, over, last, q, fin):
-    """the face at the end stands on one side only, and begins just where the other wall is carried on by the next: the round stops against that face made deeper by what the round takes away"""
+def _deeper(R, piece, row, way, w, q, fin):
+    """the face at the end begins just where this wall is carried on by the next one: then the round stops there too, against that face made deeper by what the round takes away"""
+    if fin["how"] != "face" or not w[2].corner.IsSame(R.corners[0 if way < 0 else -1]):
+        return False
+    k = w[0]
+    G, K = fin["faces"][-1 if k else 0], fin["K"][-1 if k else 0]
     z = R.ball(q, *piece.walls, _ahead(piece, q, row, way))
-    for w in (over, last):
-        w[2].side(z[0], z[2 + w[0]])
-    k = over[0]
-    G = fin["faces"][-1 if k else 0]
-    K = fin["K"][-1 if k else 0]
-    c = _Crossing(R, G, K, over[2].corner)
-    if abs(R.w(G).foot(z[2 + k], R.uv(G, K, c.t0))[1]) > 1e-6:
-        raise NoRoll("a wall changes while the round runs out")
-    piece.rows[q] = z
-    t = [None, None]
-    t[last[0]] = last[2].t
-    node = {"s": [q, q], "how": "face", "faces": fin["faces"], "K": fin["K"], "t": t, "rows": [z, z], "corner": over[2].corner, "deeper": (k, over[2].edge, over[2].t, over[3][0], G)}
-    setattr(piece, "lo" if way < 0 else "hi", node)
-    return q, z, [last]
+    return abs(R.w(G).foot(z[2 + k], R.uv(G, K, _Crossing(R, G, K, w[2].corner).t0))[1]) < 1e-6
 
 
 # ------------------------------------------------------------------------------------------------ curves and surfaces through what was found
@@ -1000,47 +1003,85 @@ class _Maker:
         return n
 
     def closed(self, kept, fresh):
-        """[closed wire as edges in order]: each kept wire is a list of edges in order, None where an old edge is gone; the gaps are bridged by the new edges"""
+        """[closed wire as edges in order]: each kept wire is a list of edges in order, None where an old edge is gone; the gaps are bridged by the new edges. A round that runs along a wall's other border joins two wires to one, or parts one in two"""
         X = occ("TopExp").TopExp
         a, b = (lambda e: self.net.key(X.FirstVertex_s(e, True))), (lambda e: self.net.key(X.LastVertex_s(e, True)))
-        fresh, out = list(fresh), []
-
-        def bridge(at, to, hole):
-            """from one corner to the next; with a hole at a seam the way leads once round and back to the same corner"""
-            path = []
-            while at != to or hole and not path and any(a(e) == at for e in fresh):
-                nxt = [e for e in fresh if a(e) == at]
-                if len(nxt) != 1:
-                    raise NoRoll("the outline of a face beside the round does not close")
-                fresh.remove(nxt[0])
-                path.append(nxt[0])
-                at = b(nxt[0])
-            return path
+        fresh, runs, out = list(fresh), [], []
         for ring in kept:
             at = [i for i, e in enumerate(ring) if e is not None]
-            new = []
-            for i, j in zip(at, at[1:] + at[:1]):
-                new += [ring[i], *bridge(b(ring[i]), a(ring[j]), (j - i) % len(ring) != 1)]
-            if not new:
+            torn = [(j - i) % len(ring) != 1 % len(ring) or b(ring[i]) != a(ring[j]) for i, j in zip(at, at[1:] + at[:1])]
+            if not at:
                 continue
-            out.append(new)
-        while fresh:
-            e = fresh.pop(0)
-            out.append([e, *bridge(b(e), a(e), False)])
+            if True not in torn:
+                out.append([ring[i] for i in at])
+                continue
+            k = torn.index(True) + 1
+            run = []
+            for i, t in zip(at[k:] + at[:k], torn[k:] + torn[:k]):
+                run.append(ring[i])
+                if t:
+                    runs.append(run)
+                    run = []
+        while runs or fresh:
+            loop = list(runs.pop(0)) if runs else [fresh.pop(0)]
+            new = False
+            to = a(loop[0])
+            while True:
+                at = b(loop[-1])
+                nxt = [e for e in fresh if a(e) == at]
+                if at == to and (new or not nxt):
+                    break
+                if len(nxt) == 1:
+                    fresh.remove(nxt[0])
+                    loop.append(nxt[0])
+                    new = True
+                    continue
+                on = [r for r in runs if a(r[0]) == at]
+                if nxt or len(on) != 1:
+                    raise NoRoll("the outline of a face beside the round does not close")
+                runs.remove(on[0])
+                loop += on[0]
+                new = False
+            out.append(loop)
         return out
 
-    def outline(self, face, kept, fresh, hints):
-        """a face on the surface of `face` (turned forward): its old wires with the new edges put in"""
+    def outline(self, face, kept, fresh, hints, whole=()):
+        """[faces on the surface of `face` (bare, turned forward)]: the old wires with the new edges put in, and those the round leaves as they are; more than one face where the round cuts the wall in parts"""
         for e in fresh:
             self.pcurve(e, face, hints.get(self.net.key(e)))
+        wires = []
         for ring in self.closed(kept, fresh):
             w = occ("TopoDS").TopoDS_Wire()
             self.B.MakeWire(w)
             for e in ring:
                 self.B.Add(w, e)
             w.Closed(True)
-            self.B.Add(face, w)
-        return face
+            wires.append(w)
+        wires += whole
+        out = [(w, self.only(face, [w])) for w in wires] if kept and len(wires) > 1 else []
+        OUT = occ("TopAbs").TopAbs_State.TopAbs_OUT
+        cls = [occ("BRepTopAdaptor").BRepTopAdaptor_FClass2d(f, 1e-7) for _, f in out]
+        outer = [i for i, c in enumerate(cls) if c.PerformInfinitePoint() == OUT]
+        if len(outer) < 2:
+            return [self.only(face, wires)]
+        parts = {i: [wires[i]] for i in outer}
+        for i, w in enumerate(wires):
+            if i not in parts:
+                e = next(_edges(w))
+                c = occ("BRepAdaptor").BRepAdaptor_Curve2d(self.net.as_edge(e), face)
+                q = c.Value((c.FirstParameter() + c.LastParameter()) / 2)
+                home = [j for j in outer if cls[j].Perform(q) != OUT]
+                if len(home) != 1:
+                    raise NoRoll("a hole in a wall the round cuts in parts belongs to none of them")
+                parts[home[0]].append(w)
+        return [self.only(face, ws) for ws in parts.values()]
+
+    def only(self, face, wires):
+        new = face.EmptyCopied()
+        new = (getattr(occ("TopoDS").TopoDS, "Face_s", None) or occ("TopoDS").TopoDS.Face)(new)
+        for w in wires:
+            self.B.Add(new, w)
+        return new
 
     def pcurve(self, e, face, hint):
         """the edge's line in the face's own (u, v), on the turn of a round surface where hint (a point in u, v half way along) lies"""
@@ -1082,16 +1123,21 @@ class _Maker:
 def roll(solid, edges, r):
     """(new solid, {"volume": change of volume the ball's path asks for, "faces": how many}); NoRoll says why not"""
     try:
-        return _roll(solid, edges, float(r))
+        for cut in CUTS:
+            try:
+                return _roll(solid, edges, float(r), cut)
+            except _Cut as e:
+                why = e
+        raise why
     except NoRoll:
         raise
     except Exception as e:          # whatever the kernel throws while the faces are put together
         raise NoRoll(f"{type(e).__name__}: {str(e)[:80]}")
 
 
-def _roll(solid, edges, r):
+def _roll(solid, edges, r, cut=.5):
     from build123d import Solid
-    R = _Roll(solid, edges, r)
+    R = _Roll(solid, edges, r, cut)
     T = occ("TopAbs").TopAbs_Orientation
     FWD, REV = T.TopAbs_FORWARD, T.TopAbs_REVERSED
     pieces = _travel(R)
@@ -1191,7 +1237,7 @@ def _roll(solid, edges, r):
         walk = [(e, not along) for e, along in touch[0]] + touch[1] + [(e, True) for e in a[2]] + [(e, False) for e in b[2]]
         rows = [net.as_edge(e.Oriented(FWD if f != turned else REV)) for e, f in walk]
         uv = occ("ShapeAnalysis").ShapeAnalysis_Surface(surf).ValueOfUV(_pnt(C[mid] + r * e1[mid]), 1e-7)
-        M.outline(face, [], rows, {net.key(e): (uv.X(), uv.Y()) for e, _ in walk})
+        face = M.outline(face, [], rows, {net.key(e): (uv.X(), uv.Y()) for e, _ in walk})[0]
         new_faces.append(face.Oriented(REV if turned else FWD))
         vol += _sliver(R, q, S, C)
     gone |= M.whole
@@ -1230,10 +1276,8 @@ def _roll(solid, edges, r):
             hints[net.key(e)] = uv
         if not keep and not fresh and not any(e is not None for w in kept for e in w):
             continue          # the round has taken all of it
-        for w, _ in keep:
-            M.B.Add(new, w)
-        M.outline(new, kept, fresh, hints)
-        M.B.Add(shell, new.Oriented(f.Orientation()))
+        for part in M.outline(new, kept, fresh, hints, [w for w, _ in keep]):
+            M.B.Add(shell, part.Oriented(f.Orientation()))
     for f in new_faces:
         M.B.Add(shell, f)
     shell.Closed(True)
@@ -1284,12 +1328,15 @@ def _shared(R, piece, k, s0, s1, gone):
             continue
         c = _Curve(uses[0][1])
         P = [c.at(c.a + (c.b - c.a) * q)[0] for q in (0, .5, 1, .25, .75)]
-        if any((p < lo).any() or (p > hi).any() for p in P):
+        if all((p < lo).any() or (p > hi).any() for p in P):
             continue
         S = [station(p) for p in P]
-        if min(S) < s0 - 1e-6 or max(S) > s1 + 1e-6:
+        over = min(S) < s0 - 1e-6 or max(S) > s1 + 1e-6
+        if over and not any("name" in n or n.get("cross") == [] for n in (piece.lo, piece.hi)) or min(S) > s1 - 1e-6 or max(S) < s0 + 1e-6:
             continue
         if all(float(np.linalg.norm(R.ball(s, *piece.walls, _ahead(piece, s, piece.rows[min(piece.rows, key=lambda y: abs(y - s))], 1))[2 + k] - p)) < 1e-6 for s, p in zip(S, P)):
+            if over:
+                raise _Cut("the run is cut beside an edge that the line of touch follows")
             out.append((min(S[0], S[2]), max(S[0], S[2]), R.net.as_edge(e).Oriented(occ("TopAbs").TopAbs_Orientation.TopAbs_FORWARD), S[0] < S[2]))
     return sorted(((a, b, R.net.as_edge(e), w) for a, b, e, w in out), key=lambda q: q[0])
 
