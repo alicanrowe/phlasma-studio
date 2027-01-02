@@ -231,7 +231,7 @@ def steps(spec, cand, q, got, sc):
         L.append((f"Drill {_n(len(g), 'hole')} {_mm(d)} mm, {how}, and tap {'it' if len(g) == 1 else 'them'} {t}." if proc != "fdm" else f"Run an {t} tap through the {_n(len(g), 'hole')} marked {t}, slowly.") + ("" if through or proc == "fdm" else " The tap stops a little above the bottom of the hole."))
     L.append("Take off the supports and the brim, and clean the holes out with a drill turned by hand." if proc == "fdm" else "Round the edges lightly and smooth it with sandpaper, along the grain." if got.get("shape") == "board" else f"Take {EDGE:g} mm off every sharp edge with a file or a deburring tool" + (", inside the holes too." if q["stacks"] else "."))
     if sc and sc[0]["wall"] and not sc[0]["tapped"]:
-        L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and fix it with every screw. {sc[0]['on'][:1].upper() + sc[0]['on'][1:]} and its fixings are not checked.")
+        L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and screw it on with every screw. {sc[0]['on'][:1].upper() + sc[0]['on'][1:]} and its fixings are not checked.")
     if got.get("shape") == "board":
         L.append(timber.season(spec, got["wide"]))
     return L

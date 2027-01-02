@@ -222,7 +222,9 @@ def report(root):
         rec = {**_obj(os.path.join(out, "seal", "sealed_record.json")), **unsealed(v)} if v.get("verb") == "make" else _obj(os.path.join(out, "verify", "seal", "sealed_record.json")) or unsealed(v)
         found = _read(os.path.join(out, "verify", "verify", "verification.json"), None)
         found = found if isinstance(found, list) else found.get("findings") if isinstance(found, dict) else None
-        return R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), unchecked=v.get("unchecked"), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))
+        page = R.to_html(rec, found or None, run=out, rows=v["checks"], about=(v.get("title"), v.get("request")), shot=runs.thumb(root), lines=_text(os.path.join(root, "view", "lines.svg")), unchecked=v.get("unchecked"), uncovered=v.get("uncovered") or (v.get("record") or {}).get("limits"))
+        bits = re.split(r"(<style.*?</style>|<script.*?</script>|<[^>]*>)", page, flags=re.S)          # an apostrophe is printed curly; what is inside a tag is left alone
+        return "".join(x if k % 2 else re.sub(r"(?<=[A-Za-z])(?:'|&#x27;|&#39;)(?=[a-z\s.,;:)]|$)", "\u2019", x) for k, x in enumerate(bits))
     except (ImportError, KeyError, TypeError, ValueError, OSError, AttributeError) as e:
         import sys
         print(f"report of {os.path.basename(root)}: {e!r}", file=sys.stderr, flush=True)

@@ -315,7 +315,7 @@ def _lists(req, W, p, mat):
             todo.append(f"Cut the matching key seat in the {tag}'s {w['shaft_mm']:g} mm shaft, and keep the {tag} from sliding along it.")
         else:
             todo.append(f"The {tag} is one piece with its {w['shaft_mm']:g} mm shaft, because a bore would leave too little metal under the teeth. Turn the shaft's ends to suit your bearings.")
-    return buy, [*todo, f"Set the two shafts {(p['d1'] + p['d2']) / 2:g} mm apart. The teeth are cut {GP.BACKLASH / 2 * p['m']:.3g} mm thin on each gear, so the pair then has {GP.BACKLASH * p['m']:.3g} mm of play; check it with a feeler gauge before you fix the bearings.", "Check the shafts for bending once you know where the bearings go."]
+    return buy, [*todo, f"Set the two shafts {(p['d1'] + p['d2']) / 2:g} mm apart. The teeth are cut {GP.BACKLASH / 2 * p['m']:.3g} mm thin on each gear, so the pair then has {GP.BACKLASH * p['m']:.3g} mm of play; check it with a feeler gauge before you fasten the bearings.", "Check the shafts for bending once you know where the bearings go."]
 
 
 def spur_gear(job, out, log, **opts):
