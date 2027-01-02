@@ -10025,6 +10025,24 @@
   "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
   "commit": "aa9f5292"
  },
+ "verdict6b/bend-thin": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "cb11e95c"
+ },
+ "verdict6b/bend-wide": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "ok ",
+  "commit": "cb11e95c"
+ },
  "verdict6b/conflict-chain": {
   "area": "part_check",
   "truth": "good",
@@ -10204,6 +10222,24 @@
   "result": "correct",
   "detail": "ok ",
   "commit": "99851dfc"
+ },
+ "verdict6b/seam-thin": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "cb11e95c"
+ },
+ "verdict6b/seam-wide": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "ok ",
+  "commit": "cb11e95c"
  },
  "verdict6b/shape-a-little": {
   "area": "part_check",
