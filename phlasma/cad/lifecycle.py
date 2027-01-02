@@ -298,7 +298,7 @@ def section_props(mesh, axis, at_mm):
 
 def section_check(spec, mech, names):
     """axial plus bending stress on a part's section against yield: sigma = F/A + M c / I, n = Sy / sigma.
-    spec: {name, part, axis, at, load_n, arm_mm (distance from the section centroid to the load line, in the section's u direction), bend_about: "u"|"v", material, required_n}
+    spec: {name, part, axis, at, load_n, arm_mm (distance from the section centroid to the load line, in the section's u direction), bend_about: "u"|"v", or the name of that axis: on a section across x, u is y and v is z; default u, material, required_n}
     A negative load_n is compression: the part is then also a column, as long as it is along `axis`, and the lower of the yield factor and the Euler factor pi^2 E I / (K L)^2 / |F| counts.
     K is "column_k", 2 (one end free) unless given. Numbers may be expressions of the design names."""
     from .design import _num
@@ -310,8 +310,11 @@ def section_check(spec, mech, names):
     arm = _num(spec["arm_mm"], names)
     M = F * arm
     # bending moment M acts in the plane of the C: the section is stressed about the axis with the larger fibre distance across the arm (v for loads along u)
-    I = sp["Iu_mm4"] if spec.get("bend_about", "u") == "u" else sp["Iv_mm4"]
-    c = sp["c_v_max_mm"] if spec.get("bend_about", "u") == "u" else sp["c_u_max_mm"]
+    u, v = (x for x in "xyz" if x != spec["axis"])
+    about = {"u": "u", "v": "v", u: "u", v: "v"}.get(spec.get("bend_about", "u"))
+    if about is None:             # any other word used to be read as v, the strong way of a flat bar lying down
+        raise BadJob(f"section '{spec.get('name', '?')}': bend_about {spec['bend_about']!r}: a section cut across {spec['axis']} bends about {u} (also called u) or {v} (also called v)")
+    I, c = (sp["Iu_mm4"], sp["c_v_max_mm"]) if about == "u" else (sp["Iv_mm4"], sp["c_u_max_mm"])
     if not (math.isfinite(F) and math.isfinite(arm)) or F == 0:
         raise BadJob(f"section '{spec.get('name', '?')}': load_n is {F}, so there is nothing to check")
     sig = (abs(F) / sp["area_mm2"] if spec.get("axial", True) else 0.0) + abs(M) * c / I            # the fibre where the two add up: there always is one, whatever the signs
@@ -333,7 +336,7 @@ def section_check(spec, mech, names):
         n = min(n, ne)
     return {"name": spec["name"], "stress_mpa": sig, "yield_mpa": mat["sy"], "safety_factor": n, "required": _factor(spec, "required_n", 2.0), "pass": bool(n >= _factor(spec, "required_n", 2.0)),
             "section": sp, "moment_nmm": M, "material": spec["material"], "material_source": mat["source"],
-            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma" + column}
+            "what": f"sigma = F/A + M c/I on the {spec['part']} section {spec['axis']} = {at:.2f} mm (A {sp['area_mm2']:.1f} mm2, bent about {u if about == 'u' else v}, I {I:.0f} mm4, c {c:.2f} mm); n = Sy/sigma" + column}
 
 
 def eval_formulas(specs, names):

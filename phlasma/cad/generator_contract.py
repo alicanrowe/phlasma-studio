@@ -31,15 +31,29 @@ GRIDS = {
 
 
 
-def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions=(), known=()):
+def only_keys(verb, job, known):
+    """refuse a top-level key nothing reads: a misspelt "requirements" used to switch the check off without a word. Keys that start with '_' (and note, title, *_source ...) are comments."""
+    import difflib
+    from .verify import _comment
+    for k in sorted(job):
+        if k not in known and not _comment(k):
+            near = difflib.get_close_matches(k, sorted(known), 1, 0.5)
+            raise BadJob(f"{verb}: nothing here reads {k!r}" + (f"; did you mean {near[0]!r}?" if near else "") + f" Known: {', '.join(sorted(known))}. Start a comment key with '_'")
+
+
+def check_requirements(verb, req, positive=(), zero_ok=(), factors=(), fractions=(), known=(), ranges=()):
     """every generator's first step: numbers it divides by or sizes from are finite and above zero (`zero_ok`: or zero), safety factors are at least 1, fractions are in (0, 1].
     A negative torque or pressure used to pick the smallest part in the table and call it verified. Keys that are absent are skipped.
     `known` lists the other keys the verb reads. A requirement nothing reads is refused by name: a spring asked for max_free_length_mm came back "verified" at twice that length."""
     from .verify import _comment
-    every = {"name", *positive, *zero_ok, *factors, *fractions, *known}
+    every = {"name", *positive, *zero_ok, *factors, *fractions, *known, *ranges}
     odd = sorted(k for k in req if k not in every and not _comment(k))
     if odd:
         raise BadJob(f"{verb}: nothing here reads {', '.join(map(repr, odd))}, so that requirement would not be met or checked; known: {', '.join(sorted(every))}. Start a comment key with '_'")
+    for k in ranges:
+        v = req.get(k, [1, 1])
+        if not (isinstance(v, (list, tuple)) and len(v) == 2 and all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in v) and v[0] <= v[1]):
+            raise BadJob(f"{verb}: {k} is a range [low, high] of two numbers above zero, got {v!r}")
     from . import materials as MAT
     for k in req:
         if k.endswith("material") and req[k] not in MAT.MATERIALS:
