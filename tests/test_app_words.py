@@ -196,7 +196,7 @@ def test_dressing_twice_changes_nothing_and_the_server_dresses(tmp_path, monkeyp
     one = json.dumps(W.dress(json.loads(json.dumps(v)), root), sort_keys=True)
     assert json.dumps(W.dress(json.loads(one), root), sort_keys=True) == one
     d = json.loads(one)
-    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "Back of the frame holds the load: no, only 0.41\u00d7 what's needed (a margin of 0.81, where 2 is asked for)."
+    assert d["checks"][0]["inputs"] == ["a_mm", "t_mm", "force_n", "throat_mm", "frame_material"] and d["failure"]["cause"]["key"] == "a_mm" and d["failure"]["reason"] == "It bends for good the first time it is tightened: 0.41\u00d7 what's needed."
     assert server.words is W
 
 
@@ -371,3 +371,63 @@ def test_sentences_about_a_part_read_in_inches():
     u = units.Units({"size_x": "in"}, [{"key": "size_x", "unit": "mm"}])
     assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.004 in"
     assert units.say("at least 120.65 \u00d7 76.2 mm", u) == "at least 4 3/4 \u00d7 3 in"
+
+
+# ---- what a check compares (round ten)
+def _bare_check(name, value, limit, op=">=", unit="x", **kw):
+    return {"id": name, "name": name, "question": "", "status": "pass" if (value >= limit if op == ">=" else value <= limit) else "fail", "value": value, "limit": limit, "op": op, "unit": unit, "margin": None, "yes_no": False, "method": "", "source": "", "assumes": "", "inputs": [], **kw}
+
+
+def test_a_motor_is_judged_by_how_much_warmer_than_the_room_it_gets():
+    c = _bare_check("X motor stays cool enough", 107.0, 130.0, "<=", "\u00b0C", method="copper loss 9.10 W (2 phases x I^2 x R, R +10 %) over the motor's outer area at h = 10 W/m2K: +72 K on 35 C; limit is the winding's insulation class (x)")
+    W.restate(c)
+    assert (c["value"], c["limit"]) == (72.0, 95.0) and c["recorded"]["value"] == 107.0
+    assert abs(W.room(c) - 95 / 72) < 1e-9          # by hand: (130 - 35) / (107 - 35) = 1.32, not 130 / 107 = 1.21
+    W.restate(c)          # a view is dressed again each time it is read
+    assert c["value"] == 72.0
+
+
+def test_a_clamp_that_stays_bent_has_no_figure_for_repeated_use():
+    v = {"verb": "clamp", "checks": [_bare_check("Inside corners hold the load", 0.5, 2.0), _bare_check("Frame survives repeated use", 0.04, 1.0)]}
+    for c in v["checks"]:
+        c["short"] = W.short(c)
+    worst = W.bent(v)
+    tired = v["checks"][1]
+    assert worst["short"] == "0.25\u00d7 what's needed" and tired["yes_no"] and tired["status"] == "fail" and "first time" in tired["reason"]
+    assert [c["name"] for c in W.rank(v["checks"])][0] == "Inside corners hold the load"
+    v = {"verb": "clamp", "checks": [_bare_check("Inside corners hold the load", 1.4, 2.0), _bare_check("Frame survives repeated use", 0.7, 1.0)]}          # too weak for the margin, but it springs back: its wear does mean something
+    assert W.bent(v) is None and not v["checks"][1]["yes_no"]
+
+
+def test_a_margin_inside_the_figures_own_error_is_too_close_to_call():
+    c, back = _bare_check("Holds the load", 2.06, 2.0), _bare_check("Strength figure is good enough to go by", 7.8, 10.0, "<=", "%", back=True)
+    for q in (c, back):
+        q["short"] = W.short(q)
+    got = W.closest([c, back])
+    assert got["unsure"] and got["text"] == "Too close to call: how well it holds the load, 1.03\u00d7 what's needed, and that figure is only good to about 8%."
+    c.update(value=2.3)
+    c["short"] = W.short(c)
+    assert not W.closest([c, back]).get("unsure")
+
+
+def test_the_clamps_screw_says_how_its_ends_are_held():
+    from phlasma.app import working
+    from phlasma.cad import clamp
+    from phlasma.cad.materials import MATERIALS
+    m = MATERIALS["8.8_steel"]
+    _, man, *_ = clamp.build_jobs({"opening_mm": 80, "throat_mm": 60, "force_n": 2000, "hand_torque_nm": 5}, clamp.screw_for({"opening_mm": 80, "force_n": 2000, "hand_torque_nm": 5}))
+    row = next(f for f in man["stages"]["formulas"] if f["name"].startswith("screw does not bow"))
+    s = working.say("Screw stays straight", row["source"], "", "")["method"]
+    # by hand: M8, d3 = 8 - 1.2269 x 1.25 = 6.466 mm, 87 mm long, pi^3 E d3^4 / (64 L^2) / 4 = 5793 N over the hand's 5000 / (0.2 x 8) = 3125 N
+    d3 = 8 - 1.2269 * 1.25
+    loose = 3.141592653589793 ** 3 * m["E"] * 1000 * d3 ** 4 / (64 * 87 ** 2) / 4 / 3125
+    assert abs(loose - 1.85) < 0.01 and "held from moving sideways" in s and "1.85" in s
+    assert "87 mm" in working.say("Screw stays straight", row["source"].replace("free to slide sideways", "x"), "", "")["method"]          # a run saved before
+
+
+def test_gear_torque_is_on_the_small_gear_unless_the_large_one_is_named():
+    from phlasma.app import parse
+    at = lambda t: parse.parse(t)
+    assert at("A 3 to 1 gear pair for 5 N m at 600 rpm")["job"]["torque_nm"] == 5
+    got = at("A 3 to 1 gear pair for 15 N m on the large gear at 600 rpm")
+    assert got["job"]["torque_nm"] == 5 and "on the large gear" in next(a["why"] for a in got["assumed"] if a["key"] == "torque_nm")

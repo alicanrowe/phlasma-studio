@@ -363,3 +363,13 @@ def test_the_load_arrow_says_the_unit_that_was_asked_for():
         return s["loads"][0]["label"]
     assert said("N", "kg", 196.133, 196.133) == "20 kg" and said("kg", None, 20, 196.133) == "20 kg"
     assert said("N", None, 300, 300) == "300 N" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words
+
+
+def test_a_check_with_nothing_to_look_at_is_left_out_and_an_open_hole_gets_no_fit():
+    from phlasma.app import make_view
+    row = lambda said: {"name": "make (inside corners)", "value": 10.0, "limit": 1.0, "op": ">=", "unit": "x need", "ok": True, "margin": 10.0, "method": said, "source": "rule"}
+    assert make_view._free(row("cnc: 0 corners only an upright cutter can reach")) and make_view._free(row("0 corners")) and not make_view._free(row("cnc: 4 corners only an upright cutter can reach")) and not make_view._free(row("cnc: 10 corners"))
+    from phlasma.request.parse import parse
+    hole = lambda t: next(i for i in parse(t)["job"]["spec"]["interfaces"] if i["kind"] == "bore")
+    plate = "A flat aluminium plate 120 by 80 mm, 6 mm thick, with four M5 holes 10 mm in from the corners and a 30 mm hole in the middle"
+    assert hole(plate)["fit"] == "plain"

@@ -30,7 +30,7 @@ WHAT = {"wall_thickness": "Wall thickness", "plate_thickness": "Plate thickness"
 LIMIT = {"max_deflection_mm": ("Most it may bend", "mm"), "min_safety_factor": ("Safety margin", "x"), "max_mass_g": ("Most it may weigh", "g"), "min_wall_mm": ("Thinnest wall allowed", "mm")}
 PARAM = {"t": "Thickness", "t_fixed": "Thickness at the mounting", "t_load": "Arm thickness", "t_rib": "Rib thickness", "t_base": "Base thickness", "t_seat": "Seat thickness", "wall_u": "Wall thickness", "wall_v": "End wall thickness", "floor": "Floor thickness", "rib": "Rib thickness", "rim": "Rim width",
          "ring": "Ring thickness", "tube": "Tube wall", "web": "Web thickness", "L": "Length", "OD": "Outside diameter", "W": "Length", "H": "Width", "b": "Width", "t_wall": "Back thickness", "t_shelf": "Shelf thickness"}
-ALSO = {"e_fixed": "Extra height of the back leg", "wide": "Width", "r": "Inside corner radius", "length": "Length", "depth": "Depth"}          # sizes the search chooses that another dimension already shows
+ALSO = {"e_fixed": "Extra height of the back leg", "e_width": "Extra width", "bend": "Inside radius of the bend", "wide": "Width", "r": "Inside corner radius", "length": "Length", "depth": "Depth"}          # sizes the search chooses that another dimension already shows
 HOLD = "hold_"          # a job key for a size the search chose: hold_t = [6, 6] keeps the parameter t at 6
 OWN = ("text", "spec", "facts", "try")
 LIPS = ("lip_height", "hook_depth", "lip", "hook_height")          # request/synth/peg.py and angle.py

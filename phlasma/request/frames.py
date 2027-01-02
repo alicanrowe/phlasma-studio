@@ -272,7 +272,8 @@ class Frame:
 
     def bore(self, f, iid, role, normal, at, fit=None, **extra):
         f.used = True
-        want = f.get("fit") or fit or ("plain" if f.get("own") and f["what"] in ("hole", "bore", "id") else "clearance")
+        bare = f.get("own") and f["what"] in ("hole", "bore", "id") and not f.get("clears") and not f.get("pass_")          # "a 30 mm hole": the hole's own size and nothing about what goes in it, so no fit is made up
+        want = f.get("fit") or ("plain" if bare else fit or "clearance")
         if not f.get("fit") and want in ("clearance", "H7") and f["what"] != "hole":
             self.p.assume(f"interfaces.{iid}.fit", want, f"fit not stated for the {f['what']}: {want}, MY CHOICE")
         if f.get("blind") or f.get("depth"):

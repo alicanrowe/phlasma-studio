@@ -38,7 +38,7 @@ export class Proof {
     const thumb = rest.filter((x) => rule(x) && x.r < 1.1), bad = rest.filter((x) => !pass(x)), asked = rest.filter((x) => pass(x) && match(x.c) && !x.c.back), ok = rest.filter((x) => pass(x) && (!match(x.c) || x.c.back) && !thumb.includes(x)), own = rule;
     const cause = view.failure?.cause, mine = cause ? rows.filter((x) => x.c.status === 'fail' && (cause.keys || [cause.key]).some((k) => (x.c.inputs || []).includes(k))) : [], one = mine.length > 2 ? new Set(mine) : new Set();
     if (one.size) { // one cause is one line, with everything it breaks inside
-      const top = mine.reduce((a, x) => ((x.r ?? 9) < (a.r ?? 9) ? x : a)), d = h('details', { class: 'cause check fail', open: this.causeOpen, ontoggle: () => { this.causeOpen = d.open; } }, h('summary', { class: 'check-head' }, h('span', { class: 'check-name' }, mark('fail'), h('span', { text: `${blame(cause)}: ${mine.length} checks` })), h('span', { class: 'check-fig' }, h('small', { text: 'the worst' }), h('b', { text: figure(top.c) })),
+      const top = (mine.filter((x) => !x.c.yes_no).length ? mine.filter((x) => !x.c.yes_no) : mine).reduce((a, x) => ((x.r ?? 9) < (a.r ?? 9) ? x : a)), d = h('details', { class: 'cause check fail', open: this.causeOpen, ontoggle: () => { this.causeOpen = d.open; } }, h('summary', { class: 'check-head' }, h('span', { class: 'check-name' }, mark('fail'), h('span', { text: `${blame(cause)}: ${mine.length} checks` })), h('span', { class: 'check-fig' }, h('small', { text: 'the worst' }), h('b', { text: figure(top.c) })),
         h('span', { class: 'track', 'aria-hidden': 'true' }, h('span', { class: 'bar', style: { '--to': at(top.r), '--from': at(top.r) } }), h('span', { class: 'gap', style: { left: `${at(top.r) * 100}%`, width: `${Math.max(0, LINE - at(top.r)) * 100}%` } }))), h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, mine.map((x) => this.row(x, before.get(x.c.name)))));
       kids.push(scale(), h('div', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, d));
     }
@@ -93,6 +93,8 @@ const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']
 export function summary(view) {
   const m = tightest(view), c = view.failure?.cause; if (!m) return '';
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
+  if (view.closest?.unsure && m.c.status !== 'fail') return regroup(view.closest.text);
+  if (view.failure?.bends) return [c ? regroup(c.text) : '', regroup(view.failure.bends)].filter(Boolean).join(' ');
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';

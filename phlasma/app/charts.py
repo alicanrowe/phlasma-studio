@@ -188,11 +188,17 @@ def _heat(id_, title, r, row, spare_):
                  f"Held on without a break, in still air at {room:g} \u00b0C. Turning force is not what limits it: there is {spare_:.0f}\u00d7 what's needed.")
 
 
+def _cool(row):
+    """how many times over its rise a motor may warm up: degrees over the room, as the check is shown"""
+    room = float(re.search(r" K on (-?[\d.]+) C", row["what"])[1])
+    return (row["limit"] - room) / max(row["value"] - room, 1e-9)
+
+
 def stage(job, out, s):
     from ..cad import vendor as V
     res, drives = [], _read(os.path.join(out, "verify", "work", "drives.json"), [])
     hot = {r["name"][:1]: r for r in _read(os.path.join(out, "verify", "work", "thermal.json"), []) if "motor winding" in r["name"]}
-    close = [(r, hot[r["name"][:1]]) for r in drives if r["name"][:1] in hot and hot[r["name"][:1]]["limit"] / hot[r["name"][:1]]["value"] < r["margin"] / r["required_margin"]]          # heat is nearer its limit than torque: that is the one to draw
+    close = [(r, hot[r["name"][:1]]) for r in drives if r["name"][:1] in hot and _cool(hot[r["name"][:1]]) < r["margin"] / r["required_margin"]]          # heat is nearer its limit than torque: that is the one to draw
     if len(close) == 2 and len({(r["motor"], r["run_current_a"], h["value"]) for r, h in close}) == 1:
         return [_heat("heat", "How hot the motors get", *close[0], min(r["margin"] / r["required_margin"] for r, _ in close))]          # two alike motors at the same current: one chart
     for r in drives:

@@ -1,4 +1,6 @@
 """A plate with something standing out of it: a peg or a post square to the plate, or a narrow arm whose working face is square to the plate (a hook when something just hangs on it)."""
+import re
+
 from ._build import arm_end, AX, CLR, MILL_R, K, MAX, MIN, N, No, Part, S, THICK, family, faces, process_ok, stated_feature, thick, UP
 
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}
@@ -23,6 +25,7 @@ def _split(p, spec):
     if not load:
         raise No("nothing stands out of the plate")
     return first, base, load
+BRACKET = 1.25        # a request for a bracket is answered with a plain L unless an arm with a lip saves a fifth of its weight: it is cut out of a block, and it is not what the word means. OUR CHOICE
 
 
 def _variants(spec):
@@ -133,6 +136,8 @@ def _post(p, spec, ribs):
 
 
 def _arm(p, spec):
+    if spec.get("process") in ("cnc", None) and re.search(r"\bbrackets?\b", str(spec.get("text") or ""), re.I) and not re.search(r"\b(?:hooks?|pegs?|arms?|hang\w*)\b", str(spec.get("text") or ""), re.I):
+        p.effort = BRACKET
     first, base, load = _split(p, spec)
     lead = load[0]
     a, b = first.k, lead.k          # along the arm; square to its working face

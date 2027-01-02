@@ -66,8 +66,7 @@ def test_cures_try_our_own_guesses_first_and_less_load_last():
 
     class T:
         seen = {"a": {"rows": [row], "mass_g": 1.0, "params": {}}}
-        asked = 1.12
-        need = staticmethod(lambda name: 1.12)
+        asked, corner, floors = 1.12, 1.12, {}
     moves, _ = run._moves(s, [T()])
     names = [m[0] for m in moves]
     assert names[0] == "interfaces.0.dy" and names[-1] == "loads.0.force_n" and {"interfaces.0.count", "interfaces.0.wood_screw", "size_mm.y"} <= set(names)

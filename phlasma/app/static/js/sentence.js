@@ -63,6 +63,7 @@ export class Sentence {
     this.boxes.clear();
     // a quantity keeps the punctuation that follows it, so a comma never starts a line
     const lay = (toks) => toks.flatMap((t, n) => {
+      if (t.place) return [h('span', { class: `q place${this.by.get(t.of)?.placed ? '' : ' soft'}`, text: t.place, onclick: () => this.focus(t.of) }), n === toks.length - 1 ? '.' : '']; // where a quantity acts: dashed until somebody said so
       if (t.feel) return [h('span', { class: 'feel', data: { feel: t.feel } }), n === toks.length - 1 ? '.' : ''];
       if (t.key) { const p = /^[,.]/.exec(toks[n + 1]?.text || ''); return this.token(this.by.get(t.key), p?.[0] || (n === toks.length - 1 ? '.' : '')); }
       return (toks[n - 1]?.key ? t.text.replace(/^[,.]/, '') : t.text) + (n === toks.length - 1 ? '.' : '');
