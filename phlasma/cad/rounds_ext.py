@@ -8,6 +8,7 @@ All are tried at once. When the kernel refuses, the list is halved, the refused 
 cannot be done is never dropped quietly: the feature fails and lists them, or, with "allow_left", it is made without them and they stand in the history row under `left` with their position and length.
 The result is measured, not believed (and a radius larger than a wall beside the edge curves is refused): a ball of radius r in a corner of angle q leaves the old edge r / sin(q / 2) - r outside the new surface, and an excepted edge must still lie on it."""
 import math
+import time
 
 import numpy as np
 
@@ -61,7 +62,7 @@ class Rounder:
     and the order that leaves the least length wins."""
 
     def __init__(self, solid, r, kind, spared=()):
-        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died, self.tight, self.by_ball, self.why = solid, r, kind, list(spared), len(solid.solids()), 0, [], [], [], {}
+        self.solid, self.r, self.kind, self.spared, self.n, self.calls, self.died, self.tight, self.by_ball, self.why, self.rolls, self.longest, self.hung = solid, r, kind, list(spared), len(solid.solids()), 0, [], [], [], {}, 0, 0.0, False
 
     def cut(self, body, xs, before=()):
         """body with these edges (of that very body) rounded, or None; before: edges rounded earlier, which must keep their round"""
@@ -86,7 +87,11 @@ class Rounder:
             if bad:
                 return None, bad[0]
             return (new, "") if self.ill else KX.settled(new)          # a body whose file was broken before any round is no reason to refuse the round: the finished part is judged, and names the feature
-        state, new, why = KX.guarded(work)
+        t = time.monotonic()
+        state, new, why = KX.guarded(work, max(20, 10 * self.longest)) if self.hung else KX.guarded(work)          # once it has hung, it is given ten times what it took when it did come back
+        self.hung = self.hung or state == "slow"
+        if state == "ok":
+            self.longest = max(self.longest, time.monotonic() - t)
         if state in ("died", "slow"):
             self.died += [{"how": "the kernel crashed" if state == "died" else "the kernel did not come back", "at": [_mid(x[0]) for x in xs[:6]], "edges": len(xs)}]
         return new if state == "ok" else None
@@ -97,9 +102,9 @@ class Rounder:
         from . import features as F
         from . import kernel_ext as KX
         from .skin_ext import gap
-        if self.kind != "fillet" or self.calls >= TRIES:
+        if self.kind != "fillet" or self.rolls >= TRIES:
             return None
-        self.calls += 1
+        self.rolls += 1
 
         def work():
             new, ys, size = body, list(xs), 0.0
@@ -189,14 +194,14 @@ class Rounder:
         if not groups:
             return None, [], [x for g in tight for x in g], "none"
         best, hard = None, []
-        for order in ("all at once", *[BALL_FIRST] * 3, "inside edges first", "outside edges first"):
+        for order in ("all at once", *[BALL_FIRST] * 2, "inside edges first", "outside edges first"):
             self.by_ball = []
             if order == "all at once":
                 body, did, left = self.together(self.solid, groups)
                 body, left = self.after(body, [x for g in did for x in g], left)
             elif order == BALL_FIRST:          # what was refused beside the others' rounds goes on the body as it was; those rounds then end on it
                 more = [g for g in left if all(g is not q for q in hard)]
-                if self.kind != "fillet" or not more or self.calls >= TRIES:
+                if self.kind != "fillet" or not more or self.rolls >= TRIES:
                     continue
                 hard += more
                 body, done, left = self.solid, [], []
