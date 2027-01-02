@@ -1349,7 +1349,8 @@ def _moves(spec, tops):
     share = min(share, 0.95)                                      # the quick mesh may have passed what the final one did not
     lack, out, up, down = SPARE / share, [], lambda v, s: round(math.ceil(v / s - 1e-9) * s, 6), lambda v, s: round(math.floor(v / s + 1e-9) * s, 6)
     inch = bool(re.search(r"\d\s*(?:in\b|inch|\"|\u201d)", str(spec.get("text") or "")))
-    long, thick = (6.35, 1.5875) if inch else (5.0, 1.0)          # a quarter and a sixteenth of an inch for whoever works in them
+    even = lambda v: inch and abs(v / 1.5875 - round(v / 1.5875)) < 0.02          # this size was given in inches
+    long, thick = lambda v: 6.35 if even(v) else 5.0, lambda v: 1.5875 if even(v) else 1.0          # so it moves by a quarter, a sixteenth for a thickness
     extra = max(t.need("strength (main)"), t.asked)               # how much lower the final mesh may read this kind of part
 
     def put(name, was, tos, change, most=MOST_MOVE):
@@ -1377,7 +1378,7 @@ def _moves(spec, tops):
                 out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
     for n, d in enumerate(spec.get("stated_dims") or []):
         if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
-            put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, thick), up(d["value"] * (lack * extra) ** 0.5, thick)], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
+            put(f"stated_dims.{n}.value", d["value"], [up(d["value"] * lack ** 0.5, thick(d["value"])), up(d["value"] * (lack * extra) ** 0.5, thick(d["value"]))], lambda s, to, n=n: s["stated_dims"][n].update(value=to))
     held = next((i for i in spec.get("interfaces") or [] if i.get("role") == "fixed" and i.get("normal")), None)
     on = next((i for i in spec.get("interfaces") or [] if f and i["id"] == loads[0]["on"]), None)
     if held and on:
@@ -1391,12 +1392,12 @@ def _moves(spec, tops):
                 next(i for i in s["interfaces"] if i["id"] == on["id"])["at"][k] = round(math.copysign(to - tip, at), 6)
                 if have:
                     s["size_mm"]["xyz"[k]] = {q: (to if q in ("eq", "max") else v) for q, v in full.items()}
-            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, long), down(abs(at) / lack / extra + tip, long)], shorter)
+            put(f"size_mm.{'xyz'[k]}" if have else f"interfaces.{on['id']}.at", have or abs(at), [down(abs(at) / lack + tip, long(have or 1.0)), down(abs(at) / lack / extra + tip, long(have or 1.0))], shorter)
         high = {"x": "z", "z": "x", "y": "z"}["xyz"[k]]
         tall = (spec.get("size_mm") or {}).get(high, {})
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
-            put(f"size_mm.{high}", was_h, [up(was_h * lack, long), up(was_h * lack * extra, long)], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
+            put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
     return out, (share, t, r)
 
 

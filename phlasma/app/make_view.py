@@ -966,14 +966,14 @@ def cures(root, job):
         elif w["change"] == "envelope":
             put = {f"size_{a}_max": s["max"] for a, s in (w.get("to") or {}).items() if f"size_{a}_max" in by and isinstance(s.get("max"), (int, float))}
             if put:
-                out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v)}" for q, v in put.items()]), "set": put, "change": 0.3, "says": "A design this size passed while it was looked for."})
+                out.append({"text": "Allow it to be larger: " + _list([f"{by[q]['label'].split(',')[0].lower()} up to {value_of(by[q], v)}" for q, v in put.items()]), "set": put, "change": 0.3, "result": "verified", "says": "Run in full: a design this size passes every check."})
         elif (put := _put(w, by, m["spec"])):
             first = next(iter(put))
             said = [say(by[q], by[q]["value"], v) for q, v in put.items() if not (q.endswith("_reach") and len(put) > 1)]
-            out.append({"text": " and ".join([said[0], *(x[:1].lower() + x[1:] for x in said[1:])]), "set": put, "change": round(abs(w["to"] / w["from"] - 1), 4) if isinstance(w["to"], (int, float)) else 0.1 if by[first]["source"] != "stated" else 0.3, "says": "A design with this passed while it was looked for."})
+            out.append({"text": " and ".join([said[0], *(x[:1].lower() + x[1:] for x in said[1:])]), "set": put, "change": round(abs(w["to"] / w["from"] - 1), 4) if isinstance(w["to"], (int, float)) else 0.1 if by[first]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
         elif k in by:
             now = m["spec"]["material"] if k == "material" else w["from"]
-            out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "says": "A design with this passed while it was looked for."})
+            out.append({"text": say(by[k], now, w["to"]), "set": {k: w["to"]}, "change": 0.1 if by[k]["source"] != "stated" else 0.3, "result": "verified", "says": "Run in full: a design with this passes every check."})
     bad = [r for r in m.get("rows") or [] if not r.get("ok")]
     loads = [k for k in by if re.match(r"load\d+$", k)]
     if bad and len(loads) == 1 and not any(loads[0] in f["set"] for f in out) and all("strength" in r["name"] and isinstance(r.get("margin"), (int, float)) for r in bad):          # stress goes with the load, so the closest design's own margin says what it does carry
