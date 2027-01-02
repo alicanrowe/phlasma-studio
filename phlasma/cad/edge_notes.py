@@ -17,6 +17,8 @@
              {"text": "ALL BENDS K 0.33", "no_edge": "why"} for one that only sounds like an edge callout
   "ignore": {"h7, h9": "section arrows"}   a leader arrow that carries no dimension and no callout
 
+Each callout comes back with `tips`: [[x, y, was an arrowhead found there?], ...]. part_check holds the part to a tip that was found; one given by hand should be on the line, within 3 px.
+
 `open`: what is missing before the callouts count as read. Every radius among `dimensions` needs an entry too, because a radius alone does not say how many places it has."""
 import re
 

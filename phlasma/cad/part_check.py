@@ -22,10 +22,22 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
 "sheet": "found.json" (beside "step"): the report of read_sheet with your readings. Then every reading must be the `reads` of a dimension requirement with the same number, or stand in
 "left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too. And every radius and chamfer callout of
 the sheet must be on the part in all its places, "all outside edges" over the whole part: `edge_callouts_placed`, with "edge_places" and "edge_exempt". Formats: edge_rounds.py.
+"overlay": "overlay_sheet.json", or a list of them (needs "sheet"; made with the same STEP and "sheet"): then the drawn views say what the unprinted faces should be, and nobody has to state a volume.
+  coverage                  every face no requirement explains must be seen on the sheet: its lines drawn where the part has them, in a view where moving the face would move the line. One drawn elsewhere
+                            fails, one seen in no view is not_checked. A volume settles this only with "printed": true, for a sheet that prints it
+  views_laid_over           every overlay passes, belongs to this STEP, and every view of the sheet is among them
+  as_drawn_in_every_place   differences too short to fail an overlay. "explained": [{"view", "at_px", "is": "dimension line"|"extension line"|"centre line"|"hidden line"|"hatching"|"text"|"symbol"}] for a
+                            drawn stroke that is no edge; an edge of the part that is not drawn can't be explained away
+  arrows_followed           each counted radius or chamfer stands under its own arrow; on another size it fails `edge_callouts_placed`
+  edges_let_off             edges that "edge_exempt" takes out of a scope the sheet prints
+  openings_are_open         read_sheet's "openings": no metal in the line of sight
+"left_out" values: a reason in words; {"why", "kind": "thread"|"finish"|"tolerance"|"hardness"|"weight"}, what a STEP does not carry; {"same_as": id, "why"} for a size printed twice, whose twin is met. A reason in
+words that starts with "thread", "M8", "finish" ... counts as such a kind. Any other size left out is measured between its arrows where that is possible; if not, `sizes_put_aside` is not_checked.
+A run where nothing fails and one of these rows still has `not_checked` ends as "not_fully_checked", never "ok".
 "reconciled": "reconciled.json": the printed list of `cad reconcile`, put to this part as `dimension` rows with the same bands. One that could not be turned into a row fails unless it is in left_out.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
-slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
-bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
+slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Without "overlay", faces no stated item explains FAIL the run unless a volume is stated,
+which bounds what they can be (`coverage`): don't work one out from your own model to get past that, lay the views over. Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
 import json
 import math
 import os
@@ -627,7 +639,8 @@ def step_path(job, verb):
 
 def part_check(job, out, log, **opts):
     """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
-    an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
+    an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py.
+    With "sheet" (read_sheet) and "overlay" (overlay_sheet) the drawn views vouch for the faces no number explains, no volume needed; what nothing vouches for ends as not_fully_checked."""
     odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "reconciled", "edge_places", "edge_exempt", "overlay", "explained"))
     if odd:
         raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, reconciled, edge_places, edge_exempt, overlay, explained")

@@ -68,6 +68,11 @@ Also by eye, because nothing checks it:
 
 Sizes the sheet shows but doesn't state go in `measure`. They come back labelled as scaled. Keep that label all the way to your report.
 
+**Openings.** A hole marked THRU, or a window a picture looks through, goes into `"openings": [{"id": "window", "at": [2200, 640], "drawn": "the far wall is seen through it in the lower picture"}]` (or `"text": "THRU"`).
+`at` is a point inside the opening where nothing but air is in the way. part_check then looks along that line on the part. A thin skin left over a window shows in no dimension, and not always in the overlay.
+
+**Views.** If you give your own `views`, give all of them, pictures too. Drawn areas you leave out come back as `views_not_named` and keep the verdict from being ok. A title block or table goes into `ignore` under that name.
+
 ### Radii and chamfers: write down how far each one reaches
 
 Do this in the second read_sheet run. Until it is done, `edge callouts` stands under `not_checked`, and part_check refuses the part.
@@ -154,7 +159,8 @@ Two runs before every delivery. They catch different things: the first sees what
   "A-A":   {"box": [390, 1020, 1210, 1215], "direction": [0, -1, 0], "up": [0, 0, 1], "scale": 2.63, "anchor": [[0, 0, 0], [799, 1034]], "cut": [0, 0, 0]}}}
 ```
 
-`phlasma --out out/over cad overlay_sheet over.json`. Scale is read_sheet's `px_per_unit`; the anchor is any point you can find on both. Do every view, section and detail, for the largest ones first, because a detail at twice
+Add `"sheet": "out/read2/found.json"`: every printed size is then also measured between the edges its arrows stand at, and part_check can use the result.
+`phlasma --out out/over cad overlay_sheet over.json`. Scale is read_sheet's `px_per_unit`; the anchor is any point you can find on both. Do every view, section, detail **and isometric picture**, the largest ones first, because a detail at twice
 the scale shows half the error. Then open each `compare_*.png`:
 
 | It says | Do |
@@ -173,7 +179,7 @@ What it does not see: errors under about half a pixel (0.1 to 0.5 mm on most she
 **b. Measure every stated dimension on the STEP.** In `cad part_check`, one row per reading:
 
 ```json
-{"step": "part.step", "sheet": "out/read2/found.json", "left_out": {"d9": "thread depth: a STEP does not carry it"}, "requirements": [
+{"step": "part.step", "sheet": "out/read2/found.json", "overlay": ["out/over/overlay_sheet.json"], "left_out": {"d9": "thread depth: a STEP does not carry it"}, "requirements": [
   {"id": "gap", "type": "dimension", "value": "64.2", "of": [{"plane": [9.7, 90, 0]}, {"plane": [73.8, 70, 0]}], "reads": "d3"},
   {"id": "corner y", "type": "dimension", "value": "8.3", "along": "y", "of": [{"meet": [[-9.4, 20, 4], [-2, 12.3, 4]]}, {"axis": [0, 0, 0]}], "reads": "d4"},
   {"id": "floor rounds", "type": "dimension", "kind": "radius", "value": "5", "every": [[{"round": [70, 0, 6]}], [{"round": [99, 5, 6]}]], "reads": "d5"}]}
@@ -185,6 +191,27 @@ give them a `part` or a reason in `left_out`. It needs `place` in the reconcile 
 It holds each number to half its last printed digit, so a miss of 0.06 shows. With `sheet`, a reading nobody turned into a row fails, and so does a dimension arrow nobody read. Give "4X" and "TYP" all their places in `every`.
 The features you can name are listed in `phlasma/cad/stated_dims.py`. A radius on a drafted or free-form wall can't be measured there: check it in the overlay and say so.
 
+**c. Read the verdict.** Hand over three things: the readings (`sheet`), the views laid over the final STEP (`overlay`), and the rows. Lay the views over again after every change to the part: an older overlay is refused.
+**Don't state a volume the sheet doesn't print.** One taken from your own model proves nothing.
+
+| Status | Means |
+|---|---|
+| `ok` | every printed size met, every view laid over, every face explained by a number or by a drawn line |
+| `check_failed` | something is wrong, and the row names the place |
+| `not_fully_checked` | nothing was found wrong, and the rows in `must_state` list what nobody looked at. Do it, or put the list in your report. It is not ok |
+
+| Row | Do |
+|---|---|
+| `views_laid_over`: nobody laid the part over ... | place that view too. For a picture that is a true isometric, try direction [-1, -1, -1] and its mirror images |
+| `coverage`: face at ..., 1.00 mm of metal behind it | go to that place. A thin skin, a pocket too shallow, a boss the sheet doesn't have |
+| `coverage`: no view shows | it may be anything. Find the number or the view that fixes it |
+| `edge_callouts_placed`: under its arrow stands R2.000 | the right number of rounds, in the wrong places |
+| `arrows_followed` | give the exact tip of that arrow in `at`. Places read by eye were up to 20 px off |
+| `sizes_put_aside`: left out because ... | write a row for it. Only what a STEP doesn't carry may stay out: `{"kind": "thread", "why": ...}`, or `{"same_as": "d3", "why": ...}` for a size printed twice |
+| `edges_let_off` | the sheet asks for a round there and you exempted it. Say so in the report |
+| `as_drawn_in_every_place` | small differences. If it is a dimension line or text: `"explained": [{"view": "front", "at_px": [821, 1701], "is": "extension line"}]` |
+| `openings_are_open`: closed by 1.85 mm of metal | cut it through |
+
 Also:
 
 - Points just inside and just outside each surface, worked out from the sheet's numbers and not from your model, catch a feature on the wrong side. `tools/cadgenbench_read3.py` has examples.
@@ -192,6 +219,7 @@ Also:
 
 ## 7. Report
 
-Dimensions stated, and how many of them the part meets. What was scaled. What was assumed. What is missing. What `not_checked` still lists. A part with one dimension unmet is incomplete, not done.
+Dimensions stated, and how many of them the part meets. What was scaled. What was assumed. What is missing. What `not_checked` still lists. Give the verdict's status word as it is: `not_fully_checked` is not ok, and neither is a size
+you left out because you couldn't build it. A part with one dimension unmet is incomplete, not done.
 
 If you stop because you ran out of time, write "not finished". Don't write that the drawing or the tool made it impossible.
