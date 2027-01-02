@@ -70,6 +70,11 @@ def cases():
     shapes["tube"] = (rod(20, 60) - rod(14, 60)) & bd.Box(30, 30, 60, align=MIN)
     shapes["boss"] = bd.fillet((bd.Box(60, 60, 10, align=MIN) + rod(10, 40, 30, 30, 10)).edges().filter_by(bd.GeomType.CIRCLE).group_by(bd.Axis.Z)[0], 4)
     shapes["link"] = bd.Box(100, 20, 6, align=MIN) + bd.Pos(0, 30, 0) * bd.Box(100, 20, 6, align=MIN) + bd.Pos(40, 20, 0) * bd.Box(20, 10, 6, align=MIN)  # inside corners without a fillet
+    shapes["shoulder"] = bd.fillet((rod(12, 40) + rod(8, 60, z=40)).edges().filter_by(bd.GeomType.CIRCLE).filter_by(lambda e: abs(e.center().Z - 40) < 0.1 and abs(e.radius - 8) < 0.1), 3)
+    shapes["eyeplate"] = bd.Box(100, 30, 6, align=MIN) - rod(5, 10, 50, 15, -2)
+
+    def tired(part, h, held, cases, cycles, **k):
+        return {"name": part, "geometry": part + ".step", "maxh_mm": h, "fixes": [{"select": held}], "load_cases": cases, "cycles": cycles, **k}
     return shapes, [
         ("filleted angle bracket, 300 N on the shelf", "static", one("bracket_r5", 8, [{"select": at("x", 0)}], **push("x", 60, 0, 0, -300))),
         ("lever arm, 200 N in its eye", "static", one("arm", 10, [{"select": at("x", 0)}], **SY, loads=[{"select": {"near": [105, 10, 5], "radius": 8.5}, "force": [0, 0, -200]}])),
@@ -80,6 +85,9 @@ def cases():
         ("two strips joined by a bridge with r 1 corners, drawn sharp", "static", one("link", 8, [{"select": at("x", 0)}], corner_radius_mm=1, **push("x", 100, 4000, 0, 0))),
         ("short steel column, 20 kN", "static", one("block", 8, foot, **push("z", 20, 0, 0, -20000))),
         ("leaf spring, 1 N", "static", one("leaf", 5, [{"select": at("x", 0)}], **push("x", 120, 0, 0, -1))),
+        ("filleted angle bracket from a coarse STL, 300 N on the shelf", "static", {**one("bracket_r5", 8, [{"select": at("x", 0)}], **push("x", 60, 0, 0, -300)), "geometry": "bracket_r5.stl"}),
+        ("boss with an r 4 root from a coarse STL, 400 N sideways", "static", {**one("boss", 8, foot, **push("z", 50, 400, 0, 0)), "geometry": "boss.stl"}),
+        ("plate with a hole from a coarse STL, 5 kN", "static", {**one("eyeplate", 8, [{"select": at("x", 0)}], **push("x", 100, 5000, 0, 0)), "geometry": "eyeplate.stl"}),
         ("bracket held at its bolt holes", "modal", one("bracket", 8, bores, **RHO, min_hz=300)),
         ("bracket held at its bolt holes", "buckling", one("bracket", 8, bores, **push("x", 80, -300, 0, -50))),
         ("shaft held at both ends", "modal", one("shaft", 10, foot + [{"select": at("z", 200)}], **RHO, min_hz=500)),
@@ -93,6 +101,12 @@ def cases():
         ("pad clamped on a wider jaw, 10 MPa", "contact", pair("jaw", 8, max_pressure_mpa=150, edge_indentation="accept")),
         ("steel clamp foot on a 10 mm aluminium plate, 15 MPa", "contact", clamp),
         ("block on block, 10 MPa", "contact", pair("block", 6, must_stay_closed=0.9)),
+        ("steel shaft with an r 3 shoulder turning under 250 N, for ever", "fatigue_fe", tired("shoulder", 6, at("z", 0), {c: [{"select": at("z", 100), "force": f}] for c, f in (("x", [250, 0, 0]), ("y", [0, 250, 0]))},
+                                                                                             [{"rotate": ["x", "y"], "count": "infinite"}], material="1018_cold_drawn")),
+        ("aluminium plate with a hole, pulled a million times", "fatigue_fe", tired("eyeplate", 6, at("x", 0), {"pull": [{"select": at("x", 100), "force": [2500, 0, 0]}]},
+                                                                                  [{"max": {"pull": 1}, "min": {"pull": 0}, "count": 1e6}], material="6061_T6")),
+        ("filleted bracket under a load history", "fatigue_fe", tired("bracket_r5", 8, at("x", 0), {"push": [{"select": at("x", 60), "force": [0, 0, -300]}]},
+                                                                    [{"history": [0, 1, 0.3, 0.8, -0.5, 0.6, 0], "count": 1e5}], material="1018_cold_drawn")),
     ]
 
 
@@ -102,6 +116,8 @@ def main(words):
         shapes, todo = cases()
         for name, s in shapes.items():
             bd.export_step(s, os.path.join(d, name + ".step"))
+        for name in ("bracket_r5", "boss", "eyeplate"):
+            bd.export_stl(shapes[name], os.path.join(d, name + ".stl"), tolerance=0.1, angular_tolerance=0.5)
         for title, stage, spec in todo:
             if words and not any(w in title + " " + stage for w in words):
                 continue

@@ -43,11 +43,14 @@ solves such a job and says that nothing was judged. A file with several solids n
 Where a yield strength is known the check always asks for a factor of at least 1 against it; where none is given a row says that strength was not
 judged. The second mesh is made finer everywhere, at curved faces, and where the first one holds most strain energy or stress. A local peak
 (pressure, von Mises) at a sharp edge never settles; it is excused from the mesh-change limit when, moved by twice its change, it still clears
-its own limit. Force, closed area and displacement are never excused. A body folding onto itself is not checked.
+its own limit. Force and closed area are never excused; of displacement only a turn or shift of a whole body that nothing drives, and how far a ball or roller sinks in, and
+the row says so. Where the mesh asked for is as fine as the memory and time limits allow, it is judged against a coarser one; a job over them is refused before it is solved. A body folding onto itself is not checked.
 
 Even a settled peak is known to come out low (docs/benchmarks/solid_contact.md), so every peak is also raised by an error band before it meets its
 limit: 20 % for von Mises and 5 % for pressure. At the edge of a contact that presses into a wider part the peak sits in microns, so an edge the mesh
-does not resolve is judged by the closed form for a rounded punch edge; if that does not clear the limit, the edge is meshed finer, or refused with the
+does not resolve is judged by the closed form for a rounded punch edge; where both parts end together there is none. A small contact of a ball or roller (`surface_a` / `surface_b`
+/ `rigid`), no friction, is judged by Hertz's closed form for the force found, plus the mesh's stress around it. At the rim of a clamped face the stress is led back from beside it, as
+solid_fea does. If the edge form does not clear the limit, the edge is meshed finer, or refused with the
 size it needs when no mesh can do it. An edge drawn perfectly sharp has no finite peak: give "edge_radius_mm", or it is refused. With "edge_indentation": "accept" the edge
 peak is not judged; instead the mean pressure, the mean pressure over the outer tenth of the contact width, and the reach of the yielded zone at the
 edge are, and the stress everywhere outside that zone as usual. Not for fatigue, fretting, brittle or hardened parts or sealing faces. When only the error
@@ -78,7 +81,6 @@ import os
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.sparse.linalg import splu
 
 from . import solid_common as CM
 from . import solid_fea as SF
@@ -141,9 +143,18 @@ START_SOFTER = 0.1       # MY CHOICE: the start-up spring is made this many time
 START_SPRINGS = 12       # MY CHOICE: at most this often; it stops far earlier, when the contacts hold the load or a body has left the searched distance
 FREE_TRAVEL_LOAD = 1e-3  # MY CHOICE: this fraction of the first load step closes the gaps with next to no elastic give,
 FREE_TRAVEL = 0.1        # MY CHOICE: and its motion counts as free travel if it is at least this much of the motion under the full step; else there was no gap
+HERTZ_SMALL = 0.1        # MY CHOICE: Hertz holds for a patch whose half-width is at most this share of the radius (half-space theory wants it small)
+HERTZ_ZONE = 4.0         # MY CHOICE: it speaks for this many half-widths around the contact, or two facets if that is more; any other face of the part must lie further off
+HERTZ_FACET = 0.7        # elements of this many half-widths at the contact are advised: with 1.0 a crown on a plate touched at too few nodes to stand, with 0.7 it passed (2 Jan 2027)
+IDLE = 0.01              # MY CHOICE: a rigid motion is driven by nothing when every load and contact pushes along it with less than this share of its force
 SLIP_TOL = 1e-8          # largest change of a traction in the last friction step, of the peak pressure (so relative to the load)
 MAX_ITER = 100           # MY CHOICE: active-set iterations per stage
-MAX_BODY_DOFS = 200000   # MY CHOICE: SuperLU fill is about 1.3 GB at 66 k dofs (measured 1 Jan 2027); above this refuse loudly
+MAX_BODY_DOFS = 300000   # MY CHOICE: above this refuse before the matrix is made; below it the factor is counted first:
+MAX_FACTOR_GB = 2.5      # MY CHOICE: refuse when the factors of all bodies together need more memory than this
+FLOP_RATE = 1e10         # rough, one core
+MAX_FACTOR_FLOPS = 50 * FLOP_RATE  # MY CHOICE: or one of them more time than this
+DOFS_PER_CELL = 20.0     # unknowns per maxh_mm^3 of part, from below: 24.6 to 25.6 in a 60 x 60 x 15 plate at 0.9 to 2 mm (2 Jan 2027)
+BIG_FIRST = 35000        # MY CHOICE: when the mesh asked for has more unknowns than this, the mesh it is compared with is a coarser one, not a finer one
 
 
 # ---------------------------------------------------------------- meshing with local refinement
@@ -201,52 +212,92 @@ def _mesh_once(src, maxh, refine_at, grading, scale, hot):
     return {"mid": {}, "cad_volume": None, **m}  # an STL has neither
 
 
-# ---------------------------------------------------------------- linear solver: geometric nested dissection + SuperLU
-def _nd_order(G, X, leaf=60):
-    """fill-reducing order of a node graph by coordinate bisection with vertex separators (2-3x faster to factor than COLAMD on P2 tets)."""
-    mark = np.zeros(G.shape[0], dtype=bool)
-    out, stack = [], [(np.arange(G.shape[0]), False)]
-    while stack:  # builds the order back to front: separator last, then right, then left
-        idx, done = stack.pop()
-        if done or len(idx) <= leaf:
-            out.append(idx)
-            continue
-        x = X[idx]
-        ax = int(np.argmax(np.ptp(x, axis=0)))
-        lo = x[:, ax] <= np.median(x[:, ax])
-        left, right = idx[lo], idx[~lo]
-        if len(right) == 0:
-            out.append(idx)
-            continue
-        mark[left] = True
-        sub = G[right]
-        hit = np.asarray(sub @ mark.astype(float)) > 0
-        mark[left] = False
-        stack += [(left, False), (right[~hit], False), (right[hit], True)]
-    return np.concatenate(out[::-1])
+# ---------------------------------------------------------------- linear solver: nested dissection + multifrontal Cholesky
+class TooLarge(ValueError):
+    """the job is over this check's own memory or time limit"""
 
 
 class _Factor:
-    """K+ : solve with the pinned and fixed dofs held at zero."""
+    """K+ : solve with the pinned and fixed dofs held at zero. Contact needs the displacement of the contact nodes under a unit force on each of
+    them, hundreds of solves: those skip every block that lies on no way from a contact node (near) to the last block. The size of the factor is
+    counted before it is made; above MAX_FACTOR_GB or MAX_FACTOR_FLOPS the job is refused."""
 
-    def __init__(self, K, free, doflocs):
-        self.free = free
-        A = K[free][:, free].tocsr()
-        node, inv = np.unique(free // 3, return_inverse=True)
-        n = len(node)
-        P = sp.csr_matrix((np.ones(len(free)), (inv, np.arange(len(free)))), shape=(n, len(free)))
-        G = (P @ abs(A) @ P.T).tocsr()
-        o = _nd_order(G, doflocs[:, 3 * node].T)
-        rank = np.empty(n, dtype=np.int64)
-        rank[o] = np.arange(n)
-        self.perm = np.argsort(rank[inv], kind="stable")
-        self.lu = splu(A[self.perm][:, self.perm].tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.0, options={"SymmetricMode": True})
-        self.N = K.shape[0]
+    def __init__(self, K, free, doflocs, near=(), name="", spent=0.0):
+        from . import solid_buckling as SB
+        A = K.tocsr()
+        N = A.shape[0]
+        G = sp.csr_matrix((np.ones(A.nnz), A.indices // 3, A.indptr[::3].copy()), shape=(N // 3, N // 3))
+        G.sum_duplicates()
+        G = (G + G.T + sp.eye(N // 3)).tocsr()
+        X = doflocs[:, ::3].T
+        order, _, blocks = SB._nested_dissection(G, X)
+        isfree = np.zeros(N, dtype=bool)
+        isfree[free] = True
+        count = isfree.reshape(-1, 3).sum(axis=1)
+        self.entries, self.flops, self.stack, self.up = self._count(G[order][:, order].tocsr(), blocks, count[order])
+        gb = spent + 8 * (self.entries + self.stack) / 1e9
+        if gb > MAX_FACTOR_GB or self.flops > MAX_FACTOR_FLOPS:
+            raise TooLarge(f"body {name!r} has {len(free)} unknowns: solving it would take about {gb:.1f} GB and {self.flops / FLOP_RATE:.0f} s per mesh, more than the "
+                           f"{MAX_FACTOR_GB:g} GB and {MAX_FACTOR_FLOPS / FLOP_RATE:.0f} s this check allows itself. Nothing was solved. Use a larger maxh_mm, keep refine_at to the contact "
+                           "itself (a smaller radius), or cut the part at a symmetry plane")
+        q = (3 * order[:, None] + np.arange(3)).ravel()
+        q = q[isfree[q]]
+        first = np.concatenate([[0], np.cumsum([n for n, _ in blocks])])
+        held = np.concatenate([[0], np.cumsum(count[order])])
+        sizes = np.diff(held[first])
+        self.q, self.N = q, N
+        try:
+            self.parts = SB._Cholesky(A[q][:, q], sizes, [c for _, c in blocks]).parts
+        except SB._Cholesky.NotDefinite as e:
+            raise ValueError(f"body {name!r}: the stiffness is singular ({e})") from e
+        except MemoryError as e:
+            raise TooLarge(f"body {name!r}: not enough memory for {len(free)} unknowns (about {gb:.1f} GB): use a larger maxh_mm") from e
+        # the blocks on the way from the contact nodes to the last block
+        isnear = np.zeros(N // 3, dtype=bool)
+        isnear[np.asarray(near, dtype=np.int64)] = True
+        block = np.repeat(np.arange(len(blocks)), [n for n, _ in blocks])
+        on = np.zeros(len(blocks), dtype=bool)
+        on[block[isnear[order]]] = True
+        for k, u in enumerate(self.up):
+            if on[k] and u >= 0:
+                on[u] = True
+        self.path = [p for p, o in zip(self.parts, on[sizes > 0]) if o]
 
-    def solve(self, F):
+    @staticmethod
+    def _count(G, blocks, count):
+        """(numbers in the factor, operations, largest pile of waiting updates, next block of each) from the pattern alone"""
+        at = np.concatenate([[0], np.cumsum([n for n, _ in blocks])])
+        wait, pile, most, entries, flops, up = {}, 0, 0, 0, 0.0, []
+        for k, (n, below) in enumerate(blocks):
+            s, e = at[k], at[k + 1]
+            col = G.indices[G.indptr[s]:G.indptr[e]]
+            kids = [wait.pop(c) for c in below]
+            rest = np.unique(np.concatenate([col[col >= e]] + [i[i >= e] for i, _ in kids]))
+            a, r = float(count[s:e].sum()), float(count[rest].sum())
+            most = max(most, pile + (a + r) ** 2)
+            pile += r * r - sum(m for _, m in kids)
+            wait[k] = rest, r * r
+            most = max(most, pile)
+            entries += a * (a + r)
+            flops += a ** 3 / 3 + a * a * r + a * r * r
+            up.append(int(np.searchsorted(at, rest[0], side="right") - 1) if len(rest) else -1)
+        return entries, flops, most, up
+
+    def solve(self, F, near=False):
+        """near: the forces act on the contact nodes only and the answer is wanted there only (it is zero elsewhere)"""
+        from scipy.linalg.lapack import dtrtrs
+        parts = self.path if near else self.parts
+        b = F[self.q]
+        for s, e, rest, L, L21 in parts:
+            b[s:e] = dtrtrs(L, b[s:e], lower=1)[0].reshape(b[s:e].shape)
+            if len(rest):
+                b[rest] -= L21 @ b[s:e]
+        for s, e, rest, L, L21 in reversed(parts):
+            if len(rest):
+                b[s:e] -= L21.T @ b[rest]
+            b[s:e] = dtrtrs(L, b[s:e], lower=1, trans=1)[0].reshape(b[s:e].shape)
         x = np.zeros_like(F)
-        sel = self.free[self.perm]
-        x[sel] = self.lu.solve(F[sel])
+        x[self.q] = b
         return x
 
 
@@ -265,7 +316,7 @@ class Body(SF.Model):
             self.basis = Basis(self.mesh, self.elem, intorder=4)
         self.lam, self.mu = lame_parameters(self.E, self.nu)
         if self.basis.N > MAX_BODY_DOFS:
-            raise ValueError(f"body {name!r} has {self.basis.N} dofs, more than {MAX_BODY_DOFS}: use a coarser maxh with refine_at near the contact")
+            raise TooLarge(f"body {name!r} has {self.basis.N} dofs, more than {MAX_BODY_DOFS}: use a coarser maxh with refine_at near the contact")
 
     def facet_area(self, fac):
         """true area of each facet; the flat triangle's where the facet is flat."""
@@ -388,6 +439,8 @@ class Body(SF.Model):
         o = np.argsort(D)
         return Q, np.array(D, dtype=np.int64)[o], np.array(v)[o]
 
+    near, spent = (), 0.0  # contact nodes, and GB already in the factors of other bodies: see _Factor
+
     def prepare(self):
         """stiffness, rigid modes the fixes leave free, pins that make K invertible, factorisation."""
         from skfem.models.elasticity import linear_elasticity
@@ -416,15 +469,15 @@ class Body(SF.Model):
             from scipy.linalg import qr
             fixed[qr(R.T, mode="economic", pivoting=True)[2][: R.shape[1]]] = True  # statically determinate pins: their reactions are zero in balance
         self.R = self.Q @ R
-        self._factor = _Factor((self.Q.T @ K @ self.Q).tocsr(), np.nonzero(~fixed)[0], X)
+        self._factor = _Factor((self.Q.T @ K @ self.Q).tocsr(), np.nonzero(~fixed)[0], X, self.near, self.name, self.spent)
         ud = np.zeros(N)
         ud[self.D] = v
         self.ud = self.Q @ ud
         self.fd = -(K @ self.ud)
 
-    def kplus(self, F):
-        """displacement under load F with the fixed dofs and the pins held at zero."""
-        return self.Q @ self._factor.solve(self.Q.T @ F)
+    def kplus(self, F, near=False):
+        """displacement under load F with the fixed dofs and the pins held at zero; near: see _Factor.solve."""
+        return self.Q @ self._factor.solve(self.Q.T @ F, near)
 
     def facet_nodes(self, fac):
         """6 scalar P2 node numbers (dof // 3) per facet: corners, then mid-sides of edges 01, 12, 20."""
@@ -908,14 +961,14 @@ def _dent_zone(K, sy):
     return DENT_ZONE * (K / sy) ** 2
 
 
-def _section(b, x, n, m, tilts):
+def _section(b, x, n, m, tilts, deep=1):
     """least thickness of body b at the surface point x (outward normal n there), along rays into it tilted by these angles towards m; 0 if none of them is inside."""
     X, best = b.mesh.p.T[b.mesh.facets[:, b.bfacets]], math.inf  # (3, facets, 3)
     off = 1e-3 * float(np.linalg.norm(np.ptp(X.reshape(-1, 3), axis=0)))
     e1, e2 = X[1] - X[0], X[2] - X[0]
     for a in tilts:
         d = -math.cos(a) * n + math.sin(a) * m
-        o = x - off * n + 0.618 * off * m + 0.0137 * off * np.cross(n, m)
+        o = x - deep * off * n + 0.618 * deep * off * m + 0.0137 * off * np.cross(n, m)
         h = np.cross(d, e2)
         det = np.sum(e1 * h, axis=1)
         ok = np.abs(det) > 1e-12 * np.abs(det).max()
@@ -924,8 +977,10 @@ def _section(b, x, n, m, tilts):
         v, t = r @ d / det, np.sum(e2 * r, axis=1) / det
         t = np.sort(t[ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)])
         if len(t) % 2:  # an even count: the ray starts outside
-            best = min(best, float(t[0]) + off)
-    return best if best < math.inf else 0.0
+            best = min(best, float(t[0]) + deep * off)
+    if best < math.inf:
+        return best
+    return _section(b, x, n, m, tilts, 3 * deep) if deep < 9 else 0.0  # flat facets lie up to this far inside a curved face: start deeper
 
 
 # ---------------------------------------------------------------- the contact system
@@ -955,8 +1010,11 @@ class ContactModel:
         self.gq[: self.n] = self.w * np.concatenate([p.g0 for p in pairs])
         for k in range(nb):
             self.gmove[k * self.n: (k + 1) * self.n] = np.concatenate([p.rows0[k] if k < len(p.rows0) else np.zeros(len(p.nodes)) for p in pairs])
-        for b in bodies.values():
+        spent = 0.0  # GB in factors so far
+        for bn, b in bodies.items():
+            b.near, b.spent = np.unique(self.B[bn].indices // 3), spent
             b.prepare()
+            spent += 8e-9 * b._factor.entries
         self.mode_off = np.cumsum([0] + [b.R.shape[1] for b in bodies.values()])
         self.G = np.hstack([self.B[bn] @ b.R for bn, b in bodies.items()])
         self.C = np.zeros((nb * self.n, 0))
@@ -979,7 +1037,7 @@ class ContactModel:
             for bn, b in self.bodies.items():
                 F = self.B[bn][j].T.toarray()
                 if F.any():
-                    add[:, s: s + len(j)] += self.B[bn] @ b.kplus(F)
+                    add[:, s: s + len(j)] += self.B[bn] @ b.kplus(F, near=True)
         self.col[new] = self.C.shape[1] + np.arange(len(new))
         self.C = np.hstack([self.C, add])
 
@@ -1199,7 +1257,7 @@ class ContactModel:
             # residual on every free dof, the pins included: pins carry force if and only if the body is out of balance
             Fr = b.Q @ np.where(b.is_fixed, r, 0.0)
             self.fc[bn], self.u[bn], b.u = fc, u, u
-            b._nodal = None
+            b._nodal = b._rims = None
             for c in range(3):
                 react[c] += Fr[c::3].sum()
                 applied[c] += b.f[c::3].sum()
@@ -1276,6 +1334,39 @@ class ContactModel:
         k = int(np.argmax(r))
         return (float(m[k]), float(length[k])) if r[k] > 0 else (float(m.max()), math.inf)
 
+    def idle(self, bn):
+        """displacement of body bn without the turns and shifts that nothing drives: (mm, size in mm of what was left out). A free rigid motion in which neither the
+        loads nor any contact does work (a hub that may spin on its shaft, a foot that may roll on its crown under a centred load) is set by the unevenness of
+        the mesh. Motion that a load drives, sliding included, stays in."""
+        b = self.bodies[bn]
+        full = float(np.linalg.norm(b.u.reshape(-1, 3), axis=1).max())
+        hz = [p.hz for p in self.pairs if getattr(p, "hz", None) and b in (p.S, p.M)]
+        if hz and b.R.shape[1]:  # how far a ball or roller sinks in is not in the facets: leave out the dimple and, where contact alone stops it, the way the body goes as a whole
+            far = np.all([_off_line(b.basis.doflocs[:, ::3].T, np.array(z["at"]), np.array(z["along"]), z["half"]) > z["zone"] for z in hz], axis=0)
+            on = np.repeat(far, 3)
+            gone = b.R @ np.linalg.lstsq(b.R[on], b.u[on], rcond=None)[0]
+            return float(np.linalg.norm((b.u - gone).reshape(-1, 3)[far], axis=1).max()), float(np.linalg.norm(gone.reshape(-1, 3), axis=1).max())
+        if not b.R.shape[1]:
+            return full, 0.0
+        R, _ = np.linalg.qr(b.R)
+        R *= math.sqrt(len(R) / 3)  # a mode of size 1 moves the nodes by 1 on average
+        T = CM.rigid_modes(np.arange(b.basis.N) % 3, (b.basis.doflocs - b.center[:, None]) / b.scale)
+        c = np.linalg.lstsq(T, R, rcond=None)[0]
+        push = [b.f] + [D[0 if p.S is b else 1].T @ self.p[k * self.n + o: k * self.n + o + len(p.nodes)] for p, o in zip(self.pairs, self.off) if b in (p.S, p.M)
+                        for k, D in enumerate([p.Dn, *(p.Dt if p.mu > 0 else ())])]
+        rows = []  # force and moment of each by themselves: a load that goes down and sideways drives both, and the turn as well
+        for f in push:
+            if f.any():
+                g = T.T @ f / np.abs(f).sum()
+                rows += [g[:3] @ c[:3], g[3:] @ c[3:]]
+        W = np.array(rows).reshape(-1, R.shape[1])
+        _, s, V = np.linalg.svd(W, full_matrices=True)
+        Z = R @ V[int((s > IDLE).sum()):].T
+        if not Z.shape[1]:
+            return full, 0.0
+        gone = (Z @ np.linalg.lstsq(Z, b.u, rcond=None)[0]).reshape(-1, 3)
+        return float(np.linalg.norm(b.u.reshape(-1, 3) - gone, axis=1).max()), float(np.linalg.norm(gone, axis=1).max())
+
     def strain(self, b):
         """(largest principal strain from the nodal-averaged stress, largest rotation in rad from element-mean gradients)."""
         S = b.nodal_stress().transpose(2, 0, 1)
@@ -1306,7 +1397,7 @@ class ContactModel:
     def peaks(self, b):
         """(centroids, sizes) of the elements that carry the peaks of stress and pressure of this body."""
         vm, vc, t = b.von_mises(b.nodal_stress()), b.von_mises(b._corner), b.mesh.t
-        away = self.outside_dents(b)
+        away = self.judged(b)
         vm, vc = np.where(away, vm, 0.0), np.where(away[t[:4]].T, vc, 0.0)
         pick = (vm[t].max(axis=0) >= LOCAL_SHARE * vm.max()) | (vc.max(axis=1) >= LOCAL_SHARE * vc.max())
         for p in self.pairs:
@@ -1320,18 +1411,28 @@ class ContactModel:
     def rough(self, b):
         """(how far the largest stress in a single element lies above the averaged peak, is that peak beside a loaded contact)."""
         vm, vc = b.von_mises(b.nodal_stress()), b.von_mises(b._corner)  # (nodes), (elements, 4 corners)
+        away = self.judged(b)
+        vm, vc = np.where(away, vm, 0.0), np.where(away[b.mesh.t[:4]].T, vc, 0.0)
         peak = float(vm.max())
         if not peak > 0:
             return 0.0, False
         near = False
         vol = b.basis.dx.sum(axis=1)
         e, c = np.unravel_index(int(vc.argmax()), vc.shape)
+        held = b.basis.doflocs[:, 3 * np.nonzero(np.bincount(b.D // 3) > 1)[0]].T
         for v in (int(vm.argmax()), int(b.mesh.t[c, e])):
             h = (6 * math.sqrt(2) * vol[(b.mesh.t == v).any(axis=0)].max()) ** (1 / 3)
+            if any(_off_line(b.mesh.p[:, [v]].T, np.array(z["at"]), np.array(z["along"]), z["half"])[0] <= 1.5 * z["zone"] for z in (getattr(p, "hz", None) for p in self.pairs if b in (p.S, p.M)) if z):
+                continue  # the flank of a Hertz contact, which hertz_split adds to the closed form
             for p in self.pairs:
                 on = p.q_p > 0
                 if b in (p.S, p.M) and on.any():
-                    near |= bool(np.linalg.norm(p.qx[on] - b.mesh.p[:, v], axis=1).min() <= NEAR_CONTACT * h)
+                    ends = p.ends
+                    for q in p.flush:  # no edge presses where both parts end: only the mesh is uneven there
+                        ends = ends[_off_line(ends, *q) > 0.1 * h]
+                    d = np.linalg.norm(p.qx[on] - b.mesh.p[:, v], axis=1).min()
+                    support = len(held) and np.linalg.norm(held - b.mesh.p[:, v], axis=1).min() < d  # the support is nearer: its points make the peak
+                    near |= not support and len(ends) > 0 and bool(np.linalg.norm(ends - b.mesh.p[:, v], axis=1).min() <= NEAR_CONTACT * h)
         return float(vc.max() / peak - 1), near
 
     def _closed_twice(self):
@@ -1421,6 +1522,8 @@ class ContactModel:
         "overhang", "pressure" (mean over a strip `strip` wide inside the edge)}. An edge where the other body ends too is flush and raises nothing."""
         sides = [b for b in (p.S, p.M) if b is not None]
         load, x, out = p.qw * p.q_p, p.qx, []
+        p.flush = []  # (point, direction, half length) of the edges where both bodies end together
+        p.ends = self._ends(p)
         if not load.max(initial=0.0) > 0:
             return out
         for b, other in zip(sides, sides[::-1] if len(sides) > 1 else [None]):
@@ -1467,6 +1570,8 @@ class ContactModel:
                 if behind > -math.inf and behind > stop and (behind >= -e["facet"] or p.qw[p.qf[b.name] == e["face"]].sum() < 0.5 * b.facet_area(np.array([e["face"]]))[0]):
                     continue
                 if over < FLUSH * strip:
+                    if over >= 0 and (p.mu == 0 or abs(b.E - other.E) < 1e-3 * b.E and abs(b.nu - other.nu) < 1e-3):  # friction between unlike materials: endless stress there too
+                        p.flush.append((e["at"], e["along"], 0.5 * max(e["length"], e["facet"])))
                     continue
                 s = inward[close & (np.abs(along) <= half) & (inward >= -2 * e["radius"] - 1e-9) & (load > 1e-9 * load.max())]
                 if not len(s) or s.min() > 0.5 * e["facet"]:
@@ -1489,6 +1594,122 @@ class ContactModel:
                 if found:
                     out.append(found)
         return out
+
+    @staticmethod
+    def _ends(p):
+        """middles of the mesh edges where a loaded contact facet borders on the end of the area that faces the other body (not where the gap opens inside that area: pressure
+        falls to zero smoothly there)"""
+        bn = p.S.name
+        f = np.unique(p.qf[bn][p.qw > 0])
+        F = p.S.mesh.facets[:, f]
+        e, back, k = np.unique(np.sort(np.hstack([F[[0, 1]], F[[1, 2]], F[[2, 0]]]), axis=0), axis=1, return_inverse=True, return_counts=True)
+        on = np.zeros(e.shape[1], dtype=bool)
+        on[back.ravel()[np.tile(np.isin(f, p.qf[bn][p.qw * p.q_p > 0]), 3)]] = True
+        return p.S.mesh.p[:, e[:, on & (k == 1)]].mean(axis=1).T
+
+    def hertz(self, p):
+        """closed form of Hertz for a ball or a roller (given by surface_a, surface_b or rigid) against a flat, a ball or a parallel roller, without friction, carried by
+        the normal force found here: {"kind", "half_width", "pressure", "von_mises" {body}, "zone" (mm around the contact that it speaks for), "at", "along", "half"}, or None
+        where it does not hold: a patch over HERTZ_SMALL of the radius or of the way to any other face of either body."""
+        load = p.qw * p.q_p
+        F = float(load.sum())
+        if p.mu > 0 or not F > 0:
+            return None
+        x0, sides, kind, flats = load @ p.qx / F, [], None, []
+        for b in (p.S, p.M):
+            if b is None:
+                d = p.rigid
+                sign = -1.0 if d.get("inside") else 1.0
+            else:
+                d = p.spec.get("surface_a" if b.name == p.spec["a"] else "surface_b") or {}
+                sign = 0.0
+            k = next((k for k in ("sphere", "cylinder") if k in d), None)
+            flats.append(None if k else np.asarray(d["plane"]["normal"], float) / np.linalg.norm(d["plane"]["normal"]) if b is None else b.facet_geometry(p.qf[b.name][:1])[1][0])
+            if k is None:
+                if b is not None:
+                    n = b.facet_geometry(np.unique(p.qf[b.name]))[1]
+                    if np.abs(n @ n[0]).min() < 1 - 1e-9 or b.curved and np.abs(b.bulge(np.unique(p.qf[b.name]))).max() > 1e-9 * b.scale:
+                        return None
+                continue
+            centre, R = _round(d)
+            if b is not None:
+                f = np.unique(p.qf[b.name][load > 0])
+                P, n, _ = b.facet_geometry(f)
+                c = P.mean(axis=1)
+                sign = float(np.sign(np.sum((c - centre(c)) * n, axis=1).sum()))
+            if kind not in (None, k):
+                return None
+            kind = k
+            sides.append((sign / R, R, d[k]))
+        if not kind or sum(q[0] for q in sides) <= 0:
+            return None
+        R = 1 / sum(q[0] for q in sides)
+        small = min(q[1] for q in sides)
+        Es = 1 / sum((1 - b.nu ** 2) / b.E for b in (p.S, p.M) if b is not None)
+        along, half = np.zeros(3), 0.0
+        if kind == "sphere":
+            a = (3 * F * R / (4 * Es)) ** (1 / 3)
+            p0 = 1.5 * F / (math.pi * a * a)
+        else:
+            axes = [np.asarray(q[2]["axis"], float) / np.linalg.norm(q[2]["axis"]) for q in sides]
+            if len(axes) > 1 and abs(axes[0] @ axes[1]) < 1 - 1e-6:
+                return None
+            along = axes[0]
+            for b, flat in zip((p.S, p.M), flats):
+                if flat is not None and abs(flat @ along) > 1e-6:  # a flat that is not parallel to the axis
+                    return None
+            s = (p.S.mesh.p[:, p.S.mesh.facets[:, np.unique(p.qf[p.S.name][load > 0])]].reshape(3, -1)).T @ along
+            lo, hi = s.min(), s.max()
+            L, t = hi - lo, p.qx @ along
+            x0 = x0 + (0.5 * (lo + hi) - x0 @ along) * along
+            half = 0.5 * L
+            line = F / L * (1 + 6 * abs(load @ t / F - 0.5 * (lo + hi)) / L)  # a straight load line: what an offset adds at one end
+            part = np.bincount(np.minimum((5 * (t - lo) / L).astype(int).clip(0), 4), load, minlength=5) / (L / 5)
+            line = max(line, float(part.max()))  # N/mm
+            a = math.sqrt(4 * line * R / (math.pi * Es))
+            p0 = 2 * line / (math.pi * a)
+        h = max(float(np.average(v, weights=load)) for v in p.size.values())
+        zone = max(HERTZ_ZONE * a, 2 * h)
+        room = math.inf
+        for b in (p.S, p.M):
+            if b is not None:
+                rest = np.setdiff1d(b.bfacets, p.sel[b.name])
+                P, n, _ = b.facet_geometry(rest)
+                if kind == "cylinder":
+                    P = P[np.abs(n @ along) < 0.9]  # the ends of a roller
+                room = min(room, _off_line(P.reshape(-1, 3), x0, along, half).min(initial=math.inf))
+        if a > HERTZ_SMALL * small or zone > room:
+            return None
+        z = np.linspace(0, 3, 601)
+        vm = {}
+        for b in (p.S, p.M):
+            if b is not None:
+                if kind == "sphere":
+                    with np.errstate(divide="ignore"):
+                        sz, sx = -1 / (1 + z * z), -(1 + b.nu) * (1 - z * np.arctan2(1, z)) + 0.5 / (1 + z * z)
+                    sy = sx
+                else:
+                    q = np.sqrt(1 + z * z)
+                    sz, sx = -1 / q, -((1 + 2 * z * z) / q - 2 * z)
+                    sy = b.nu * (sx + sz)
+                vm[b.name] = float(p0 * np.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2)).max())
+        return {"kind": {"sphere": "ball", "cylinder": "roller"}[kind], "half_width": a, "pressure": p0, "von_mises": vm, "sink": a * a / R, "zone": zone, "at": x0.tolist(), "along": along.tolist(), "half": half, "facet": h}
+
+    def hertz_split(self, b):
+        """(which nodes of body b lie outside the zones that Hertz speaks for, the largest stress inside one: the closed form, plus what the rest of the part adds there, taken as
+        the largest stress of the mesh just outside the zone)"""
+        X = b.mesh.p.T[: b.nodal_stress().shape[2]]
+        out, top, where = np.ones(len(X), dtype=bool), 0.0, None
+        vm = b.von_mises(b.nodal_stress())
+        for p in self.pairs:
+            z = getattr(p, "hz", None)
+            if z and b in (p.S, p.M):
+                d = _off_line(X, np.array(z["at"]), np.array(z["along"]), z["half"])
+                out &= d > z["zone"]
+                v = z["von_mises"][b.name] + float(vm[(d > z["zone"]) & (d <= 1.5 * z["zone"])].max(initial=0.0))
+                if v > top:
+                    top, where = v, z["at"]
+        return out, top, where
 
     def dents(self, p, edges, sf):
         """what an accepted dent at the edges of pair p is judged on, at sf times the load, and its zone for stress_away: dict, or None without an edge."""
@@ -1515,7 +1736,7 @@ class ContactModel:
             thin = math.inf
             for b in sides:
                 own = b.name == e["body"]
-                t = _section(b, at, n if own else -n, inward, np.radians([0, 15, 30, 45] if own else [-45, -30, -15, 0, 15, 30, 45]))
+                t = _section(b, at, n if own else -n, inward, np.radians([10, 20, 30, 45] if own else [-45, -30, -15, 0, 15, 30, 45]))
                 thin = min(thin, t)
             room = min(width, thin)
             share = zone / room if room > 0 else math.inf
@@ -1541,6 +1762,46 @@ class ContactModel:
                     out &= _off_line(X, at, along, half) > zone + 1e-6 * b.scale
         return out
 
+    def rims(self, b):
+        """(which nodes of body b, those that carry a stress, are judged by themselves; von Mises stress led back to the rims of its supports; places of
+        those). Elastic stress is endless at the rim of a clamped face: read as solid_common reads it for the static check, from one wall thickness away
+        (0.4 on a stub) in a straight line to the edge. A node on a hole or fillet keeps its own stress but for 0.4 of its radius beside the rim; one nearer to a loaded contact point than to the rim keeps it too."""
+        if getattr(b, "_rims", None) is None:
+            X = b.mesh.p.T[: b.nodal_stress().shape[2]]
+            b._rims = np.ones(len(X), dtype=bool), np.zeros(0), np.zeros((0, 3))
+            if np.any(np.bincount(b.D // 3) > 1):
+                from scipy.spatial import cKDTree
+                M = CM.CurvedModel.__new__(CM.CurvedModel)
+                M.__dict__.update({k: v for k, v in b.__dict__.items() if k not in ("_nodal", "_corner", "_rims", "fixed")})
+                M.__dict__.update(_mid=b.arcs, stl_corners=None, stl_arcs=None, exact_facets=True, from_cad=False, fixed=dict.fromkeys(b.D.tolist(), 0.0))
+                z = M._zones()
+                g = np.nonzero(z["good"] & ~z["corner"])[0] if z is not None else ()
+                if len(g):
+                    N, n10 = M._node_mean(b.u), M._node10()
+                    a, c, d, e = (np.einsum("ijnk,nk->ijn", N[:, :, n10[z["cell"][q, g]]], z["W"][q, g]) for q in range(4))
+                    led, far = a + (a - c) * z["lead"][g], 2 * d - e
+                    led, far, a = b.von_mises(led), b.von_mises(far), b.von_mises(a)
+                    led = np.where(z["more"][g] & (far < led), np.maximum(far, a), led)
+                    use = np.zeros(len(z["t"]), dtype=bool)
+                    use[g] = True
+                    use = use[z["of"]]
+                    at, of = z["at"][use], z["of"][use]
+                    dist, i = cKDTree(at).query(X)
+                    hollow, ends = M._sharp()[2], b.mesh.edges
+                    R = np.where(hollow, M._hollow_r, np.inf)  # on a hole or fillet only what lies within 0.4 of its radius of the rim is left out
+                    R = np.concatenate([R, np.where(hollow[ends].all(axis=0), R[ends].min(axis=0), np.inf)])[: len(X)]
+                    drop = dist < np.minimum(CM.ZONE * R, z["start"][of[i]] * z["t"][of[i]])
+                    for p in self.pairs:
+                        on = p.q_p > 0
+                        if b in (p.S, p.M) and on.any():
+                            drop &= dist < cKDTree(p.qx[on]).query(X)[0]
+                    b._rims = ~drop, led, z["mid"][g]
+        return b._rims
+
+    def judged(self, b):
+        """which nodes of body b count with their own stress: outside accepted dents, away from the rims of supports and outside the zones of a Hertz contact"""
+        return self.outside_dents(b) & self.rims(b)[0] & self.hertz_split(b)[0]
+
     def pair_result(self, p):
         k = int(np.argmax(p.nodal_p)) if len(p.nodal_p) else 0
         act = p.act
@@ -1563,7 +1824,7 @@ class ContactModel:
 # ---------------------------------------------------------------- spec -> model
 SPEC_KEYS = {"name", "bodies", "contacts", "auto_contact", "search_mm", "max_penetration_mm", "min_factor_of_safety", "refine_factor", "max_mesh_change",
              "stress_error_band", "pressure_error_band", "load_steps", "note", "_dir"}
-BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "ductile", "bonded", "fixes", "loads"}
+BODY_KEYS = {"name", "geometry", "mesh", "maxh_mm", "refine_at", "grading", "material", "E_mpa", "nu", "yield_mpa", "values_from", "ductile", "bonded", "symmetry", "fixes", "loads"}
 PAIR_KEYS = {"name", "a", "b", "select_a", "select_b", "slave", "rigid", "surface_a", "surface_b", "clearance_mm", "search_mm", "friction", "may_stay_open",
              "max_pressure_mpa", "must_stay_closed", "edge_radius_mm", "edge_indentation"}
 AUTO_KEYS = {"edge_radius_mm", "edge_indentation", "clearance_mm", "friction", "may_stay_open", "max_pressure_mpa"}
@@ -1844,6 +2105,22 @@ def _normalise(spec):
     return spec
 
 
+def _volume(geo):
+    """volume of a part in mm3 where it is quick to know, else None"""
+    if isinstance(geo, dict):
+        return float(abs(np.prod(np.subtract(*geo["box"])))) if "box" in geo else None
+    if isinstance(geo, str):
+        if not geo.lower().endswith((".step", ".stp")):
+            return None
+        from build123d import import_step
+        try:
+            geo = import_step(geo)
+        except Exception:  # a broken file: the mesher says what is wrong with it
+            return None
+    v = getattr(geo, "volume", None)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
 def _build(spec, base, scale=1.0, hot=None, most=math.inf):
     """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
     elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
@@ -1852,7 +2129,7 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
     bl = spec["bodies"]
     for bn, d in bl.items():
         try:
-            E, nu, sy, s = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"))
+            E, nu, sy, s = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"), d.get("values_from"))
         except KeyError as e:
             raise ValueError(f"body {bn!r}: unknown material {e}")
         if not (E > 0 and -1 < nu < 0.5):
@@ -1877,6 +2154,9 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
                 src.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
             CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
             loc = [{**r, "maxh_mm": float(r["maxh_mm"])} for r in d.get("refine_at") or ()]
+            much = DOFS_PER_CELL * (_volume(geo) or 0.0) / (float(d["maxh_mm"]) * scale) ** 3
+            if much > MAX_BODY_DOFS:  # before the mesher is asked for a mesh that fills the memory
+                raise TooLarge(f"body {bn!r} would have about {much:.2g} unknowns with maxh_mm {float(d['maxh_mm']):g}, more than {MAX_BODY_DOFS}: use a coarser maxh_mm with refine_at near the contact")
             points, sizes, b1 = hot[bn] if hot else ((), (), None)
             faces = [c[f"select_{x}"] for c in spec["contacts"] if isinstance(c, dict) for x in "ab" if c.get(x) == bn and f"select_{x}" in c]
             for k in range(7):  # a maxh above the size of the part, or of its features, says nothing: go on until the mesh really is finer
@@ -1890,13 +2170,14 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
                     break
         b = bodies[bn] = Body(bn, mesh, E, nu, sy)
         if sum(x.basis.N for x in bodies.values()) > most:
-            raise ValueError(f"more than {most} dofs")
+            raise TooLarge(f"more than {most} dofs")
         for fx in d.get("fixes") or ():
             fx = dict(fx)
             b.fix(fx.pop("select"), **fx)
         for ld in d.get("loads") or ():
             ld = dict(ld)
             b.load(ld.pop("select"), **ld)
+        CM.check_mirror(b, d.get("symmetry"), f"solid_contact: body {bn!r}")
     con, search = spec["contacts"], spec.get("search_mm")
     extra = dict(spec.get("auto_contact") or {})
     if isinstance(con, str):
@@ -1935,6 +2216,10 @@ def solve_spec(spec, base=".", scale=1.0, hot=None, most=math.inf):
             if d:
                 p.dent_lines = d.pop("lines")
                 c["dent"] = d
+    for p, c in zip(pairs, res["contacts"]):
+        p.hz = cm.hertz(p)
+        if p.hz:
+            c["hertz"] = p.hz
     for bn, b in bodies.items():
         vm = b.von_mises(b.nodal_stress())
         away = cm.outside_dents(b)
@@ -1947,11 +2232,23 @@ def solve_spec(spec, base=".", scale=1.0, hot=None, most=math.inf):
         if not away.all():
             k = int(np.where(away, vm, -1.0).argmax())
             d.update(max_von_mises_with_dents_mpa=d["max_von_mises_mpa"], max_von_mises_mpa=float(vm[k]), max_von_mises_at=b.mesh.p[:, k].tolist())
+        own, led, at = cm.rims(b)
+        if len(led):
+            k, j = int(np.where(away & own, vm, -1.0).argmax()), int(led.argmax())
+            v, x = max((float(vm[k]), b.mesh.p[:, k].tolist()), (float(led[j]), at[j].tolist()), key=lambda t: t[0])
+            d.update(max_von_mises_with_rims_mpa=d["max_von_mises_mpa"], max_von_mises_mpa=v, max_von_mises_at=x, at_support_rim=bool(led[j] > vm[k]))
+        out, top, x = cm.hertz_split(b)
+        if top:
+            k = int(np.where(cm.judged(b), vm, -1.0).argmax())
+            led, at = cm.rims(b)[1:]
+            v, x, what = max(((top, x, "at_hertz"), (float(vm[k]), b.mesh.p[:, k].tolist(), ""), *([(float(led.max()), at[int(led.argmax())].tolist(), "at_support_rim")] if len(led) else [])), key=lambda t: t[0])
+            d.update(max_von_mises_of_the_mesh_mpa=d["max_von_mises_mpa"], max_von_mises_mpa=v, max_von_mises_at=x, at_support_rim=what == "at_support_rim", at_hertz=what == "at_hertz")
+        d["judged_displacement_mm"], d["idle_motion_mm"] = cm.idle(bn)
         d["max_strain"], d["max_rotation_rad"] = cm.strain(b)
         d["stress_roughness"], d["peak_beside_contact"] = cm.rough(b)
         if b.sy:
             d["yield_mpa"] = b.sy
-            d["factor_of_safety_yield"] = float(b.sy / vm[k]) if vm[k] > 0 else math.inf
+            d["factor_of_safety_yield"] = float(b.sy / d["max_von_mises_mpa"]) if d["max_von_mises_mpa"] > 0 else math.inf
         res["bodies"][bn] = d
     return cm, res
 
@@ -2002,8 +2299,13 @@ def _judge(spec, base, need_requirement=True):
         fac = float(spec.get("refine_factor", REFINE_FACTOR))
         want_fos = spec.get("min_factor_of_safety")
         hot = lambda cm: {bn: (*cm.hot(b), b) for bn, b in cm.bodies.items()}  # noqa: E731
-        cm, r1 = solve_spec(spec, base, 1.0)
-        cm, r2 = solve_spec(spec, base, 1.0 / fac, hot(cm))
+        try:
+            cm, r1 = solve_spec(spec, base, 1.0, None, BIG_FIRST)
+            cm, r2 = solve_spec(spec, base, 1.0 / fac, hot(cm))
+        except TooLarge:  # the mesh asked for is as fine as this can afford: judge that one, against a coarser one
+            cm = None
+            cm, r1 = solve_spec(spec, base, fac)
+            cm, r2 = solve_spec(spec, base, 1.0, {bn: (x, h / fac, b) for bn, (x, h, b) in hot(cm).items()})
         if want_fos is not None and not all("yield_mpa" in b for b in r2["bodies"].values()):
             raise ValueError("min_factor_of_safety needs a yield strength (material or yield_mpa) on every body")
     except (ValueError, KeyError, TypeError) as e:
@@ -2061,6 +2363,9 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
     kmax = max(k["max"], r1["kkt"]["max"])
     ok = solved and _fin(kmax) and kmax <= KKT_TOL
     note = "" if solved else ", NOT CONVERGED"
+    thin = [c for c in r2["contacts"] + r1["contacts"] if c.get("hertz")]
+    if not ok and thin:
+        note += f"; {thin[0]['name']!r} touches at only {thin[0]['closed_nodes']} mesh nodes: refine_at that contact with maxh_mm {HERTZ_FACET * thin[0]['hertz']['half_width']:.2g}"
     if not _fin(k["out_of_balance_rel"]) or k["out_of_balance_rel"] > KKT_TOL:
         note += ", a body slides or lifts off: contact cannot hold its load"
     row(f"{name}: the contact solution must settle and balance to {KKT_TOL:g} (got {kmax:.1e}{note}).",
@@ -2091,15 +2396,23 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
                 inside.append(len(rows) - 1)
         # a contact patch smaller than the mesh can be missed or smeared on BOTH meshes, which the mesh-change row cannot see: count nodes
         v, full = c["closed_nodes"], c["closed_area_mm2"] > 0.999 * c["facing_area_mm2"]
-        if v or not s.get("may_stay_open"):
+        hz = c.get("hertz")
+        if hz and (v or not s.get("may_stay_open")):
+            row(f"{nm}: a {hz['kind']} contact, {hz['half_width']:.3g} mm to each side of its middle, facets {hz['facet']:.3g} mm. Its peak pressure {hz['pressure']:.4g} MPa and the stress below it are Hertz's closed form "
+                f"for the force found here; it holds because no other face of a part lies within {hz['zone']:.3g} mm.", "Do the parts touch, and is the tiny contact patch worked out?", solved and v >= 1, v, 1, ">=", "nodes")
+            c, c1 = ({**q, "peak_pressure_mpa": (q.get("hertz") or hz)["pressure"], "pressure_drop_beside_peak": 0.0} for q in (c, c1))
+        elif v or not s.get("may_stay_open"):
             row(f"{nm}: {v} mesh nodes carry pressure; a contact patch needs at least {MIN_PATCH_NODES} (or the whole face) to be resolved.",
                 "Do the parts touch, over an area the mesh can see?", solved and (v >= MIN_PATCH_NODES or (v > 0 and full)), v, MIN_PATCH_NODES, ">=", "nodes")
             finer()
         own = _overlap_limit(p, max(c["peak_pressure_mpa"], E["pressure"] if E is not None else dent["strip_pressure_mpa"] if dent else 0.0))
+        own = max(own, hz["sink"]) if hz else own
         own = max(own, DENT_OVERLAP) if dent else own  # the peak an unresolved edge really has, not the mesh's
         lim = float(spec["max_penetration_mm"]) if spec.get("max_penetration_mm") is not None else own
         v = c["max_penetration_mm"]
-        row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.{CM.loosened(lim, own, 'overlap')}", "Do the parts stay out of each other?",
+        tell = (f" The facets are too big for the force to land in the right place: refine_at the contact with maxh_mm {HERTZ_FACET * hz['half_width']:.2g} is enough, its peak comes from the closed form."
+                if hz and not v <= lim else "")
+        row(f"{nm}: local overlap between the surfaces {v:.2e} mm must stay under {lim:.2e} mm.{CM.loosened(lim, own, 'overlap')}{tell}", "Do the parts stay out of each other?",
             solved and _fin(v) and v <= lim, v, lim, "<=", "mm")
         finer()
         sl, ln = cm.slide(p)
@@ -2202,7 +2515,7 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
         else:
             row(f"{name}: factor of safety against yield {v:.3g} in {worst!r} ({d['factor_of_safety_yield']:.3g} on the finer mesh, lowered by the mesh change to {u:.3g} and by the known error band / {m:.3g}"
                 + (", for a peak at the edge of a contact that the mesh does not resolve" if edge[worst] else "")
-                + f"; von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior" + (f", and {law[worst][0]:.4g} MPa at an edge" if law[worst] else "") + (", away from the accepted dents" if "max_von_mises_with_dents_mpa" in d else "") + f") must be at least {lim:g}"
+                + f"; von Mises {d['max_von_mises_mpa']:.4g} MPa, surface and interior" + (f", and {law[worst][0]:.4g} MPa at an edge" if law[worst] else "") + (", away from the accepted dents" if "max_von_mises_with_dents_mpa" in d else "") + (", led back to the rim of the support there" if d.get("at_support_rim") else "") + (", below the contact (Hertz's closed form, plus the stress of the mesh around it)" if d.get("at_hertz") else "") + f") must be at least {lim:g}"
                 + (" (not asked for, but this elastic answer does not hold in a part that yields)" if want_fos is None else "") + "." + said
                 + (f" INSIDE the known error band: {u:.3g} clears the limit, but it is not proven. What would clear it: {'smaller elements (refine_at) at the edge of the contact, or ' if edge[worst] else 'a finer mesh, or '}"
                    f"a factor of at least {lim * m:.3g} before the band." if inband else "")
@@ -2212,11 +2525,21 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
             if f >= 0.2 * stress[worst][1]:
                 track.append((f"{b} max von Mises", a, f, ((law[b] is not None or b in bare) and r2["bodies"][b]["peak_beside_contact"]) or sure[b] or far(a, f, lambda q, y=y, m=mul[b]: q * m * lim <= y)))
     big = max(r2["bodies"], key=lambda b: r2["bodies"][b]["max_displacement_mm"])
-    track.append((f"{big} max displacement", r1["bodies"][big]["max_displacement_mm"], r2["bodies"][big]["max_displacement_mm"], False))
+    lim, idle = float(spec.get("max_mesh_change", MAX_MESH_CHANGE)), ""
+    a, b = (r["bodies"][big]["max_displacement_mm"] for r in (r1, r2))
+    a_, b_ = (r["bodies"][big]["judged_displacement_mm"] for r in (r1, r2))
+    ref = min(a, b)  # what is left may be far smaller than the motion of the whole: its change counts against the smaller of the two whole motions
+    if abs(b - a) > lim * a and abs(b_ - a_) <= lim * ref:  # what has not settled is a motion that nothing drives
+        idle = max(r2["bodies"], key=lambda b: max(r["bodies"][b]["idle_motion_mm"] for r in (r1, r2)))
+        was, now = (r["bodies"][idle]["idle_motion_mm"] for r in (r1, r2))
+        ball = any(c.get("hertz") and idle in (c["slave_body"], c["master_body"]) for c in r2["contacts"])
+        idle = (f" Not counted: {idle!r} turns or shifts as a whole by {now:.2g} mm ({was:.2g} mm on the coarser mesh), "
+                + ("as far as its ball or roller contact lets it, which facets of this size do not show." if ball else "in a direction in which no load pushes and no contact pushes back."))
+        a, b = ref, ref + b_ - a_
+    track.append((f"{big} max displacement", a, b, False))
     cm.edge_plan = plan
     change = [(t, abs(b / a - 1) if a else (0.0 if b == a else math.inf), x) for t, a, b, x in track]
     w = max((t for t in change if not t[2]), key=lambda t: t[1] if not math.isnan(t[1]) else math.inf)
-    lim = float(spec.get("max_mesh_change", MAX_MESH_CHANGE))
     spared = [f"{t} ({100 * v:.2g} %)" for t, v, x in change if x and v > lim]
     spared = (f" Not counted: {', '.join(spared)}. A peak at a sharp edge need not settle, and moved by {PEAK_MARGIN:g}x that change ({FAR_MARGIN:g}x if it is above {100 * CM.MAX_MESH_CHANGE:g} %) it still clears its limit."
               if spared else "") + CM.loosened(lim, MAX_MESH_CHANGE, "mesh-change")
@@ -2224,7 +2547,7 @@ def _rows(spec, fac, cm, r1, r2, cut=None):
     hint = f" Contact {hint[0]!r} has curved faces and uneven pressure: give surface_a / surface_b so the gap is measured to the true surface." if hint else ""
     if solved and w[1] > lim and w[0].endswith(("peak pressure", "max von Mises")):
         inside.append(len(rows))
-    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{hint}",
+    row(f"{name}: refining the mesh {f'{fac:g}x' if cut is None else f'{cut:.2g}x at the peaks'} changes the judged numbers by at most {100 * w[1]:.2g} % ({w[0]}); limit {100 * lim:g} %.{spared}{idle}{hint}",
         "Is the mesh fine enough to trust these numbers?", solved and _fin(w[1]) and w[1] <= lim, w[1], lim, "<=", "relative")
     if cut is not None:
         row(f"{name}: the last mesh has elements {cut:.2g}x smaller at the peaks (at least {LOCAL_MIN:g}x), or comparing the two proves nothing.",

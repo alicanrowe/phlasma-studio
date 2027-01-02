@@ -78,6 +78,9 @@ def run_verb(module, verb, fn, job_src, out, **opts):
             run["must_state"] = open_
         if failed:
             run["failed_checks"] = failed
+            for k in failed:
+                v = res["checks"][k]
+                log("failed", "warn", check=k, text=str(v.get("text") or ", ".join(f"{a}={v[a]}" for a in ("value", "min", "max", "limit") if v.get(a) is not None)))
     except BadJob as e:
         run.update(status="bad_job", error=str(e))
         log("bad_job", "error", msg=str(e))

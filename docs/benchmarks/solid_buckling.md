@@ -146,6 +146,7 @@ curvature, so neighbours meeting at 0.5-50 degrees count as curved; an STL tube 
 
 ## Known error of the peak stress
 
+**STL, 2 Jan 2027.** An STL is now meshed on the smooth surface behind its facets (docs/benchmarks/solid_fea.md section 4) and then has the bands of a STEP file; the STL figures here hold where no surface is found. No element side is longer than 10 wall thicknesses there, so that a thin strip can show its wrinkle.
 **Revised 2 Jan 2027.** The band below (40 %, STL 50 %) now holds only where the peak is not shown to have settled; where it is, 10 % (STL 20 %). Up to three extra meshes, finer at the peak, try to show that. The peak also includes the bending that compression adds at the required load, stress at
 support rims and sharp corners is led back from a distance, and flat faces count as a corner from 10 degrees of turn (STL: 25), no longer 75. Rules and measurements: section 4 of docs/benchmarks/solid_fea.md. What follows is the measurement of 1 Jan behind the large band.
 

@@ -35,7 +35,7 @@ class Case:
 
 
 def lanes():
-    return sorted(os.path.basename(f)[6:-3] for f in glob.glob(os.path.join(HERE, "cases_*.py")))
+    return sorted(os.path.basename(f)[6:-3] for f in glob.glob(os.path.join(HERE, "cases_*.py")) if not f.endswith("cases_blind_solid.py"))  # those have their own runner, tools/blind_solid.py
 
 
 def load(names=None):

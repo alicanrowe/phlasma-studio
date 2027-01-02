@@ -607,7 +607,8 @@ def test_stl_fillet_counts_and_stl_corner_does_not(tmp_path):
         path = str(tmp_path / f"r{r}.stl")
         bd.export_stl(stepped_bar(r), path, tolerance=0.1, angular_tolerance=0.8)  # the fillet is two or three flats
         m = SC.mesh_curved(path, 6)
-        assert len(static(m, 6, [at("x", 0)], [push(100, 3200)])[0]._corner_edges()[0]) == 0  # not told what the file holds: everything counts
+        assert "surface" in m and (len(static(m, 6, [at("x", 0)], [push(100, 3200)])[0]._corner_edges()[0]) > 0) == (r == 0)  # the surface behind the facets tells them apart
+        m = SF.mesh_apart(path, 6)  # and the flat facets as they are, used where no surface is found:
         M, peak = static({**m, "stl_corners": SB.stl_facts(path)["corners"]}, 6, [at("x", 0)], [push(100, 3200)])
         assert (len(M._corner_edges()[0]) > 0) == (r == 0)
         if r:
