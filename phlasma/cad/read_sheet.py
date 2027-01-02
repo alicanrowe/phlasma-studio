@@ -713,6 +713,7 @@ def read_sheet(job, out, log, **opts):
         raise BadJob("read_sheet needs scikit-image: pip install scikit-image")
     from PIL import Image, ImageDraw
     from .sheet_evidence import sha
+    hash_ = sha(p)
     ink = ink_of(load(p, int(job.get("page", 1)), float(job.get("dpi", 300))))
     F = found(ink, job)
     H, W = ink.shape
@@ -797,7 +798,7 @@ def read_sheet(job, out, log, **opts):
     outputs["overview"] = os.path.join(out, "overview.png")
     o.save(outputs["overview"])
     left = checks["spans_read"]["not_read"] if "spans_read" in checks else {k: {"view": s["view"]} for k, s in F["spans"].items()}
-    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, "openings": openings(job, F["views"]), "image_sha256": sha(p), **res}
+    rep = {**_plain(F, scales), "readings": readings, "spans_not_read": left, "edges": edges, "edges_open": edges_open + clash, "openings": openings(job, F["views"]), "image_sha256": hash_, **res}
     outputs["found"] = os.path.join(out, "found.json")
     with open(outputs["found"], "w") as fh:
         json.dump(rep, fh, indent=1)
