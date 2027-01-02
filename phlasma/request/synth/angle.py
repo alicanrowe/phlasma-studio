@@ -17,6 +17,7 @@ RIB_TALL = 10.0        # a milled rib stands at most this many times its thickne
 SLIM = 6.0             # a bracket is at least its reach over this wide, and WIDE mm, so that it does not twist on its screws or look like a strip. MY CHOICE
 WIDE = 20.0
 WOOD_R = 20.0          # the largest curve sawn into the corner of a wooden bracket unasked: the corner is pressed together, so a larger one only lifts the arm off its screws. MY CHOICE
+DRILL = 19.9          # hole diameters, the thickest back a screw hole is drilled through, half way from each side: the judge's rule for the depth of a hole
 STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
@@ -115,8 +116,9 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     if sheet:
         tA = tB = p.var("t", max(lowA, lowB), max(6.0, lowA, lowB), THICK, idA + idB, wall=True)          # 6 mm: about the thickest plate a job shop bends. MY CHOICE
     elif (mat := MATERIALS.get(spec.get("material")) or {}).get("grain") and not said:
-        tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, STOUT[2] / 1.5))), max(1.5 * lo, min(STOUT[1] * t, STOUT[2])), THICK, ids, wall=True) for n, low, ids, t in
-                  (("t_fixed", lowA, idA, _stout(spec, mat, b, reach, (size.get(AX[w]) or {}).get("eq") or width)), ("t_load", lowB, idB, _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width))))
+        deep = min([math.floor(DRILL * f.d) for f in A if f.kind == "bolt_pattern"] + [STOUT[2]])
+        tA, tB = (p.var(n, lo := max(low, math.ceil(min(STOUT[0] * t, most / 1.5))), max(1.2 * lo, min(STOUT[1] * t, most)), THICK, ids, wall=True) for n, low, ids, t, most in
+                  (("t_fixed", lowA, idA, _stout(spec, mat, b, reach, (size.get(AX[w]) or {}).get("eq") or width), deep), ("t_load", lowB, idB, _stout(spec, mat, a, reach, (size.get(AX[w]) or {}).get("eq") or width), STOUT[2])))
     elif not said or all(d.get("of") is None and (d.get("op") or "eq") != "eq" for d in said):
         p.var("t", max(lowA, lowB), max(hi, 1.5 * max(lowA, lowB)), THICK, idA + idB)
         tA, tB = p.let("t_fixed", "t"), p.let("t_load", "t")

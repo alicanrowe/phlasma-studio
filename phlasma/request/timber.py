@@ -15,6 +15,9 @@ HARD = (14.3, 20.6, 27.0, 33.3, 38.1, 44.5, 57.2, 69.9)          # 9/16, 13/16, 
 SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/4, 1 1/2, 2, 2 1/2 in
 SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
 SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
+INCH, METRIC = ("#10", "#12", "#14"), ("5 mm", "6 mm", "8 mm")          # the ones chosen from
+RIM = 0.27          # the pull at the edge of a round patch over the pressure on it, (1 - 2 nu) / 2 with nu 0.23: Johnson, Contact Mechanics, section 3.4. Across the grain this splits the wood round a screw's head
+PRY = 1.5           # a back that bends pries on its top screw: the simulation reads 1.4 to 1.6 times what leverage alone gives (oak, 254 mm deep, 2 Jan 2027). Only chooses the screw
 END = 4.0           # shank diameters from a screw to the end of its board: what the handbook asks of a bolt on the side it is pushed to (page 8-16). Used to lay them out
 WHY = {"grain": "which way the grain runs is not stated: along the longest part that carries the load, as a maker would run it",
        "flat": "which way the grain runs is not stated: along the longest side",
@@ -96,9 +99,68 @@ def screw(spec, f, inch):
     m = MATERIALS[spec["material"]]
     g = m["grain"]
     most = at_angle(g["crush"], g["crush_across"], AXES[spec["grain"]], AXES[f["normal"][1]]) / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])
-    row = ("#10", "#12", "#14") if inch else ("5 mm", "6 mm", "8 mm")
-    N = _pull(spec, f)
-    return next((s for s in row if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), row[-1])
+    sf = (spec.get("limits") or {}).get("min_safety_factor") or m["sf"]
+    most = min(most, g["tension_across"] / sf / RIM)
+    N = PRY * _pull(spec, f)
+    return next((s for s in INCH if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), INCH[-1]) if inch else next((s for s in METRIC if N / (math.pi / 4 * (HEAD ** 2 - 1) * SCREWS[s] ** 2) <= most), METRIC[-1])
+
+
+def moves(spec, n):
+    """[(name, from, [to], change(spec, to))]: what may be tried when the screws of a wall bracket are what fails, cheapest first. Wider apart, one more, the next size up, a thicker board. Each is put in the way the
+    window puts an edit in, so what was seen to pass is what the person gets"""
+    f, out = spec["interfaces"][n], []
+    who = f"interfaces.{f['id']}"
+
+    def put(*keys):
+        def change(s, to, key=keys[0]):
+            (s["size_mm"]["y"] if key == "size_mm.y" else s["interfaces"][n]).__setitem__("eq" if key == "size_mm.y" else key.split(".")[-1], to)
+            if key.endswith(".wood_screw"):
+                s["interfaces"][n]["d_mm"] = SCREWS[to]
+            s["assumed"] = [a for a in s.get("assumed") or [] if a.get("key") not in keys[1:]]
+            settle(s)
+        return change
+    if f.get("dy") and f.get("layout") == "line":
+        step = 12.7 if spec.get("grid") == "in" else 10.0
+        tos = [round(math.ceil(f["dy"] * k / step - 1e-9) * step, 3) for k in (1.25, 1.5)]
+        high = (spec.get("size_mm") or {}).get("z") or {}
+        high = high.get("eq") or high.get("max")
+        tos = [v for v in tos if not high or v * (f["count"] - 1) <= high - corner(spec, f) - 2 * END * f["d_mm"]]
+        if tos:
+            out.append((f"interfaces.{n}.dy", f["dy"], tos, put(f"interfaces.{n}.dy", f"{who}.dy")))
+        if f["count"] < 4:
+            out.append((f"interfaces.{n}.count", f["count"], [f["count"] + 1], put(f"interfaces.{n}.count", f"{who}.count", f"{who} two screws")))
+    row = next((r for r in (INCH, METRIC) if f["wood_screw"] in r), INCH if f["wood_screw"].startswith("#") else METRIC)
+    big = [s for s in row if SCREWS[s] > SCREWS[f["wood_screw"]]][:2]
+    if big:
+        out.append((f"interfaces.{n}.wood_screw", f["wood_screw"], big, put(f"interfaces.{n}.wood_screw", f"{who}.screw", f"context.{f['id']}_screw")))
+    t = ((spec.get("size_mm") or {}).get("y") or {}).get("eq")
+    if t and is_bracket(spec):
+        up = [b for b in board_list(spec["material"]) if t * 1.1 < b <= 2 * t][:2]
+        if up:
+            out.append(("size_mm.y", t, up, put("size_mm.y", "size_mm.y", "context.board")))
+    return out
+
+
+def unsettle(spec):
+    """wood screws and the board taken back out of a part that is no longer of solid wood"""
+    keep = spec.get("assumed") or []
+    board = next((a for a in keep if a.get("key") == "context.board"), None)
+    if board and (spec.get("size_mm") or {}).get("y", {}).get("eq") == board["value"]:
+        del spec["size_mm"]["y"]
+        if board["why"] == WHY["said"]:
+            spec.setdefault("stated_dims", []).append({"what": "plate_thickness", "value": board["value"], "of": None, "op": "eq"})
+    gone = {"context.board", "size_mm.y", "grain"} if board else {"grain"}
+    for i in spec.get("interfaces") or []:
+        if i.get("wood_screw"):
+            d = i["d_mm"]
+            m = min((4, 5, 6, 8), key=lambda q: (q < d - 0.2, q))
+            i.update(screw=f"M{m}", hole="clearance", d_mm=None, wood_screw=None)
+            keep = [{**a, "value": f"M{m}", "why": f"no screw size stated: M{m} is MY CHOICE"} if a.get("key") == f"interfaces.{i['id']}.screw" else a for a in keep]
+            if not any(a.get("key") == f"interfaces.{i['id']}.screw" for a in keep):
+                keep.append({"key": f"interfaces.{i['id']}.screw", "value": f"M{m}", "why": "the machine screw nearest to the wood screw that was asked for"})
+    spec["assumed"] = [a for a in keep if a.get("key") not in gone]
+    spec["grain"] = None
+    return spec
 
 
 def corner(spec, f):
@@ -123,7 +185,7 @@ def spread(spec, f):
 def settle(spec, text=None, word=None):
     """the same spec with the open points of a part in solid wood filled in (in place). Nothing stated is touched, and another material is left alone"""
     if not solid(spec) or spec.get("solid"):
-        return spec
+        return unsettle(spec) if spec.get("grain") and any(i.get("wood_screw") for i in spec.get("interfaces") or []) else spec
     told = spec.setdefault("assumed", [])
     why = {str(a.get("key")): a for a in told if isinstance(a, dict)}
     drop = lambda *keys: [told.remove(why.pop(k)) for k in keys if k in why]
