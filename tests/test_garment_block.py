@@ -50,6 +50,16 @@ def test_draft_is_sound(verb, job):
         assert facts["hip_girth"] >= m["hip"] + m["ease"] - 1
 
 
+def test_a_straight_form_gets_no_bust_from_its_darts():
+    """a dart deep enough to take in the whole waist stands out as a cone where it ends: on a straight form it stays shallow and low"""
+    width = {}
+    for who in ("straight", "curved"):
+        _, _, pieces, _, facts = _pieces("vest", {"form": who, "chest_mm": 1000, "waist_mm": 840})
+        leg = pieces[1].line("dart_f")
+        width[who] = 2 * (facts["dart_x"] - leg[:, 0].min()), facts["underarm_y"] - leg[:, 1].max()
+    assert width["straight"][0] <= 24 < width["curved"][0] and width["straight"][1] > 40
+
+
 @pytest.mark.parametrize("verb,job", [(v, j) for v in SIZES for j in SIZES[v]])
 def test_pattern_is_marked_for_cutting(verb, job, tmp_path):
     """grain arrows run true and clear of the darts, every sewn edge but a dart leg has a notch that meets its partner's, and the printed sheets are at full size"""
@@ -200,6 +210,10 @@ def test_coarse_drape_cut_files_and_warm_edit(tmp_path):
     by = {layer: [e for e in doc.modelspace() if e.dxf.layer == layer] for layer in ("CUT", "STITCH", "GRAIN", "NOTCH", "TEXT")}
     assert len(by["CUT"]) == len(by["STITCH"]) == 3 and all(e.closed for e in by["CUT"]) and by["NOTCH"] and not doc.audit().errors
     assert open(tmp_path / "a" / "pattern.svg").read().count("<path") > 9
+    other = s["print_other"]                                                              # the same pattern on the other home paper, its pages really that size
+    assert (s["print_paper"], other["name"], other["paper"]) == ("A4", "pattern-letter.pdf", "letter")
+    raw = open(tmp_path / "a" / other["name"], "rb").read()
+    assert raw.count(b"/MediaBox [0 0 612.00 792.00]") == raw.count(b"/Type /Page ") == other["sheets"]
     assert [k for k in ("CUT", "STITCH", "FOLD", "GRAIN", "NOTCH", "TEXT") if not [e for e in doc.modelspace() if e.dxf.layer == k]] == []
     todo, buy = (json.load(open(tmp_path / "a" / f"{k}.json")) for k in ("todo", "buy"))
     assert len(todo) > 6 and all(isinstance(t, str) for t in todo) and {"name", "qty", "spec", "note"} == set(buy[0]) and any("zip" in b["name"] for b in buy)

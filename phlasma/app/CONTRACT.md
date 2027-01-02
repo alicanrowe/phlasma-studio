@@ -161,7 +161,8 @@ Input: `hint` (one sentence on a shop word, when it needs one) and `zero_say` (w
 - A bracket gets an arrow on the face its load lands on, and faint screws (`viewer.setting`), from `loads`, `fixed`, `mount_d` and the plate's thickness. The "From the wall" size runs from the wall to that arrow. They are not parts, not measured and not checked.
 - Solid woods and birch plywood are worked out at every pixel in mm inside the solid (wood.js), no picture files. The grain follows the part's `grain`, or else the longest side of its box.
 - Stress is painted on the part's own fine mesh: each point takes the value of the nearest place on the solved skin (`paintOn` in smooth.js). The other parts are ghosts. Colours start as a share of what the metal takes.
-- Leather takes its relief from `rim`, each point's distance to the edge of its own pattern piece, worked out in the browser. It is looks only: no solved position moves.
+- Leather takes its relief from `rim`, each point's distance to the edge of its own pattern piece, worked out in the browser. It is looks only: no solved position moves. Only the turned edge and the stitch line are drawn that way: every fold is the drape's own.
+- A list shows a part's photograph, or else a sketch of its own request (sketch.js, from the view's `inputs`). Never the picture of another part.
 - `stage.wait()` shows a shape, in half light, of the same kind until the first real one, and says so. A part's small picture is saved when it finishes.
 
 ## How to make it
