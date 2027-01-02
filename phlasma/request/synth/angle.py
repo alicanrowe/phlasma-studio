@@ -86,10 +86,10 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     reach = max([abs(f.coord(a) - pa) + max(map(abs, f.span(a))) for f in B if f.coord(a) is not None] + [30.0])
     width = max(f.span(w)[1] - f.span(w)[0] for f in A + B)
     milled, size = spec.get("process") in ("cnc", None), spec.get("size_mm") or {}
-    p.effort = EFFORT[ribs] if milled else 1.0
     hi = thick(spec, reach, width, p.tmin)
     idA, idB = [f.id for f in A], [f.id for f in B]
     wood = (MATERIALS.get(spec.get("material")) or {}).get("family") == "wood"
+    p.effort = EFFORT[ribs] if milled and not wood else 1.0          # a wooden gusset is sawn and glued in, not cut out of a block
     least = max(p.tmin, WOOD_MIN if wood else LEG_MIN) if milled else p.tmin
     lowA, lowB = (max([least] + [f.tneed for f in L]) for L in (A, B))
     said = [d for d in spec.get("stated_dims") or [] if d["what"] in THICK and (d.get("of") is None or d["of"] in idA + idB)]

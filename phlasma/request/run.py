@@ -1169,7 +1169,7 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
 
 
 CORNER = 1.12            # what a shape with a free inside corner is asked for in the search from the start, for the same reason: most first choices then pass the final judge, which saves a second search. MY CHOICE
-WOOD_LOW = 1.35          # the same for wood, whose peak sits beside a washer: on an oak bracket the quick mesh read 1.30 and 1.41 where the final one read 0.98 and 1.08 (2 Jan 2027). MY CHOICE
+WOOD_LOW = 1.5           # the same for wood, whose peak sits beside a washer: on oak brackets the quick mesh read 1.30, 1.36 and 1.41 where the final one read 0.98, 0.97 and 1.08 (2 Jan 2027). MY CHOICE
 QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 
