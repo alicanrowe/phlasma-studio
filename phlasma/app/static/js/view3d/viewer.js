@@ -104,6 +104,7 @@ export class Viewer {
   lines() { const out = []; this.root.traverse((x) => { if (x.isLineSegments || x.userData.noShadow) out.push(x); }); return out; }
 
   clear() {
+    if (this.exposed != null) { this.r.toneMappingExposure = this.exposed; this.exposed = null; }
     this.glass = null; this.spotted = null;
     this.dressed = false; this.flat = false; this.strain = null;
     this.root.traverse((x) => { x.material?.dispose?.(); if (x.userData.own) x.geometry?.dispose?.(); });
@@ -240,7 +241,7 @@ export class Viewer {
   }
 
   /** everything on show as a faint shape: this is roughly what is coming, and nothing about it is settled */
-  mist() { for (const g of this.parts.values()) { for (const x of [...g.children]) if (x.userData.edge || x.isLineSegments) g.remove(x); g.userData.context = true; this.faint(g, 0.035, 0.5); } this.floor.group.visible = false; this.solid = false; this.frameKey = null; this.draw(); }
+  mist() { for (const g of this.parts.values()) { for (const x of [...g.children]) if (x.userData.edge || x.isLineSegments) g.remove(x); g.userData.context = true; } this.exposed ??= this.r.toneMappingExposure; this.r.toneMappingExposure = this.exposed * 0.42; /* the real thing in half light, not a black slab */ this.floor.group.visible = false; this.solid = false; this.frameKey = null; this.draw(); }
   /** a clamp frame at the sizes the search is trying right now, so the search can be watched */
   showFrame({ O, T, a, t, d }) {
     const key = [O, T, a, t, d].join(); if (key === this.frameKey && this.parts.has('trial')) return;
