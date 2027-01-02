@@ -1,0 +1,3 @@
+{"mesh": "../../mech/stinger_r14/cnc/moving_jaw_0.step", "controller": "linuxcnc",
+ "stock": {"margin_mm": 1.0, "top_mm": 0.5, "bottom_mm": 0.5},
+ "sim": {"px_mm": 0.1, "gouge_tol_mm": 0.02, "leftover_limit_mm": 0.05}}
