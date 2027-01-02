@@ -156,6 +156,9 @@ def test_each_check_lists_every_input_that_moves_it(verb, tmp_path, monkeypatch)
     from phlasma.cad import deliver as DL, lifecycle as LC, verbs as VB, verify as VF
     monkeypatch.setattr(VF, "verify", lambda *a, **k: {"outputs": {}, "checks": {"no_requirement_failed": {"pass": True}, "sealed_and_accepted": {"pass": True}}, "metrics": {"record_status": "verified"}})
     monkeypatch.setattr(DL, "step", lambda shape, path, *a, **k: path)
+    from phlasma.cad import spur_gear as SG
+    whole = SG.wheel_solid
+    monkeypatch.setattr(SG, "wheel_solid", lambda w, m, F, teeth=True: whole(w, m, F, teeth=False))          # cutting the teeth takes seconds a gear, and no row reads them
     n = itertools.count()
 
     def rows(job):
