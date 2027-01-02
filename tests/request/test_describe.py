@@ -139,8 +139,8 @@ def test_the_ends_of_a_free_range_are_looked_at():
 
 
 def test_a_material_without_a_record_is_refused_by_name():
-    r = L.accept({**SPEC, "material": None, "material_name": "copper"}, T.replace("Bronze", "Copper"))
-    assert "no material record for 'copper'" in r["refused"] and not r["feedback"]
+    r = L.accept({**SPEC, "material": None, "material_name": "silver"}, T.replace("Bronze", "Silver"))
+    assert "no material record for 'silver'" in r["refused"] and not r["feedback"]
 
 
 @pytest.mark.parametrize("word, key, ok", [("S355", "S355", True), ("EN8 steel", "C45", False), ("6082", "6082_T6", True), ("6082", "6061_T6", False), ("stainless steel", "A36", False), ("steel", "304_annealed", False), ("brass or steel", "brass_C360", True), ("POM", "delrin", True), ("carbon fibre", "cfrp_plate", True), ("red", "PLA", None)])
@@ -202,7 +202,7 @@ def test_the_two_readings_are_held_against_each_other():
 def test_the_prompts_are_complete():
     p, f = L.prompt_spec('a plate called "x"'), L.prompt_facts('a plate called "x"')
     for q in (p, f):
-        assert q.rstrip().endswith("Answer:") and '"a plate called \\"x\\""' in q and len(q) < 25_000
+        assert q.rstrip().endswith("Answer:") and '"a plate called \\"x\\""' in q and len(q) < 27_000
     for t, (need, opt) in S.SOLID.items():
         assert t in p and all(k in p for k in (*need, *opt)), t
     for k, keys in S.KINDS.items():

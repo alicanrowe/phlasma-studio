@@ -420,6 +420,13 @@ class _Checker:
             raise Unmeasurable("the part has no pair of parallel flat or coaxial round faces with metal between them")
         how = f"distance between faces with metal between them, walls of at least {100 * WIDE:g} % of the surface"
         if f.get("mm") is not None:
+            if not any(rng[0] <= t <= rng[1] for t in big):          # a bar with a window and a bore has little left of its faces, but is as thick as its two outer faces are apart
+                outer = [t for t in W if any(abs(t - self.M.extent(p["n"])) < 0.02 for p in self.M.planes)]
+                if any(rng[0] <= t <= rng[1] for t in outer):
+                    return self.near(f, "thickness over all", outer, rng, "distance between the outermost parallel faces, with metal between them", f"Is it {rng[2]} thick?")
+                floor = [t for t in W if W[t] >= WIDE / 6] if re.search(r"\b(?:floor|bottom|base|web|lip|rim)\b", str(f.get("quote") or ""), re.I) else []
+                if any(rng[0] <= t <= rng[1] for t in floor):          # a floor with a large hole in it is a small part of the surface, and was named
+                    return self.near(f, "floor thickness", floor, rng, how + ", smaller ones too since the words name one", f"Is it {rng[2]} thick?")
             return self.near(f, "wall thickness", list(big), rng, how, f"Is it {rng[2]} thick?")
         main = max(big, key=big.get)
         if math.isfinite(rng[0]):
@@ -491,9 +498,23 @@ class _Checker:
         return out
 
     def f_spacing(self, f):
+        """a distance told without a size may be that of the slots or grooves told just before: read as holes first, then as those"""
+        n = len(self.rows)
+        self._spacing(f)
+        if len(self.rows) > n and not self.rows[-1]["ok"] and _hole_size(f) is None and any(g["_kind"] == "slot" for g in self.fs):
+            first = self.rows[n:]
+            del self.rows[n:]
+            try:
+                self._spacing(f, slots=True)
+            except Unmeasurable:
+                pass
+            if len(self.rows) == n or not self.rows[-1]["ok"]:
+                self.rows[n:] = first
+
+    def _spacing(self, f, slots=False):
         rng = _hole_size(f)
         hs = self.P.holes(rng)
-        if rng is None and re.search(r"\bgrooves?\b|\bsaddles?\b|\bcradles?\b|\bhalf[- ]rounds?\b|\bscallops?\b|\bslots?\b|\bnotch(es)?\b", str(f.get("quote") or ""), re.I):          # not holes at all
+        if slots or rng is None and re.search(r"\bgrooves?\b|\bsaddles?\b|\bcradles?\b|\bhalf[- ]rounds?\b|\bscallops?\b|\bslots?\b|\bnotch(es)?\b", str(f.get("quote") or ""), re.I):          # not holes at all
             hs = [{"d": c["d"], "axis": c["axis"], "at": c["at"], "n": [c]} for c in self.M.cyls if c["kind"] == "hole" and 30 <= c["arc_deg"] <= 350] + [
                 {"d": g["w"], "axis": g[k][0], "at": g["at"] - g[k][0] * (g["at"] @ g[k][0]), "n": [g]} for g in self.M.gaps() for k in "ab"]
         pat = str(f.get("pattern") or ("circle" if f.get("bcd_mm") else "rect" if f.get("dx") and f.get("dy") else "pair"))
@@ -550,7 +571,7 @@ class _Checker:
                         best = max(best, (k, 0))
                         rows.append((k, frozenset(int(np.linalg.norm(p - (p[i] + m * e), axis=1).argmin()) for m in range(k))))
                 two = {s for k, s in rows if k == best[0]}
-                if best[0] < want and best[0] > 2 and len(two) > 1 and re.search(r"\brows\b|\bline[sd] of\b|\beach (?:side|edge|long)|\bboth (?:sides|edges)|\btop\b.{0,40}\bbottom\b", " ".join(str(g.get("quote") or "") for g in self.fs if g["_kind"] in ("holes", "spacing")), re.I):          # "three along the top and three along the bottom": the count is of all the rows, which share no hole
+                if best[0] < want and best[0] > 2 and len(two) > 1 and re.search(r"\brows\b|\bline[sd] of\b|\beach (?:side|edge|long)|\bboth (?:sides|edges)|\btop\b.{0,40}\bbottom\b", " ".join([str(self.spec.get("text") or ""), *(str(g.get("quote") or "") for g in self.fs if g["_kind"] in ("holes", "spacing"))]), re.I):          # "three along the top and three along the bottom": the count is of all the rows, which share no hole
                     best = (len(frozenset().union(*two)), 0) if sum(map(len, two)) == len(frozenset().union(*two)) else best
         elif pat == "rect":
             a, b = f.get("dx") or mm, f.get("dy") or mm or f.get("dx")
@@ -669,10 +690,16 @@ class _Checker:
         gs = [g for g in rings + [g for g in self.M.gaps() if not any(abs(g["w"] - r["w"]) < 0.02 and abs(g["n"] @ r["n"]) > 1 - 1e-6 and abs((g["at"] - r["at"]) @ r["n"]) < 0.02 for r in rings)] if w[0] <= g["w"] <= w[1]]
         n = int(f.get("count") or f.get("count_min") or 1)
         L = _range(f, "l_mm")
+        if not gs and L is None and re.search(r"\b(?:space|room|gap|clear\w*|apart|open)\b", str(f.get("quote") or ""), re.I):          # "1-3/4 of space between them", of two round pegs
+            free = self._between()
+            if any(w[0] <= x <= w[1] for x in free):
+                return self.near(f, "space between two round pegs", free, w, "air between the walls of two parallel rounds", f"Are they {w[2]} apart?")
         bent = [g for g in self.P.ring_slots() if w[0] <= g["w"] <= w[1]]
         good = [g for g in gs if L is None or any(L[0] <= g[k][1] <= L[1] for k in "ab")]
         if len(good) < n and bent:
             good += bent                                         # a curved slot; its length along the arc is not measured
+        if not good and L is None and re.search(r"\bround\w*|\bgrooves?\b|\bseats?\b|\bcradles?\b|\bsaddles?\b|\bscallops?\b", str(f.get("quote") or ""), re.I):          # half round grooves have no flat walls: as wide as their round, or as their mouth where they are cut less deep
+            good = self._seats(w, f)
         if f.get("count") and len(good) > n:                     # one slot straight across a bored face is cut in two by the bore
             lines = []
             for g in good:
@@ -685,7 +712,23 @@ class _Checker:
         seen = ", ".join(f"{_f(g['w'])} x {_f(max(g['a'][1], g['b'][1]))}" for g in self.M.gaps()[:8]) or "none"
         exact = f.get("count") is not None
         self.add(f, f"{n} slots {w[2]} wide" + (f", {L[2]} long" if L else ""), len(good) == n if exact else len(good) >= n, abs(len(good) - n) if exact else len(good), 0.5 if exact else n, "<=" if exact else ">=", "",
-                 f"{len(good)} found; openings between two flat walls that face each other, round ends counted in the length: {seen}; grooves all round: {', '.join(_f(g['w']) for g in rings) or 'none'}", "Are the slots there and the right size?")
+                 f"{len(good)} found; round grooves, or openings between two flat walls that face each other, round ends counted in the length: {seen}; grooves all round: {', '.join(_f(g['w']) for g in rings) or 'none'}", "Are the slots there and the right size?")
+
+    def _between(self):
+        """air between the walls of two parallel rounds"""
+        free = [float(np.linalg.norm(np.cross(a["at"] - b["at"], a["axis"]))) - (a["d"] + b["d"]) / 2 for a, b in itertools.combinations(self.P.rounds(), 2) if abs(a["axis"] @ b["axis"]) > 1 - 1e-6 and min(a["hi"] - a["lo"], b["hi"] - b["lo"]) > 0]
+        return [x for x in free if x > 0.05]
+
+    def _seats(self, w=None, f=None):
+        """round grooves open on one side. One made "for 8 mm tubes" may be as much wider as any other fit. MY CHOICE, as in _range"""
+        hi = w and (max(w[1], 1.05 * float(f["w_mm"]) + 0.5) if f.get("w_mm") and re.search(r"\bfor\b", str(f.get("quote") or ""), re.I) else w[1])
+        return [c for c in self.M.cyls if c["kind"] == "hole" and 30 <= c["arc_deg"] <= 300 and (w is None or any(w[0] <= x <= hi for x in (c["d"], c["d"] * math.sin(math.radians(min(c["arc_deg"], 180) / 2)))))]
+
+    def _open(self, c):
+        """the way a round groove is open: away from the middle of its metal"""
+        d = np.sum([np.array(tuple(x.center())) - c["at"] for x in c["faces"]], axis=0)
+        d = d - (d @ c["axis"]) * c["axis"]
+        return -d / max(float(np.linalg.norm(d)), 1e-9)
 
     def _joined(self, gs):
         """slots of one width that run into each other round a corner, each such chain given once: an end of the one and an end of the other, and no third, at most three widths apart, across each other, with air between"""
@@ -733,8 +776,14 @@ class _Checker:
             raise Unmeasurable("a pocket without a size")
         if w is None and l is None:                              # only how deep: a blind opening, flat-walled or round, whose wall is that long with a floor at one end
             deep = [g[k][1] for g in self.M.gaps() for k in "ab" if g[k][2] == 1] + [x for h in self.P.runs if not self.P.through(h) for x in self._depths(h)] + self._floors()
+            if not any(abs(x - dep) <= FTOL for x in deep):          # a round seat for a pipe: how far its lowest line lies under the flat face it is cut into
+                for c in self.M.cyls:
+                    if c["kind"] == "hole" and c["arc_deg"] < 330:
+                        deep += [float(p["w"] - c["at"] @ p["n"]) + c["d"] / 2 for p in self.M.planes if abs(p["n"] @ c["axis"]) < 1e-6 and -c["mid"] @ p["n"] > 0.7 and abs(float(p["w"] - c["at"] @ p["n"])) < c["d"] / 2 - 1e-3]
             return self.near(f, "pocket depth", deep, (dep - FTOL, dep + FTOL, f"{_f(dep)} mm"), "length of the walls of openings with one open end and a floor", f"Is the pocket {_f(dep)} mm deep?")
         miss = [(max(abs(a - b) for a, b in zip(pk, want)), pk) for g in self.M.gaps() for pk in itertools.permutations((g["w"], g["a"][1], g["b"][1]), len(want))]
+        if re.search(r"\bsockets?\b", str(f.get("quote") or ""), re.I) and w is not None and w == l:          # a drive goes in: as much wider as any socket is made, never narrower. MY CHOICE
+            miss += [(max(0.0 if 0 <= a - b <= 0.02 * b + 0.1 and k < 2 else abs(a - b) for k, (a, b) in enumerate(zip(pk, want))), pk) for _, pk in list(miss)]
         e, pk = min(miss, key=lambda x: x[0], default=(1e3, ()))
         self.add(f, "pocket " + " x ".join(map(_f, want)), None, e, FTOL, "<=", "mm", f"nearest opening with flat walls that face each other: {' x '.join(map(_f, pk)) or 'none'} mm (width, length, depth from rays between its walls)", "Is the pocket the right size?")
 
@@ -806,7 +855,7 @@ class _Checker:
         hs = [h["axis"] for h in self.P.runs]
         deg = lambda c: math.degrees(math.acos(max(-1.0, min(1.0, float(c)))))
         turned = []
-        if re.search(r"\bclock\w*|\brotat\w*|\bturned\b|\boffset\b|\bround (it|the)\b|\bstagger\w*|\bapart\b|\bcent(er|re)s?\b|\bspaced\b", str(f.get("quote") or ""), re.I):          # one ring of holes turned against another, two holes round a centre
+        if re.search(r"\bclock\w*|\brotat\w*|\bturned\b|\boffset\b|\bround (it|the)\b|\bstagger\w*|\bapart\b|\bcent(er|re)s?\b|\bspaced\b|\b(?:arms?|legs?|levers?|ends|holes)\b", str(f.get("quote") or ""), re.I):          # one ring of holes turned against another, two holes round a centre
             for o in self.M.cyls:
                 if any(abs(h["d"] - o["d"]) < 2e-3 and abs(h["axis"] @ o["axis"]) > 1 - 1e-6 and np.linalg.norm(h["at"] - o["at"]) > 0.02 for h in self.P.runs):
                     continue                                     # one of a pattern is not its centre
@@ -821,6 +870,12 @@ class _Checker:
                 from OCP.BRepAdaptor import BRepAdaptor_Surface
                 s = abs(math.degrees(BRepAdaptor_Surface(c.wrapped).Cone().SemiAngle()))
                 A += [s, 2 * s]
+        if not any(rng[0] <= x <= rng[1] for x in A) and re.search(r"\b(?:windows?|slots?|notch\w*|vees?|teeth|tooth|openings?|cut-?outs?|sectors?|segments?)\b", str(f.get("quote") or ""), re.I):          # the sides of a window in a thin disc are small faces
+            tiny = [p["n"] for p in self.M.planes if p["area"] > 0.25]
+            A += [x for a, b in itertools.combinations(tiny[:60], 2) for x in (deg(a @ b), 180 - deg(a @ b))]
+        if not any(rng[0] <= x <= rng[1] for x in A) and re.search(r"\bpitch\b|\bapart\b|\bspac\w+|\bevery\b|\beach\b", str(f.get("quote") or ""), re.I):          # "on 60 deg pitch": the step between equal openings round a centre
+            tiny = [p for p in self.M.planes if p["area"] > 0.25]
+            A += [deg(p["n"] @ q["n"]) for p, q in itertools.combinations(tiny[:60], 2) if abs(p["area"] - q["area"]) < 1e-3 * p["area"]]
         rng = (rng[0], rng[1], rng[2].replace(" mm", " deg"))
         self.near(f, "angle", A, rng, "angles between flat faces (either side), between a hole's axis and a face or another hole, and of cones", f"Is the {rng[2]} angle there?", "deg",
                   "a right angle is in almost every part, so this proves little for 90" if abs((f.get("deg") or 0) - 90) < 1 else "")
@@ -855,6 +910,12 @@ class _Checker:
                         d, n = self.M.rays([g["at"]], [e])
                         if np.isfinite(d[0]):
                             low += [p for p in self.M.planes if p["n"] @ e < -1 + 1e-6 and abs(p["w"] - (g["at"] + d[0] * e) @ p["n"]) < 0.02 and not any(p is q for q in low)]
+                for g, p in itertools.product(gs, self.M.planes):          # an opening in the wall of a cup: its floor is a small face between its two sides, and its middle is over the hollow
+                    if p["area"] > 0.25 and abs(p["n"] @ g["n"]) < 1e-6 and not any(p is q for q in low):
+                        u, v = basis(p["n"])
+                        x = [c[0] * (u @ g["n"]) + c[1] * (v @ g["n"]) for h in getattr(p["poly"], "geoms", [p["poly"]]) for c in h.exterior.coords]
+                        if abs(min(x) - (g["at"] @ g["n"] - g["w"] / 2)) < 0.02 and abs(max(x) - (g["at"] @ g["n"] + g["w"] / 2)) < 0.02:
+                            low.append(p)
                 if low:
                     return [], low
             return [(g["at"], g[k][0], None) for g in gs for k in "ab"], []
@@ -975,7 +1036,7 @@ class _Checker:
         rng = _range(f)
         if rng is None or not f.get("from") or not f.get("to"):
             raise Unmeasurable("a distance needs mm, from and to")
-        floor = re.search(r"\b(floor|bottom|root) of (the |a |an |its )?(\w+ )?(slot|gap|notch|pocket)\b|\b(slot|gap|notch|pocket) (floor|bottom)\b", str(f.get("quote") or ""), re.I)          # measured to its floor, not to its middle
+        floor = re.search(r"\b(?:open|cut|goes|going|runs?|reach\w*|down) (?:\w+ ){0,5}?(?:down )?to (?:within )?\d[\d./ ]*(?:mm|cm|in\w*|\")? ?(?:above|from|off|over|of) (?:the )?(?:base|floor|bottom|foot|root|end)\b|\b(floor|bottom|root) of (the |a |an |its )?(\w+ )?(slot|gap|notch|pocket)\b|\b(slot|gap|notch|pocket) (floor|bottom)\b", str(f.get("quote") or ""), re.I)          # measured to its floor, not to its middle
         (la, pa), (lb, pb) = (self._things(str(e) + (" floor" if floor and re.match(r"(the )?(slot|gap|notch|pocket)\b", str(e).strip(), re.I) else "")) for e in (f["from"], f["to"]))
         D = []
         for a, b in itertools.product(la, lb):
@@ -1008,6 +1069,8 @@ class _Checker:
                             D += [abs(float((g["at"] + d[0] * E - a[0]) @ E)) for a in L if np.isfinite(d[0]) and abs(a[1] @ E) < 1e-6]
         for L, Q in ((la, pb), (lb, pa)):
             D += [abs(float(p["w"] - a[0] @ p["n"])) for a in L if a[2] is None for p in Q if abs(a[1] @ p["n"]) < 1e-6]
+        if re.search(r"\b(?:space|room|gap|air|clear\w*) (?:\w+ )?between\b", str(f.get("quote") or ""), re.I):          # two round pegs have no flat faces
+            D += self._between()
         D += [abs(float(p["w"] - (p["n"] @ q["n"]) * q["w"])) for p in pa for q in pb if abs(p["n"] @ q["n"]) > 1 - 1e-6]
         note = f"between axes and parallel faces of those kinds, {len(D)} distances in the part"
         ends = [str(f[k]).strip().lower() for k in ("from", "to")]
@@ -1030,6 +1093,10 @@ class _Checker:
             D += [abs(float(p["w"] - a[0] @ p["n"])) for a in la + lb if a[2] is None for p in tiny if abs(a[1] @ p["n"]) < 1e-6]
             if pa and pb:
                 D += [abs(float(p["w"] - (p["n"] @ q["n"]) * q["w"])) for p in tiny for q in self.M.planes if p is not q and abs(p["n"] @ q["n"]) > 1 - 1e-6]
+        if pa and pb and not any(rng[0] <= d <= rng[1] for d in D) and re.search(r"\b(?:mouth|opening|open|wide at|across the top)\b", str(f.get("quote") or ""), re.I):          # "30 wide at the mouth": the gap a notch leaves in the face it is cut into
+            A = self.M.planes
+            D += [float(p["poly"].distance(q["poly"])) for p, q in itertools.combinations(A, 2) if p["n"] @ q["n"] > 1 - 1e-6 and abs(p["w"] - q["w"]) < 1e-3]
+            note += ", and the gaps a notch leaves between two pieces of one face"
         rims = [e for e in ends if re.match(r"(hole|bore)\w*\s+(edge|rim|wall)", e)]
         if len(rims) == 2:                                   # metal left between two holes, not the distance of their centres
             rs = [(c["at"], c["axis"], c["d"] / 2) for c in self.M.cyls if c["kind"] == "hole" and c["arc_deg"] >= 330]
@@ -1039,6 +1106,44 @@ class _Checker:
                 D, note = [min(D)], note + ", the thinnest"
             return self.near(f, f"{f['from']} to {f['to']}", D, rng, note, f"Is there {rng[2]} of metal between the holes?")
         self.near(f, f"{f['from']} to {f['to']}", [d for d in D if d > 1e-3], rng, note, f"Is it {rng[2]} from {f['from']} to {f['to']}?")
+
+    def f_centred(self, f):
+        """"dead centre", "centred on the width", "down the middle": the thing lies halfway between the two ends of the whole part, one way or both ways square to its own axis"""
+        what, both = str(f["what"]).strip(), f.get("on") == "both"
+        V = np.vstack(self.M.tri[:3])
+        full = [(c["at"] + t * c["axis"], c["axis"], c["d"] / 2) for c in self.M.cyls if c["kind"] != "hole" and c["arc_deg"] > 359 for t in (c["lo"], c["hi"])]          # a round edge is drawn with corners that stop short of it
+
+        def mid(e):
+            x = [(float(a @ e), r * math.sqrt(max(0.0, 1 - float(ax @ e) ** 2))) for a, ax, r in full]
+            return (min([float((V @ e).min()), *(a - r for a, r in x)]) + max([float((V @ e).max()), *(a + r for a, r in x)])) / 2
+        if re.match(r"(the )?(slot|gap|notch|pocket|window|groove|channel)s?\b", what, re.I):
+            m = re.search(r"\d+(?:\.\d+)?", what)
+            gs = [g for g in self.M.gaps() if m is None or any(abs(x - float(m[0])) <= FTOL for x in (g["w"], g["a"][1], g["b"][1]))]
+            sets = [([g["at"]], [g["n"], *([g[k][0] for k in "ab" if g[k][2] == 0] if both else [])]) for g in gs]          # across its width; "both": also along it, the way it is closed at both ends
+            sets += [([h["at"] for h in gs if abs(h["n"] @ g["n"]) > 1 - 1e-6 and abs(h["w"] - g["w"]) < 0.02], [g["n"]]) for g in gs if not both]
+            if not gs:
+                S = self._seats((float(m[0]) - FTOL, float(m[0]) + FTOL), {**f, "w_mm": float(m[0])}) if m else self._seats()
+                for c in S:
+                    E = [e for e in np.eye(3) if abs(e @ c["axis"]) < 1e-6 and abs(self._open(c) @ e) < 0.5]          # across it, not up out of it
+                    E = [e for e in E if all(abs((h["at"] - c["at"]) @ e) < 1e-6 or abs(h["d"] - c["d"]) < 0.02 for h in S)]
+                    sets += [(at, [e]) for e in E for at in ([c["at"]], [h["at"] for h in S if abs(h["d"] - c["d"]) < 0.02 and abs(h["axis"] @ c["axis"]) > 1 - 1e-6])]
+        else:
+            L, _ = self._things(what)
+            L = [(a[0], a[1]) for a in L if a[2] is None]
+            sets = []
+            for at, ax in L:
+                fr = next(([d for d in F if abs(d @ ax) < 1e-6] for F in self.P.frames() if any(abs(d @ ax) > 1 - 1e-6 for d in F)), None) or list(basis(ax))
+                group = [b for b, bx in L if abs(bx @ ax) > 1 - 1e-6]
+                sets += [([at], fr)] + ([(group, fr)] if len(group) > 1 else [])
+                row = group[-1] - group[0]
+                row = row - (row @ ax) * ax
+                if not both and np.linalg.norm(row) > 0.1 and _MIDLINE.search(str(f.get("quote") or "")) and all(np.linalg.norm(np.cross(g - group[0] - ((g - group[0]) @ ax) * ax, row)) < 0.05 * np.linalg.norm(row) for g in group):
+                    sets = [(group, [np.cross(ax, row / np.linalg.norm(row))])]          # "two holes down the middle": the line they stand on, not the point between them
+                    break
+        if not sets:
+            return self.add(f, f"{what} centred", False, 0, 1, ">=", "", f"no {what} found in the part", f"Is the {what} in the middle?")
+        off = [(max if both else min)(abs(float(np.mean([a @ e for a in at]) - mid(e))) for e in E) for at, E in sets if E]
+        self.add(f, f"{what} centred" + (" both ways" if both else ""), None, min(off, default=1e3), FTOL, "<=", "mm", "distance of its middle, or of the middle of a group of equal ones, from halfway between the two ends of the whole part" + ("" if both else ", the better of the two ways across it"), f"Is the {what} in the middle?")
 
     # ---- what the judge applied
     def _loads(self):
@@ -1108,7 +1213,8 @@ class _Checker:
 
         def score(L):
             a = self._arm(L) if arm is not None else 0.0
-            return (size(L) >= target) + (arm is None or a >= arm - FTOL) + (turned(L) is not False), float(size(L))
+            t = turned(L)
+            return int(size(L) >= target) + int(arm is None or a >= arm - FTOL) + int(t is None or bool(t)), float(size(L))          # int: two numpy truths add up to one
         L = max(Ls, key=score)
         self.add(f, "load applied", None, size(L), target, ">=", "N" if want is not None else "N mm",
                  f"largest fitting load in the spec: on {L['on']}, case {L['case']}, force {np.round(L['F'], 2).tolist()} N" + ("" if want is not None else f", moment about the held place {np.round(L['T'], 1).tolist()} N mm") + f"; 0.5 % less is allowed for rounding{ran}", "Was the whole load put on the part?")
@@ -1229,9 +1335,10 @@ class _Checker:
 
 
 PROCESS_WORDS = ((r"laser|water ?jet|plasma", ("laser",)), (r"^(?!.*(?:laser|water|plasma)).*cut", ("laser", "cnc")), (r"print|fdm|fff", ("fdm",)), (r"mill|cnc|machin|turn|lathe|drill|bored", ("cnc",)), (r"bend|bent|fold|sheet|press|brake|form", ("sheet",)))
+_MIDLINE = re.compile(r"\b(?:down|along|on) (?:the |its )?(?:middle|cent(?:er|re)(?: ?line)?)\b|\bcent(?:er|re) ?line\b|\b(?:of|on|in) (?:the |its )?(?:\w+ of (?:the )?)?width\b|\bwidthways?\b", re.I)
 KEYS = {"size": ("mm", "mm_min", "mm_max", "which"), "thickness": ("mm", "mm_min", "mm_max"), "holes": ("count", "count_min", "d_mm", "d_min", "d_max", "screw", "through", "thread", "depth_mm", "countersunk", "counterbored"),
         "spacing": ("mm", "d_mm", "d_min", "d_max", "screw", "thread", "pattern", "dx", "dy", "bcd_mm"), "bore": ("d_mm", "d_min", "d_max", "depth_mm"), "outer_d": ("d_mm", "d_min", "d_max", "length_mm"),
-        "slot": ("count", "count_min", "w_mm", "l_mm", "screw"), "edge": ("mm", "mm_min", "mm_max"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"),
+        "slot": ("count", "count_min", "w_mm", "l_mm", "screw"), "edge": ("mm", "mm_min", "mm_max"), "pocket": ("w_mm", "l_mm", "d_mm", "depth_mm"), "across_flats": ("mm", "n"), "angle": ("deg",), "distance": ("mm", "mm_min", "mm_max", "from", "to"), "centred": ("what", "on"),
         "load": ("force_n", "mass_kg", "torque_nmm", "arm_mm", "direction"), "limit": ("deflection_mm", "mass_g", "safety_factor"), "material": ("name",), "process": ("name",)}
 
 FORMS = ("edge", "slot.screw", "slot.open", "pocket.depth", "distance.pattern")          # ways to state a fact beyond the plain ones; facts.form names them, and one that is missing here goes to `unmeasured`

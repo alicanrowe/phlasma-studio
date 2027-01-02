@@ -144,7 +144,10 @@ def test_speeds_follow_the_charts(material, d, rpm, feed_per_tooth):
 
 def test_every_material_has_speeds_or_is_printed_or_says_so():
     from phlasma.request.matdb import MATERIALS
-    assert {k for k, v in MATERIALS.items() if v["family"] != "printed" and H.crib_for(k) is None} == {"cfrp_plate"}
+    none = {k for k, v in MATERIALS.items() if v["family"] != "printed" and H.crib_for(k) is None}
+    from phlasma.request.matdb import COMMON
+    assert none & set(COMMON) == {"cfrp_plate"}
+    assert not none & set(H.GROUP)
 
 
 def test_for_make_never_raises_and_reads_the_record_it_is_given(tmp_path):

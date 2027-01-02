@@ -171,7 +171,7 @@ def test_every_default_is_listed():
 @pytest.mark.parametrize("text, word", [
     ("Box 100 x 60 x 40 mm outside with 2 mm walls and a lid", "lid"), ("Triangular gusset plate 80 x 80 x 4 mm", "Triangular"), ("Wall bracket with slots for M6, holds 10 kg, 100 mm out", "slots"), ("Plate 80x60x3, 2 deg draft", "draft"),
     ("Bracket with 50 N, 40 mm out from wall, tolerance ±0.1 mm", "±0.1"), ("A wall bracket, 150 mm reach, 25 kg, temperature 120°C", "120"), ("Bracket to carry 200 N at 45 degrees, 50 mm out", "45 degrees"), ("Lever with splined bore 10 mm", "splined"),
-    ("A bushing with 12 mm bore H7, 18 mm outside diameter and 20 mm length, copper", "copper"), ("Make a hinge 50 mm long", "hinge"), ("Simple cable clip for a 6 mm cable", "clip"), ("Plate 100 x 50 x 5 mm in steel and aluminium", "two materials"),
+    ("A bushing with 12 mm bore H7, 18 mm outside diameter and 20 mm length, silver", "silver"), ("Make a hinge 50 mm long", "hinge"), ("Simple cable clip for a 6 mm cable", "clip"), ("Plate 100 x 50 x 5 mm in steel and aluminium", "two materials"),
     ("Bushing 25 mm OD 16 mm ID 30 mm long with a flange", "flange"), ("bracket for my motor, the usual one, you know the size", "usual"), ("Shelf bracket for two shelves, 10 kg each, 200 mm deep", "two")])
 def test_what_cannot_be_read_is_refused_by_name(text, word):
     assert word in parse(text)["refused"]

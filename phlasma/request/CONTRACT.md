@@ -174,6 +174,7 @@ its `quote`, and with a `why` when the number comes from a standard the quote on
 | slot | `count` or `count_min`, `w_mm`, `l_mm`\|null; `screw` "M6" instead of `w_mm` when only the bolt is named: the width is its clearance |
 | pocket | `w_mm`,`l_mm` or `d_mm`, `depth_mm`; `depth_mm` alone: a blind opening, flat-walled or round, that deep |
 | edge | `mm` or range: short side of a narrow flat end face (thin end of a wedge, a lip) |
+| centred | `what` (as `from` of a distance), `on` = one or both: halfway between the two ends of the whole part, one way or both ways square to the thing's axis |
 | across_flats | `mm`, `n` = number of sides (6 for a hex) |
 | angle | `deg` between two faces, or a hole axis and a face |
 | distance | `mm` or range, `from`, `to` (each "hole d=8"\|"edge"\|"face"\|"bore d=12"\|...). "pattern M3" is the centre of a group of holes that a `spacing` fact describes; "hole edge" twice is the metal between two holes |

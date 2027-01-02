@@ -21,6 +21,7 @@ from . import schema as S
 from . import words as W
 from .guesses import guesses
 from .lexicon import BEARINGS, NEMA
+from . import matdb
 from .matdb import MATERIALS
 from .synth._shared import SCREWS
 
@@ -123,7 +124,7 @@ mm, N, N mm, MPa, g, degrees. Convert inches (1 in = 25.4 mm) yourself and do no
 
 TOP-LEVEL KEYS
 schema "{S.SCHEMA}", name (letters, digits, "-"), material, material_name, process, dims, solid, interfaces, loads, size_mm, stated_dims, limits, notes, assumed, derived, missing, unsupported. Leave out what you do not need, but always give interfaces and loads (may be []).
-material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS); list that in assumed: {{"key": "material", "value": "A36", "why": "steel without a grade"}}. Acetal or POM without a grade: POM_C. A grade, a temper (7075-T73, annealed aluminium) or a filled plastic (carbon fibre PETG) that is not in the list is another material, never a listed neighbour: material null and material_name "the words of the request"; the run is then refused for want of data. Of "nylon or PETG" choose one.
+material: one of {_MATS}; or null when the request names none. A family name takes the commonest grade (steel A36, aluminium 6061_T6, stainless 304_annealed, sheet steel A1008_CS); list that in assumed: {{"key": "material", "value": "A36", "why": "steel without a grade"}}. Acetal or POM without a grade: POM_C. Nylon, ABS, polycarbonate or polypropylene that is machined or not said to be printed: pa6_extruded, abs_sheet, polycarbonate_sheet, pp_homopolymer; printed: nylon_PA6, ABS, printed_pc, printed_pp. Copper, brass and bronze with no temper named: the annealed record; "half hard" or "hard" when the request says so. Tool steel without a grade: O1; spring steel: 1075; cast iron: gray_iron_class_30. A tool or spring steel to be hardened later still takes its record (they are given soft); the hardening goes in notes. A grade, a temper (7075-T73, annealed aluminium) or a filled plastic (carbon fibre PETG) that is not in the list is another material, never a listed neighbour: material null and material_name "the words of the request"; the run is then refused for want of data. Of "nylon or PETG" choose one.
 process: "cnc", "laser", "sheet" (folded), "fdm" (3D printed), or null when the request does not say.
 
 WAY 1: DESCRIBED SOLID (dims + solid). Use it whenever the request tells the shape: plates, discs, bushings, blocks, boxes, shafts, folded profiles, anything you can picture from the words. This is the usual way.
@@ -224,6 +225,10 @@ FACT_EXAMPLES = [
          _F("thickness", "3 mm", mm=3), _F("size", "40 x 25", mm=40, which="length"), _F("size", "40 x 25", mm=25, which="width"), _F("holes", "an 8.5 mm hole", count=1, d_mm=8.5, through=True),
          {"fact": "distance", "quote": "8.5 mm hole 12 mm from one short edge", "mm": 12, "from": "hole d=8.5", "to": "edge"}, _F("load", "1.2 kN pulls on the hole along the tab", force_n=1200, direction="pull"),
          _F("limit", "under 50 g", mass_g=50), _F("material", "Steel", name="steel")]}),
+    ("Oak block 120 x 60 x 40, 20 mm hole dead centre through the 40, two 8 mm half round grooves across the top 70 mm apart",
+     {"schema": F.SCHEMA, "facts": [
+         _F("size", "120 x 60 x 40", mm=120, which="length"), _F("size", "120 x 60 x 40", mm=60, which="width"), _F("size", "120 x 60 x 40", mm=40, which="height"), _F("holes", "20 mm hole dead centre through the 40", count=1, d_mm=20, through=True),
+         _F("centred", "20 mm hole dead centre", what="hole d=20", on="both"), _F("slot", "two 8 mm half round grooves across the top", count=2, w_mm=8), _F("spacing", "half round grooves across the top 70 mm apart", mm=70, pattern="pair"), _F("material", "Oak", name="oak")]}),
     ("Plate for a NEMA 17, at least 5 mm thick, slots for adjustment; the plate is 50 mm square and the motor holes are 60 mm apart",
      {"schema": F.SCHEMA, "facts": [
          _F("thickness", "at least 5 mm thick", mm_min=5), _F("size", "50 mm square", mm=50), {"fact": "bore", "quote": "NEMA 17", "d_mm": 22, "why": "pilot of a NEMA 17 face"}],
@@ -252,11 +257,12 @@ Each fact: {{"fact": kind, "quote": "words copied exactly from the request", key
   holes          one fact per group of equal round holes. count, or count_min for "at least 30". d_mm if a diameter is given. screw "M5" when the words only name the screw. thread "M5" only when the hole is tapped. through false for a blind hole. countersunk, counterbored only when the words say so
   spacing        between hole centres. pattern pair (two holes, mm), row (mm between neighbours), rect (dx, dy), circle (bcd_mm). For a grid of many holes: pair, with mm = the pitch
   bore           a round hole for a shaft, bearing, pipe or cable, or the inside diameter of a ring. outer_d: the outside diameter of a round part or of a flange or boss; length_mm is how long that diameter is
-  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width, l_mm the length. screw "M6" instead of w_mm when only the bolt is named ("slots to take M8 bolts"). A gap between prongs counts as a slot: three prongs, two slots
+  slot           parallel-sided: slots, notches, keyways, gaps between prongs, jaw openings. w_mm is the width, l_mm the length. screw "M6" instead of w_mm when only the bolt is named ("slots to take M8 bolts"). A gap between prongs counts as a slot: three prongs, two slots. Half round grooves and open round seats count as slots too: w_mm = the diameter they are for, only with the word round, groove or seat in the quote; their depth is pocket with depth_mm, and the distance from one to the next is spacing with mm and pattern "row" or "pair" and no d_mm
   pocket         an open recess or the inside of a box. depth_mm alone is enough when the words give no more
   across_flats   n = number of sides (6 for a hex)
   angle          deg between two faces, a hole and a face, or two holes. Do not list ordinary square corners
   distance       between two things. from and to are each one of: "hole d=8", "hole M5", "bore", "bore d=12", "boss d=20", "edge", "face", "slot", "pocket", "pattern M3" (the centre of one group of equal holes, when the same group comes twice and a spacing fact describes it: "two sets of four M4 holes, 90 mm between the sets" is mm 90 from "pattern M4" to "pattern M4"), "hole edge" (metal left between two holes is from "hole edge" to "hole edge"). No other words. The width of a rim or ring is from "face" to "face", with the word rim in the quote
+  centred        what: one of the words of a distance ("hole d=14", "holes M5", "bore", "slot", "pocket"), for "in the centre", "dead centre", "in the middle of the width", "centred on the 60", "halfway along", "down the middle", "mid length", when the middle meant is that of the WHOLE part. on: "both" when it is the middle of a face both ways ("dead centre", "in the centre of the plate"), "one" when one direction is named or you are not sure. Not for a feature of round parts turned about one axis, and not for the middle of a leg, a flange or a step: that goes in unmeasured
   load           mass_kg for something carried, force_n, or torque_nmm. direction: down, up, horizontal (sideways, level with the ground), along (along the part's length), across (square to the part's length or flat face), pull (away from its fixing), any (also when the words are about something else, like a hole's axis). arm_mm if stated
   limit          only stated limits
   process        only if the words say how it is made
@@ -343,13 +349,28 @@ def _idle(spec, facts, text):
     return [f"dims.{k} ({D[k]['quote']!r}) is used by nothing in solid, interfaces or limits, so the part would not have it: use it where it belongs" for k in idle if not any(max(a, p) < min(b, q) for a, b in S.spans(D[k]["quote"], text) for p, q in at)]
 
 
+def _on_record(raw, text):
+    """the answer with the record its material_name means, when the reader found none and there is one under another name"""
+    name = raw.get("material_name")
+    if raw.get("material") or not isinstance(name, str):
+        return raw
+    try:
+        key = matdb.family(name)[0]
+    except KeyError:
+        return raw
+    if W.material(text, key):
+        return raw
+    return {**raw, "material": key, "material_name": None, "assumed": [*(raw.get("assumed") or []), {"key": "material", "value": key, "why": f"{name!r} is on record as {key}"}]}
+
+
 def _words(spec, text):
     """what the words say and the spec does not -> (errors, doubts)"""
     hard, soft, said = [], [], _said(spec)
     low, solid = S._plain(text), spec.get("solid", [])
     aside = S._plain(" ".join(n["quote"] for n in spec.get("notes", [])) + " " + " ".join(spec["unsupported"]))
     fams = [w for w in F.materials(low) if w not in aside]
-    if fams and not any(F.same_material(spec, w) for w in fams):
+    exact = spec["material"] and (spec["material"] in (matdb.filled(low) or []) or any(spec["material"] in ok for _, ok in matdb.named(text)))          # "nylon with 30% glass": the word nylon alone would not allow it
+    if fams and not exact and not any(F.same_material(spec, w) for w in fams):
         hard.append(f"the request names {' and '.join(dict.fromkeys(fams))}; the spec has the material {spec['material'] or spec.get('material_name') or 'null'}. Use the stated one, or material_name when the list has no such record"
                     + ("" if spec["material"] else ". If that word is about something else, put it in notes"))
     if spec["material"] == "delrin" and re.search(r"\b(?:acetal|pom)\b", low) and not re.search(r"\bdelrin\b|homopolymer|\bpom-?h\b", low):          # the name covers both kinds, so the weaker is used
@@ -471,7 +492,7 @@ def accept(answer, text, facts=None):
         except BadJob as e:
             res["feedback_facts"] = list(getattr(e, "problems", [str(e)]))
     try:
-        raw = _load(answer)
+        raw = _on_record(_load(answer), text)
         spec = S.validate({**raw, "text": text, "read_by": "language model"}, wrong)
         res["feedback"] = list(wrong)
         if not S.refusal(spec):          # a list of questions or refusals is an answer too; numbers and words count only when something would be built

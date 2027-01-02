@@ -82,8 +82,8 @@ def number(s):
 
 def _words_to_numbers(t):
     """Number words to digits in a text of the same length is not possible, so spans are kept with a map: returns (text, map from new index to old index)."""
-    big = r"(?=[- ](?:met(?:er|re)|foot\b|kilo|newton|pound|millimet|centimet|mm\b|cm\b|kg\b|lbs?\b))"
-    subs = [(r"\bhalf(?:[- ]an?)?" + big, "0.5"), (r"\b(?:one and a half|one-and-a-half)" + big, "1.5"), (r"\b(?:an? |one )?(met(?:er|re)|foot|kilo|pound) and a half\b", lambda m: "1.5 " + m[1]), (r"\b(?:an? |one )?inch and a quarter\b", "1.25 inch"),
+    big = r"(?=[- ](?:met(?:er|re)|foot\b|kilo|newton|pound|millimet|centimet|mm\b|cm\b|kg\b|lbs?\b|ounce|oz\b|tonne|ton\b|gram))"
+    subs = [(r"\b(?:an? |one )?(?:quarter(?:[- ]of)?(?:[- ]an?)?)(?=[- ](?:kilo|pound|lb\b|ounce|oz\b|kg\b|tonne|ton\b))", "0.25"), (r"\bhalf(?:[- ]an?)?" + big, "0.5"), (r"\b(?:one and a half|one-and-a-half)" + big, "1.5"), (r"\b(?:an? |one )?(met(?:er|re)|foot|kilo|pound) and a half\b", lambda m: "1.5 " + m[1]), (r"\b(?:an? |one )?inch and a quarter\b", "1.25 inch"),
             (r"\b(two|three|four|five|six) and a half\b", lambda m: f"{_WORDNUM[m[1].lower()]}.5"), (r"\b(two|three|four|five|six) and a quarter\b", lambda m: f"{_WORDNUM[m[1].lower()]}.25"),
             (r"\b(" + "|".join(_WORDNUM) + r")(?= \d+/\d)", lambda m: f"{_WORDNUM[m[1].lower()]}\u200b"),          # "one 1/4 inch hole": a spelled number is a count, never 1 1/4
             (r"\b(?:one and a half|one-and-a-half)(?= inch)", "1.5"), (r"\b(?:an? |one )?inch and a half\b", "1.5 inch"), (r"\b(?:three[- ]quarters?)(?: of an)?(?=[- ]inch\b)", "3/4"), (r"\b(?:one[- ])?half(?:[- ](?:of )?an?)?(?=[- ]inch\b|[- ]in\b)", "1/2"),

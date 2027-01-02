@@ -18,6 +18,7 @@ wood values scatter by tens of percent between batches, and neither yields gentl
 import re
 
 from ..cad.materials import MATERIALS as _CAD
+from .matdb_more import RECORDS
 
 MY = "MY CHOICE"
 _AERO = "https://www.aerospacemetals.com/wp-content/uploads/2023/06/Aluminum-5052-H32.pdf"
@@ -113,6 +114,36 @@ MATERIALS = {
     "white_pine": _wood("Eastern white pine", 0.35, (59.0, 8500, 33.1, 3.0, 6.2, 2.1), (0.038, 0.048), (0.344, 0.410), "eastern white pine is not in tables 5-1 and 5-2: western white pine's ratios"),
 }
 
+
+
+# ---------------------------------------------------------------- the less common ones, matdb_more.py
+COMMON = tuple(MATERIALS)               # the records above: what the program suggests by itself. The others are used only when the request names them
+_SOFTWOOD = ("douglas_fir", "western_redcedar", "sitka_spruce", "western_hemlock")
+
+
+def _more():
+    out, woods = {}, [r["grain_rows"] for r in RECORDS if r.get("grain_rows") and r["key"] not in _SOFTWOOD]
+    low = {k: min(w[k] for w in woods if w.get(k)) for k in ("compression_perpendicular", "tension_perpendicular", "ET_EL", "GLR_EL", "GLT_EL", "mu_LT", "mu_RT")}
+    for r in RECORDS:
+        src = r["source"] + f" [{r['condition']}]"
+        if r.get("grain_rows"):
+            g = {k: v if v else low.get(k) for k, v in r["grain_rows"].items()}
+            gaps = [k for k in low if not r["grain_rows"].get(k)]
+            tree = r["key"].replace("_", " ").capitalize()
+            out[r["key"]] = _wood(tree, g["specific_gravity"], [g[k] for k in ("modulus_of_rupture", "modulus_of_elasticity", "compression_parallel", "compression_perpendicular", "shear_parallel", "tension_perpendicular")],
+                                  (g["ET_EL"], min(g["GLR_EL"], g["GLT_EL"])), (g["mu_LT"], g["mu_RT"]), "not in the tables for this tree, so the lowest listed for a hardwood there is used (MY CHOICE): " + ", ".join(gaps) if gaps else "")
+            continue
+        kw = {"sf": 3.0} if r["basis"] == "break" or r.get("brittle") else {}
+        if r["family"] == "printed":
+            m = _printed(r["E"], r["nu"], r["sy"], r.get("sy_inplane") or r["sy"], r["rho"], src, r["nu_source"], checked=r["checked"], basis=r["basis"], **kw)
+        else:
+            m = _m(r["family"], r["E"], r["nu"], r["sy"], r["sut"], r["rho"], src, r["nu_source"], checked=r["checked"], basis=r["basis"], isotropic=r["family"] in ("metal", "plastic"), **kw)
+        out[r["key"]] = {**m, "condition": r["condition"], "note": r.get("note", "")}
+    return out
+
+
+MATERIALS.update(_more())
+
 # everyday names -> key. A bare family name takes the commonest grade; `resolve` says so, so that the caller can list it in `assumed`.
 ALIASES = {
     "aluminium": "6061_T6", "aluminum": "6061_T6", "6061": "6061_T6", "5052": "5052_H32", "6082": "6082_T6", "6063": "6063_T6", "7075": "7075_T6", "stainless": "304_annealed", "stainless steel": "304_annealed", "304": "304_annealed",
@@ -129,15 +160,31 @@ ALIASES = {
     "cherry": "cherry", "black cherry": "cherry", "american cherry": "cherry", "beech": "beech", "american beech": "beech", "european beech": "beech", "southern yellow pine": "yellow_pine", "southern pine": "yellow_pine", "yellow pine": "yellow_pine",
     "pine": "white_pine", "white pine": "white_pine", "eastern white pine": "white_pine",
 }
+for _r in RECORDS:
+    for _n in _r["names"]:
+        ALIASES.setdefault(_n, _r["key"])
+ALIASES.update({"1045": "1045", "tool steel": "O1", "spring steel": "1075", "pa66": "pa66_extruded", "nylon 66": "pa66_extruded", "pa12": "printed_pa12", "nylon 12": "printed_pa12", "glass filled nylon": "pa6_gf30", "nylon gf30": "pa6_gf30",
+                "phenolic": "phenolic_canvas_ce", "magnesium": "mg_az31b_h24_plate", "zinc alloy": "zamak3", "7075-t651": "al_7075_t651", "c110 copper": "copper_c110_annealed", "copper c110": "copper_c110_annealed", "c110": "copper_c110_annealed", "c101 copper": "copper_c101_of_annealed", "fir": "douglas_fir"})
 # words that name no one material: what the request has to say instead. resolve() refuses them with this sentence
 TOO_WIDE = {"plastic": "say which plastic: printed PLA, PETG, ABS or nylon, or machined acetal (Delrin) or acrylic; their strengths differ by a factor of five", "metal": "say which metal: aluminium, steel, stainless steel, brass, bronze or titanium",
             "wood": "say which wood: oak, ash, walnut, maple, cherry, beech, pine or birch plywood are on record", "resin": "no printed or cast resin is on record", "rubber": "rubber is not a linear elastic material, so this judge cannot check it",
             "composite": "say which composite: carbon fibre plate is on record"}
 # a bare family name in a request is met by any of these
-GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235"),
-          "aluminium": ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6"), "stainless": ("304_annealed", "316_annealed", "304L_annealed", "316L_annealed"), "acetal": ("POM_C", "delrin"), "pom": ("POM_C", "delrin")}
+GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed", "S275JR", "A572_50", "DC01", "1018_hot_rolled", "EN1A", "12L14", "EN8", "1045"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS", "S275JR", "DC01", "1018_hot_rolled", "EN1A"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235", "DC01"),
+          "aluminium": ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6", "al_5083_h111", "al_5754_h22", "al_5754_h111", "al_6060_t6", "al_6060_t66", "al_6061_t651"), "stainless": ("304_annealed", "316_annealed", "304L_annealed", "316L_annealed", "303", "430"), "acetal": ("POM_C", "delrin"), "pom": ("POM_C", "delrin")}
 GROUPS.update({"stainless steel": GROUPS["stainless"], "aluminum": GROUPS["aluminium"], "aluminium alloy": GROUPS["aluminium"], "aluminum alloy": GROUPS["aluminium"], "alu": GROUPS["aluminium"], "carbon steel": GROUPS["steel"],
-               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "POM_C", "acrylic_cast", "PLA", "PETG", "ABS", "ASA", "nylon_PA6"), "wood": ("birch_ply", "white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine"), "oak": ("white_oak", "red_oak"), "pine": ("white_pine", "yellow_pine")})
+               "structural steel": ("A36", "S235", "S355", "S275JR", "A572_50"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "POM_C", "acrylic_cast", "PLA", "PETG", "ABS", "ASA", "nylon_PA6"), "wood": ("birch_ply", "white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine"), "oak": ("white_oak", "red_oak"), "pine": ("white_pine", "yellow_pine")})
+# a bare name that covers several records. The stronger tempers and alloys are left out: they have to be asked for
+GROUPS.update({"tool steel": ("O1", "A2", "D2", "S7", "S2", "H13"), "spring steel": ("1075", "1095"), "brass": ("brass_C360", "brass_c260_annealed", "brass_cw614n_soft"), "bronze": ("bronze_C932", "bronze_c510_annealed", "bronze_cusn8_annealed"),
+               "titanium": ("Ti_6Al_4V", "ti_grade2"), "cast iron": ("gray_iron_class_30", "EN-GJL-250"), "copper": ("copper_c110_annealed", "copper_c101_of_annealed"), "nylon": ("nylon_PA6", "pa6_extruded", "pa66_extruded", "pa6g_cast", "printed_pa12", "sls_pa12", "mjf_pa12", "mjf_pa11"),
+               "pa6": ("nylon_PA6", "pa6_extruded", "pa6g_cast"), "nylon 6": ("nylon_PA6", "pa6_extruded", "pa6g_cast"), "pa66": ("pa66_extruded", "nylon_PA6"), "nylon 66": ("pa66_extruded", "nylon_PA6"), "nylon 6/6": ("pa66_extruded", "nylon_PA6"), "pa12": ("printed_pa12", "sls_pa12", "mjf_pa12"), "nylon 12": ("printed_pa12", "sls_pa12", "mjf_pa12"),
+               "abs": ("ABS", "abs_sheet"), "polycarbonate": ("polycarbonate_sheet", "printed_pc"), "pc": ("polycarbonate_sheet", "printed_pc"), "polypropylene": ("pp_homopolymer", "printed_pp"), "pp": ("pp_homopolymer", "printed_pp"), "magnesium": ("mg_az31b_h24_plate", "mg_az31b_h24_sheet"),
+               "phenolic": ("phenolic_canvas_ce", "phenolic_linen_le", "phenolic_paper_xx"), "micarta": ("phenolic_canvas_ce", "phenolic_linen_le"), "birch": ("yellow_birch", "birch_ply"), "fir": ("douglas_fir",), **{f"{n}{c}t651": v for n, v in (("7075", ("al_7075_t651", "7075_T6")), ("6061", ("al_6061_t651", "6061_T6"))) for c in "- "},
+               "glass filled nylon": ("pa6_gf30", "pa66_gf30"), "1045": ("1045", "C45"), "2024": ("al_2024_t3_sheet", "al_2024_t351_plate"), "2024-t3": ("al_2024_t3_sheet", "al_2024_t351_plate"), "17-4ph": ("17-4PH_H1150", "17-4PH_A"), "17-4": ("17-4PH_H1150", "17-4PH_A"), "17-4 ph": ("17-4PH_H1150", "17-4PH_A"), "a36": ("A36",)})
+for _g, _v in (("plastic", ("pa6_extruded", "pa66_extruded", "pa6g_cast", "hdpe", "uhmwpe", "pp_homopolymer", "polycarbonate_sheet", "abs_sheet", "pvc_type1", "printed_pc", "printed_pa12")),
+               ("wood", ("yellow_poplar", "douglas_fir", "western_redcedar", "red_maple", "yellow_birch", "hickory", "basswood", "mahogany", "teak", "sitka_spruce", "western_hemlock", "black_locust")), ("maple", ("hard_maple", "red_maple"))):
+    GROUPS[_g] = (*GROUPS.get(_g, ()), *_v)
+GROUPS = {k: tuple(x for x in v if x in MATERIALS) for k, v in GROUPS.items()}
 PROCESSES = {"composite": ("laser", "cnc"), "metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
 
 
@@ -159,22 +206,99 @@ def resolve(name):
 GRADE = re.compile(r"(?<![a-z0-9.])(?:[1-8]\d{3}|s\d{3}\w*|en ?\d+\w*|\d\d-\d(?: ?ph)?|4[1-4]\d\w?|hardened|spring|tool|maraging|weathering)(?![a-z0-9])")
 
 
+# what fills a plastic: another material than the plain one
+FILLS = {"glass": r"\bglass\b|\bfib(?:er|re)glass\b|\bgf ?\d*\b|\bgf\d+|\bgb\b|-gf\b", "carbon": r"\bcarbon\b|\bcf ?\d*\b|-cf\b", "oil": r"\boil\b|\blfx\b|\bnyloil\b", "moly": r"\bmoly\w*|\bmos2\b|\bgsm?\b", "ptfe": r"\bptfe[- ]filled\b|\bdelrin af\b"}
+FILLED = {"pa6g_oil": "oil", "nylon_mos2": "moly", "pa66_gf30": "glass", "pa6_gf30": "glass", "peek_gf30": "glass", "pom_gf25": "glass", "delrin_af": "ptfe", "printed_pa6_cf": "carbon", "printed_pa12_cf": "carbon", "printed_petg_cf": "carbon", "printed_pla_cf": "carbon",
+          "printed_asa_cf": "carbon", "printed_asa_gf": "glass", "printed_abs_gf": "glass", "printed_pet_cf": "carbon", "printed_pps_cf": "carbon", "sls_pa12_gb": "glass"}
+BASE = {"nylon": r"nylon|polyamide|\bpa ?\d*", "pa66": r"\b(?:nylon|pa) ?6[/-]?6", "pa12": r"\b(?:nylon|pa) ?12", "pa6": r"\b(?:nylon|pa) ?6(?![/-]?6)", "petg": "petg", "pla": r"\bpla\b", "asa": r"\basa\b", "abs": r"\babs\b", "pet": r"\bpet\b", "pps": r"\bpps\b", "peek": "peek", "pom": "pom|acetal|delrin"}
+_BASES = {"pa6g_oil": "nylon pa6", "nylon_mos2": "nylon pa6", "pa66_gf30": "nylon pa66", "pa6_gf30": "nylon pa6", "peek_gf30": "peek", "pom_gf25": "pom", "delrin_af": "pom", "printed_pa6_cf": "nylon pa6", "printed_pa12_cf": "nylon pa12", "printed_petg_cf": "petg", "printed_pla_cf": "pla",
+          "printed_asa_cf": "asa", "printed_asa_gf": "asa", "printed_abs_gf": "abs", "printed_pet_cf": "pet", "printed_pps_cf": "pps", "sls_pa12_gb": "nylon pa12"}
+
+
+def filled(words):
+    """the filled plastics the words allow, [] when they name a filled one that is not on record, None when they name no filled plastic"""
+    low = str(words).lower()
+    base = [b for b, pat in BASE.items() if re.search(pat, low)]
+    fill = [f for f, pat in FILLS.items() if re.search(pat, low)]
+    if not base or not fill:
+        return None
+    base = [b for b in base if b != "nylon"] or base            # "nylon 66" is more than nylon
+    return [k for k, f in FILLED.items() if f in fill and set(_BASES[k].split()) & set(base)]
+
+
+def temper(keys, words):
+    """the same alloys in the temper the words name: records come as <alloy>_annealed, _half_hard, _hard"""
+    low = str(words).lower()
+    t = "half_hard" if re.search(r"half[- ]?hard|1/2[- ]?hard|\bh02\b|\br2[45]0\b", low) else "hard" if re.search(r"\bhard\b(?![- ](?:anod|coat|chrom|wood|wear|solder|to\b|as\b|edge))|\bhard[- ]drawn|\bh04\b|\br290\b", low) else None
+    return [next((x for x in (re.sub("_(?:annealed|soft|half_hard|hard)$", "", k) + "_" + t,) if x in MATERIALS), k) for k in keys] if t else list(keys)
+
+
 def family(words):
     """every key that would satisfy a request's words ("black ABS", "steel", "6061 aluminium plate"): all of a bare family, one for a grade. KeyError when they name nothing on record"""
-    low = " ".join(re.findall(r"[a-z0-9.-]+", str(words).lower()))
+    low = " ".join(re.findall(r"[a-z0-9./%-]+", str(words).lower().replace("_", " ")))
     names = {**{k: (k,) for k in MATERIALS}, **{a: (k,) for a, k in ALIASES.items()}, **GROUPS}
     keys = {k.lower().replace("_", " "): v for k, v in names.items()}
     if str(words) in MATERIALS:
         return [str(words)]
-    hit = [(n in GROUPS, -len(n), v) for n, v in keys.items() if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", low.replace("_", " "))]
+    full = filled(low)
+    if full is not None:
+        if not full:
+            raise KeyError(f"no material record for {str(words)!r}: a filled plastic is another material than the plain one")
+        return full
+    bare = lambda n: n in GROUPS and not re.search(r"\d", n)
+    hit = [(bare(n), -len(n), v, n) for n, v in keys.items() if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", low)]
     if not hit:
         resolve(words)                                           # its KeyError says what is on record
         return [resolve(words)]
-    best = min(hit)
-    odd = GRADE.search(low) if best[0] else None
+    best = min(hit, key=lambda h: h[:2])
+    odd = GRADE.search(low.replace(best[3], " ")) if best[0] else None
     if odd:
         raise KeyError(f"no material record for the grade {odd[0]!r} in {str(words)!r}, and another grade would be a different material; known: {', '.join(best[2])}")
-    return list(best[2])                                     # a grade beats a family, the longer name beats the shorter
+    return temper(best[2], low)                                # a grade beats a family, the longer name beats the shorter
+
+
+def kin(key):
+    """the kind of stuff a record is, as coarse as the words people use: one aluminium may be taken for another by mistake, a steel for an aluminium not"""
+    m = MATERIALS[key]
+    if m["family"] != "metal":
+        return m["family"]
+    return "aluminium" if 2.5 < m["rho"] < 2.9 else "copper alloy" if re.match("copper|brass|bronze|becu", key) else "stainless" if key in GROUPS["stainless"] or re.match("3\\d\\d_|303|4[1-4]\\d|17-4|2205", key) else "steel" if 7.6 < m["rho"] < 7.95 else key
+
+
+_SHORT = {"o1", "a2", "d2", "s2", "s7", "h13", "en8", "en3", "en24", "en19", "en1a", "g10", "pb2", "pps", "psu", "pei", "ppo", "ppe", "pc", "pp", "w90", "cr4", "43a", "43b", "ecocast", "peek"}
+_NUM_OK = re.compile(r"stainless|steel|alumin|\balu\b|alloy|brass|bronze|copper|\bgrade|plate|sheet|\bbar\b|inox|\baisi|\bsae", re.I)
+_UNIT = re.compile(r"\s?(?:mm|cm|m|in|inch\w*|\"|ft|g|kg|n|kn|nm|lbs?|psi|mpa|rpm|x|\u00d7|pcs|off|deg|long|wide|deep|high|thick|apart|hours|cycles|%)(?![a-z])", re.I)
+_ALLOYS = ("naval brass", "cartridge brass", "engraving brass", "phosphor bronze", "aluminium bronze", "aluminum bronze", "manganese bronze", "tin bronze", "gear bronze", "sintered bronze", "beryllium copper", "cast nylon", "chrome moly", "gauge plate", "ductile iron", "nodular iron", "pure titanium",
+           "cast tooling plate", "weathering steel", "phenolic linen", "phenolic canvas", "phenolic paper", "oil impregnated bronze", "oil-impregnated bronze", "tungsten alloy", "chromoly", "peek", "hdpe", "uhmw", "ptfe", "pvc", "upvc", "cpvc", "pvdf", "lexan", "makrolon", "ultem", "oilite", "corten", "duplex", "zamak", "nylatron", "ertalyte", "garolite")
+_NAMES = None
+
+
+def named(text):
+    """[(the words, the records they allow)] for each designation of one material in a text: "42CrMo4", "D2 tool steel", "naval brass", "7075-T651". Bare families ("steel") are left to facts.METALS. A number alone counts
+    only beside a word for metal, and not in front of a unit: "430 long" is a length"""
+    global _NAMES
+    if _NAMES is None:
+        every = {n.lower().replace("_", " ") for n in (*MATERIALS, *ALIASES, *GROUPS)}
+        _NAMES = sorted((n for n in every if re.search(r"\d", n) or n in _ALLOYS), key=len, reverse=True)
+        _NAMES = re.compile(r"(?<![a-z0-9.#/-])(?:" + "|".join(re.escape(n).replace(r"\ ", "[- ]?").replace(r"\-", "[- ]?") for n in _NAMES) + r")(?![a-z0-9]|\.\d|/\d)", re.I)
+    out = []
+    for m in _NAMES.finditer(text):
+        w, near = m[0].lower(), text[max(0, m.start() - 25):m.end() + 25]
+        if re.fullmatch(r"[\d -]+", w) and (not _NUM_OK.search(near) or _UNIT.match(text[m.end():]) or re.search(r"(?:\bx|\u00d7|\*|\bby)\s*$", text[:m.start()], re.I)):
+            continue
+        if w in _SHORT and len(w) < 4 and not re.match(r"\s?(?:tool |carbon |laminate|glass|sheet|plate|plastic|rod|bar|ground)?\s?(?:steel|stock|laminate|sheet|plate|plastic|rod|bar|\b)", text[m.end():], re.I):
+            continue
+        if re.fullmatch(r"[oads]\d", w) and not re.match(r"[ -](?:tool[- ])?steel|[ -]ground", text[m.end():], re.I):
+            continue
+        a = max([x.end() for x in re.finditer(r"[;!?\n]|\.(?!\d)|,", text[:m.start()])], default=0)
+        z = re.search(r"[;!?\n]|\.(?!\d)", text[m.end():])
+        part = text[a:m.end() + z.start() if z else len(text)]
+        try:
+            full = filled(part[:80]) if re.search("nylon|^pa|poly", w) else None
+            out.append((m[0], full if full else temper(family(w), part)))
+        except KeyError:
+            continue
+    return out
 
 
 def get(name):

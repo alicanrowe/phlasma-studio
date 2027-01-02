@@ -175,3 +175,28 @@ def test_run_can_be_the_first_thing_imported():
     import subprocess
     import sys
     subprocess.run([sys.executable, "-c", "import phlasma.request.run"], check=True)
+
+
+@pytest.mark.parametrize("text, key, ok", [
+    ("C464 naval brass puck", "brass_C360", False), ("C464 naval brass puck", "brass_c464_annealed", True), ("arms in nylon with 30% glass", "pa6_extruded", False), ("arms in nylon with 30% glass", "pa6_gf30", True),
+    ("Cu-ETP half hard bar", "copper_c110_annealed", False), ("Cu-ETP half hard bar", "copper_c110_half_hard", True), ("7075-T73 lever", "7075_T6", False), ("7075-T73 lever", "al_7075_t73", True), ("2024-T3 sheet", "6061_T6", False),
+    ("petg hook", "printed_petg_cf", False), ("oil filled cast nylon strip", "pa6g_cast", False), ("oil filled cast nylon strip", "pa6g_oil", True), ("a steel clamp for a 6061 tube", "A36", True), ("aluminium clamp, 5083 if you can", "6061_T6", False),
+    ("stainless plate 410 x 430, M6 holes", "304_annealed", True), ("430 stainless plate", "304_annealed", False), ("steel rail 1040 mm long", "A36", True), ("D2 tool steel punch", "O1", False), ("held with A2 stainless bolts, steel plate", "A36", True)])
+def test_the_less_common_materials_are_told_apart(text, key, ok):
+    assert (W.material(text, key) == []) is ok
+
+
+@pytest.mark.parametrize("name, key", [("Cu-ETP", "copper_c110_annealed"), ("tool steel", "O1"), ("S2 tool steel", "S2"), ("1075 spring steel", "1075"), ("Oil soaked sintered bronze, SAE 841", "bronze_sae841"), ("Glass filled ASA", "printed_asa_gf"), ("PA6 GF30", "pa6_gf30"),
+                                       ("42CrMo4", "42CrMo4_QT"), ("half hard copper", "copper_c110_half_hard"), ("7075-T651", "al_7075_t651"), ("17-4 stainless", "17-4PH_H1150"), ("teak", "teak"), ("polycarbonate", "polycarbonate_sheet")])
+def test_what_people_call_a_material_finds_its_record(name, key):
+    from phlasma.request import matdb
+    assert matdb.family(name)[0] == key
+
+
+def test_no_name_stands_for_two_materials_and_every_record_says_its_state():
+    from phlasma.request import matdb, matdb_more
+    names = [n for r in matdb_more.RECORDS for n in r["names"]]
+    assert len(names) == len(set(names))
+    for r in matdb_more.RECORDS:
+        assert r["source"] and r["condition"] and (r.get("grain_rows") or W.stands("x", r["key"])[-1].startswith(r["key"]))
+    assert not {k for v in matdb.GROUPS.values() for k in v} - set(matdb.MATERIALS)

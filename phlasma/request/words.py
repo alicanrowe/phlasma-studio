@@ -105,9 +105,14 @@ STANDS = [(r"\b(?:aisi |sae )?1045\b", "C45", "1045 was worked out as C45, the E
           (r"\bpine\b(?<!white pine)(?<!yellow pine)(?<!southern pine)", "white_pine", "pine was worked out as eastern white pine, the weakest on record")]
 
 
+HARDENS = ("O1", "A2", "D2", "S7", "S2", "H13", "1075", "1095", "8620", "440C", "420", "410")
+
+
 def stands(text, key):
     """a sentence for each name in the words that the record `key` only stands in for"""
-    return [say for pat, k, say in STANDS if k == key and re.search(pat, text or "", re.I)]
+    from . import matdb
+    more = (matdb.MATERIALS.get(key) or {}).get("condition")
+    return [say for pat, k, say in STANDS if k == key and re.search(pat, text or "", re.I)] + ([f"{key} was worked out in this state: {more}" + (". Hardening makes it stronger and more brittle, and neither was looked at" if key in HARDENS else "")] if more else [])
 
 
 def material(text, key):
@@ -117,7 +122,7 @@ def material(text, key):
         return []
     out, fam = [], matdb.MATERIALS[key]["family"]
     m = _FILL.search(text)
-    if m and fam in ("printed", "plastic"):
+    if m and fam in ("printed", "plastic") and key not in (matdb.filled(text) or []):
         out.append(f"the request says {m[0].strip()!r}: a filled plastic is another material than {key}, and none is on record")
     if key in _TEMPER:
         num, good = _TEMPER[key]
@@ -127,7 +132,20 @@ def material(text, key):
         m = _SOFT.search(text)
         if m:
             out.append(f"the request says {m[0]!r}; the record is {key}, which is stronger")
-    if key in ("brass_C360", "bronze_C932"):
+    if key in matdb.FILLED and matdb.filled(text) is None:
+        out.append(f"the record {key} is a filled plastic and the request does not ask for one")
+    said = matdb.named(text)
+    if said and not any(key in ok for _, ok in said):          # "a steel clamp for a 6061 tube": the clamp is steel, and 6061 is the tube
+        from .facts import allowed, materials
+        if any(key in allowed(w) for w in materials(text.lower())):
+            said = [(w, ok) for w, ok in said if matdb.kin(key) in {matdb.kin(k) for k in ok}]
+    if said and not any(key in ok for _, ok in said):
+        out.append(f"the request says {' and '.join(repr(w) for w, _ in said)}; the record is {key}, another material: the list has {', '.join(dict.fromkeys(k for _, ok in said for k in ok))}")
+    if re.search(r"\bhalf[- ]hard\b", text, re.I) and key.endswith(("_annealed", "_soft")) and matdb.temper([key], "half hard") != [key]:
+        out.append(f"the request says 'half hard'; the record is {key}: the list has {matdb.temper([key], 'half hard')[0]}")
+    if out:
+        pass
+    elif key in ("brass_C360", "bronze_C932"):
         for m in _BRASS.finditer(text):
             if not _BRASS_OK[key].match(m[0].replace(" ", "")) and re.search(r"brass|bronze", text, re.I):
                 out.append(f"the request says {m[0]!r}; the record is {key}, another alloy")
@@ -299,7 +317,8 @@ def unread(text, quotes):
 
 def heard(text):
     """the stretches whose numbers the account answers for, so that no reader has to place them: a tolerance, a finish, a hardness, a temperature, a count of parts"""
-    return [w["at"] for w in asks(text) if w["kind"] in ("tolerance", "finish", "heat treatment", "use") or w["kind"] == "quantity" and not w["words"].lower().startswith("x")]
+    from . import matdb
+    return [m.span() for w, _ in matdb.named(text or "") for m in re.finditer(re.escape(w), text)] + [w["at"] for w in asks(text) if w["kind"] in ("tolerance", "finish", "heat treatment", "use") or w["kind"] == "quantity" and not w["words"].lower().startswith("x")]
 
 
 def says(w):

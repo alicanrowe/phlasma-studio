@@ -39,6 +39,12 @@ CUT = {"aluminium": (600, 250, 1.0, 1.0, UPENN), "plastic": (600, 250, 1.0, 1.0,
 GROUP = {"6061_T6": "aluminium", "5052_H32": "aluminium", "7075_T6": "aluminium", "6082_T6": "aluminium", "6063_T6": "aluminium", "304_annealed": "stainless steel", "316_annealed": "stainless steel", "304L_annealed": "stainless steel", "316L_annealed": "stainless steel", "1018_cold_drawn": "mild steel", "A36": "mild steel", "A1008_CS": "mild steel",
          "galvanised_CS": "mild steel", "S235": "mild steel", "S355": "mild steel", "C45": "medium steel", "4140_annealed": "medium steel", "brass_C360": "brass", "bronze_C932": "bronze", "Ti_6Al_4V": "titanium", "delrin": "plastic", "POM_C": "plastic",
          "acrylic_cast": "plastic", "birch_ply": "wood", **{k: "wood" for k in ("white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine")}}
+GROUP.update({k: g for g, ks in {
+    "aluminium": ("al_2024_t3_sheet", "al_2024_t351_plate", "al_7075_t651", "al_7075_t73", "al_6061_t651", "al_6061_t4", "al_5083_h111", "al_5083_h116", "al_5754_h22", "al_5754_h111", "al_3003_h14", "al_6060_t66", "al_6060_t6", "al_6005a_t6", "al_6026_t9", "al_2011_t3", "al_mic6", "al_5083_cast_plate"),
+    "stainless steel": ("303", "410", "420", "430"), "mild steel": ("S275JR", "A572_50", "DC01", "1018_hot_rolled", "EN1A", "12L14", "S420MC", "Corten"), "medium steel": ("EN8", "1045", "4130", "8620"), "brass": ("brass_c260_annealed", "brass_c260_half_hard", "brass_cw614n_soft", "brass_cw614n_r430", "brass_c353_annealed", "brass_c353_half_hard", "brass_c464_annealed", "brass_c464_half_hard"),
+    "bronze": ("bronze_c954", "bronze_c510_annealed", "bronze_c510_half_hard", "bronze_c544_annealed", "bronze_c544_hard", "bronze_cusn12_cc483k", "bronze_cusn8_annealed"), "titanium": ("ti_grade2", "ti_6al4v_eli_grade23"),
+    "plastic": ("pa6_extruded", "pa66_extruded", "pa6g_cast", "pa6g_oil", "nylon_mos2", "polycarbonate_sheet", "hdpe", "uhmwpe", "pp_homopolymer", "pvc_type1", "abs_sheet", "pet_p"),
+    "wood": ("yellow_poplar", "douglas_fir", "western_redcedar", "red_maple", "yellow_birch", "hickory", "basswood", "mahogany", "teak", "sitka_spruce", "western_hemlock", "black_locust")}.items() for k in ks})
 SHOP = {"6061_T6": "6061", "5052_H32": "5052", "304_annealed": "304", "A36": "A36"}          # material key -> name in buildable_rules.json
 # "From thick 20mm basswood and 25mm acrylic to fine fabrics": the maker's claim, xtool.com/pages/xtool-p3-the-flagship-80w-co2-laser-cutter (read 2 Jan 2027). The basswood figure is used for plywood, which xTool gives no figure for
 P3_MM = {"acrylic_cast": ("cast acrylic", 25.0), "birch_ply": ("birch plywood", 20.0)}
@@ -522,7 +528,7 @@ def turned(solid):
 
 def suggest(p, last, solid=None):
     """what to do instead of milling it"""
-    plastic = p["material"] in ("delrin", "POM_C", "acrylic_cast")
+    plastic = (GROUP.get(p["material"]) == "plastic")
     out = []
     if solid is not None and turned(solid):
         out.append("It is round about one line, so a shop with a lathe can turn it from the STEP file. There is no lathe program here.")
