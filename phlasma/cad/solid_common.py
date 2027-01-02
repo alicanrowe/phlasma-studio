@@ -5,6 +5,7 @@ A straight-sided tet beside a hole leaves material inside the hole, so a thin we
 curvature rule so a second mesh is finer at curved faces too."""
 import math
 import os
+import tempfile
 
 import numpy as np
 
@@ -163,7 +164,64 @@ def require_bonded(solids, bonded, where):
 
 
 # ---------------------------------------------------------------- mesh with mid-edge nodes on the CAD surface
-def _mesh_once(src, maxh, grading, curvature, local):
+_read = {}  # the last few STL files: surface found in them, or why none was
+
+
+def stl_surface(path, real_flats=False):
+    """the surface that the facets of an STL stand for, as solid_surface.Surface with .put; None (and the reason) when it cannot be used. Slivers, facets lower than SLIVER x the part,
+    are taken out first, which moves the surface by less than that: .cleaned = (facets before, facets after, mm)"""
+    from . import solid_surface as SS
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_mtime_ns, st.st_size, bool(real_flats))
+    if key not in _read:
+        while len(_read) >= 4:
+            _read.pop(next(iter(_read)))
+        try:
+            _read[key] = SS.from_file(path, SLIVER, real_flats), ""
+        except (ValueError, ImportError, np.linalg.LinAlgError) as e:
+            _read[key] = None, str(e)
+    return _read[key]
+
+
+def stl_note(mesh):
+    """what was changed in an STL before it was meshed, as a sentence for a row (a mesh from mesh_curved); empty if nothing"""
+    S = mesh.get("surface")
+    if S is None:
+        why = mesh.get("surface_error")
+        return f" The flat facets of the STL are judged as they are, no smooth surface was found behind them ({why})." if why else ""
+    said, (before, after, limit) = "", S.cleaned
+    if limit:
+        said += f" The STL was cleaned of slivers: {before} facets became {after}, the skin moved by at most {limit:.2g} mm."
+    if S.off_mm > 1e-4 * S.size / 10:
+        r = sum(k[0] in ("round", "sphere") for k in S.kinds)
+        said += f" {r} round face{'s' * (r != 1)} of the STL {'was' if r == 1 else 'were'} read back from {'its' if r == 1 else 'their'} facets" + (", and free form was rounded through the corners," if any(k[0] == "smooth" for k in S.kinds) else "") \
+            + f" by at most {S.off_mm:.2g} mm; if the flats are meant, set stl_flats_are_real: true."
+    return said
+
+
+def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
+    """mesh of an STL on the surface its facets stand for, or None and the reason"""
+    from . import solid_surface as SS
+    S, why = stl_surface(path, real_flats)
+    if S is None:
+        return None, why
+    try:
+        V, T, face, mid = SS.remesh(S, maxh, curvature, grading, local)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, "surface.npz")
+            np.savez(f, V=V, T=T, face=face)
+            m = SF.mesh_apart({"surface": f}, maxh, grading)
+    except (ValueError, np.linalg.LinAlgError) as e:  # then not for the other sizes either: meshes of two different surfaces cannot be compared
+        st = os.stat(path)
+        _read[os.path.abspath(path), st.st_mtime_ns, st.st_size, bool(real_flats)] = None, str(e)
+        return None, str(e)
+    return {**m, "mid": mid, "solids": 1, "cad_volume": S.volume, "surface": S}, ""
+
+
+def _mesh_once(src, maxh, grading, curvature, local, real_flats=False):
+    if isinstance(src, (str, os.PathLike)) and str(src).lower().endswith(".stl") and os.path.isfile(src):
+        m, why = _mesh_surface(src, maxh, grading, curvature, local, real_flats)
+        return m if m is not None else {**SF.mesh_apart(src, maxh, grading, local=[(*q, h) for q, h in local]), "surface_error": why}
     local = [(*q, h) for q, h in local]
     if isinstance(src, (str, os.PathLike)) and os.path.splitext(str(src))[1].lower() not in SF.CAD_FILES or type(src).__module__.startswith("netgen"):
         return SF.mesh_apart(src, maxh, grading, local=local)  # STL: facets are the geometry; an unknown file type raises there
@@ -172,14 +230,16 @@ def _mesh_once(src, maxh, grading, curvature, local):
     return SF.mesh_apart(src, maxh, grading, curvature, local, mid=True)
 
 
-def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=()):
+def mesh_curved(src, maxh, grading=0.3, curvature=1.0, local=(), real_flats=False):
     """like solid_fea.mesh_geometry (curvature = Netgen `curvaturesafety`, more = finer on curved faces), plus `mid` = {(i, j): point} for the edges whose
     mid-node lies off the chord (curved CAD faces), `cad_volume`, and `maxh_used`: a mesh whose volume is off the CAD volume by more than
     MAX_VOLUME_ERROR is another part, so it is made again finer, and SolidError is raised if that does not help.
-    `local` = [((x, y, z), h)]: element size at most h around that point."""
+    `local` = [((x, y, z), h)]: element size at most h around that point.
+    An STL is meshed on the smooth surface that its facets stand for (solid_surface.py), and then also has `surface`; where none can be found, on its flat facets as before.
+    real_flats: the flats of the STL are the part, not the steps of a round."""
     h, tried = float(maxh), []
     for _ in range(6):
-        m = _mesh_once(src, h, grading, curvature, local)
+        m = _mesh_once(src, h, grading, curvature, local, real_flats)
         m["maxh_used"] = h
         if not m.get("mid"):  # an STL (its facets are the geometry) or flat faces only
             return m
@@ -387,11 +447,14 @@ class CurvedModel(SF.Model):
     tool = "solid_fea"  # the name in front of its messages
     part_facets = False  # True: a load on part of a CAD face also covers the part of a triangle that its selector covers
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, cad_volume=None, stl_corners=None, stl_arcs=None, **_):  # **_: so that a mesh dict can be passed whole
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, cad_volume=None, stl_corners=None, stl_arcs=None, surface=None, **_):  # **_: so that a mesh dict can be passed whole
         super().__init__(points, tets, faces, face_ids)
         self._mid = mid or {}
         self.from_cad = cad_volume is not None and self._face_of is not None  # mesh_curved gives it for STEP/BREP only: face_ids are then real CAD faces
+        if self.from_cad:  # an STL whose surface was found has faces as a CAD file has
+            stl_corners = stl_arcs = None
         self.stl_corners, self.stl_arcs = stl_corners, stl_arcs
+        self.free_faces = [] if surface is None else surface.free  # faces of an STL that fit no simple shape: rounded through their corners, so less sure
         self.exact_facets = mid is None and faces is None  # a mesh built by hand, not by a mesher from a file: its facets are the part
         from skfem import Basis
         self.straightened, self.curved = 0, bool(mid)
@@ -426,6 +489,8 @@ class CurvedModel(SF.Model):
         """as solid_fea.Model. With `part_facets`, triangles that straddle the edge of the selected area, on the CAD faces it lies on, are loaded as far as it covers them:
         left out, a pressure on the last 30 mm of a bar lost a third of its force on a coarse mesh."""
         fac = self.facets(select)
+        if force is not None and len(fac):
+            self._pulled = [*getattr(self, "_pulled", []), fac]
         if not self.part_facets or self._face_of is None or len(fac) == 0 or (isinstance(select, dict) and "cad_face" in select) or (force is None) == (pressure is None):
             return super().load(select, force=force, pressure=pressure)
         from skfem import FacetBasis, LinearForm
@@ -479,19 +544,90 @@ class CurvedModel(SF.Model):
             patch = connected_components(coo_matrix((np.ones(2 * len(fac)), (np.r_[T[0], T[1]], np.r_[T[1], T[2]])), shape=(n, n)), directed=False)[1][T[0]]
             for q in np.unique(patch):
                 i, A = patch == q, np.linalg.norm(N[:, patch == q], axis=0)
+                M = N[:, i] / np.maximum(A, 1e-300)
+                share, d = np.linalg.eigh(np.einsum("ij,kj,j->ik", M, M, A) / A.sum())
+                wide = np.ptp(d.T @ P[:, np.unique(T[:, i])], axis=1)
+                if (share > 0.1).sum() < 3 and wide[share > 0.1].min() > 2 * wide[share <= 0.1].max():  # the edge faces of a plate go round it, but it bends between them: a grip is deeper than it is wide
+                    continue
                 out = max(out, float(np.einsum("ij,ij->", x[:, i] - (x[:, i] @ A / A.sum())[:, None], N[:, i])) / 3)
         return out / float(w.sum())
 
     def sharp_corner_stress(self, u):
         """elements at sharp inside corners away from the supports: (mean stress (3, 3, n), place (3, n), element size (n,), turn of the corner in degrees (n,)); empty without such a corner"""
-        _, edges, _ = self._sharp()
+        e, t = self._at_corner(), self.mesh.t[:4]
+        return (*self._means(u, e), self._corner_turn[t[:, e]].max(axis=0) if len(e) else np.zeros(0))
+
+    def _at_corner(self):
+        """elements at sharp inside corners away from the supports"""
+        if getattr(self, "_cornered", None) is not None:
+            return self._cornered
         at = np.zeros(self.mesh.nvertices, dtype=bool)
-        at[edges] = True
+        at[self._sharp()[1]] = True
         held = np.zeros(self.basis.N, dtype=bool)
         held[self.D] = True
-        t = self.mesh.t[:4]
-        e = np.nonzero(at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
-        return (*self._means(u, e), self._corner_turn[t[:, e]].max(axis=0) if len(e) else np.zeros(0))
+        t, P = self.mesh.t[:4], self.mesh.p
+        edges = self._sharp()[1]
+        here = np.ones(t.shape[1], dtype=bool)
+        for fac in getattr(self, "_pulled", []) if len(edges) else []:  # a force spread evenly over the whole end of a bar or tube stands for a joint that the job does not
+            T = self.mesh.facets[:, fac]                                # know: how it bends the walls right at that end is no property of the part (Saint-Venant)
+            n = np.cross((P[:, T[1]] - P[:, T[0]]).T, (P[:, T[2]] - P[:, T[0]]).T)
+            n /= np.linalg.norm(n, axis=1)[:, None]
+            a = n[0] * (1.0 if n[0] @ (P[:, T[0, 0]] - P.mean(axis=1)) > 0 else -1.0)
+            z = a @ P
+            end = float(z[T].max())
+            if np.abs(n @ a).min() < 0.9999 or z.max() > end + 1e-6 * self.scale or np.isin(self.bfacets[(z[self.mesh.facets[:, self.bfacets]] > end - 1e-6 * self.scale).all(axis=0)], fac, invert=True).any():
+                continue
+            d = P[:, edges[:, 1]] - P[:, edges[:, 0]]
+            runs = np.zeros(self.mesh.nvertices, dtype=bool)
+            other = runs.copy()
+            k = np.abs(a @ d) > 0.99 * np.linalg.norm(d, axis=0)
+            runs[edges[k]], other[edges[~k]] = True, True
+            q = P[:, np.unique(T)] - np.outer(a, a @ P[:, np.unique(T)])
+            reach = 0.5 * np.sort(np.ptp(np.linalg.svd(q - q.mean(axis=1, keepdims=True), full_matrices=False)[0].T @ q, axis=1))[1]
+            here &= ~(runs[t].any(axis=0) & ~other[t].any(axis=0) & (z[t].mean(axis=0) > end - reach))
+        zone = self._zones() if len(edges) else None
+        if zone is not None and (zone["good"] & ~zone["corner"]).any():  # a corner line that runs out of a clamp: as everywhere else, nothing is judged in the squeeze beside the clamp,
+            from scipy.spatial import cKDTree                            # the line is judged from twice as far out as a flat face, where that squeeze is gone
+            g = np.nonzero(zone["good"] & ~zone["corner"])[0]
+            near, i = cKDTree(zone["mid"][g]).query(P[:, t].mean(axis=1).T)
+            d = (P[:, edges[:, 1]] - P[:, edges[:, 0]]).T
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            away = zone["away"][g[cKDTree(zone["mid"][g]).query(P[:, edges].mean(axis=2).T)[1]]]
+            runs = np.zeros(self.mesh.nvertices, dtype=bool)
+            other = runs.copy()
+            k = np.abs(np.einsum("ij,ij->i", d, away)) > 0.95
+            runs[edges[k]], other[edges[~k]] = True, True
+            here &= ~(runs[t].any(axis=0) & ~other[t].any(axis=0) & (near < 2 * zone["start"][g[i]] * zone["t"][g[i]]))
+        self._cornered = np.nonzero(here & at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+        return self._cornered
+
+    def corner_opening(self, S, judge):
+        """of the mean stresses S from sharp_corner_stress, as judge reads them: (the part that grows without limit into the corner, the part that does not). Only stress ACROSS the edge line and
+        shear along it grow; a pull along the edge, as in the inside corners of a bent box section, passes by it unraised"""
+        e, edges = self._at_corner(), self._sharp()[1]
+        grows, rest = np.zeros(len(e)), np.zeros(len(e))
+        if not len(e):
+            return grows, rest
+        d = (self.mesh.p[:, edges[:, 1]] - self.mesh.p[:, edges[:, 0]]).T
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        o = np.argsort(edges.T.ravel(), kind="stable")
+        who, v = np.tile(np.arange(len(edges)), 2)[o], edges.T.ravel()[o]
+        first = np.searchsorted(v, np.arange(self.mesh.nvertices + 1))
+        t = self.mesh.t[:4, e]
+        for i in range(4):  # every edge line that an element touches
+            n = first[t[i] + 1] - first[t[i]]
+            for q in range(int(n.max(initial=0))):
+                k = np.nonzero(n > q)[0]
+                a = d[who[first[t[i, k]] + q]]
+                s = S[:, :, k]
+                along = np.einsum("ni,ijn,nj->n", a, s, a)
+                trace = s[0, 0] + s[1, 1] + s[2, 2] - along
+                aa = np.einsum("ni,nj->ijn", a, a)
+                flat = s - along * aa
+                g = np.maximum(judge(flat), judge(flat + self.nu * trace * aa))  # free to narrow along the edge, or held by the metal beside it
+                new = g > grows[k]
+                grows[k[new]], rest[k[new]] = g[new], np.abs(along - self.nu * trace)[new]
+        return grows, rest
 
     def _corner_edges(self):
         """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a
@@ -775,7 +911,7 @@ class CurvedModel(SF.Model):
         good &= ~bad[e]
         s = (np.arange(5) + 0.5) / 5
         self._zone = {"at": (P[ed[:, 0], None] + s[None, :, None] * (P[ed[:, 1]] - P[ed[:, 0]])[:, None]).reshape(-1, 3), "of": np.repeat(np.arange(len(ed)), 5), "t": t, "good": good,
-                      "cell": cell, "W": W, "lead": lead, "start": start, "more": more, "mid": mid, "corner": np.isin(key, ck)}
+                      "cell": cell, "W": W, "lead": lead, "start": start, "more": more, "mid": mid, "away": away, "corner": np.isin(key, ck)}
         return self._zone
 
     def _edge_index(self, ed):
@@ -840,7 +976,14 @@ class CurvedModel(SF.Model):
             ok = np.concatenate([ok[keep], ~coarse[z["cell"][:2, g]].any(axis=0)])
             e = np.concatenate([e[keep], np.where(coarse[z["cell"][0, g]], *z["cell"][:2, g])])
             onR = np.concatenate([onR[keep], np.full(len(g), np.inf)])
-        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e], "R": onR}
+        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e], "free": self._at_free()[e], "R": onR}
+
+    def _at_free(self):
+        """elements with a corner on a free-form face of an STL"""
+        at = np.zeros(self.mesh.nvertices, dtype=bool)
+        if len(self.free_faces):
+            at[self.mesh.facets[:, self.bfacets[np.isin(self._face_of, self.free_faces)]]] = True
+        return at[self.mesh.t[:4]].any(axis=0)
 
     def unread_rim(self):
         """is the rim of some support not read from a distance, so that its elements count with their mean and have to be small?"""
@@ -967,7 +1110,13 @@ def read_peak(M, states, judge):
         v = judge(q["S"])
         J = {**q, "v": v} if J is None else {**J, "v": np.maximum(J["v"], v)}
     k = int(J["v"].argmax())
-    return {"v": J["v"], "x": J["x"], "ok": J["ok"], "blind": J["blind"], "e": J["e"], "S": J["S"], "peak": float(J["v"][k]), "at": J["x"][:, k].tolist()}
+    return {"v": J["v"], "x": J["x"], "ok": J["ok"], "blind": J["blind"], "free": J["free"], "e": J["e"], "S": J["S"], "peak": float(J["v"][k]), "at": J["x"][:, k].tolist()}
+
+
+def _large_band(now, band):
+    """band of every place while it is not settled"""
+    band = np.where(now["free"], max(band, STRESS_BAND_FACETS), band)
+    return np.where(now["blind"], np.maximum(band, STRESS_BAND_BLIND), band)
 
 
 def judge_peak(now, before, settled_band, band):
@@ -976,14 +1125,15 @@ def judge_peak(now, before, settled_band, band):
     shift = 0.0 if before is None else abs(now["peak"] - before["peak"])
     still = before is not None and shift <= SETTLED * now["peak"]
     v, ok = now["v"] + shift, now["ok"] & still
-    judged = float((v * (1 + np.where(ok, settled_band, np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)))).max())
-    return {"moved": now["peak"] + shift, "judged": judged, "band": judged / max(now["peak"] + shift, 1e-300) - 1, "settled": bool(still and judged <= (now["peak"] + shift) * (1 + settled_band) * (1 + 1e-9))}
+    small = np.where(now["free"], max(settled_band, STRESS_BAND_FACETS_SETTLED), settled_band)
+    judged = float((v * (1 + np.where(ok, small, _large_band(now, band)))).max())
+    return {"moved": now["peak"] + shift, "judged": judged, "band": judged / max(now["peak"] + shift, 1e-300) - 1, "settled": bool(still and judged <= (now["peak"] + shift) * (1 + float(small[int(v.argmax())])) * (1 + 1e-9))}
 
 
 def finer_at(M, now, shift, limit, low, band):
     """[((x, y, z), size)] for a mesh that settles every place whose stress is over `limit` only because of the large error band, and how many elements that will make. Without such a place the
     change between the meshes stands in the way: then smaller elements at the peak"""
-    e = np.unique(now["e"][~now["ok"] & ((now["v"] + shift) * (1 + np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)) > limit)])
+    e = np.unique(now["e"][~now["ok"] & ((now["v"] + shift) * (1 + _large_band(now, band)) > limit)])
     coarse, want = M.coarse()
     e = e[coarse[e]]
     size = np.cbrt(6 * 2 ** 0.5 * M.basis.dx[e].sum(axis=1))

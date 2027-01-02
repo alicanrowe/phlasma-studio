@@ -417,7 +417,7 @@ SUPPORT_DEPTH = 0.15       # MY CHOICE: of the radius, where the fall of the str
 NEAR = 0.25                # MY CHOICE: of the radius: a place this close to one with a support factor, and not more stressed, gets the same one
 MAX_SUPPORTED = 400        # places that get a support factor; the others count without one
 CORNER_KEY = "corner_radius_mm"
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "sut_mpa", "fatigue", "family", "fixes", "load_cases", "cycles", "min_factor", "reliability_pct", "surface", "size_mm",
          "loading", "support", "torsion_ratio", "stress_error_band", "max_mesh_change", "bonded", "joint", "separate_blocks", "deep_support", CORNER_KEY, "grading", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 _CYCLE = {"max", "min", "path", "history", "rotate", "with", "case", "count", "note"}
 
@@ -771,7 +771,7 @@ def read_use(M, us, cycles, counts, law, k, D, supported, sut, low, band, grid):
     i, q = worst if worst else (int(v.argmax()), np.zeros(len(cycles)))
     if v.max() > v[i] * (1 + 1e-9):  # a place left out keeps its ceiling, which is below the best: it never leads
         raise RuntimeError("solid_fatigue: the worst place was not examined")
-    now = {"v": v, "x": J["x"], "ok": J["ok"], "blind": J["blind"], "e": J["e"], "S": J["S"], "peak": float(v[i]), "at": J["x"][:, i].tolist()}
+    now = {"v": v, "x": J["x"], "ok": J["ok"], "blind": J["blind"], "free": J["free"], "e": J["e"], "S": J["S"], "peak": float(v[i]), "at": J["x"][:, i].tolist()}
     return now, S, {"q": q, "support": float(n_s[i]), "radius": float(R[i])}
 
 
@@ -848,7 +848,7 @@ def _check(spec, base):
         if k in spec:
             _number(spec, k, None, -math.inf)
     try:
-        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (KeyError, TypeError) as e:
         raise _bad(f"unknown material {e}")
     except ValueError:

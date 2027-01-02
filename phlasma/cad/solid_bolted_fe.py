@@ -971,7 +971,7 @@ def _mesher(bn, d, base, hot, faces):
     CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
     loc = list(d.get("refine_at") or ())
     points, sizes, b1 = hot[bn] if hot else ((), (), None)
-    E, nu, sy, _ = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"))
+    E, nu, sy, _ = SF.material_props(d.get("material"), d.get("E_mpa"), d.get("nu"), d.get("yield_mpa"), d.get("values_from"))
 
     def mesh(scale):
         for k in range(7):

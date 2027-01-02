@@ -256,8 +256,8 @@ class BucklingModel(SC.CurvedModel):
 
     tool = "solid_buckling"
 
-    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, stl_arcs=None, **_):  # **_: so that a mesh dict can be passed whole
-        super().__init__(points, tets, faces, face_ids, mid, cad_volume, stl_corners, stl_arcs)
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, density=None, cad_volume=None, stl_corners=None, stl_arcs=None, surface=None, **_):  # **_: so that a mesh dict can be passed whole
+        super().__init__(points, tets, faces, face_ids, mid, cad_volume, stl_corners, stl_arcs, surface)
         self.density = density
         self.sets = {False: np.zeros(self.basis.N), True: np.zeros(self.basis.N)}  # key: constant?
         self.pressures = []
@@ -814,7 +814,7 @@ def run(geometry=None, maxh=None, fixes=(), loads=(), E=None, nu=None, mesh=None
     """mesh, fix, load and solve the buckling problem once. Returns (BucklingModel, result dict)."""
     if mesh is None:
         mesh = SC.mesh_curved(geometry, maxh, grading, curvature)
-    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"), mesh.get("stl_arcs"))
+    M = BucklingModel(mesh["points"], mesh["tets"], mesh.get("faces"), mesh.get("face_ids"), mesh.get("mid") if curved else None, density, mesh.get("cad_volume"), mesh.get("stl_corners"), mesh.get("stl_arcs"), mesh.get("surface"))
     for fx in fixes:
         M.fix(**fx)
     for fx in buckling_fixes:
@@ -844,8 +844,8 @@ def _number(spec, key, default=None, lo=0.0, hi=math.inf, lo_open=True):
     return v
 
 
-_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
-         "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "stress_error_band", "reversible", "symmetry", "bonded", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+_KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "E_mpa", "nu", "yield_mpa", "values_from", "density_kg_m3", "fixes", "buckling_fixes", "loads", "min_load_factor", "knockdown",
+         "modes", "n_modes", "max_mesh_change", "min_peak_yield_factor", "stress_error_band", "reversible", "symmetry", "bonded", "stl_flats_are_real", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 _LOAD_KEYS = {"select", "force", "pressure", "gravity", "constant", "follower"}
@@ -857,8 +857,8 @@ def buckling_check(spec, base):
     spec: geometry, maxh_mm, refine (second maxh, default maxh_mm / 1.5), material or E_mpa + nu, yield_mpa (required unless the material has
     one), fixes, loads (see the module docstring), min_load_factor (default 3, labelled as a default), knockdown (0-1, multiplies the elastic
     factor; needed for thin curved shells), max_mesh_change (default 0.05), reversible (true: the reversed load must pass as well), modes (default 3), min_peak_yield_factor (first yield at the worst point, default
-    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, STL 0.5, and 0.1, STL 0.2, where the peak has settled; given, it holds everywhere), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
-    modes are solved too; false = it really is a frictionless guide), bonded (true: several solids in the file are one welded part)."""
+    min_load_factor), stress_error_band (known error of that point's stress, default and least 0.4, and 0.1 where the peak has settled, 0.5 and 0.2 for an STL whose smooth surface is not found; given, it holds everywhere), symmetry (needed when a flat face is held only along its normal: true = the part is cut at a symmetry plane, so the antisymmetric
+    modes are solved too; false = it really is a frictionless guide), values_from and stl_flats_are_real (as in solid_fea), bonded (true: several solids in the file are one welded part)."""
     return _check(spec, base)[0]
 
 
@@ -889,7 +889,7 @@ def _check(spec, base, need_yield=True):
     tol = _number(spec, "max_mesh_change", DEFAULT_MAX_MESH_CHANGE, hi=SC.MAX_MESH_CHANGE)
     modes = int(_number(spec, "modes" if spec.get("modes") is not None else "n_modes", 3, lo=1, hi=50, lo_open=False))
     try:
-        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = SF.material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except (ValueError, KeyError, TypeError) as e:
         raise BadJob(f"solid_buckling: material: {e}")
     if (sy is None and need_yield) or (sy is not None and sy <= 0):
@@ -916,15 +916,26 @@ def _check(spec, base, need_yield=True):
         facts = stl_facts(geo)
         SC.require_bonded(facts["pieces"], bonded, "solid_buckling")
         slivers = f"; the STL has {facts['slivers']} sliver facets (under {facts['sliver_mm']:.2g} mm high), its thinnest facet is {facts['thinnest_mm']:.2g} mm high"
+    flats, flat_mesh = SC.flag(spec, "stl_flats_are_real", where="solid_buckling"), False
+    said = ""  # what was changed in an STL
+
+    def meshed(h, local=()):
+        nonlocal band, low, flat_mesh, said
+        mesh = SC.mesh_curved(geo, h, curvature=h1 / h, local=local, **({"real_flats": True} if flats else {}))
+        flat_mesh = flat_mesh or facts is not None and "surface" not in mesh
+        said = SC.stl_note(mesh)
+        if spec.get("stress_error_band") is None:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
+            band, low = (STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat_mesh else (STRESS_BAND, SC.STRESS_BAND_SETTLED)
+        return mesh
     for h in (h1, h2):
         try:
-            mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
+            mesh = meshed(h)
             SC.require_bonded(mesh.get("solids", 1), bonded, "solid_buckling")
             for _ in range(6):  # small features or curvature can set the mesh size instead of maxh: force a mesh that is really finer
                 if not runs or len(mesh["tets"]) >= 1.5 * runs[0]["tets"]:
                     break
                 h *= 0.75
-                mesh = SC.mesh_curved(geo, h, curvature=h1 / h)
+                mesh = meshed(h)
             else:
                 raise BucklingError("could not make a second mesh with at least 1.5 x the elements")
             if facts:
@@ -1025,6 +1036,7 @@ def _check(spec, base, need_yield=True):
     lam = fine["factors"][0] if fine["factors"] else None
     lam1 = first["factors"][0] if first["factors"] else None
     res["judged"] = strength_rows(lam, lam1, fine["no_buckling_below"], fine.get("yield_factor"), first.get("yield_factor"), "", "Does it stay straight under the load?")
+    rows[0]["text"] += said
     if guides:  # a wrong answer must leave a trace in the record
         rows[0]["text"] += f" The spec states that face {planes} is a real two-sided guide, not a symmetry plane."
     pairs = [("lowest factor", lam1, lam)]
@@ -1045,7 +1057,7 @@ def _check(spec, base, need_yield=True):
     if sy:
 
         def remesh(h, local):
-            mesh = SC.mesh_curved(geo, h, curvature=h1 / h, local=local)
+            mesh = meshed(h, local)
             if len(mesh["tets"]) > 1.5 * PEAK_TETS or _no_area(mesh):
                 return None
             if facts:

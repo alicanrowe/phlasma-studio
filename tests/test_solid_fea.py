@@ -425,7 +425,7 @@ def test_check_buckling_of_a_half_model(tmp_path):
 def test_check_stl_and_several_solids(tmp_path):
     load = [{"select": {**at("x", 60), "tol": 1e-3}, "force": [0, 0, -100]}]
     r, _ = judge(tmp_path, bar(), "p.stl", loads=load)
-    assert r["pass"] and r["result"]["judged"]["stress_error_band"] > 0.19
+    assert r["pass"] and r["result"]["judged"]["stress_error_band"] == pytest.approx(0.1)  # a box loses nothing in an STL (0.2 until its surface was read back, 2 Jan 2027)
     two = bd.Compound([bar(30), bd.Pos(30, 0, 0) * bar(30)])
     r, rows = judge(tmp_path, two, loads=load, bonded=True)
     assert r["pass"] and "2 solids of the file are taken as one piece" in rows["factor_of_safety"]["text"]

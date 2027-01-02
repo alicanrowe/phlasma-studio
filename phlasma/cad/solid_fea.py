@@ -27,6 +27,7 @@ P2 node the selector picks, for edge or point supports. Loads: {"select": sel, "
 uniform traction over the selected area) or {"select": sel, "pressure": p} (p > 0 pushes into the surface)."""
 import atexit
 import json
+import logging
 import math
 import os
 import sys
@@ -37,6 +38,7 @@ import numpy as np
 from scipy.sparse.linalg import splu
 
 LABEL = "simulation only, nothing built"
+logging.getLogger("skfem.mesh.mesh").addFilter(lambda r: "C_CONTIGUOUS" not in r.getMessage())  # says nothing about the part, and came with every mesh
 DIRECT_MAX_DOFS = 60000  # MY CHOICE: above this the pyamg iterative solver is used. Measured 17 Dec 2026 on NAFEMS LE10 at 71k dofs:
 #                          SuperLU 71 s, pyamg SA+CG 11 s (37 iterations), same answer to 1e-12
 AMG_MAXITER = 300        # MY CHOICE
@@ -134,11 +136,32 @@ def _mid_nodes(ngm, tets):
     return np.vstack(ij), np.vstack(xyz)
 
 
+def _filled(path, maxh, grading):
+    """tets inside a closed surface mesh: an npz file with V, T and the group of each triangle. The corners of the surface keep their numbers"""
+    from netgen.meshing import FaceDescriptor, Mesh
+    with np.load(path) as z:
+        V, T, face = z["V"], z["T"], z["face"]
+    ngm = Mesh()
+    ngm.dim = 3
+    for i in range(int(face.max()) + 1):
+        ngm.Add(FaceDescriptor(surfnr=i + 1, domin=1, bc=i + 1))
+    ngm.AddPoints(V)
+    for i in np.unique(face):
+        ngm.AddElements(dim=2, index=int(i) + 1, data=T[face == i].astype(np.int32), base=0)
+    ngm.GenerateVolumeMesh(maxh=float(maxh), grading=float(grading))
+    p, t, f, fid = _netgen_mesh_to_arrays(ngm)
+    if len(t) == 0 or len(f) != len(T) or not np.array_equal(p[:len(V)], V):
+        raise ValueError("solid_fea: the mesher could not fill the surface")
+    return {"points": p, "tets": t, "faces": f, "face_ids": fid}
+
+
 def _mesh_here(src, maxh, grading, curvature=None, local=(), mid=False):
     """mesh a CAD file path, a primitive (see _primitive, and slab) or a netgen.occ shape in THIS process. local = [(x, y, z, h)]. Returns arrays only, so that they fit
     in an npz file: points, tets, faces, face_ids; with `mid` also mid_edges, mid_points, solids, cad_volume (CAD only); for a slab plane_points and plane_tris."""
     from netgen.meshing import MeshingParameters
     from netgen.occ import OCCGeometry
+    if isinstance(src, dict) and "surface" in src:
+        return _filled(src["surface"], maxh, grading)
     slab, cad = isinstance(src, dict) and "slab" in src, True
     if slab:
         geo = OCCGeometry(_slab_face(src["slab"]), dim=2)
@@ -417,14 +440,18 @@ class Model:
         else:
             fac = self.facets(select)
             if len(fac) == 0:
-                raise ValueError(f"solid_fea: fix selector {select!r} picked no boundary faces")
+                raise ValueError(f"solid_fea: fix selector {select!r} picked no boundary faces; {self.extent()}")
             idx = self.basis.get_dofs(fac).all()
         idx = idx[np.isin(idx % 3, comps)]  # ElementVector dofs are interleaved x, y, z at each node (checked against doflocs)
         if len(idx) == 0:
-            raise ValueError(f"solid_fea: fix selector {select!r} picked no nodes")
+            raise ValueError(f"solid_fea: fix selector {select!r} picked no nodes; {self.extent()}")
         for i in idx:
             self.fixed[int(i)] = 0.0
         return len(idx)
+
+    def extent(self):
+        """where the part is, for messages"""
+        return "the part spans " + ", ".join(f"{c} {a:.6g} to {b:.6g}" for c, a, b in zip("xyz", self.mesh.p.min(axis=1), self.mesh.p.max(axis=1))) + " mm"
 
     def _traction(self, fac, tfun):
         from skfem import FacetBasis, LinearForm
@@ -442,7 +469,7 @@ class Model:
     def load(self, select, force=None, pressure=None):
         fac = self.facets(select)
         if len(fac) == 0:
-            raise ValueError(f"solid_fea: load selector {select!r} picked no boundary faces")
+            raise ValueError(f"solid_fea: load selector {select!r} picked no boundary faces; {self.extent()}")
         if force is not None:
             t = np.asarray(force, float) / self.area(fac)
             fv, size = self._traction(fac, lambda w: t), float(np.linalg.norm(np.asarray(force, float)))
@@ -582,18 +609,46 @@ class Model:
 
 
 # ---------------------------------------------------------------- high level
-def material_props(name=None, E=None, nu=None, sy=None):
-    """E (MPa), nu, yield (MPa) and where they came from. materials.py carries E in GPa and no Poisson ratio."""
-    src = []
+class UnknownMaterial(KeyError):
+    """a name that materials.py does not have; its text lists those it has"""
+
+    def __str__(self):
+        from .materials import MATERIALS
+        return f"{self.args[0]!r}; materials.py has {', '.join(sorted(MATERIALS))}"
+    __repr__ = __str__
+
+
+TYPED_OVER = 1.1           # MY CHOICE: a typed yield or E may lie this much above that of the material named beside it
+
+
+def material_props(name=None, E=None, nu=None, sy=None, stated=None):
+    """E (MPa), nu, yield (MPa) and where they came from. materials.py carries E in GPa and no Poisson ratio. A typed E or yield more than 10 % above that of the named material is refused
+    (7075's yield beside 6061 passed a bar that breaks, 2 Jan 2027) unless `stated` says where it comes from."""
+    src, typed = [], []
     if name:
         from .materials import MATERIALS
-        m = MATERIALS[name]
+        if name not in MATERIALS:
+            raise UnknownMaterial(name)
+        m, taken = MATERIALS[name], []
+        for what, v, known in (("yield", sy, m.get("sy")), ("E", E, m["E"] * 1000.0)):
+            if v is None:
+                taken += [what] if known is not None else []
+            elif isinstance(v, (int, float)) and known and v > TYPED_OVER * known and not (isinstance(stated, str) and stated.strip()):
+                raise ValueError(f"{what} {v:g} MPa is typed beside material {name}, whose {what} in materials.py is {known:g} MPa: one of the two is wrong. Remove the number or name the "
+                                 "right material; if the number is right, say where it comes from in values_from, e.g. \"mill certificate 1234\"")
+            else:
+                typed.append(f"{what} {v:g} MPa" if isinstance(v, (int, float)) else what)
         E = E if E is not None else m["E"] * 1000.0
         sy = sy if sy is not None else m.get("sy")
         if nu is None:
             nu = 0.29 if m.get("steel") else 0.33
             src.append(f"nu {nu} ASSUMED (textbook typical for {'steel' if m.get('steel') else 'aluminium'}; materials.py has none)")
-        src.append(f"E, yield from materials.py {name}: {m['source']}")
+        if taken:
+            src.append(f"{', '.join(sorted(taken))} from materials.py {name}: {m['source']}")
+    else:
+        typed = [f"{k} {v:g} MPa" for k, v in (("E", E), ("yield", sy)) if isinstance(v, (int, float))]
+    if typed:
+        src.append(f"{', '.join(sorted(typed))} typed in the job" + (f", from: {stated}" if stated else ", source not given"))
     if E is None or nu is None:
         raise ValueError("solid_fea: give a material name or E_mpa and nu")
     return float(E), float(nu), (float(sy) if sy else None), src
@@ -640,7 +695,7 @@ RIM_HOT, RIM_FINER = 0.5, 0.5  # MY CHOICE: where the rim of a support carries o
 MAX_RIM_SHARE = 0.15       # MY CHOICE: of the volume of the first mesh, in elements at the rim of a support; at 0.25 to 0.8 a short stub read its root stress 27 to 52 % low
 MAX_MESHES, MAX_ADAPT_DOFS = 5, 100000  # MY CHOICE: a third mesh when the peak has not settled, unless the second is this big already; two more, finer at the peak only, to earn the smaller error band
 _KEYS = {"name", "geometry", "maxh_mm", "refine", "material", "material_kind", "E_mpa", "nu", "yield_mpa", "fixes", "loads", "min_factor_of_safety", "stress_error_band", "max_mesh_change",
-         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
+         "symmetry", "bonded", "deep_support", "corner_radius_mm", "corner_yielding", "stl_flats_are_real", "values_from", "grading", "solver", "_dir", "kind", "type", "verb", "check", "stage", "out", "note"}
 
 
 def _judged_stress(M, S, kind):
@@ -698,7 +753,7 @@ def _check(spec, base):
     low = band if "stress_error_band" in spec else SC.STRESS_BAND_FACETS_SETTLED if stl else SC.STRESS_BAND_SETTLED
     radius = number("corner_radius_mm", CORNER_RADIUS_MM, 0.01)
     grading = number("grading", 0.3, 0.01, 1.0)
-    flags = {k: SC.flag(spec, k, where="solid_fea") for k in ("symmetry", "bonded", "deep_support")}
+    flags = {k: SC.flag(spec, k, where="solid_fea") for k in ("symmetry", "bonded", "deep_support", "stl_flats_are_real")}
     kind = spec.get("material_kind", "ductile" if spec.get("material") else None)
     if kind not in (None, "ductile", "brittle"):
         raise BadJob(f"solid_fea: material_kind must be ductile or brittle, got {kind!r}")
@@ -713,7 +768,7 @@ def _check(spec, base):
         if k in spec:
             number(k, None, -math.inf)
     try:
-        E, nu, sy, src = material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"))
+        E, nu, sy, src = material_props(spec.get("material"), spec.get("E_mpa"), spec.get("nu"), spec.get("yield_mpa"), spec.get("values_from"))
     except KeyError as e:
         raise BadJob(f"solid_fea: unknown material {e}")
     except (ValueError, TypeError) as e:
@@ -728,8 +783,16 @@ def _check(spec, base):
     if facts:  # before the mesher sees it: two shells on top of each other can take all its memory
         SC.require_bonded(facts["pieces"], flags["bonded"], "solid_fea")
 
+    said = ""  # what was changed in an STL
+    flat = False  # True once an STL had to be meshed on its flat facets
+
     def solved(h, local=()):
-        mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local)
+        nonlocal band, low, flat, said
+        mesh = SC.mesh_curved(geo, h, grading, CURVATURE * h1 / h, local, flags["stl_flats_are_real"])
+        flat = flat or stl and "surface" not in mesh
+        said = SC.stl_note(mesh)
+        if "stress_error_band" not in spec:  # on the surface that the facets stand for an STL is as good as a CAD file, on its flats it is not
+            band, low = (SC.STRESS_BAND_FACETS, SC.STRESS_BAND_FACETS_SETTLED) if flat else (SC.STRESS_BAND, SC.STRESS_BAND_SETTLED)
         if facts:
             mesh["stl_corners"], mesh["stl_arcs"] = facts["corners"], facts["arcs"]
         SC.require_bonded(mesh.get("solids", 1), flags["bonded"], "solid_fea")
@@ -797,10 +860,10 @@ def _check(spec, base):
             vm = M.von_mises(now["S"])
             cs, cx, size, turn = M.sharp_corner_stress(M.u)
             p = SC.corner_power(turn)
-            raw = _judged_stress(M, cs, kind)[0] * grow
+            raw, rest = (q * grow for q in M.corner_opening(cs, judge))
             z = M.corner_read() if len(raw) else None
             wall = z(cx) if z else None
-            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw
+            cv = SC.corner_raise(size, wall) * np.maximum(size / radius, 1.0) ** p * raw + rest
             if yielding and sy and len(cv):  # how far the elastic stress of the corner stays above yield at the required load
                 cz = size * (bar * raw / sy) ** (1 / p)
                 r["corner_zone"] = float((cz / wall).max()) if z else None
@@ -822,6 +885,12 @@ def _check(spec, base):
                 more, n = SC.finer_at(M, now, shift, sy / bar, low, band)  # the large band alone stands in the way: show that the peak has settled
                 if more and n <= MAX_EARN_TETS:
                     local, earning = local + more, True
+                    continue
+            if len(runs) > 1 and sy and not yielding and wall is not None and len(cv) and len(runs) < MAX_MESHES and r["dofs"] <= MAX_ADAPT_DOFS and cv.max() > sy / bar:
+                big = (size > 0.5 * wall) & (cv > sy / bar)  # only the larger allowance for big elements at a corner stands in the way
+                n = M.mesh.nelements + 1.5 * float(((size[big] / (0.35 * wall[big])) ** 3).sum())
+                if big.any() and (cv * np.where(size > 0.5 * wall, SC.CORNER_RAISE / SC.CORNER_RAISE_COARSE, 1.0)).max() <= sy / bar and n <= MAX_EARN_TETS:
+                    local, earning = local + [(q, 0.35 * w) for q, w in zip(cx[:, big].T, wall[big])], True
                     continue
             earning = False
             if len(runs) >= 3 or (len(runs) > 1 and (change <= tol or r["dofs"] > MAX_ADAPT_DOFS)):
@@ -857,6 +926,7 @@ def _check(spec, base):
     alone = sy / max(moved, 1e-12 * sy) if sy else None
     fos = sy / max(b["judged"], 1e-12 * sy) if sy else None
     note = f" The {b['solids']} solids of the file are taken as one piece where they touch (bonded: true)." if b["solids"] > 1 else ""
+    note += said
     if b["wrapped"] > 0.1:
         note += f" At least {100 * b['wrapped']:.0f} % of the part lies inside a support" + (" (the job says deep_support: true)" if flags["deep_support"] else "") + "; nothing is judged in there."
     if b["grown"] > 1.01:
@@ -870,7 +940,7 @@ def _check(spec, base):
                              if sy else f"The factor of safety must be at least {bar:g}: NOT JUDGED, the job has no yield_mpa (peak stress {peak:.4g} MPa).") + default + note,
         "Is it strong enough?", sy is not None and fos >= bar, fos, bar, ">=", "x load",
         f"{what}, at nodes and quadrature points. At the rim of a support and a sharp inside corner, where elastic stress is endless, the stress of the section is led back to the edge from 1 and 2 wall "
-        "thicknesses away (corners and short stubs: {SC.ZONE:g} and {SC.ZONE_FAR:g}, the hot-spot rule for welds); where that cannot be read, and at point supports, elements count with their mean stress. Error band: "
+        f"thicknesses away (corners and short stubs: {SC.ZONE:g} and {SC.ZONE_FAR:g}, the hot-spot rule for welds); where that cannot be read, and at point supports, elements count with their mean stress. Error band: "
         + ("set in the job" if "stress_error_band" in spec else f"{100 * low:.3g} % where the peak has settled, {100 * band:.3g} % elsewhere, measured on parts with a known answer; docs/benchmarks/solid_fea.md") + f". {asm}")
     if b["corner_stress_mpa"] is not None and sy:
         w = max((a, b), key=lambda q: q["corner_stress_mpa"])
@@ -1009,7 +1079,8 @@ def solid_fea(job, out, log, **opts):
     job: {geometry: path to .step/.stp/.brep/.stl, maxh_mm, refine?: second maxh (default maxh_mm / 1.5), material (materials.py name) or E_mpa + nu + yield_mpa,
           material_kind?: ductile (von Mises) | brittle (largest principal stress against yield_mpa = its breaking strength); not given for a hand-typed material: both,
           fixes: [{select, dofs?, on?}], loads: [{select, force: [Fx,Fy,Fz]} | {select, pressure}], min_factor_of_safety? (1.5, said in the result when it is the default),
-          stress_error_band? (0.4, STL 0.5, and 0.1, STL 0.2, where the peak has settled; given, it holds everywhere and can only be raised), max_mesh_change? (0.15, at most 0.3), corner_radius_mm? (0.2: what a sharp inside corner really has),
+          values_from?: where a typed E or yield comes from, needed when it is over 10 % above the named material, stl_flats_are_real?: true if the flats of an STL are the part and not the steps of a round,
+          stress_error_band? (0.4, and 0.1 where the peak has settled; 0.5 and 0.2 for an STL whose smooth surface is not found; given, it holds everywhere and can only be raised), max_mesh_change? (0.15, at most 0.3), corner_radius_mm? (0.2: what a sharp inside corner really has),
           symmetry?: false if a face held along its normal only is a real guide and not a symmetry cut, deep_support?: true if a clamp really encloses over 40 % of the part,
           corner_yielding?: "accept" if a small yielded spot at a sharp inside corner is acceptable (ductile metal, load that does not repeat),
           bonded: true is needed for a file with several solids that touch and really are one piece, grading?, solver?}. Unknown keys are refused. Selectors: see the module docstring."""
