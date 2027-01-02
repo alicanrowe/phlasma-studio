@@ -38,7 +38,7 @@ It still fails, because these are in the part (`features` in the job names them,
 | four long edges of the 36.45 x 7.9 mm slot | 0.88 to 1.86 mm (the upper two run into the pocket), 46 to 82 mm3 each | sharp internal corners: a 6 mm cutter leaves 1.24 mm, any cutter leaves 0.41 of its radius |
 | two ends of the 0.5 mm floor chamfer beside the round relief wall | 0.38 mm, under 0.3 mm3 each | needs a radius under about 0.67 mm at 22 mm depth |
 
-The judge that asks at the moves found one more on 2 Jan 2027, 0.11 mm on a 0.5 mm wide facet at the back end: `cleanup` and a finer pass over that end in the last setup take it off.
+The judge that asks at the moves found one more on 2 Jan 2027, 0.11 mm on a 0.5 mm wide facet at the back end: the last setup's `floor_mm` stopped the 8 mm ball 1 mm early there. With `floor_mm` -21.2 and `cleanup` only the ten named features are left.
 
 It is a printed part. To mill it: split it at the slot, or open the pocket and the plunger bore to the outside and give the slot round corners.
 
