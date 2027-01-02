@@ -52,7 +52,7 @@ export class Proof {
     if (kept) {
       const some = bars.length + asked.length + bad.length + thumb.length, n = count(kept), spare = far.length ? `, each with at least ${times(Math.floor(far[0].r * 100) / 100)} what’s needed` : ok.some((x) => !x.c.yes_no) && !ok.some(own) ? ' with plenty to spare' : '';
       const d = h('details', { class: 'more', open: this.more || [...far, ...ok].some((x) => x.c.id === sel) || !some, ontoggle: () => { this.more = d.open; } },
-        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'more ' : ''}${kept === 1 ? 'passes' : 'pass'}${far.length && ok.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
+        h('summary', {}, mark('pass'), h('span', { text: `${n.charAt(0).toUpperCase()}${n.slice(1)} ${some ? 'other ' : ''}check${kept === 1 ? ' passes' : 's pass'}${far.length && ok.length ? '' : spare}` })), far.length ? (far.every((x) => broken(x.r)) ? h('ol', { class: 'plainrows' }, far.map((x) => this.row(x, before.get(x.c.name), true))) : h('ol', { class: 'bars', style: { '--limit': `${LINE * 100}%` } }, far.map((x) => this.row(x, before.get(x.c.name))))) : null, h('ol', { class: 'plainrows' }, ok.map((x) => this.row(x, null, own(x)))));
       kids.push(d);
     }
     this.el.replaceChildren(...kids);
@@ -93,6 +93,6 @@ export function summary(view) {
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = low(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
-  const far = own ? `has ${figure(m.c)} what’s needed` : match(m.c) ? `came to ${figure(m.c)}` : 'is a no';
-  return c ? `${regroup(c.text)} The worst check ${far}.` : `${regroup(m.c.name)} ${far}.`;
+  const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
+  return c ? `${regroup(c.text)} The worst check ${is}.` : `${regroup(m.c.name)}: no${far ? `, ${far}` : ''}.`;
 }

@@ -136,7 +136,17 @@ def of_run(a):
     return got or None
 
 
-NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?(?: ?[\u00d7x] ?\d[\d,]*(?:\.\d+)?)*)[ \u00a0](N m|N|MPa|mm/s|mm|kg)(?![\w/\u00b7])")
+
+
+def inches(v):
+    """inches as a tape reads them when they fall on a sixteenth, "4 3/4"; None for what does not"""
+    n = round(v * 16)
+    if not n or abs(v * 16 - n) > 0.02:
+        return None
+    w, r = divmod(n, 16)
+    g = math.gcd(r, 16)
+    return " ".join(x for x in (str(w) if w or not r else "", f"{r // g}/{16 // g}" if r else "") if x)
 
 
 def say(text, unit):
@@ -146,8 +156,9 @@ def say(text, unit):
     from .words import num
 
     def one(m):
-        v, u = shown(float(m[1].replace(",", "")), m[2], unit.common(m[2]))
-        return m[0] if u == m[2] else f"{num(v, 4) if v >= 100 else num(v)} {u}"
+        got = [shown(float(x.replace(",", "")), m[2], unit.common(m[2])) for x in re.split(r" ?[\u00d7x] ?", m[1])]
+        u = got[0][1]
+        return m[0] if u == m[2] else " \u00d7 ".join((inches(v) if u == "in" else None) or (num(v, 4) if v >= 100 else num(v)) for v, _ in got) + f" {u}"
     return NUMBER.sub(one, text)
 
 

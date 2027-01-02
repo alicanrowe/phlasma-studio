@@ -80,7 +80,7 @@ PLAIN = {  # garments name their checks in block.py; id -> what the window calls
     "chest_ease": ("Room round the chest is as asked", "Is the room round the chest close enough to what was asked?"), "waist_ease": ("Room round the waist is as asked", "Is the room round the waist close enough to what was asked?"), "hip_ease": ("There is room round the hips", "Can the hips move inside it?")}
 MATCH = {  # about being as asked or as drawn, where "how many times over" says nothing: the words round the number that was reached, and round what is allowed
     "Seams are closed": ("{} apart", "within {}"), "Sewn edges match": ("{} apart", "within {}"), "Cloth stays outside the body": ("{} of it inside", "at most {}"), "Length is what you asked for": ("{}", "within {}"), "Room round the chest is as asked": ("{}", "within {}"), "Room round the waist is as asked": ("{}", "within {}"),
-    "Teeth are the right thickness": ("{}", "within {}"), "Teeth mesh without clashing": ("{} overlapping", "at most {}"), "Ratio is what you asked for": ("{}", "within {}"), "Pushes hard enough with the softest wire": ("{}", "within {}"), "Not too strong with the stiffest wire": ("{}", "within {}")}
+    "Teeth are the right thickness": ("{}", "within {}"), "Teeth mesh without clashing": ("{} overlapping", "at most {}"), "Ratio is what you asked for": ("{}", "within {}"), "Fits the hole": ("{}", "at most {}"), "Key fits in the hub": ("{}", "at most {}"), "Screw reaches the full opening": ("{}", "{}"), "Pushes hard enough with the softest wire": ("{}", "within {}"), "Not too strong with the stiffest wire": ("{}", "within {}")}
 NEAR, NEAR_SHARE = {"Seams are closed": "closed", "Sewn edges match": "they match", "Cloth stays outside the body": "none inside", "Teeth are the right thickness": "matches", "Teeth mesh without clashing": "no overlap"}, 0.2          # what a figure this small a share of what is allowed is called
 ASKED = {"Length is what you asked for": "length_mm", "Room round the chest is as asked": "ease_mm", "Room round the waist is as asked": "waist_ease_mm"}
 
@@ -201,6 +201,10 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["name"] in OLD or c["name"] in RULES or verb in FULL:          # runs made before the list changed are told by today's
         c.pop("rule", None) if c["name"] not in RULES else c.update(rule=True)
     restate(c)
+    trust(c)
+    if c.get("said") and isinstance(unit, units.Units):
+        c["said"] = {k: units.say(t, unit) for k, t in c["said"].items()}
+        c["question"] = units.say(c["question"], unit)
     said = c.get("said")          # a made part's rows come with their own words for what was reached and what was asked
     c["kind"] = "match" if said else "match" if c["name"] in MATCH and not c["yes_no"] and c["value"] is not None else "margin"
     c.pop("actual_text", None)
@@ -226,7 +230,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["kind"] == "margin" and c["unit"] == "x" and r is not None and isinstance(c["limit"], (int, float)) and c["limit"] != 1 and r != math.inf:          # one scale: the share of what was asked for, and how it comes about
         c["scale_text"] = f"{times(r)} what's needed (a margin of {c['value_text'].removesuffix(chr(0xd7))}, where {num(c['limit'])} is asked for)"
     if c.get("rule") and c["status"] == "pass" and r is not None and r != math.inf:
-        c["short"] = "right on the rule" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
+        c["short"] = "exactly enough" if r < 1.005 else "over 10\u00d7 the rule" if r > 10 else f"{times(r)} the rule"
     c["tight"] = c["kind"] == "margin" and c["status"] == "pass" and not c.get("rule") and r is not None and r < TIGHT
     if c.get("told"):
         c.setdefault("sealed", {k: c.get(k, "") for k in ("method", "source", "assumes")})
@@ -446,7 +450,7 @@ def changes(verb, old, new, unit=None):
         a, b = (v[0] if isinstance(v, (list, tuple)) and len(v) == 2 else v for v in (old.get(k, i["default"]), new.get(k, i["default"])))
         if a != b and i["type"] == "number" and None in (a, b):          # a size nobody had given, or one that is let go again
             x = value_of(i, b if a is None else a, unit)
-            out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
+            out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
         elif a != b and (verb == "make" or a is not None and b is not None):
             x, y = value_of(i, a, None if _odd(i, a, unit) else unit), value_of(i, b, unit)
             if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
@@ -460,7 +464,7 @@ def changes(verb, old, new, unit=None):
         a, b = was.get(k), now.get(k)
         if a != b:
             text = f"{label} fixed at {mm(b)}" if a is None else f"{label} no longer fixed" if b is None else f"{label} {mm(a)} \u2192 {mm(b)}"
-            out.append({"key": k, "label": label, "from": "" if a is None else mm(a), "to": "" if b is None else mm(b), "text": text})
+            out.append({"key": k, "label": label, **({"gone": "fixed"} if b is None else {}), "from": "" if a is None else mm(a), "to": "" if b is None else mm(b), "text": text})
     return out
 
 
@@ -468,8 +472,18 @@ def label(diff):
     """a version's name from what changed in it"""
     if not diff:
         return "Same sizes, made again"
-    t = [diff[0]["text"], *(low(d["text"]) for d in diff[1:])]
+    t = texts(diff)
     return joined(t) if len(t) < 3 else f"{t[0]}, {t[1]} and {len(t) - 2} more"
+
+
+def texts(diff):
+    """each change in words, ready to be joined; sizes that were let go together are said together: "Frame width and plate thickness no longer fixed\""""
+    out = []
+    for how in ("", "fixed", "set"):
+        mine = [d for d in diff if d.get("gone", "") == how]
+        names = [d["label"] for d in mine]
+        out += [d["text"] for d in mine] if not how or len(mine) < 2 else [f"{joined([names[0], *map(low, names[1:])])} no longer {how}"]
+    return [*out[:1], *map(low, out[1:])]
 
 
 def summary(verb, job, unit=None):
@@ -513,6 +527,50 @@ def compare(new, old, unit=None):
         if r:
             say += f" Nearest its limit of those that moved: {low(r['name'])}, {r['was']} \u2192 {r['now']}."
     return {"checks": rows, "results": results, "sentence": say.strip()}
+
+
+def headline(bad, n):
+    """what the checks came to when some fail: "1 check fails, 16 pass\""""
+    ok = n - bad
+    return f"{bad} check{' fails' if bad == 1 else 's fail'}" + (f", {ok} pass{'es' if ok == 1 else ''}" if ok else "")
+
+
+MESHED = re.compile(r"(?:The )?stress peak still moves (\d+) ?% between the meshes.*?strength factor is ([\d.]+), and ([\d.]+) is needed", re.I | re.S)
+
+
+def _meshed(m):
+    return f"The strength figure is good to about {m[1]}%; still {times(float(m[2]) / float(m[3]))} what\u2019s needed after allowing for that"
+
+
+def trust(c):
+    """the row about the calculation itself, as what it means for the part: how good the figure is, and what is left once that is allowed for. The two runs stay in the working"""
+    v, m = c.get("value"), MESHED.search(c.get("reason") or "")
+    if c["name"].endswith("to go by") or not c.get("back") or not c.get("said") or not isinstance(v, (int, float)):
+        return
+    what = "Strength" if "stress" in c["name"] else "Bending"
+    c["name"], c["question"] = f"{what} figure is good enough to go by", "Is the calculation fine enough for this answer?"
+    c["said"] = {"actual": f"good to about {max(v, 1):.0f}%", "asked": f"still {times(float(m[2]) / float(m[3]))} what\u2019s needed after allowing for that" if m else f"{num(c['limit'])}% is asked for"}
+    if m:
+        c.pop("reason")
+        extra = f" They differ by {m[1]}%, more than the {num(c['limit'])}% aimed for. If the figure kept rising that way with ever smaller blocks, the margin would still be {num(float(m[2]))}, where {num(float(m[3]))} is needed."
+        if c.get("told") and extra not in c["told"]["method"]:
+            c["told"]["method"] += extra
+
+
+WEIGHED = {"clamp": ("Frame weighs", ("frame",)), "spur_gear": ("Both gears together weigh", ("pinion", "gear"))}          # where the weight said is not that of everything on the screen
+
+
+def weighs(v):
+    """{say, text}: what the finished part weighs, and which part of it that is; None when it isn't known"""
+    say, ids = WEIGHED.get(v.get("verb"), ("Weighs", ()))
+    got = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
+    g = got["value"] * (1000 if got["unit"] == "kg" else 1) if got else None
+    if not got and ids:
+        from ..cad.materials import MATERIALS
+        kinds = {p["id"]: (p.get("volume_mm3"), MATERIALS.get((p.get("material") or {}).get("id"))) for p in v.get("parts") or [] if p["id"] in ids}
+        if len(kinds) == len(ids) and all(a and b for a, b in kinds.values()):
+            g = sum(a * 1e-6 * b["rho"] for a, b in kinds.values())
+    return {"say": say, "text": f"{g / 1000:.2f} kg" if g >= 1000 else f"{num(g)} g"} if g else None
 
 
 def about(seconds):
@@ -659,6 +717,12 @@ def dress(v, root):
     if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
         v["closest"]["more"] = v["roomier"]
     v["caveat"] = caveat(v)
+    v["weighs"] = weighs(v)
+    bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
+    if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
+        v["headline"] = headline(bad, n)
+    for q in v.get("notes") or []:
+        q["items"] = [units.say(MESHED.sub(_meshed, x), unit) for x in q["items"]]
     thread_sizes(v)
     if v.get("checks"):
         r = v.get("record") or {}
@@ -685,7 +749,7 @@ def dress(v, root):
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [], unit)
         if bad:
-            f["reason"] = f"{bad[0]['name']}? No: it has {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}? No: it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
+            f["reason"] = f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}? No: it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
         err = _read(os.path.join(root, "out", "run.json"), {}).get("error", "") or f["reason"]
         said = refusal(verb, job, err, v.get("inputs") or [], unit)

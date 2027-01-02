@@ -442,7 +442,7 @@ function plot(tries) {
 
 const headline = (v) => {
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, open = (v.checks || []).filter((c) => c.status === 'open').length;
-  return { verified: (open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`) + (v.unchecked ? `, ${v.unchecked} not checked` : ''), failed: bad ? `${bad} of ${n} checks ${bad === 1 ? 'fails' : 'fail'}` : 'A check failed', refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
+  return { verified: (open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`) + (v.unchecked ? `, ${v.unchecked} not checked` : ''), failed: bad ? `${bad === 1 ? '1 check fails' : `${bad} checks fail`}${n > bad ? `, ${n - bad} pass${n - bad === 1 ? 'es' : ''}` : ''}` : 'A check failed', refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
 };
 
 /** changes are waiting: what they are, and the one button that runs them */
@@ -468,7 +468,7 @@ function finished(s) {
   const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
-  const kg = v.status === 'verified' && weighs(v); if (kg) kids.push(h('p', { class: 'weighs' }, 'Weighs ', h('b', { text: kg }), '.'));
+  const kg = v.status === 'verified' && weighs(v); if (kg) kids.push(h('p', { class: 'weighs' }, `${kg.say} `, h('b', { text: kg.text }), '.'));
   for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
   if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
@@ -495,7 +495,7 @@ function finished(s) {
 }
 
 /** what the finished part weighs, in the words the generator gave it */
-const weighs = (v) => { const r = (v.results || []).find((q) => ['Frame weight', 'Weight'].includes(q.label) && typeof q.value === 'number'); return r ? withUnit(r.value, r.unit) : ''; };
+const weighs = (v) => v.weighs;
 
 /** only what differs, older on the left */
 function compared(c) {

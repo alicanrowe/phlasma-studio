@@ -66,7 +66,7 @@ export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? N
 /** an older value said beside a new one: in the new unit, unless that turns a round number into a long one (80 mm is 3.14961 in) */
 export const before = (i, v) => { const n = (x) => String(x).replace(/\D/g, '').replace(/^0+|0+$/g, '').length, x = shown(i, v); return typeof v === 'number' && scaleOf(i) !== 1 && n(x) > Math.max(3, n(v)) ? `${exact(v)}${THIN}${unit(i.unit)}` : exact(x); };
 /** a size with its unit, in the person's unit when it has one */
-export const sized = (d) => (d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
+export const sized = (d) => (d.show_unit === 'in' && d.unit === 'mm' ? `${inches(shown(d, d.value))}${THIN}in` : d.show_unit && scaleOf(d) !== 1 ? withUnit(shown(d, d.value), shownUnit(d)) : withUnit(d.value, d.unit));
 /** inches as a tape reads them, when they fall on a sixteenth: 37.25 is "37 1/4". near: to the nearest eighth whatever they are, for what is measured off a pattern */
 export function inches(v, near) { const n = Math.round(v * (near ? 8 : 16)), d = near ? 8 : 16; if (!near && Math.abs(v * 16 - n) > 0.02) return exact(v); const w = Math.floor(n / d); let r = n - w * d, q = d; while (r && r % 2 === 0) { r /= 2; q /= 2; } return r ? `${w ? `${w} ` : ''}${r}/${q}` : String(w); }
 

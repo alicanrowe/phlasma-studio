@@ -751,6 +751,8 @@ def reading(r, text):
     from . import units as U
     ins = inputs(job)
     typed = U.made(text, ins)
+    if {U.pick(U.Units(typed, ins), "mm")} == {"in"}:
+        spec["grid"] = "in"          # the sizes the search picks fall on sixteenths too
     for i in ins:
         if i["key"] in typed:
             i["show_unit"] = typed[i["key"]]

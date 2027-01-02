@@ -47,6 +47,7 @@ RETRY_BUDGET = 14        # coarse judge calls after a design failed the final ju
 MASS_BUDGET = 36         # the same for a search without the stated mass limit
 RELAX_BUDGET = 24        # coarse judge calls for each relaxation that needs a new search
 GRID_MM = 1.0            # MY CHOICE: whole millimetres are what a drawing for hand or CNC work normally uses, half ones where a size has few whole ones to choose from
+SIXTEENTH = 25.4 / 16     # MY CHOICE: what a tape in inches is marked in, for a part asked for in inches
 FEW = 8                  # fewer whole steps than this in a range, and it is stepped in halves. MY CHOICE
 STEEP = 1.8              # how fast a margin grows with the thickness, as a power, before two designs have shown it: 2 in bending, 1 in tension. Only chooses what to judge next
 DEAR = 1.2               # from this effort on (synth: how dear a shape is to make beside a plain one) a shape waits for what the plain ones weigh
@@ -598,9 +599,11 @@ def variables(cand, spec):
         if hi - lo < 1e-9:
             fixed[name] = lo
             continue
-        step = float(s.get("step") or GRID_MM)
+        inch = spec.get("grid") == "in"          # a part asked for in inches is cut to a tape in inches
+        step = float(s.get("step") or (SIXTEENTH if inch else GRID_MM))
         if not s.get("step") and hi - lo < FEW * step:
-            step = 0.5 if math.floor(hi / 0.5 + 1e-9) > math.ceil(lo / 0.5 - 1e-9) else 0.1      # a tenth only where not even two halves fit
+            fits = lambda q: math.floor(hi / q + 1e-9) > math.ceil(lo / q - 1e-9)
+            step = (SIXTEENTH if fits(SIXTEENTH) else SIXTEENTH / 4) if inch else 0.5 if fits(0.5) else 0.1      # a tenth (a 64th) only where not even two halves (sixteenths) fit
         g0, g1 = math.ceil(lo / step - 1e-9) * step, math.floor(hi / step + 1e-9) * step
         if s.get("step"):
             g0, g1 = lo, lo + math.floor((hi - lo) / step + 1e-9) * step
