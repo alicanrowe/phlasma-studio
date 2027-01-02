@@ -862,6 +862,63 @@ def test_edge_indentation_needs_a_ductile_part_of_known_yield():
         SC.contact_check({**s, "contacts": [{**s["contacts"][0], "edge_indentation": True}]})
 
 
+def washer(a, w, h, hole, pressure=20, t=8, groove=None, **kw):
+    """square washer, half-width w with a hole of half-width a, pressed on a wide plate that has the same hole (and a groove under the washer, x from..to)"""
+    from netgen.occ import Box, Pnt
+    sq = lambda r, lo, hi: Box(Pnt(-r, -r, lo), Pnt(r, r, hi))  # noqa: E731
+    plate = sq(3 * w, -12, 0) - sq(hole, -13, 1)
+    if groove:
+        plate = plate - Box(Pnt(groove[0], -9 * w, -1), Pnt(groove[1], 9 * w, 1))
+    m = {"E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250}
+    return {"min_factor_of_safety": 2, "bodies": {
+        "ring": {**m, "geometry": sq(w, 0, t) - sq(a, -1, t + 1), "maxh_mm": h, "fixes": [{"select": Z(t), "dofs": "xy"}], "loads": [{"select": Z(t), "pressure": pressure}]},
+        "plate": {**m, "geometry": plate, "maxh_mm": 100, "fixes": [{"select": Z(-12.0)}]}},
+        "contacts": [{"name": "c", "a": "ring", "select_a": Z(0.0), "b": "plate", "select_b": Z(0.0), **kw}]}
+
+
+def rim(s, w, scale=1.0):
+    """(edges of the washer's outer rim that the check knows, all of them, largest K)"""
+    cm, r = SC.solve_spec(s, ".", scale)
+    outer = lambda e: e["body"] == "ring" and max(abs(e["at"][0]), abs(e["at"][1])) > 0.98 * w  # noqa: E731
+    got = [e for e in r["contacts"][0]["edges"] if outer(e)]
+    every = [e for e in SC._convex_edges(cm.bodies["ring"], np.unique(cm.pairs[0].qf["ring"])) if outer({**e, "body": "ring"})]
+    return len(got), len(every), max((0.5 * e["pressure"] * math.sqrt(e["strip"]) for e in got), default=0.0)
+
+
+@pytest.mark.parametrize("a, w, h", [(2, 5, 20), (2, 5, 3), (3, 4, 20), (8, 12, 4)])
+def test_rim_of_a_small_ring_is_found_on_every_mesh(a, w, h):
+    """the plate's hole began again on the far side, within three coarse facets of the rim, and that was taken for a flush end: the 2-5 mm washer with its sharp rim PASSED at h 20."""
+    found = [rim(washer(a, w, h, a), w, sc) for sc in (1, 1 / 1.5, 1 / 2.25)]
+    assert all(n == m > 0 for n, m, _ in found), found
+    K = [k for *_, k in found]
+    assert max(K) < 1.05 * min(K)
+
+
+def test_small_ring_with_a_sharp_rim_is_refused():
+    res = SC.contact_check(washer(2, 5, 20, 2))
+    assert not res["pass"] and any("edge drawn sharp" in r["text"] and "'ring'" in r["text"] for r in res["rows"] if not r["pass"])
+    n, m, _ = rim(washer(3, 9, 20, 3, groove=(6.5, 7.5)), 9)  # a groove under the ring, closer to the rim than one facet, is no end of the plate either
+    assert n == m > 0
+
+
+def lapped(h):
+    """two 6 mm plates lapped over 30 mm, pressed together in the middle of the lap only: both ends of the lap stand open"""
+    from netgen.occ import Box, Pnt
+    m = {"E_mpa": 2e5, "nu": 0.3, "yield_mpa": 250, "maxh_mm": h}
+    up = Box(Pnt(0, 0, 0), Pnt(90, 20, 6)) + Box(Pnt(12, 0, 6), Pnt(18, 20, 10))
+    return {"min_factor_of_safety": 2, "bodies": {
+        "low": {**m, "geometry": Box(Pnt(-60, 0, -6), Pnt(30, 20, 0)), "fixes": [{"select": Z(-6.0)}]},
+        "up": {**m, "geometry": up, "fixes": [{"select": {"plane": "y", "at": 0.0}, "dofs": "y"}, {"select": Z(10.0), "dofs": "x"}], "loads": [{"select": Z(10.0), "force": [0, 0, -300]}]}},
+        "contacts": [{"name": "c", "a": "up", "select_a": Z(0.0), "b": "low", "select_b": Z(0.0)}]}
+
+
+def test_open_ends_of_lapped_plates_are_no_pressed_edges():
+    """the strip inside an open end reached the metal that does touch, and a sound lap was refused for a sharp edge that carries nothing"""
+    res = SC.contact_check(lapped(4))
+    c = res["result"]["fine"]["contacts"][0]
+    assert res["pass"] and c["edges"] == [] and 0 < c["closed_fraction"] < 0.3, [r["text"] for r in res["rows"] if not r["pass"]]
+
+
 def punch_on_half_plane(R, P, h, sy, E1=9e5, E2=7e4):
     """flat punch, half-width 10 mm, edge radius R, on a deep block (half model, 2 mm slice), P N per mm of length."""
     from netgen.occ import Axes, Box, Cylinder, Pnt, Vec

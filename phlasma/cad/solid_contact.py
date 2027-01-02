@@ -870,7 +870,7 @@ def _convex_edges(b, sel):
             m = np.cross(N[c][e], t)
             m *= np.sign(m @ (Y[c][e] - x[e])) or 1.0
             out.append({"at": x[e], "along": t, "inward": m, "normal": N[c][e], "length": float(length[e]), "facet": float(np.linalg.norm(Y[c][e] - x[e])),
-                        "sharp": not round_, "radius": float(R) if round_ else 0.0, "ends": ed[o[two]][e], "beside": N[d][e]})
+                        "sharp": not round_, "radius": float(R) if round_ else 0.0, "ends": ed[o[two]][e], "beside": N[d][e], "face": int(near[i[e, c]])})
     return out
 
 
@@ -1336,6 +1336,8 @@ class ContactModel:
 
     def _closed_twice(self):
         """a facet loaded by two contacts at the same spot shares one force between them and halves the pressure of each."""
+        if len(self.pairs) < 2:
+            return  # one contact alone: a small curved facet beside a hole can show over 1.05 x its area
         tot = {}
         for p in self.pairs:
             for bn, f in p.qf.items():
@@ -1443,19 +1445,32 @@ class ContactModel:
                 strip, half = EDGE_STRIP * h, 0.5 * max(e["length"], h)
                 over = math.inf
                 moved = float(np.mean(p.q_slip[near], axis=0) @ e["inward"]) * (-1 if b is p.S else 1)  # parts that ended together and slid no longer do
+                behind, stop = -math.inf, -math.inf  # nearest places inward of this edge where the other body begins, and where it ends
                 for q in lines:  # how far the other body goes on beyond this edge, where it ends within the strip
-                    if abs(q["along"] @ e["along"]) > 0.7 and q["inward"] @ e["inward"] > 0.5:
+                    if abs(q["along"] @ e["along"]) > 0.7 and abs(q["inward"] @ e["inward"]) > 0.5:
                         w = e["at"] - q["at"]
                         if abs(w @ q["along"]) <= 0.5 * q["length"] * 1.001 + 0.5 * e["length"] and abs(w @ e["normal"]) < p.search + h:
                             o = float(w @ e["inward"])
+                            if q["inward"] @ e["inward"] < 0:
+                                stop = max(stop, o) if o < 0 else stop
+                                continue
                             if abs(o) < 0.01 * h and _mirrored(b, e) and _mirrored(other, q):
                                 over = -math.inf  # both parts go on beyond a mirror plane they share
                                 break
                             o += moved
-                            if o > -strip:
+                            if o >= 0:
                                 over = min(over, o)
+                            else:
+                                behind = max(behind, o)
+                # The other body begins only inward of this edge, so this edge hangs free: unless it ends first (then it was there, and begins again beyond a hole or a slot),
+                # or lies under this edge's own facet. The far side of a small hole was taken for a flush end before (2 Jan 2027).
+                if behind > -math.inf and behind > stop and (behind >= -e["facet"] or p.qw[p.qf[b.name] == e["face"]].sum() < 0.5 * b.facet_area(np.array([e["face"]]))[0]):
+                    continue
                 if over < FLUSH * strip:
                     continue
+                s = inward[close & (np.abs(along) <= half) & (inward >= -2 * e["radius"] - 1e-9) & (load > 1e-9 * load.max())]
+                if not len(s) or s.min() > 0.5 * e["facet"]:
+                    continue  # the contact is open at this edge: what carries lies further in
                 near = np.argsort(np.linalg.norm(v, axis=1))[:30]
                 wide, found = strip, None
                 for _ in range(3):  # the K / sqrt(s) law holds outside the zone that carries the peak: once facets are smaller than that, they no longer set the strip
