@@ -40,7 +40,7 @@ HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rec
 FEATURES = ("fillet", "chamfer", "rib", "cutout", "corner_radius")
 LIMITS = ("max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm")
 TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived",
-       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid")
+       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid", "outside_threads")
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
 
 
@@ -783,6 +783,20 @@ def validate(spec, problems=None):
                 rows.append(dict(d))
         if rows or name != "notes":
             s[name] = rows
+    for n, d in enumerate(_list(spec, "outside_threads")):
+        with c:
+            _keys(d, ("on", "thread", "quote", "major_mm"), f"outside_threads[{n}]")
+            f = next((f for f in solid if f["id"] == d.get("on")), None)
+            if f is None or f["type"] != "cylinder" or f.get("mode", "add") != "add":
+                raise BadJob(f"outside_threads[{n}].on must be the id of a cylinder of the solid that adds material, got {d.get('on')!r}")
+            try:
+                t = tap_drill(d.get("thread"))
+            except ValueError as e:
+                raise BadJob(f"outside_threads[{n}]: {e}") from None
+            have = _value(f["d"], vals, f"solid.{f['id']}.d") if f.get("d") is not None else None
+            if not isinstance(have, (int, float)) or abs(have - t["major_mm"]) > 0.02:
+                raise BadJob(f"outside_threads[{n}]: {f['id']} has to be as thick as the {t['callout']} thread on it, {t['major_mm']:g} mm, not {have}")
+            s.setdefault("outside_threads", []).append({"on": f["id"], "thread": t["callout"], "major_mm": t["major_mm"], "quote": _words(d.get("quote") or "", f"outside_threads[{n}].quote")})
     with c:
         s["unsupported"] = _list(spec, "unsupported")
         if not all(isinstance(u, str) and u for u in s["unsupported"]):
@@ -1068,13 +1082,15 @@ def fair(v, quote, at, q):
     near = [x for t in mine if t["k"] not in "FKTP" for x in t["vals"]]
     if any(_close(v, x) for t in mine for x in t["vals"]) or any(_close(v, k) and re.search(p, low) for k, p in _COUNT.items()):
         return None, says
+    if _close(v, 90) and re.search(r"\bright[- ]angles?\b|\bperpendicular\b|\bsquare to\b|\bsquarely\b", low):
+        return None, says
     if _raw(v, mine or q):
         return "error", says
     if any(_close(v, x) for t in q for x in t["vals"]):
         return "doubt", says + ", though the request has the number elsewhere"
     if re.search(r"\b(?:at least|min(?:imum)?|or more|more than|over|above|no less)\b", low) and any(x <= v <= 2 * x for x in near) or re.search(r"\b(?:at most|max(?:imum)?|or less|less than|under|below|no more|up to|within)\b", low) and any(x / 2 <= v <= x for x in near):
         return "doubt", says + ", a limit that it keeps"
-    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
+    if re.search(r"\b(?:bolts?|screws?|studs?)\b", low) and any(x < v <= x + 1 for x in near) or re.search(r"\b(?:nuts?|pins?|rods?|poles?|pipes?|tubes?|shafts?|dowels?|axles?|rope|cable|magnets?|bearings?|coins?|clearance|fits?|slip|sliding)\b", low) and any(x < v <= x + 0.3 + 0.02 * x for x in near):          # MY CHOICE: the play round a thing of that size; ISO 273 medium for bolts is up to 1 mm
         return "doubt", says + ", so this is that size with some play"
     if any(t["k"] == "L" and 0 < abs(v - x) <= 0.12 * x for t in mine for x in t["vals"]):          # a length of the quote, not quite: a slip, whatever standard the quote names as well. MY CHOICE
         return "error", says

@@ -12,7 +12,7 @@ checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is wh
 | Feature history, second set | 7 | 2 | 3 | 0 | 6 | 2 | 0 | 0 |
 | Edits, folded sheet, volumes | 7 | 3 | 0 | 0 | 8 | 4 | 0 | 0 |
 | Garment drape | 25 | 18 | 0 | 0 | 18 | 9 | 0 | 0 |
-| Stress analysis, topology optimisation, structural rows | 25 | 17 | 3 | 14 | 25 | 15 | 1 | 11 |
+| Stress analysis, topology optimisation, structural rows | 25 | 17 | 3 | 0 | 25 | 15 | 1 | 0 |
 | Siblings of the nine closed below | 9 | 9 | 0 | 0 | 17 | 15 | 0 | 0 |
 | **Blind round**: author had not seen the checks | 0 | 0 | 0 | 0 | 94 | 17 | 1 | 0 |
 | New modelling operations | 8 | 0 | 1 | 0 | 9 | 0 | 0 | 0 |
@@ -21,7 +21,7 @@ checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is wh
 | Siblings of blind round 3's faults | 42 | 31 | 9 | 0 | 0 | 0 | 0 | 0 |
 | Drawing overlay and stated dimensions | 10 | 0 | 0 | 0 | 11 | 0 | 0 | 0 |
 | Rounds, sketches, pressed sheet features | 12 | 1 | 0 | 0 | 12 | 2 | 0 | 0 |
-| **Total** | **294** | **200** | **24** | **14** | **467** | **174** | **21** | **11** |
+| **Total** | **294** | **200** | **24** | **0** | **467** | **174** | **21** | **0** |
 
 How to read it
 - **The blind round is the fairest number here.** Its author had read only the manual, the examples and the error messages: 17 of 94 wrong parts passed and 4 of 32 right ones were refused (2 of those 4 came from malformed cases, later corrected). "Open now" in that row is after fixes. See `breakit_blind2.md`.
@@ -37,7 +37,7 @@ How to read it
   40 wrong drapes still pass (wrong size or length, swapped labels, inside out, wrong collar height, wrong density, eased or shifted seam), and the run lists them under `not_checked`.
   Since the second pass on 1 Jan 2027 such a run ends `not_fully_checked`, not ok, and 63 garments by an author who had not seen the checks were added: 47 of 51 wrong ones caught at first, 51 now.
   The held-out garment cases were known before the fix and one limit (settled) was set after seeing them, so they are not blind. No numeric check here can say whether a coat looks like the photo.
-- The stress-analysis row's open cases are all in `solid_fea`, which another thread owns. Two good parts (one dev, one held out) are also still rejected there.
+- The stress-analysis row's 27 open cases (25 bad parts accepted, two good ones rejected) were closed on 1 Jan 2027 by the new check in `solid_fea`. They were known while fixing, so they are no longer a blind test of it. One good part, two touching solids, is refused again since 2 Jan: the job has to say `bonded`: true.
 
 ## The nine closed on 1 Jan 2027
 

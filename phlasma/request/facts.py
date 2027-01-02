@@ -85,6 +85,9 @@ def _fact(f, n, text, q):
             continue
         elif keys[k] == "i":          # "each leg", three prongs with two gaps: a count often follows from the words, and the solid is counted anyway
             how = "doubt"
+        elif k.endswith(("_min", "_max")) and out.get(k[:-3] + "min") and out.get(k[:-3] + "max") and any(
+                out[k[:-3] + "min"] - 1e-6 <= x <= out[k[:-3] + "max"] + 1e-6 and out[k[:-3] + "max"] - out[k[:-3] + "min"] <= 1 + 0.05 * x for t in mine if t["k"] not in "FKTP" for x in t["vals"]):
+            how, says = "doubt", says + ", and the range is that size with some play"          # a hole for a 10 mm magnet given as 10 to 11. MY CHOICE: a millimetre and a twentieth
         else:
             how, says = S.fair(v, out["quote"], at, q) if at or k != "count" else ("doubt", says)
         if how == "error" or k.endswith(("_min", "_max")) and "a limit that it keeps" in says:          # the fact is the limit itself

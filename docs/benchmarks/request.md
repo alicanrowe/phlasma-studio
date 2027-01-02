@@ -18,8 +18,11 @@ trust the tool's own rows. The same agent wrote the requests and the scorer. The
 | **Set 4, blind** | 5e62528 | outside, **first answer** | **32 of 45** (71 %, 95 % interval 57 to 82 %) | 15 of 15 | 0 of 32 |
 | Set 4, one retry on the 13 misses and 2 impossible requests | 5e62528 | outside, second answer from the tool's feedback | 36 of 45 (80 %, interval 66 to 89 %) | 15 of 15 | 0 of 36 |
 | Set 4, first answers again, no longer blind, after fixes to the fact checks | the commit that adds this line | outside, first answer | 41 of 45 | 15 of 15 | 0 of 41 |
+| **Set 5, blind** | c943a13 | outside, **first answer** | **35 of 45** (78 %, 95 % interval 64 to 88 %) | 15 of 15 | 0 of 35 |
+| Set 5, one retry on the 10 misses and 2 impossible requests | c943a13 | outside, second answer from the tool's feedback | 39 of 45 (87 %, interval 74 to 94 %) | 15 of 15 | 0 of 39 |
+| Set 5, first answers again, no longer blind, after the fixes below | the commit that adds this line | outside, first answer | 43 of 45 | 15 of 15 | 0 of 43 |
 
-Sets 2, 3 and 4 together, blind, first answer: 103 of 135 (76 %, interval 68 to 83 %). Each set was written by a new agent and run on newer code, so the sets are not equally hard.
+Sets 2 to 5 together, blind, first answer: 138 of 180 (77 %, interval 70 to 82 %). Each set was written by a new agent and run on newer code, so the sets are not equally hard.
 
 **Set 4 shows no gain.** Before it, 5e62528 added round plates and a search that moves the sizes the reader guessed (never the ones the request states) when a guess is what fails. On the old requests that search repaired several
 misses; in set 4 it rescued none. The first-answer rate is inside the spread of the earlier sets, so neither change can be said to have raised it.
@@ -41,6 +44,12 @@ built, but its STL had open edges, so it was not delivered.
 **Fixed afterwards**, so set 4 is used up: a distance to a tapped or D-shaped hole, the depth of a pocket with a pierced floor, two hole patterns of one size, the height of a folded lip, a load along a row of holes, pounds and inch
 fractions in limits, slots without a size (now listed as not checked), a direct solve for thin sheet parts, and an STL made from the STEP when the fused solid does not close. Each new check has a test with the right part beside a wrong one
 that must still fail. Left: m05, m06, m09 and m21. The older sets with the same code and their first answers: set 2 43 of 45, set 3 41 of 45, all 30 bad requests refused, no wrong parts.
+
+**Set 5** ran on the code with set 4's fixes. 78 % against 71 % is within what chance gives on 45 parts, so it does not show that those fixes help on new requests: each set finds new wordings and shapes. Missed on the first answer: a hole that
+runs into another counted as not blind (n40); the distance to a slot's floor measured to its middle (n13) and to a hex opening not found (n10, which also had a push of 100 lb taken for a hanging weight); the floor's push on a caster
+refused because it points up (n01); "right angles" and "for 10 mm magnets" not accepted as 90 degrees and a 10 to 11 mm hole (n27, n36); square box tubes judged as if laser cut from flat sheet (n05, n09); an outside thread (n30); and
+strength not reached with the arm width the reader guessed (n07). All but n07 are fixed. n30 still counts as missed above, because its reader was told that outside threads are not supported; with the new prompt a stud is a plain round that the
+drawing says to thread. The older sets with the same code and first answers: set 2 43 of 45, set 3 41 of 45, set 4 42 of 45, all bad requests refused, no wrong parts. In set 3, k06 had been lost to a newer rule on main that starts a bracket with a taller wall leg; where the request limits the mass it now starts lower, and k06, rerun alone, passes again.
 
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
 as clamped in the scorer. Not modelled: fatigue, impact, creep, buckling, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.

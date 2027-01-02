@@ -1,4 +1,4 @@
-"""Do sound, ordinary parts pass the modal, buckling and contact checks at default settings? Simulation only, nothing built.
+"""Do sound, ordinary parts pass the static, modal, buckling and contact checks at default settings? Simulation only, nothing built.
 
     PYTHONPATH=. python tools/solid_sanity.py [words from the names, to run only those]
 
@@ -12,6 +12,7 @@ import time
 
 import build123d as bd
 
+from phlasma.cad.solid_fea import static_check
 from phlasma.cad.verify import _solid_isolated
 
 MIN = (bd.Align.MIN,) * 3
@@ -40,7 +41,8 @@ def cases():
     shapes = {
         "bracket": bd.Box(80, 50, 8, align=MIN) - rod(4.5, 10, 12, 12, -1) - rod(4.5, 10, 12, 38, -1) - rod(5, 10, 65, 25, -1),
         "shaft": rod(10, 200), "stepped": rod(12, 60) + rod(8, 60, z=60) + rod(5, 40, z=120), "strut": rod(6, 300), "tie": bd.Box(100, 20, 5, align=MIN), "angle": angle(),
-        "pad": bd.Pos(0, 0, 20) * bd.Box(20, 20, 10, align=MIN), "jaw": bd.Pos(-10, -10, 0) * bd.Box(40, 40, 20, align=MIN), "block": bd.Box(20, 20, 20, align=MIN)}
+        "pad": bd.Pos(0, 0, 20) * bd.Box(20, 20, 10, align=MIN), "jaw": bd.Pos(-10, -10, 0) * bd.Box(40, 40, 20, align=MIN), "block": bd.Box(20, 20, 20, align=MIN),
+        "leaf": bd.Box(120, 12, 0.8, align=MIN)}
     bores = [{"select": {"near": [12, y, 4], "radius": 6.5}} for y in (12, 38)]
     foot = [{"select": at("z", 0)}]
     euler = math.pi ** 2 * 2e5 * (math.pi * 6 ** 4 / 4) / (4 * 300 ** 2)
@@ -53,10 +55,31 @@ def cases():
         return {**SY, "loads": [{"select": at(axis, v), "force": list(f)}]}
 
     def pair(under, h_under, **k):
-        return {"name": "pad on " + under, "bodies": {"pad": {"geometry": "pad.step", "maxh_mm": 6, **ST, **SY, "fixes": guide, "loads": [{"select": at("z", 30), "pressure": 10}]},
-                                                     under: {"geometry": under + ".step", "maxh_mm": h_under, **ST, **SY, "fixes": foot}},
+        return {"name": "pad on " + under, "bodies": {"pad": {"geometry": "pad.step", "maxh_mm": 6, **ST, **SY, "ductile": True, "fixes": guide, "loads": [{"select": at("z", 30), "pressure": 10}]},
+                                                     under: {"geometry": under + ".step", "maxh_mm": h_under, **ST, **SY, "ductile": True, "fixes": foot}},
                 "contacts": [{"a": "pad", "select_a": at("z", 20), "b": under, "select_b": at("z", 20), **k}], "min_factor_of_safety": 2}
+    shapes["foot"] = bd.Pos(22, 14, 10) * bd.Box(16, 12, 12, align=MIN)
+    shapes["plate"] = bd.Box(60, 40, 10, align=MIN)
+    clamp = {"name": "clamp foot on plate", "min_factor_of_safety": 2, "bodies": {
+        "foot": {"geometry": "foot.step", "maxh_mm": 5, "material": "1018_cold_drawn", "fixes": [{"select": at("z", 22), "dofs": "xy"}], "loads": [{"select": at("z", 22), "pressure": 15}]},
+        "plate": {"geometry": "plate.step", "maxh_mm": 6, "material": "6061_T6", "fixes": foot}},
+        "contacts": [{"a": "foot", "select_a": at("z", 10), "b": "plate", "select_b": at("z", 10), "edge_indentation": "accept"}]}
+    weldless = bd.Box(60, 30, 8, align=MIN) + bd.Pos(0, 0, 8) * bd.Box(8, 30, 40, align=MIN)
+    shapes["bracket_r5"] = bd.fillet([e for e in weldless.edges().filter_by(bd.Axis.Y) if abs(e.center().X - 8) < 0.1 and abs(e.center().Z - 8) < 0.1], 5)
+    shapes["arm"] = bd.Box(120, 20, 10, align=MIN) - rod(6, 20, 105, 10, -5)
+    shapes["tube"] = (rod(20, 60) - rod(14, 60)) & bd.Box(30, 30, 60, align=MIN)
+    shapes["boss"] = bd.fillet((bd.Box(60, 60, 10, align=MIN) + rod(10, 40, 30, 30, 10)).edges().filter_by(bd.GeomType.CIRCLE).group_by(bd.Axis.Z)[0], 4)
+    shapes["link"] = bd.Box(100, 20, 6, align=MIN) + bd.Pos(0, 30, 0) * bd.Box(100, 20, 6, align=MIN) + bd.Pos(40, 20, 0) * bd.Box(20, 10, 6, align=MIN)  # inside corners without a fillet
     return shapes, [
+        ("filleted angle bracket, 300 N on the shelf", "static", one("bracket_r5", 8, [{"select": at("x", 0)}], **push("x", 60, 0, 0, -300))),
+        ("lever arm, 200 N in its eye", "static", one("arm", 10, [{"select": at("x", 0)}], **SY, loads=[{"select": {"near": [105, 10, 5], "radius": 8.5}, "force": [0, 0, -200]}])),
+        ("bracket held at its bolt holes", "static", one("bracket", 8, bores, **push("x", 80, -300, 0, -50))),
+        ("stepped shaft with square shoulders, pulled gently", "static", one("stepped", 8, foot, **push("z", 160, 0, 0, 300))),
+        ("quarter of a tube, 10 MPa inside", "static", one("tube", 8, [{"select": at(a, 0), "dofs": a} for a in "xyz"], **SY, symmetry=True, loads=[{"select": {"near": [0, 0, 30], "radius": 33.2}, "pressure": 10}])),
+        ("boss with an r 4 root, 400 N sideways", "static", one("boss", 8, foot, **push("z", 50, 400, 0, 0))),
+        ("two strips joined by a bridge with r 1 corners, drawn sharp", "static", one("link", 8, [{"select": at("x", 0)}], corner_radius_mm=1, **push("x", 100, 4000, 0, 0))),
+        ("short steel column, 20 kN", "static", one("block", 8, foot, **push("z", 20, 0, 0, -20000))),
+        ("leaf spring, 1 N", "static", one("leaf", 5, [{"select": at("x", 0)}], **push("x", 120, 0, 0, -1))),
         ("bracket held at its bolt holes", "modal", one("bracket", 8, bores, **RHO, min_hz=300)),
         ("bracket held at its bolt holes", "buckling", one("bracket", 8, bores, **push("x", 80, -300, 0, -50))),
         ("shaft held at both ends", "modal", one("shaft", 10, foot + [{"select": at("z", 200)}], **RHO, min_hz=500)),
@@ -67,7 +90,8 @@ def cases():
         ("tie bar at 20 MPa", "buckling", one("tie", 8, [{"select": at("x", 0)}], **push("x", 100, 2000, 0, 0))),
         ("sheet angle, 500 N end-on", "buckling", one("angle", 8, foot, **push("z", 150, 0, 0, -500))),
         ("sheet angle", "modal", one("angle", 8, foot, **RHO, min_hz=100)),
-        ("pad clamped on a wider jaw, 10 MPa", "contact", pair("jaw", 8, max_pressure_mpa=150)),
+        ("pad clamped on a wider jaw, 10 MPa", "contact", pair("jaw", 8, max_pressure_mpa=150, edge_indentation="accept")),
+        ("steel clamp foot on a 10 mm aluminium plate, 15 MPa", "contact", clamp),
         ("block on block, 10 MPa", "contact", pair("block", 6, must_stay_closed=0.9)),
     ]
 
@@ -83,7 +107,7 @@ def main(words):
                 continue
             t0 = time.time()
             try:
-                r = _solid_isolated(stage, spec, d)
+                r = static_check(spec, d) if stage == "static" else _solid_isolated(stage, spec, d)
                 why = [q["text"] for q in r["rows"] if not q["pass"]]
                 ok = bool(r["pass"])
             except Exception as e:  # noqa: BLE001 - refused or crashed is a rejection of a sound part too
