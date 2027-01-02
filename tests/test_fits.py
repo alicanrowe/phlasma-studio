@@ -17,7 +17,7 @@ def test_iso_286_worked_examples():
     with pytest.raises(ValueError):
         F.limits(200, "H7")
     with pytest.raises(ValueError):
-        F.limits(25, "P7")
+        F.limits(25, "S7")          # P7 is tabulated now; S is not
 
 
 def test_thread_geometry_against_tabulated_values():

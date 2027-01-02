@@ -137,7 +137,7 @@ def build(root, simulate=False):
             specs, joints, names = assemble(a["verb"], a["job"], summary, out)
             parts, joints = write_parts(specs, joints, root)
             try:
-                handover.deliver(root, specs, spec.get("title") or _nice(a["verb"]), out)
+                handover.deliver(root, specs, spec.get("title") or _nice(a["verb"]), out, a["verb"])
             except Exception as e:  # noqa: BLE001 - the parts' own files are there without it
                 print(f"assembly file: {e!r}", flush=True)
             dims, results = anchors.describe(a["verb"], a["job"], summary, names, parts)

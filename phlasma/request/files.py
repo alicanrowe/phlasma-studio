@@ -179,8 +179,8 @@ def write_all(spec, cand, params, fin, out, log):
         for t in th:          # a thread the holes themselves can't tell is said in words
             if t["d"] not in tapped:
                 say += f" {t['count']} of the holes {'is' if t['count'] == 1 else 'are'} tapped {t['thread']}."
-        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "note": say + f" Weighs {fin['mass_g']:.3g} g."}
-        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None)
+        meta = {"part": WS.title(spec), "material": WS.material(spec.get("material")), "thickness": got["sheet"], "quantity": "1 piece", "finish": "cut" if WS._metal(spec.get("material")) and q["process"] != "fdm" else None, "note": say + f" Weighs {fin['mass_g']:.3g} g."}
+        draw = lambda m: DW.sheet(solid if isinstance(solid, Solid) else solid.solids()[0], m["part"], p(".drawing.svg"), p(".drawing.dxf"), meta=m, tapped=tapped, gdt={"holes": tol} if tol else None, main=WS.view(solid, spec, q))
         dj = draw(dict(meta))
         read, sent = SC.check(solid, p(".drawing.svg")), []
         shaped = ("the rounded wall", "the sloped face", "the rounded edge", "the cone", "a free-form face", "a sloped face")

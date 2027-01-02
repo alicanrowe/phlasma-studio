@@ -12,6 +12,7 @@ stroke and their leader crosses no other leader and no dimension line. If a scal
 Line weights, dashes and text height follow ISO 128 / ISO 3098 practice (0.5 and 0.25 mm, 3.5 mm text); the type is the window's own, DM Sans and Space
 Grotesk, and goes with every file, so that what is measured here is what is printed. A plate with many holes gets a table of them, and a part that fits A4 at full size gets A4."""
 import base64
+import hashlib
 import json
 import math
 import os
@@ -684,8 +685,9 @@ def _hole_words(group, places, spec, tapped):
             return f"{n}{_thread(tapped)} tapped{f', full thread {size(full)} deep' if full else ''}{both}\n{drill}, {how}"
         return f"{n}{_thread(tapped)} tapped, {how}{both}" + (f"\n{drill}" if drill else "")
     lo, hi = (spec or {}).get("size_tol", [0.0, 0.0])
-    fine = lambda v: f"{v:.3f}".rstrip("0").rstrip(".")          # a fit is given to a thousandth
-    tol = f" +{fine(hi)}/{'-' + fine(-lo) if lo < 0 else '0'}" if lo or hi else ""
+    # a fit is given to a thousandth
+    sign = lambda v: f"{v:+.3f}".rstrip("0").rstrip(".") if abs(v) > 5e-4 else "0"
+    tol = f"{' ' + spec['class'] if spec.get('class') else ''} {sign(hi)}/{sign(lo)}" if lo or hi else ""
     text = f"{n}\u00d8{size(h['d'])}{tol}{sep}{how}{both}"
     steps = h["steps"][1:]
     if len(steps) == 1 and steps[0][2]:
@@ -1254,6 +1256,21 @@ def _rounded(shape, views, fs=None):
     return arcs, bevels
 
 
+def _one_thickness(M, shape):
+    """an angle bent or cut from one thickness says it once: "2\u00d7 5" on one leg stands for the other, which the same view shows"""
+    w, h = M.b[2] - M.b[0], M.b[3] - M.b[1]
+    bb = shape.bounding_box()
+    deep = abs(float(np.dot(np.array([bb.size.X, bb.size.Y, bb.size.Z]), np.abs(M.V["d"]))))
+    for a in [d for d in M.dims if d["way"] == "v"]:
+        t = a["b"] - a["a"]
+        b = next((d for d in M.dims if d["way"] == "h" and d["text"] == a["text"] and re.fullmatch(r"\d+(\.\d+)?", d["text"]) and abs(d["b"] - d["a"] - t) < 0.01), None)
+        if b and t < 0.4 * min(w, h) and abs(shape.volume / deep - t * (w + h - t)) < 0.1 * t * (w + h - t):
+            a["text"] = f"2\u00d7 {a['text']}"
+            a["tag"]["also"] = b["tag"]["size"]
+            M.dims.remove(b)
+            return
+
+
 def _said_so_far(views, notes, arcs, bevels):
     """the plan, in the words and places the sheet will carry"""
     L = [(q["text"], q["tag"]) for v in views for q in v.dims]
@@ -1395,19 +1412,76 @@ def _tidy(title):
     return t[:1].upper() + t[1:]
 
 
-def picture(shapes, px=900.0):
-    """the outlines of solids seen from a corner, as one SVG in the colour of the text round it: for a page that has to print"""
-    from build123d import Compound
-    d, u = np.array([0.55, -0.70, 0.45]), np.array([0.0, 0.0, 1.0])
-    d = d / np.linalg.norm(d)
-    u = u - d * d[2]
-    got = Compound(children=[s for q in shapes for s in q.solids()])
-    vis, _ = _project_poly_dir(got, d, u / np.linalg.norm(u), 0.05)
-    lines = [p for p, _ in _once([(_flatten(e), False) for e in vis])]
-    x0, y0, x1, y1 = _bounds(lines)
-    k = px / max(x1 - x0, 1.5 * (y1 - y0), 1e-9)
-    path = " ".join("M" + " ".join(f"{(x - x0) * k:.1f} {(y1 - y) * k:.1f}" for x, y in p) for p in lines)
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 {(x1 - x0) * k + 8:.0f} {(y1 - y0) * k + 8:.0f}" role="img" aria-label="The parts to make, in their places" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="{path}"/></svg>'
+def picture(meshes, d=(0.55, -0.70, 0.45), up=(0.0, 0.0, 1.0), px=900.0):
+    """a thing drawn in lines from one side, as one SVG in the colour of the text round it: for a page that has to print. meshes: [(points, triangles, fine)], all in their places;
+    fine: draw its edges thin (a thread). d points from the thing to the eye. An edge is drawn where two faces meet at an angle or where a round wall turns away, and only where
+    nothing nearer covers it, by a raster of depths"""
+    d, up = np.array(d, float), np.array(up, float)
+    d /= np.linalg.norm(d)
+    x = np.cross(up, d)
+    x /= np.linalg.norm(x)
+    R = np.array([x, np.cross(d, x), d])
+    M = []
+    for v, f, fine in meshes:
+        v, back = np.unique(np.round(np.asarray(v, float), 4), axis=0, return_inverse=True)          # corners that shading split are one corner again
+        f = back.reshape(-1)[np.asarray(f, int)]
+        f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+        M.append((v @ R.T, f, fine))
+    P = np.vstack([v for v, _, _ in M])
+    lo, hi = P.min(0), P.max(0)
+    k = px / max(hi[0] - lo[0], 1.5 * (hi[1] - lo[1]), 1e-9)
+    w, h = (int(math.ceil(q)) + 3 for q in (hi[:2] - lo[:2]) * k)
+    Z = np.full((h, w), -1e18)
+    M = [(np.column_stack([(v[:, 0] - lo[0]) * k + 1, (hi[1] - v[:, 1]) * k + 1, v[:, 2] * k]), f, fine) for v, f, fine in M]
+    for v, f, _ in M:
+        T = v[f]
+        T = T[np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])[:, 2] < 0]          # y runs down: these look at the eye; a closed body hides its other half itself
+        tiny = (T[:, :, :2].max(1) - T[:, :, :2].min(1)).max(1) < 1.0          # smaller than a dot: its middle stands for it
+        c = T[tiny].mean(1)
+        np.maximum.at(Z, (np.round(c[:, 1]).astype(int), np.round(c[:, 0]).astype(int)), c[:, 2])
+        for a, b, c in T[~tiny]:
+            x0, x1 = int(min(a[0], b[0], c[0])), int(max(a[0], b[0], c[0])) + 1
+            y0, y1 = int(min(a[1], b[1], c[1])), int(max(a[1], b[1], c[1])) + 1
+            D = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            if abs(D) < 1e-9:
+                continue
+            X, Y = np.arange(x0, x1 + 1)[None, :] - a[0], np.arange(y0, y1 + 1)[:, None] - a[1]
+            s_, t = (X * (c[1] - a[1]) - Y * (c[0] - a[0])) / D, (Y * (b[0] - a[0]) - X * (b[1] - a[1])) / D
+            z = np.where((s_ >= -1e-6) & (t >= -1e-6) & (s_ + t <= 1 + 1e-6), a[2] + s_ * (b[2] - a[2]) + t * (c[2] - a[2]), -1e18)
+            q = Z[y0:y1 + 1, x0:x1 + 1]
+            np.maximum(q, z[:q.shape[0], :q.shape[1]], out=q)
+    near = Z.copy()          # the farthest of a point and its neighbours: a line along the rim of its own part is not hidden by that rim
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            near = np.minimum(near, np.roll(np.roll(Z, dy, 0), dx, 1))
+    out = {False: [], True: []}
+    for v, f, fine in M:
+        n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        E = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+        of = np.tile(np.arange(len(f)), 3)
+        order = np.lexsort((E[:, 1], E[:, 0]))
+        E, of = E[order], of[order]
+        first = np.flatnonzero(np.r_[True, (E[1:] != E[:-1]).any(1)])
+        m = np.diff(np.r_[first, len(E)])
+        A, B = n[of[first]], n[of[np.minimum(first + 1, len(of) - 1)]]
+        plain = (m == 2) & (((A * B).sum(1) > (0.5 if fine else 0.9)) & (A[:, 2] * B[:, 2] > 0) | (A[:, 2] > 0) & (B[:, 2] > 0))          # 26 degrees: a real corner, not the next strip of a round wall; or both faces look away
+        for i in first[~plain]:
+            a, b = v[E[i, 0]], v[E[i, 1]]
+            q = a + (b - a) * np.linspace(0, 1, max(2, int(np.hypot(*(b - a)[:2]) / 1.5) + 1))[:, None]
+            see = q[:, 2] >= near[np.clip(np.round(q[:, 1]).astype(int), 0, h - 1), np.clip(np.round(q[:, 0]).astype(int), 0, w - 1)] - 1.5
+            r = 0
+            while r < len(q):
+                if see[r]:
+                    e = r
+                    while e + 1 < len(q) and see[e + 1]:
+                        e += 1
+                    if e > r:
+                        out[fine].append(f"M{q[r][0]:.1f} {q[r][1]:.1f} {q[e][0]:.1f} {q[e][1]:.1f}")
+                    r = e
+                r += 1
+    lines = "".join(f'<path stroke-width="{pen}" d="{" ".join(dict.fromkeys(out[fine]))}"/>' for fine, pen in ((False, 1.3), (True, 0.5)) if out[fine])
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 {w + 6} {h + 6}" role="img" aria-label="The whole thing, drawn in lines" fill="none" stroke="currentColor" stroke-linecap="round">{lines}</svg>'
 
 
 def _zone(x):
@@ -1464,7 +1538,8 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     _read_all(gdt or {})
     meta = dict(meta or {})
-    meta["free"] = bool(meta.get("free")) or (not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape)))
+    meta["number"], meta["revision"] = number(shape, {"part": title, **meta})
+    meta["free"] = bool(meta.get("free")) or not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape))
     tapped = {float(k): v for k, v in (tapped or {}).items()}
     hs = holes(shape) if not fast else []
     crowd = None if fast else fits(shape)
@@ -1472,6 +1547,8 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     if crowd in ("x", "y", "z"):
         kind = "plate"
     views, mid, notes, used, arcs, bevels = _plan(shape, hs, kind, V, ax, fast, gdt, driving, tapped, threads)
+    if not fast and square(V):
+        _one_thickness(views[0], shape)
     lies = kind == "plate" and abs(V["d"][2]) > 0.999 and not any(h["kind"] == "hole" and abs(h["axis"][2]) < 0.9 for h in hs) and not (crowd or abs((views[0].b[2] - views[0].b[0]) - (views[0].b[3] - views[0].b[1])) < 1e-6 and not views[0].straight)
     if lies:          # a flat plate is seen from above, and its picture lies flat too
         for v in views:
@@ -1579,7 +1656,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     pg, facts, s, ok, paper = last
     bb = shape.bounding_box()
     out = {"size_mm": [round(x, 3) for x in (bb.size.X, bb.size.Y, bb.size.Z)], "scale": scale_text(s), "paper": paper, "holes": hs, "views": [v.name for v in views],
-           "sizes": [q["text"] for v in views for q in v.dims] + [n[1] for n in notes] + ["\n".join(t[0]) for t in M.table], "driving": used, "clear": bool(ok)}
+           "sizes": [q["text"] for v in views for q in v.dims] + [n[1] for n in notes] + ["\n".join(t[0]) for t in M.table], "driving": used, "clear": bool(ok), "number": meta["number"], "revision": meta["revision"]}
     if gdt:
         out["gdt"] = facts["gdt"]
     return pg, out, s
@@ -1792,6 +1869,24 @@ def material(name):
     return text[:1].upper() + text[1:]
 
 
+ROUGH = "Ra 3.2 \u00b5m"          # what a machine shop gives unless asked for finer: "the standard as-machined Ra is 3.2 \u00b5m (125 \u00b5in)", hubs.com knowledge base, surface finishes for CNC machining (read 2 Jan 2027)
+SERIES = "PHLASMA_DRAWING"          # set by the app for a run: "PH-7D4E32 2", the drawing number every version of this design keeps, and the version
+
+
+def number(shape, meta):
+    """(drawing number, revision) of a sheet: the run's own number with the part's place in the set, and the run's version. Without a run the number comes from the shape, its
+    name and its material, so two parts that differ never share one"""
+    if meta.get("number"):
+        return str(meta["number"]), str(meta.get("revision") or 1)
+    at = os.environ.get(SERIES, "").split()
+    if len(at) == 2 and re.fullmatch(r"PH-[0-9A-F]{6}", at[0]) and at[1].isdigit():
+        return f"{at[0]}-{int(meta.get('place') or 1):02d}", at[1]
+    bb = shape.bounding_box()
+    c = shape.center()
+    key = [meta.get("part"), meta.get("material"), *(f"{float(v):.2f}" for v in (*bb.size, shape.volume, shape.area, c.X - bb.min.X, c.Y - bb.min.Y, c.Z - bb.min.Z))]
+    return "PH-" + hashlib.sha256(repr(key).encode()).hexdigest()[:6].upper(), "1"
+
+
 def _block(pg, title, meta, s, paper, info, gdt, fast):
     """border and title block in plain words"""
     W, H = pg.w, pg.h
@@ -1800,19 +1895,22 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
     pg.line("F", [(l, EDGE), (r, EDGE), (r, b), (l, b), (l, EDGE)])
     pg.line("F", [(l, t), (r, t)])
     k = (r - l) / 400.0          # A4 gets the same block, narrower
-    col = [l + c * k for c in ((0, 128, 226, 290, 345, 400) if W > 400 else (0, 150, 244, 302, 342, 400))]
+    col = [l + c * k for c in ((0, 128, 236, 296, 345, 400) if W > 400 else (0, 150, 244, 302, 348, 400))]
     for x in col[1:5]:
         pg.line("f", [(x, t), (x, b)])
-    for x0, x1 in ((col[1], col[5]),):
-        pg.line("f", [(x0, t + 15), (x1, t + 15)])
+    row = BLOCK / 3
+    for n in (1, 2):
+        pg.line("f", [(col[1], t + row * n), (col[5 if n == 1 else 4], t + row * n)])
 
-    def cell(c, row, name, text, big=False, span=1):
-        x, room = col[c] + 2, col[c + span] - col[c] - 4
-        y = t + 15 * row
-        pg.text(x, y + 4.2, name, 2.2, grey=0.35)
-        h = 5.0 if big else 3.3
-        pg.text(x, y + 11.4, _fit(str(text), room, h, big), h, bold=big)
-    note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.", "General tolerance ISO 2768-m. No special fit or finish unless a note says so." + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
+    def cell(c, n, name, text, big=False):
+        x, room = col[c] + 2, col[c + 1] - col[c] - 4
+        y = t + row * n
+        pg.text(x, y + 3.2, name, 2.0, grey=0.35)
+        h = 4.4 if big else 3.2
+        pg.text(x, y + (8.6 if big else 8.2), _fit(str(text), room, h, big), h, bold=big)
+    cut = meta.get("finish") == "cut"
+    note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.",
+            "General tolerance ISO 2768-m. No special fit unless a note says so. " + (f"Cut faces {ROUGH}, faces of the stock as bought." if cut else "No surface finish asked for.") + (" Frames: ASME Y14.5. A boxed size is exact: the frame on the hole gives its tolerance." if gdt else ""),
             *([FREE] if meta.get("free") else []), *([meta["note"]] if meta.get("note") else []), *([info] if info else [])]
     y = t + 5.0
     for para in note:
@@ -1823,11 +1921,21 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
     pg.low = y - 3.2          # where the last note ends: a part with more to say than this block holds needs the larger sheet
     cell(1, 0, "Part", meta.get("part") or _tidy(title), True)
     cell(1, 1, "Material", material(meta.get("material")) or "Not stated on this sheet")
-    cell(2, 0, "Scale", scale_text(s)), cell(3, 0, "Sheet", paper), cell(4, 0, "Date", meta.get("date") or time.strftime("%-d %b %Y" if os.name != "nt" else "%d %b %Y"))
-    cell(2, 1, "Stock" if meta.get("thickness") else "Sizes in", f"{size(meta['thickness'])} mm plate" if isinstance(meta.get("thickness"), (int, float)) else meta.get("thickness") or "Millimetres")
-    cell(3, 1, "Make" if meta.get("quantity") else "Drawn by", meta.get("quantity") or "PHLASMA")
-    pg.text(col[4] + 2, t + 19.2, "Third angle, mm", 2.2, grey=0.35)          # the ISO symbol: a cone from its side and its end
-    x, y = col[4] + 8, t + 25
+    cell(1, 2, "Stock" if meta.get("thickness") else "Sizes in", f"{size(meta['thickness'])} mm plate" if isinstance(meta.get("thickness"), (int, float)) else meta.get("thickness") or "Millimetres")
+    cell(2, 0, "Drawing number", meta["number"]), cell(3, 0, "Revision", meta["revision"])
+    cell(4, 0, "Date", meta.get("date") or time.strftime("%-d %b %Y" if os.name != "nt" else "%d %b %Y"))
+    cell(2, 1, "Scale", scale_text(s)), cell(3, 1, "Sheet", paper)
+    cell(2, 2, "Make" if meta.get("quantity") else "Drawn by", meta.get("quantity") or "PHLASMA")
+    x, y = col[3] + 2, t + 2 * row          # the surface symbol of ISO 1302: a tick, closed with a bar where the face is cut
+    pg.text(x, y + 3.2, "Surfaces", 2.0, grey=0.35)
+    v = [(x + 0.4, y + 7.0), (x + 1.8, y + 9.4), (x + 4.6, y + 4.6)]
+    pg.line("f", [*v, (x + (14.5 if cut else 4.6), y + 4.6)])
+    if cut:
+        pg.line("f", [v[0], (v[0][0] + 2.8, v[0][1])])
+        pg.text(x + 5.2, y + 8.6, ROUGH.replace(" \u00b5m", ""), 2.8)
+    mid = t + 2 * row
+    pg.text(col[4] + 2, t + row + 3.2, "Third angle, mm", 2.0, grey=0.35)          # the ISO symbol: a cone from its side and its end
+    x, y = col[4] + 7, mid + 1.5
     pg.line("f", [(x, y - 1.6), (x + 7, y - 3.2), (x + 7, y + 3.2), (x, y + 1.6), (x, y - 1.6)]), pg.line("c", [(x - 1.5, y), (x + 8.5, y)])
     x += 16
     pg.circle("f", x, y, 3.2), pg.circle("f", x, y, 1.6), pg.line("c", [(x - 4.6, y), (x + 4.6, y)]), pg.line("c", [(x, y - 4.2), (x, y + 4.2)])

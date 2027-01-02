@@ -13,8 +13,8 @@ const NAMES = { part: 'Part', stress: 'Stress', motion: 'Motion', chart: 'Charts
 const fullPaths = (view) => (view.parts || []).map((p) => ({ ...p, glb: api.file(view.id, p.glb), material: p.material?.normal_map ? { ...p.material, normal_map: api.file(view.id, p.material.normal_map) } : p.material }));
 
 /** how many pieces are cut, which is more than are drawn when one is cut twice */
-/** the check each stress picture is about. The tube's own hot spot is at its flanges, which no check covers, so it has none */
-const ABOUT = { 'frame-stress': /^Inside corners/, 'cap-stress': /^End caps hold/, 'shaft-stress': /^Shaft is strong/, 'base-stress': /^Base plate stays flat/, stress: /^Holds the load/ };
+/** the check each stress picture is about */
+const ABOUT = { 'frame-stress': /^Inside corners/, 'cap-stress': /^End caps hold/, 'tube-stress': /^Wall holds where/, 'shaft-stress': /^Shaft is strong/, 'base-stress': /^Base plate stays flat/, stress: /^Holds the load/ };
 const toCut = (p) => p.pieces.reduce((n, q) => n + (q.count || 1), 0);
 export class Stage {
   /** onPick(dim, label): a size on the part was clicked. onFrame: the picture moved */

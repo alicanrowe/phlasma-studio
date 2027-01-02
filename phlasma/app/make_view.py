@@ -10,6 +10,7 @@ import os
 import re
 import threading
 
+from ..cad import fits
 from . import anchors, make_spec, taken
 from .make_spec import material
 from .runs import _obj, _read, _write
@@ -85,6 +86,10 @@ class Names:
 def _measured(r):
     m = re.search(r"(?:measured|bounding box) (-?\d+(?:\.\d+)?)", r.get("method") or "")
     return float(m[1]) if m else None
+
+
+def _mm3(v):
+    return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
 def _mm(v):
@@ -195,9 +200,14 @@ def _face(r, N, iid, rest, yes):
         return {"name": "Screw heads fit in their recess", "question": "Is the recess wide enough for the screw's head?", "inputs": N.mine(iid, "screw", "head"), "say": say}
     if rest == "bore diameter error":
         want = f.get("d_mm")
-        fit = {"clearance": ", sliding", "H7": " H7", "press": ", press fit"}.get(f.get("fit"), "")
+        fit = {"clearance": ", sliding", "H7": ", close", "press": ", press fit"}.get(f.get("fit"), "")
         got = _measured(r)
-        return {"name": f"{B} is the right size" if B == "Hole" else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"), "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"for {_mm(want)}{fit}, within {_mm(r['limit'])}"}, "say": say + (" The drawing carries the tolerance." if fit and "sliding" not in fit else "")}
+        zone = fits.bore(f.get("fit"), got) if got else None          # the same limits as the drawing prints (request/workshop.py callouts)
+        fit += f": {zone[0]}, {_mm3(zone[1])} to {_mm3(zone[2])} mm on the drawing" if zone else " H7" if f.get("fit") == "H7" else ""
+        within = f", within {_mm(r['limit'])}"
+        return {"name": f"{B} is the right size" if B == "Hole" else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"),
+                "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"asked {_mm(want)}{fit or within}"},
+                "say": say + (f" The drawing gives the shop the limits: class {zone[0]} of ISO 286." if zone else " The drawing carries no limits for a hole this large: agree the fit with the shop." if fit else "")}
     if rest == "bore length":
         return {"name": f"{B} is long enough", "question": "Does the hole hold enough of what goes in it?", "inputs": N.mine(iid, "len"), "say": say}
     if rest == "thread length":
@@ -631,7 +641,7 @@ def build(root, a, run):
                 low = under(spec, design, params)
                 if step:
                     from . import handover
-                    handover.deliver(root, specs, name, out)
+                    handover.deliver(root, specs, name, out, low=bool(low))
         except Exception as e:  # noqa: BLE001 - a part that cannot be drawn must not hide its checks
             error = repr(e)
         cs = checks(m, N, places)

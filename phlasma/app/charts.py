@@ -197,7 +197,7 @@ def jack_best(job):
             g = J.geometry(d, P)
             T = FR.power_screw_torque(F, P, g["d2"], mu_hi)
             vm = math.hypot(4 * F / (math.pi * g["d3"] ** 2), math.sqrt(3) * 16000 * T / (math.pi * g["d3"] ** 3))
-            if m["sy"] / vm < nf or math.pi ** 2 * m["E"] * 1000 * math.pi * g["d3"] ** 4 / 64 / (K * float(job["stroke_mm"])) ** 2 / F < nf or math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P:
+            if m["sy"] / vm < nf or math.pi ** 2 * m["E"] * 1000 * math.pi * g["d3"] ** 4 / 64 / (K * float(job["stroke_mm"])) ** 2 / F < nf or math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P or J.thrust(d, F, v / P * 60) is None:
                 continue
             for name, mt in V.PULLOUT.items():
                 if not mt.get("output_is_gearbox"):
@@ -332,7 +332,7 @@ def pressure_vessel(job, out, s):
     nf = float(job.get("yield_factor", 2.0))
     lo = max(1, int(t / 2))
     xs = [lo + i for i in range(int(2 * t) + 2 - lo)]
-    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}× margin"),
+    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [*([("Wall beside the flange", s["wall_bend_mpa"])] if s.get("wall_bend_mpa") else []), ("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}× margin"),
             chart("cap", "Stress in the cap against its thickness", ("Cap thickness", "mm", xs), [("Cap", [s["cap_stress_mpa"] * (t / x) ** 2 for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}× margin", allow, "below"), (t, s["cap_stress_mpa"], f"This cap: {t:g} mm, {s['cap_stress_mpa']:.0f} MPa"))]
 
 
