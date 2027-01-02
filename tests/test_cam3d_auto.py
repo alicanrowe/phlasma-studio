@@ -264,3 +264,20 @@ def test_a_square_pocket_is_refused_before_any_program_is_tried(tmp_path):
     square.export(f)
     r = A.solve(f, str(tmp_path / "o"))
     assert r["result"] == "impossible" and r["report"] is None
+
+
+def test_flat_cutters_go_round_the_walls_where_a_ball_left_strips(tmp_path):
+    """a thin plate with a window and a countersink: the ball that the countersink asks for left strips on every wall, and four repairs did not get them all"""
+    from build123d import Box, BuildPart, CounterSinkHole, Locations, Mode, export_step, fillet, Axis
+    with BuildPart() as b:
+        Box(30, 24, 1.6)
+        with Locations((5, 0, 0)):
+            Box(12, 12, 4, mode=Mode.SUBTRACT)
+        fillet(b.edges().filter_by(Axis.Z).filter_by(lambda e: abs(e.center().Y) < 7), 1.6)
+        with Locations((-8, 0, 0.8)):
+            CounterSinkHole(2.25, 4.0, counter_sink_angle=82)
+    export_step(b.part, str(tmp_path / "p.step"))
+    from phlasma.cad.howto import crib_for
+    r = A.solve(str(tmp_path / "p.step"), str(tmp_path), crib=crib_for("brass")[0] if crib_for("brass") else None)
+    assert r["result"] == "pass" and len(r["rounds"]) <= 3
+    print(r["rounds"], [[(o["op"], o["tool"]) for o in s["ops"]] for s in r["job"]["setups"]])

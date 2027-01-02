@@ -997,7 +997,7 @@ def solve(mesh, out, crib=None, controller="linuxcnc", stock=None, sim=None, rou
 
 
 def _walls(P, todo, tried):
-    """a setup finished with a ball leaves strips on upright walls: its flat cutters go round them first. -> something was added"""
+    """a setup finished with a ball leaves strips on upright walls: its flat cutters go round them too. -> something was added"""
     new = False
     for i, s in enumerate(P.setups):
         k = next((k for k, o in enumerate(s["ops"]) if o["op"] == "finish"), None)
@@ -1006,8 +1006,9 @@ def _walls(P, todo, tried):
             continue
         if any(c["setup"] == i and abs(float(np.dot(c["normal"], s["up"]))) < 1e-3 for c in todo):
             tried.add((i, "walls"))
-            flats = list(dict.fromkeys(o["tool"] for o in s["ops"][:k] if o["op"] == "rough" and kind.get(o["tool"]) == "flat"))
-            s["ops"][k:k] = [{"op": "finish", "tool": t, "scallop": P.opts["scallop"]} for t in flats]
+            have = [P.ids[t["name"]] for t in (*P.choice[i]["rough"], *P.choice[i]["extra"]) if t["kind"] == "flat" and t["name"] in P.ids]
+            flats = sorted(dict.fromkeys(have), key=lambda t: -next(P.by_name[n]["d"] for n, j in P.ids.items() if j == t))
+            s["ops"][k + 1:k + 1] = [{"op": "finish", "tool": t, "scallop": P.opts["scallop"]} for t in flats]
             new |= bool(flats)
     return new
 
