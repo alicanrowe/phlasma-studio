@@ -77,16 +77,17 @@ export class Dims {
   untyped() { for (const it of this.items) if (it.first) { it.lab.replaceChildren(...it.first); it.first = null; if (it.d.ends) this.stretch(it.d, it.d.ends[2]); this.sized = false; } }
   /** the line between two holes opens or closes with the number, about its own middle */
   stretch(d, v) { if (!/_d[xy]$/.test(d.id) || d.path || !(v > 0)) return; d.ends ||= [d.a, d.b, d.value]; const [a, b, was] = d.ends, k = v / was; d.a = a.map((x, i) => (x + b[i]) / 2 + ((x - b[i]) / 2) * k); d.b = b.map((x, i) => (x + a[i]) / 2 + ((x - a[i]) / 2) * k); }
-  /** measured lines that run side by side keep a clear distance: the outer one steps further out */
-  tiers(G) {
-    const L = G.filter((g) => g.off && !g.pin && !g.cloth && g.len > 30), least = 30, out = (g) => { const x = g.m[0] - (g.a[0] + g.b[0]) / 2, y = g.m[1] - (g.a[1] + g.b[1]) / 2, l = Math.hypot(x, y) || 1; return [x / l, y / l, l]; }; L.sort((p, q) => p.len - q.len); // the shorter one stands nearer the part
-    for (let n = 1; n < L.length; n++) for (let t = 0; t < 4; t++) { const g = L[n], [ox, oy] = out(g); const near = L.slice(0, n).find((o) => { if (Math.abs(o.ux * g.uy - o.uy * g.ux) > 0.12) return false; const e = [g.m[0] - o.m[0], g.m[1] - o.m[1]], across = Math.abs(e[0] * o.uy - e[1] * o.ux), along = Math.abs(e[0] * o.ux + e[1] * o.uy); return across < least && along < (o.len + g.len) / 2; }); if (!near) break;
+  /** measured lines that run side by side keep a clear distance, enough for the words of the inner one to stand in its own line: the outer one steps further out */
+  tiers(G, all = []) {
+    const L = G.filter((g) => g.off && !g.pin && !g.cloth && g.len > 30), out = (g) => { const x = g.m[0] - (g.a[0] + g.b[0]) / 2, y = g.m[1] - (g.a[1] + g.b[1]) / 2, l = Math.hypot(x, y) || 1; return [x / l, y / l, l]; }; L.sort((p, q) => p.len - q.len); // the shorter one stands nearer the part
+    for (let n = 1; n < L.length; n++) for (let t = 0; t < 4; t++) { const g = L[n], [ox, oy] = out(g); let least = 30; const near = L.slice(0, n).find((o) => { if (Math.abs(o.ux * g.uy - o.uy * g.ux) > 0.12) return false; const e = [g.m[0] - o.m[0], g.m[1] - o.m[1]], across = Math.abs(e[0] * o.uy - e[1] * o.ux), along = Math.abs(e[0] * o.ux + e[1] * o.uy); least = Math.max(30, Math.min(60, ((o.w || 0) / 2) * Math.abs(o.uy) + ((o.hh || 0) / 2) * Math.abs(o.ux) + 11)); return across < least && along < (o.len + g.len) / 2; }); if (!near) break;
+      if (!near.eased && Math.abs(near.uy) > 0.12 && Math.abs(near.ux) > 0.12) { near.eased = true; const [x, y] = out(near), [hw, hh] = [(near.w || 0) / 2 + 2, (near.hh || 0) / 2 + 1], on = () => all.some((c) => over([near.m[0] - hw, near.m[1] - hh, near.m[0] + hw, near.m[1] + hh], c)); for (let q = 0; q < 8 && on(); q++) for (const p of [near.A, near.B, near.m]) { p[0] += x * 5; p[1] += y * 5; } } // and its words keep as clear of the part
       const side = Math.sign((g.m[0] - near.m[0]) * near.uy - (g.m[1] - near.m[1]) * near.ux) || 1, was = Math.abs((g.m[0] - near.m[0]) * near.uy - (g.m[1] - near.m[1]) * near.ux), go = (ox * near.uy - oy * near.ux) || 0.01, need = (side * go > 0 ? least - was : least + was) / Math.max(0.3, Math.abs(go)); for (const p of [g.A, g.B, g.m]) { p[0] += ox * (need + 1); p[1] += oy * (need + 1); } }
   }
 
   /** how far labels would spill past the stage if each sat in its first place */
   spill(v) {
-    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12, [X0, Y0, X1, Y1] = v.screenBox(), e = [X0, Y0, X1, Y1], take = (a, b, c, d) => { e[0] = Math.min(e[0], a); e[1] = Math.min(e[1], b); e[2] = Math.max(e[2], c); e[3] = Math.max(e[3], d); }; this.size(); const all = v.outlines(), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])); this.tiers([...geo.values()]);
+    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12, [X0, Y0, X1, Y1] = v.screenBox(), e = [X0, Y0, X1, Y1], take = (a, b, c, d) => { e[0] = Math.min(e[0], a); e[1] = Math.min(e[1], b); e[2] = Math.max(e[2], c); e[3] = Math.max(e[3], d); }; this.size(); const all = v.outlines(), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])); this.tiers([...geo.values()], all);
     for (const it of this.items) { const g = geo.get(it), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { take(u[0], u[1], u[0], u[1]); o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
       take(...q); o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
     const Z = v.area, low = Math.min(v.h - (this.floor || 70), Z.y1 - 8), x0 = Math.max(Z.x0 + m, v.w > 900 ? 40 : m); // off: how far what is drawn stands from the middle of its room; room: what is left over
@@ -95,7 +96,7 @@ export class Dims {
 
   /** what is drawn for one dimension, in pixels: its measured line, where it starts from, and which way is clear of the part */
   line(it, v, all) {
-    const { d } = it, P = (p) => v.project(p), part = v.screenBox(), mid = [(part[0] + part[2]) / 2, (part[1] + part[3]) / 2];
+    const { d, w, hh } = it, P = (p) => v.project(p), part = v.screenBox(), mid = [(part[0] + part[2]) / 2, (part[1] + part[3]) / 2];
     const pin = this.rod(d, v); if (pin) { const [A, B] = pin, dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy) || 1, s = (A[0] + B[0]) / 2 > mid[0] ? 1 : -1, e = s * dx >= 0 ? B : A, ux = ((e === B ? 1 : -1) * dx) / len, uy = ((e === B ? 1 : -1) * dy) / len; return { a: A, b: B, A, B, pin: true, cloth: null, off: false, len, m: [e[0] + ux * 16, e[1] + uy * 16], nx: ux, ny: uy, ux, uy }; }
     let a = P(d.a), b = P(d.b), A, B, cloth = null, on = null, off = Math.hypot(...d.off) > 1e-6;
     if (d.path?.length > 1) {
@@ -112,7 +113,7 @@ export class Dims {
         this.sides(d).forEach((o, n) => { for (const k of [1, 1.35, 1.8, 2.4, 3.2, 4.2]) {
           const [p, q] = [d.a, d.b].map((u) => P(u.map((x, i) => x + o[i] * k))), ex = [p[0] - a[0], p[1] - a[1]], el = Math.hypot(...ex), lean = Math.abs(ex[0] * (b[1] - a[1]) - ex[1] * (b[0] - a[0])) / (la * (el || 1)); let over = 0;
           for (let t = 0; t <= 8; t++) if (all.some((c) => within(p[0] + ((q[0] - p[0]) * t) / 8, p[1] + ((q[1] - p[1]) * t) / 8, c, 9))) over++;
-          const c = over * 60 + el + (lean < 0.4 ? 260 : lean < 0.65 ? 60 : 0) + n * 12; if (c < best) { best = c; won = [p, q]; clear = !over && lean > 0.4; } if (!over) break;
+          const c = over * 60 + el + (lean < 0.4 ? 260 : lean < 0.65 ? 60 : 0) + n * 12 + (v.moved ? [p, q].filter((u) => !v.room(u)).length * 160 : 0); if (c < best) { best = c; won = [p, q]; clear = !over && lean > 0.4; } if (!over) break;
         } });
         if (!won || (must && !clear)) return false; [A, B] = won; return true;
       };
@@ -123,7 +124,7 @@ export class Dims {
     const dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy), m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], o0 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     let out = off && !cloth ? [m[0] - o0[0], m[1] - o0[1]] : [m[0] - mid[0], m[1] - mid[1]], nx, ny;
     if (len < 5) { const l = Math.hypot(...out) || 1; nx = out[0] / l; ny = out[1] / l; } else { nx = -dy / len; ny = dx / len; if (nx * out[0] + ny * out[1] < 0) { nx = -nx; ny = -ny; } }
-    return { hole, a, b, A, B, cloth, on, off: off && !cloth, len, m, nx, ny, ux: len < 5 ? -ny : dx / len, uy: len < 5 ? nx : dy / len };
+    return { w, hh, hole, a, b, A, B, cloth, on, off: off && !cloth, len, m, nx, ny, ux: len < 5 ? -ny : dx / len, uy: len < 5 ? nx : dy / len };
   }
   /** a thin rod: its width across the view, seen edge to edge, so the marks sit on its two sides whatever way it is turned */
   rod(d, v) {
@@ -153,6 +154,7 @@ export class Dims {
     if (g.hole) { const q = len_(g) / 2; for (const k of [26, 50, 84, 130, 190, 260]) for (let t = 0; t < 16; t++) { const x = Math.cos(t * Math.PI / 8), y = Math.sin(t * Math.PI / 8), r = Math.abs(x) * (w / 2) + Math.abs(y) * (hh / 2); out.push([m[0] + x * (q + k + r), m[1] + y * (q + k + r), m[0] + x * q, m[1] + y * q, k]); } return out; }
     if (g.pin) { const r = Math.abs(nx) * (w / 2) + Math.abs(ny) * (hh / 2); for (const k of [6, 24, 50, 90, 140]) for (const s of [1, -1]) { const e = s > 0 ? m : [A[0] + B[0] - m[0], A[1] + B[1] - m[1]]; out.push([e[0] + s * nx * (r + k), e[1] + s * ny * (r + k), e[0], e[1], k]); } return out; }
     for (const r of [0, 18, 40, 70, 110, 160]) for (const t of [0.5, 0.32, 0.68, 0.14, 0.86]) out.push([A[0] + dx * t + nx * (reach + r), A[1] + dy * t + ny * (reach + r), A[0] + dx * t, A[1] + dy * t, r]);
+    if (len_(g) > w * 1.35 + 24) for (const t of [0.5, 0.36, 0.64]) out.push([A[0] + dx * t, A[1] + dy * t, A[0] + dx * t, A[1] + dy * t, 0, 20]); // in a gap of its own line, where another line leaves no room beside it
     for (const r of [0, 18, 40]) for (const t of [0.3, 0.7]) { const e = (t < 0.5 ? -1 : 1) * Math.sign(dx || 1) * (w / 2 - 6); if (Math.abs(ny) > 0.7) out.push([A[0] + dx * t + nx * (reach + r) + e, A[1] + dy * t + ny * (reach + r), A[0] + dx * t, A[1] + dy * t, r]); } // over the line but hanging out to one side
     const ex = Math.abs(ux) * (w / 2) + Math.abs(uy) * (hh / 2); for (const k of [14, 34, 62]) for (const [e, s] of [[B, 1], [A, -1]]) out.push([e[0] + s * ux * (ex + k), e[1] + s * uy * (ex + k), e[0], e[1], k]); // in line with it, past an end
     for (const r of [0, 20, 50]) out.push([m[0] - nx * (reach + r), m[1] - ny * (reach + r), m[0], m[1], r]);
@@ -163,16 +165,18 @@ export class Dims {
   place(v, keepOut = []) {
     if (!this.visible || !v.w || !v.size) return; const turning = v.orbit.busy; this.svg.classList.toggle('away', turning); this.box.classList.toggle('away', turning); if (turning) return; // sizes step back while the part turns and are set out afresh when it stands still
     this.svg.setAttribute('viewBox', `0 0 ${v.w} ${v.h}`); this.size();
-    const Z = v.area; this.svg.style.clipPath = `inset(${Math.max(0, Z.y0)}px ${Math.max(0, v.w - Z.x1)}px ${Math.max(0, v.h - Z.y1)}px ${Math.max(0, Z.x0)}px)`; const side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], drawn = [], cloth = this.items.some((it) => it.d.path); this.tiers([...geo.values()]);
+    const Z = v.area; this.svg.style.clipPath = `inset(${Math.max(0, Z.y0)}px ${Math.max(0, v.w - Z.x1)}px ${Math.max(0, v.h - Z.y1)}px ${Math.max(0, Z.x0)}px)`; const side = v.w > 900 ? 40 : 8, x0 = Math.max(Z.x0 + 6, side), x1 = Z.x1 - 6, y0 = Z.y0 + 4, all = v.outlines(), low = Math.min(Z.y1 - 4, v.h - (this.floor ? this.floor - 16 : 4)), round = v.rounds(), inside = (u) => u[0] > Z.x0 - 20 && u[0] < Z.x1 + 20 && u[1] > Z.y0 - 20 && u[1] < Z.y1 + 20, geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])), taken = [...keepOut], drawn = [], cloth = this.items.some((it) => it.d.path); this.tiers([...geo.values()], all);
+    for (const it of this.items) { const g = geo.get(it); if (!v.moved || !g.off || it.d.path || it.first) continue; const out = !v.room(g.A) || !v.room(g.B); if (!out && !this.lost(it, v, g)) continue; // no line can be drawn for it from here: one that may be changed keeps its words, tied to where it is measured
+      const at = [it.d.a, it.d.b].find((p) => v.room(v.project(p)) && !this.dark(p, v)) || it.d.a, m = v.project(at); if (it.pr < 2 && v.room(m)) geo.set(it, { hole: true, at, a: m, b: m, A: m, B: m, m, cloth: null, off: false, len: 0, nx: 0, ny: -1, ux: 1, uy: 0 }); else g.gone = true; }
     for (const it of this.items) {
-      const g = geo.get(it), spots = this.spots(it, v, g), ok = !this.lost(it, v, g) && !(g.a[2] > 1 || g.b[2] > 1) && !(v.closed && /\bwall\b/i.test(`${it.d.id} ${it.d.label}`)) && (inside(g.A) || inside(g.B) || inside(g.m)); g.round = round; g.all = all; g.dark = ok && g.off ? [this.dark(it.d.a, v), this.dark(it.d.b, v)] : [false, false]; g.veiled = ok && g.hole && this.dark(it.d.a.map((x, i) => (x + it.d.b[i]) / 2), v); let best = null, cost = 1e9;
+      const g = geo.get(it), spots = this.spots(it, v, g), ok = !g.gone && (g.at || !this.lost(it, v, g)) && !(g.a[2] > 1 || g.b[2] > 1) && !(v.closed && /\bwall\b/i.test(`${it.d.id} ${it.d.label}`)) && (inside(g.A) || inside(g.B) || inside(g.m)); g.round = round; g.all = all; g.dark = ok && g.off ? [this.dark(it.d.a, v), this.dark(it.d.b, v)] : [false, false]; g.veiled = ok && g.hole && this.dark(g.at || it.d.a.map((x, i) => (x + it.d.b[i]) / 2), v); let best = null, cost = 1e9;
       if (ok) for (let k = 0; k < spots.length; k++) {
         const p = spots[k], q = boxAt(p[0], p[1], it); if (q[0] < x0 || q[1] < y0 || q[2] > x1 || q[3] > low || taken.some((z) => hit(q, z))) continue;
-        let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0); if (c >= cost || (it.pr === 2 && Math.hypot(p[0] - p[2], Math.max(0, Math.abs(p[1] - p[3]) - it.hh)) > 130 + it.w / 2)) continue; // shortest way from the line to the words
+        let c = k * 0.35 + Math.hypot(Math.max(q[0] - p[2], 0, p[2] - q[2]), Math.max(q[1] - p[3], 0, p[3] - q[3])) - (k === it.spot ? 34 : 0) + (p[5] || 0); if (c >= cost || (it.pr === 2 && Math.hypot(p[0] - p[2], Math.max(0, Math.abs(p[1] - p[3]) - it.hh)) > 130 + it.w / 2)) continue; // shortest way from the line to the words
         for (const poly of all) if (c < cost && over(q, poly)) c += 400; if (c >= cost) continue;
         // on another size's line is bad, and right beside one is nearly as bad: it would be read as that size
-        for (const o of this.items) { const l = geo.get(o); if (!l.cloth && l.off && (crosses(q, l.a, l.A) || crosses(q, l.b, l.B))) c += 200; if (o !== it && !l.cloth && !l.hole && crosses(q, l.A, l.B)) c += 330; else if (o !== it && !l.cloth && !l.hole) { const e = (u) => Math.hypot(Math.max(q[0] - u[0], 0, u[0] - q[2]), Math.max(q[1] - u[1], 0, u[1] - q[3])), n = Math.min(e(l.m), e(l.A), e(l.B)); if (n < 20 && n < e([p[2], p[3]]) + 1) c += 70; } else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
-        if (c < cost && p[4] > 12 && !g.cloth) for (const o of this.items) { const l = geo.get(o); if (o !== it && !l.cloth && !l.hole && cuts([p[2], p[3]], [p[0], p[1]], l.A, l.B)) c += 60; }
+        for (const o of this.items) { const l = geo.get(o); if (!l.cloth && l.off && (crosses(q, l.a, l.A) || crosses(q, l.b, l.B))) c += 200; if (o !== it && !l.cloth && !l.hole && crosses([q[0] - 4, q[1] - 2, q[2] + 4, q[3] + 2], l.A, l.B)) c += 330; else if (o !== it && !l.cloth && !l.hole) { const e = (u) => Math.hypot(Math.max(q[0] - u[0], 0, u[0] - q[2]), Math.max(q[1] - u[1], 0, u[1] - q[3])), n = Math.min(e(l.m), e(l.A), e(l.B)); if (n < 20 && n < e([p[2], p[3]]) + 1) c += 70; } else if (l.cloth && l.cloth.some((u) => u[0] > q[0] - 3 && u[0] < q[2] + 3 && u[1] > q[1] - 2 && u[1] < q[3] + 2)) c += 90; }
+        if (c < cost && p[4] > 12 && !g.cloth) for (const o of this.items) { const l = geo.get(o); if (o !== it && !l.cloth && !l.hole && cuts([p[2], p[3]], [p[0], p[1]], l.A, l.B)) c += 180; }
         if (c < cost && p[4] > 12 && taken.some((z) => crosses(z, [p[2], p[3]], [p[0], p[1]]))) c += 150;
         if (c < cost) { cost = c; best = { p, q, k }; }
       }

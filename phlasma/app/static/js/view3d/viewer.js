@@ -50,12 +50,15 @@ export class Viewer {
     const k = { left: 0, top: 0, right: 0, bottom: 0, ...c }, was = this.under; if (was && ['left', 'top', 'right', 'bottom'].every((q) => was[q] === k[q])) return; this.under = k;
     this.veiled = null; this.fade(); if (this.framed && !this.orbit.moved) this.onFit?.(); this.draw();
   }
-  /** nothing is ever drawn under the page's words: black there, and the closer you look the softer the edge where it stops */
+  /** nothing is ever drawn under the page's words: black there. Where the part runs on past an edge it goes dark softly; where it stops short of one it is never dimmed */
   fade() {
-    const k = this.under; if (!k) return; const near = Math.round(Math.min(1, Math.max(0, (1 - this.orbit.zoom_) / 0.25)) * 8) / 8; if (near === this.veiled) return; this.veiled = near;
-    const edge = (to, px, soft) => (px > 8 ? `linear-gradient(${to},#0000 ${px - 2}px,#000 ${px + soft + near * 70}px)` : null), M = [edge('90deg', k.left, 24), edge('270deg', k.right, 24), edge('180deg', k.top, 14), edge('0deg', k.bottom, 14)].filter(Boolean).join(','), st = this.canvas.style;
+    const k = this.under; if (!k) return; const b = this.w && this.size && this.hull?.size ? this.screenBox() : null, A = this.area, past = b && [A.x0 - b[0], b[2] - A.x1, A.y0 - b[1], b[3] - A.y1];
+    const soft = [24, 24, 14, 14].map((s, i) => (past ? 4 * Math.round((past[i] > 0 ? Math.min(94, 4 + 1.5 * past[i]) : Math.min(s, Math.max(2, -past[i]))) / 4) : s)), sig = soft.join(); if (sig === this.veiled) return; this.veiled = sig;
+    const edge = (to, px, n) => (px > 8 ? `linear-gradient(${to},#0000 ${px - 2}px,#000 ${px + n}px)` : null), M = [edge('90deg', k.left, soft[0]), edge('270deg', k.right, soft[1]), edge('180deg', k.top, soft[2]), edge('0deg', k.bottom, soft[3])].filter(Boolean).join(','), st = this.canvas.style;
     st.maskImage = M || ''; st.maskComposite = M ? 'intersect' : '';
   }
+  /** is this place, in pixels, on the free part of the picture? */
+  room(u, g = 2) { const A = this.area; return u[0] > A.x0 + g && u[0] < A.x1 - g && u[1] > A.y0 + g && u[1] < A.y1 - g; }
   /** the part of the picture with nothing over it */
   get area() { const c = this.under || { left: 0, top: 0, right: 0, bottom: 0 }; return { x0: c.left, y0: c.top, x1: this.w - c.right, y1: this.h - c.bottom }; }
 
