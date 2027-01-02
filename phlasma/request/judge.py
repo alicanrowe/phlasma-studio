@@ -91,6 +91,7 @@ PRESS = 0.05                                                # share of a load th
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
 WOOD_RINGS = (1.5, 0.75)                                    # elements at a wood screw, at the wall and under its head, over those at a washer: the head is where wood is worked hardest, the wall end only takes the load sideways. MY CHOICE
+WOOD_QUICK = 0.45                                           # elements at a wood screw in the quick check, over the head's radius: without them it counted an oak bracket 28% weaker than the final check did, and with them 3% stronger (2 Jan 2027). MY CHOICE
 WOOD_MESH = 1.5                                             # a wood screw has two ends where it loads the part, and a small head: for each of them so many times the elements before they are coarsened. MY CHOICE
 WOOD_EDGE = 1.5                                             # the same distance in wood: FPL-GTR-282 page 8-16, bolts at least 1.5 diameters from an edge; asked of wood screws too, MY CHOICE
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
@@ -877,6 +878,8 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
     h = F.mesh_size(M.volume, M.area, target[0])
     near, held = [], {*fixed, *(l["on"] for ls in cases.values() for l in ls)}
     under = [x for iid in held if W[iid]["kind"] == "bolt_pattern" for x in found[iid]]
+    if target[2] is None and any(W[iid].get("wood_screw") for iid in held):
+        target = (*target[:2], WOOD_QUICK, *target[3:])
     if target[2]:
         for iid in held:
             w = W[iid]
