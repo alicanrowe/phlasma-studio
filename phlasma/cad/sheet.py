@@ -32,7 +32,8 @@ UNITS = "PHLASMA_DRAWING_UNITS"          # set by the app for a run: "in" when t
 NAME, NAMED_H = 6.0, 3.0          # mm under a view for its name, and how high its letters are
 CELL = 0.4          # mm: raster used to rule out most places for a note at once
 # ISO 5455 (1, 2, 5 and their tens) with the steps between them that GOST 2.302-68 also lists, 4:1, 2.5:1, 1:2.5 and 1:4, so that a part fills its sheet
-SCALES = [50, 20, 10, 5, 4, 2.5, 2, 1, 1 / 2, 1 / 2.5, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
+# and 1:1.5, an intermediate scale: most plates of 100 to 200 mm are too tall for A3 at full size and sit lost on it at half
+SCALES = [50, 20, 10, 5, 4, 2.5, 2, 1, 1 / 1.5, 1 / 2, 1 / 2.5, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
 # pitch of ISO coarse threads, mm (ISO 261)
 COARSE = {3: 0.5, 4: 0.7, 5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 20: 2.5, 24: 3.0}
 TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
@@ -41,6 +42,15 @@ with open(os.path.join(FONTS, "widths.json"), encoding="utf-8") as _f:
     WIDTH = json.load(_f)          # advance widths in thousandths of the height, "R" for text and "B" for names
 PEN = {"v": (0.5, None, 0.0), "h": (0.25, (2.4, 1.2), 0.25), "c": (0.18, (7.0, 1.2, 1.2, 1.2), 0.0), "z": (0.5, (5.0, 1.2, 0.8, 1.2), 0.0), "d": (0.18, None, 0.0), "x": (0.13, None, 0.0), "f": (0.25, None, 0.0), "F": (0.5, None, 0.0), "t": (0.25, None, 0.0)}          # width, dashes, grey
 LAYER = {"v": "VISIBLE", "h": "HIDDEN", "c": "CENTRE", "z": "CENTRE", "d": "DIMENSIONS", "x": "HATCH", "f": "FRAME", "F": "FRAME", "t": "VISIBLE"}
+
+
+SAME = str.maketrans({"\u2300": "\u00d8", "\u2205": "\u00d8", "\u2212": "-", "\u2011": "-", "\u03bc": "\u00b5", "\u2044": "/", "\u202f": " ", "\u00a0": " "})          # signs the sheet's typefaces don't have, and the ones they do have that say the same
+
+
+def unprintable(text, bold=False):
+    """the characters of a text that a sheet can't print: the PDF would show a question mark for each"""
+    w = WIDTH["B" if bold else "R"]
+    return sorted({c for c in str(text) if c not in w or not c.encode("cp1252", "ignore")})
 
 
 def width(s, h=TEXT, bold=False):
@@ -126,6 +136,7 @@ class Page:
 
     def text(self, x, y, s, h=TEXT, anchor="start", turn=False, bold=False, grey=0.0, tag=None):
         """(x, y) is the baseline at the anchor; turn: reads upwards; tag: what on the part it speaks of, for sheet_check.py"""
+        s = str(s).translate(SAME)
         self.ops.append(("text", float(x), float(y), s, h, anchor, turn, bold, grey, tag or {}))
         self.boxes.append(box(x, y, s, h, anchor, turn, bold))
 
@@ -619,7 +630,15 @@ def _stacks(hs, shape):
         q = np.array(h["at"]) + ax * (end - float(np.array(h["at"]) @ ax) + sign * 0.05)
         return any(inside(s, q + f * n * h["d"] / 2) for s in solids for f in (0.0, 0.85))
     cones = [(c, [(np.array(P), r) for P, r in c["rims"]]) for c in SC.faces(shape) if c["kind"] == "CONE"] if any(_gt(f) == "CONE" for f in shape.faces()) else []
+    floors = [f for f in SC.faces(shape) if f["kind"] == "TORUS"] if any(_gt(f) == "TORUS" for f in shape.faces()) else []
     for runs in lines.values():
+        for n, (a, b, h) in enumerate(runs):          # a recess with a rounded floor is as deep as its floor, not as its straight wall
+            ax = np.array(h["axis"])
+            for f in floors:
+                at = float(f["p"] @ ax)
+                if np.linalg.norm(np.cross(f["p"] - np.array(h["at"]), ax)) < 0.03 and abs(f["R"] + f["r"] - h["d"] / 2) < 0.02:
+                    a, b = (at - f["r"], b) if abs(at - a) < 0.02 else (a, at + f["r"]) if abs(at - b) < 0.02 else (a, b)
+            runs[n] = (a, b, h)
         runs.sort(key=lambda r: r[:2])
         pack = [[runs[0]]]
         for r in runs[1:]:
@@ -735,7 +754,7 @@ def full_thread(name, deep):
 def _hole_words(group, places, spec, tapped):
     h = group[0]
     n = f"{places}\u00d7 " if places > 1 else ""
-    both = ", at both ends" if len(group) == 2 * places else f", {len(group)} in all" if len(group) > places else ""
+    both = (", both faces" if h["d"] > 2 * h["len"] and not h["through"] else ", at both ends") if len(group) == 2 * places else f", {len(group)} in all" if len(group) > places else ""
     how = "through" if h["through"] else f"{size(h['len'])} deep"
     sep = " " if h["through"] else ", "
     if tapped:

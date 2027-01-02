@@ -270,7 +270,7 @@ def write_gear_files(out, m, w, face, tag, mat=None, log=None, mate=None):
         dims += [S("Bore", d, (-d / 2, 0, top), (d / 2, 0, top), "diameter"), S("Key seat", k["b"], (-k["b"] / 2, d / 2 + k["t2"], top), (k["b"] / 2, d / 2 + k["t2"], top), "top"), S("Bore and key seat", d + k["t2"], (0, -d / 2, top), (0, d / 2 + k["t2"], top), "left")]
         q = w.get("web")
         if q:
-            data += f" Both faces are turned out {q['depth']:g} mm deep between \u2300{2 * q['r_in']:g} and \u2300{2 * q['r_out']:g} mm, corners R{q['corner']:g}, which leaves a web {q['thick']:g} mm thick."
+            data += f" Both faces are turned out {q['depth']:g} mm deep between \u00d8{2 * q['r_in']:g} and \u00d8{2 * q['r_out']:g} mm, corners R{q['corner']:g}, which leaves a web {q['thick']:g} mm thick."
             dims += [S("Recess outside", 2 * q["r_out"], (-q["r_out"], 0, face), (q["r_out"], 0, face), "diameter")]
         if w["hub_l"]:
             dims += [S("Boss", w["hub_d"], (-w["hub_d"] / 2, 0, top), (w["hub_d"] / 2, 0, top), "diameter"), S("Overall", top, (-ra, 0, 0), (-ra, 0, top), "left")]
@@ -398,9 +398,9 @@ def spur_gear(job, out, log, **opts):
     man = {"name": req.get("name", "spur_gear"), "revision": "r1", "requirements": [], "_dir": out,
            "stages": {"formulas": [
                {"name": "pinion Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s1']}", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"sigma = Kv Wt / (F m Y), Wt {p['Wt']:.0f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y1']:.3f} ({p['Np']} teeth, Shigley table 14-2) x {THINNER:.3f} for the thinner tooth, V {p['V']:.2f} m/s, Kv {(a + p['V']) / a:.3f} ({prof}); Sy {sy:g} MPa over {nd:g}"},
+                "source": f"sigma = Kv Wt / (F m Y k), Wt {p['Wt']:.1f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y1']:.3f} ({p['Np']} teeth, Shigley table 14-2), k {THINNER:.3f} for the thinner tooth, V {p['V']:.2f} m/s, Kv {(a + p['V']) / a:.3f} ({prof}); Sy {sy:g} MPa over {nd:g}"},
                {"name": "gear Lewis bending stress against yield over the factor", "expr": f"{allow} / {p['s2']}", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"same load on {p['Ng']} teeth, Y {p['Y2']:.3f} x {THINNER:.3f}"},
+                "source": f"sigma = Kv Wt / (F m Y k), the same load on {p['Ng']} teeth: Kv {(a + p['V']) / a:.3f}, Wt {p['Wt']:.1f} N, F {p['F']} mm, m {p['m']:g} mm, Y {p['Y2']:.3f}, k {THINNER:.3f} for the thinner tooth"},
                *([{"name": "Hertz contact stress at the pitch point: load factor (Sc / sigma_c)^2 over the design factor", "expr": f"({sc} / {p['sigc']}) ** 2 / {wear}", "limit": 1.0, "op": ">=", "unit": "x",
                    "source": f"sigma_c = Cp sqrt(Kv Wt / (F cos phi) (1/r1 + 1/r2)) = {p['sigc']:.0f} MPa, Cp {Cp:.1f} sqrt(MPa) (E {Eg_ / 1000:g} GPa, nu {nu_:g}), Sc {sc:.4g} MPa {sc_from} (Shigley eq. 14-11 to 14-14)"}] if sc is not None else []),
                {"name": "pitch-line speed within the range of the tooth quality", "expr": f"{vmax} / {p['V']}", "limit": 1.0, "op": ">=", "unit": "x",
