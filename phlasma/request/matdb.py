@@ -61,6 +61,8 @@ MATERIALS = {
     "304_annealed": _cad("304_annealed", 0.29, "MatWeb derived 304 datasheet, scribd.com/document/433137610 (0.29, extract)"),
     "316_annealed": _m("metal", 193000, 0.28, 205, 515, 8.0, "upmet.com 316-316l.pdf (annealed minimum yield 30 ksi = 205 MPa); E 193 GPa AK Steel and MatWeb sheets; ultimate 515 is the usual ASTM A240 minimum, not re-read and not used by a check",
                        "rolledalloys.com 316/316L data sheet (0.28)", checked="extract"),
+    "304L_annealed": _m("metal", 193000, 0.29, 170, 485, 8.0, "304L, ASTM A240 minimum: yield 25 ksi = 170 MPa, ultimate 70 ksi = 485: atimaterials.com ATI 304L and azom.com article 965 (read 2 Jan 2027); E and density as 304", "as 304_annealed", checked="extract"),
+    "316L_annealed": _m("metal", 193000, 0.28, 170, 485, 8.0, "316L, ASTM A240 minimum: yield 25 ksi = 170 MPa, ultimate 70 ksi = 485: upmet.com 316-316l.pdf and rolledalloys.com (read 2 Jan 2027); E and density as 316", "as 316_annealed", checked="extract"),
     "1018_cold_drawn": _cad("1018_cold_drawn", 0.29, "low carbon steel 0.29, gneesteel.com A1008 page (read)"),
     "A36": _m("metal", 200000, 0.26, 250, 400, 7.8, "en.wikipedia.org/wiki/A36_steel: minimum yield 250 MPa, ultimate 400 to 550 MPa", "same page (0.26; other tables give 0.29)"),
     "A1008_CS": _m("metal", 200000, 0.29, 140, 275, 7.85, "cold rolled sheet, ASTM A1008 CS type B typical yield 140 to 275 MPa: gneesteel.com/news/industry-news/268.html. The LOW end is used. Ultimate is set to the top of that yield band and is not used by a check",
@@ -82,6 +84,7 @@ MATERIALS = {
     "cfrp_plate": _m("composite", 10300, 0.30, 443, 443, 1.47, "Easy Composites CFS-RI quasi-isotropic sheet, technical data sheet v2.3: the LOWEST tensile strength (3 mm, 45 deg) and the lowest E of any kind (3 mm in bending, 10.3; in tension it is 27 to 47 GPa), the highest density. "
                      "Flat plate only. Compression, bearing and the strength between the plies are not in the sheet and not checked", MY + ": 0.30; a quasi-isotropic laminate's own value", basis="break", isotropic=False, sf=4.0),
     # ------------------------------------------------------------ machined plastics
+    "POM_C": _m("plastic", 2800, 0.35, 67, 67, 1.41, "acetal copolymer, Ensinger TECAFORM AH black data sheet: tensile yield 67 MPa, modulus 2800, 1.41", MY + ": 0.35, as delrin", checked="extract"),
     "delrin": _m("plastic", 3100, 0.35, 76.5, 76.5, 1.42, "Delrin 150, plasticsintl.com delrin-150-data-sheet.pdf: tensile yield 11,100 psi, modulus 450,000 psi, 1.42", MY + ": 0.35, no measured value found for acetal; 0.30 to 0.40 moves these results by a few percent"),
     "acrylic_cast": _m("plastic", 3100, 0.35, 72.4, 72.4, 1.19, "Plexiglas G data sheet 2021 (10,500 psi, 450,000 psi); density McMaster-Carr 8560K172. Brittle: this is the breaking strength", "same sheet (0.35)", checked="extract",
                        basis="break"),
@@ -113,13 +116,13 @@ MATERIALS = {
 # everyday names -> key. A bare family name takes the commonest grade; `resolve` says so, so that the caller can list it in `assumed`.
 ALIASES = {
     "aluminium": "6061_T6", "aluminum": "6061_T6", "6061": "6061_T6", "5052": "5052_H32", "6082": "6082_T6", "6063": "6063_T6", "7075": "7075_T6", "stainless": "304_annealed", "stainless steel": "304_annealed", "304": "304_annealed",
-    "316": "316_annealed", "316l": "316_annealed", "1018": "1018_cold_drawn", "steel": "A36", "mild steel": "A36", "low carbon steel": "A36", "a36": "A36", "sheet steel": "A1008_CS", "cold rolled steel": "A1008_CS",
+    "316": "316_annealed", "316l": "316L_annealed", "304l": "304L_annealed", "1.4404": "316L_annealed", "1.4307": "304L_annealed", "1018": "1018_cold_drawn", "steel": "A36", "mild steel": "A36", "low carbon steel": "A36", "a36": "A36", "sheet steel": "A1008_CS", "cold rolled steel": "A1008_CS",
     "cold rolled sheet": "A1008_CS", "a1008": "A1008_CS", "4140": "4140_annealed", "brass": "brass_C360", "360 brass": "brass_C360", "c360": "brass_C360", "titanium": "Ti_6Al_4V", "ti-6al-4v": "Ti_6Al_4V",
-    "delrin": "delrin", "acetal": "delrin", "pom": "delrin", "acrylic": "acrylic_cast", "plexiglass": "acrylic_cast", "pmma": "acrylic_cast", "pla": "PLA", "petg": "PETG", "asa": "ASA", "abs": "ABS", "nylon": "nylon_PA6", "pa6": "nylon_PA6",
+    "delrin": "delrin", "acetal": "POM_C", "pom": "POM_C", "acetal homopolymer": "delrin", "pom-h": "delrin", "acetal copolymer": "POM_C", "pom-c": "POM_C", "acrylic": "acrylic_cast", "plexiglass": "acrylic_cast", "pmma": "acrylic_cast", "pla": "PLA", "petg": "PETG", "asa": "ASA", "abs": "ABS", "nylon": "nylon_PA6", "pa6": "nylon_PA6",
     "s235": "S235", "s235jr": "S235", "s355": "S355", "s355j2": "S355", "s355jr": "S355", "c45": "C45", "c45e": "C45", "1045": "C45", "galvanised": "galvanised_CS", "galvanized": "galvanised_CS", "galvanised steel": "galvanised_CS",
     "galvanized steel": "galvanised_CS", "galvanised sheet": "galvanised_CS", "galvanized sheet": "galvanised_CS", "galvanised steel sheet": "galvanised_CS", "galvanized steel sheet": "galvanised_CS", "dx51d": "galvanised_CS",
     "bronze": "bronze_C932", "bearing bronze": "bronze_C932", "sae 660": "bronze_C932", "c932": "bronze_C932", "c93200": "bronze_C932", "carbon fibre": "cfrp_plate", "carbon fiber": "cfrp_plate", "carbon fibre plate": "cfrp_plate",
-    "carbon fiber plate": "cfrp_plate", "cfrp": "cfrp_plate", "pa66": "nylon_PA6", "nylon 66": "nylon_PA6", "nylon 6": "nylon_PA6", "copolymer acetal": "delrin", "plexiglas": "acrylic_cast", "perspex": "acrylic_cast",
+    "carbon fiber plate": "cfrp_plate", "cfrp": "cfrp_plate", "pa66": "nylon_PA6", "nylon 66": "nylon_PA6", "nylon 6": "nylon_PA6", "copolymer acetal": "POM_C", "homopolymer acetal": "delrin", "plexiglas": "acrylic_cast", "perspex": "acrylic_cast",
     "aluminum alloy": "6061_T6", "aluminium alloy": "6061_T6", "alu": "6061_T6", "carbon steel": "A36", "structural steel": "A36",
     "birch plywood": "birch_ply", "plywood": "birch_ply", "ply": "birch_ply", "birch ply": "birch_ply", "oak": "white_oak", "white oak": "white_oak",
     "red oak": "red_oak", "northern red oak": "red_oak", "ash": "ash", "white ash": "ash", "walnut": "walnut", "black walnut": "walnut", "maple": "hard_maple", "hard maple": "hard_maple", "sugar maple": "hard_maple", "rock maple": "hard_maple",
@@ -132,9 +135,9 @@ TOO_WIDE = {"plastic": "say which plastic: printed PLA, PETG, ABS or nylon, or m
             "composite": "say which composite: carbon fibre plate is on record"}
 # a bare family name in a request is met by any of these
 GROUPS = {"steel": ("A36", "S235", "S355", "C45", "1018_cold_drawn", "A1008_CS", "galvanised_CS", "4140_annealed"), "mild steel": ("A36", "S235", "1018_cold_drawn", "A1008_CS"), "sheet steel": ("A1008_CS", "galvanised_CS", "A36", "S235"),
-          "aluminium": ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6"), "stainless": ("304_annealed", "316_annealed")}
+          "aluminium": ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6"), "stainless": ("304_annealed", "316_annealed", "304L_annealed", "316L_annealed"), "acetal": ("POM_C", "delrin"), "pom": ("POM_C", "delrin")}
 GROUPS.update({"stainless steel": GROUPS["stainless"], "aluminum": GROUPS["aluminium"], "aluminium alloy": GROUPS["aluminium"], "aluminum alloy": GROUPS["aluminium"], "alu": GROUPS["aluminium"], "carbon steel": GROUPS["steel"],
-               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "acrylic_cast", "PLA", "PETG", "ABS", "ASA", "nylon_PA6"), "wood": ("birch_ply", "white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine"), "oak": ("white_oak", "red_oak"), "pine": ("white_pine", "yellow_pine")})
+               "structural steel": ("A36", "S235", "S355"), "low carbon steel": GROUPS["mild steel"], "plastic": ("delrin", "POM_C", "acrylic_cast", "PLA", "PETG", "ABS", "ASA", "nylon_PA6"), "wood": ("birch_ply", "white_oak", "red_oak", "ash", "walnut", "hard_maple", "cherry", "beech", "yellow_pine", "white_pine"), "oak": ("white_oak", "red_oak"), "pine": ("white_pine", "yellow_pine")})
 PROCESSES = {"composite": ("laser", "cnc"), "metal": ("cnc", "laser", "sheet"), "plastic": ("cnc", "laser"), "printed": ("fdm",), "wood": ("cnc", "laser")}
 
 

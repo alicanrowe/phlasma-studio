@@ -38,11 +38,11 @@ SCREWS = (1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 33
 # what people write -> key of cad/materials.py, for the generator verbs. None: no record there; the request path looks the words up in matdb.py.
 MATERIAL_WORDS = [
     (r"6061(?:[- _]?t6(?:51)?)?(?: alumin(?:i)?um(?: alloy)?)?|alumin(?:i)?um 6061(?:[- _]?t6(?:51)?)?", "6061_T6", "6061"),
-    (r"(?:aisi |type |sus ?)?304(?:l)?(?: stainless(?: steel)?| ss)?|stainless(?: steel)? 304|304ss", "304_annealed", "304"),
+    (r"(?:aisi |type |sus ?)?304(?: stainless(?: steel)?| ss)?|stainless(?: steel)? 304|304ss", "304_annealed", "304"),
     (r"(?:aisi |sae )?1018(?: (?:cold[- ]drawn|cold[- ]rolled))?(?: (?:carbon |mild )?steel)?", "1018_cold_drawn", "1018"),
     (r"(?:class )?8\.8(?: steel)", "8.8_steel", "8.8 steel"),
     (r"(?:aluminium|aluminum|alu)(?: (?:7075|5052|2024|5083|6082|6063|7050)(?:[- ]?[th]\d+)?)|(?:7075|5052|2024|5083|6082|6063|7050)(?:[- ]?[th]\d+)?(?: (?:aluminium|aluminum))?", None, None),
-    (r"stainless(?: steel)? 316l?|316l?(?: stainless(?: steel)?)?|(?:a36|s235|s355|en8|4130|4140|1045|a2|d2|o1)(?: (?:mild |tool )?steel)?|(?:spring|tool|hardened|galvani[sz]ed) steel", None, None),
+    (r"stainless(?: steel)? (?:316l?|304l)|(?:316l?|304l)(?: stainless(?: steel)?)?|(?:a36|s235|s355|en8|4130|4140|1045|a2|d2|o1)(?: (?:mild |tool )?steel)?|(?:spring|tool|hardened|galvani[sz]ed) steel", None, None),
     (r"(?:cold[- ](?:drawn|rolled) )(?:mild |carbon )?steel", "1018_cold_drawn", "cold-drawn steel"),
     (r"stainless(?: steel)?", "304_annealed", "stainless"), (r"(?:mild |carbon |low[- ]carbon )?steel", "1018_cold_drawn", "steel"), (r"alumin(?:i)?um(?: alloy)?|alloy aluminium", "6061_T6", "aluminium"),
     (r"(?:pla|petg|abs|asa|nylon|pa12(?:-cf)?|pa6|tpu|polycarbonate|pom|delrin|acetal|hdpe|ptfe|teflon|acrylic|plexiglass|plastic|resin|brass|bronze|copper|titanium|ti-6al-4v|magnesium|cast iron|"

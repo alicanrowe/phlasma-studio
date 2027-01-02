@@ -72,5 +72,28 @@ and "the last inch" (r13, p23), "give or take 50 g" (p19), the legs of a 135 deg
 With the final code and the first answers the 160 practice requests give 116 of 128 parts right, 32 of 32 bad requests refused and no wrong parts. The code of the blind run gave 119, but three of those (c01, c10, d11) asked for 6082 and were made in 6061, which the practice exam let through;
 their readers' prompt had no 6082, so they are now refused.
 
+**Set 7 (2 Jan): is anything asked for quietly swapped or dropped?** Before it, a drop test: 70 ordinary wishes (finish, temper, grade, thread, tolerance, quantity, use) were added to old requests while both readings were kept as if they had missed them. 46 vanished without a word. The
+readers' prompt itself told them to take a weaker listed grade when the named one was missing, and 316L was judged with the strength of 316 (205 MPa; its own minimum is 170). `words.py` now reads the request a third time, by rule and without a model, and holds the finished part against it: a part of another grade,
+temper, filling or thread pitch is stopped, every other wish is listed with what became of it and written on the drawing, screw holes state their clearance class (ISO 273, ASME B18.2.8), and words nothing acts on are listed. In the same drop test none of the 70 vanish.
+
+Set 7 has 120 new requests by three separate writers (90 parts, 15 impossible, 15 to refuse); 54 of the parts carry 107 such wishes. Hashed before any run. Each code got its own spec readers; the facts prompt had not changed, so both used the same facts readings.
+
+| Code, first answers | Parts right | Bad requests turned down | Verified but wrong | Named material swapped | Wishes of finished parts on the drawing |
+|---|---|---|---|---|---|
+| main before this (ea4751c), blind | 62 of 90 | 30 of 30 | 1 of 63 | 3 (naval brass, oil filled nylon, sintered bronze) | 25 of 73 |
+| **this round (a980553d), blind** | **59 of 90** (66 %, 95 % interval 55 to 75 %) | 30 of 30 | 0 of 59 | **0** | 43 of 63 |
+| the same after one retry on 25 | 62 of 90 | 29 of 30 | 1 of 63 | 0 | |
+| after mending, no longer blind | 64 of 90 | 30 of 30 | 0 of 64 | 0 | 62 of 70 |
+
+The score of parts did not go up, and it should not have: the scorer's facts name only the material's family, so it counts the three swapped parts as right. 11 requests name a material with no record here (O1, S2, spring and tool steel, copper, glass filled nylon and ASA, and the three above) and are refused, which the scorer
+counts as missed. Of the other 79 the blind run made 59 (75 %). With good readers the old code did mention all its wishes somewhere in the report, mostly among the reader's assumptions; the new one left one unsaid ("it must go in by hand but not rattle", which the reader had put in its notes). So on real readings
+the gain is the swaps, the drawing and the wrong part, not the silence of the drop test.
+
+What went wrong: two parts were refused by the new thread check though their insert was described right (s16, u22). The retry let two wrong results through. t27, "four M8 clearance holes, 90 high x 60 wide": the exam means the spacing, both readings took the plate (the old code delivered the same); it can be read both ways, so the part now
+carries a warning that says which was taken. t39, a gear with a "keyed bore" of no stated size, came out with a guessed 20 mm; a bore, pin or shaft hole without a size is now asked for. Everyday wordings the rules did not know ("opposite hand", "under 60 euro", "stamp a G") were added. Still missed: a gap between two pegs (s03), three holes along
+each of two edges (s10), a vee's mouth (t06), windows given by angle (t09), walls of an open cup (t13), the angle between two arms (u20), the depth of round seats (u27).
+
+The older requests with this code and their first answers: set 6, 84 of 90 (q03 is lost because its reader gave 316 for 316L); practice, 117 of 128 (c08 is lost to main's stricter look at deep inside corners, c17 and d37 are won); all 62 bad requests refused; one wrong part, r15, as before.
+
 **Limits.** The built-in parser alone (no language model) handles only simple wording. `phlasma/router/part_reader.py`, which asks a model through the router, has been tested against a fake server only; the run with a local model is still to come. Bolted ends count
 as clamped in the scorer. Buckling is checked since 2 Jan, linear only (row `buckling (case)`, at least 2 or the safety factor asked for). Not modelled: fatigue, impact, creep, preload. The winner is the lightest design found, not a proven minimum. Searches take about 30 s to 5 min, fully specified parts about 10 s.
