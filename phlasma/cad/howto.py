@@ -10,7 +10,7 @@ Writes <out>/howto.json and the files it names; the part, its checks and its sta
 
 Order: a part asked for in a filament is printed. A bent one is unfolded (unfold.py) and cut flat. A flat one goes to the laser if the vendor rules in buildable_rules.json (metal) or the replay of laser_p3 (acrylic, plywood) pass; the
 holes a laser may not cut (narrower than the sheet is thick, countersunk, part way) are drilled after. Wood in one thickness is sawn and drilled, a round part is turned: both by the list of work that came with the part (todo.json), so there
-is one list. Everything else goes to cam3d_auto, without the round holes its cutters can't get to: those are drilled.
+is one list. A part that is round all the way also gets lathe programs (turn.py) when they pass their own replay. Everything else goes to cam3d_auto, without the round holes its cutters can't get to: those are drilled.
 "refused" has a `because`: "unreachable" (proved for this cutter set), "planner" (a program was tried and did not pass its own replay), "time", "no_data" (no cutting data with a source) or "shape" (a sheet part that will not unfold)."""
 from __future__ import annotations
 
@@ -639,6 +639,46 @@ def _mill(p, out, solid, drilled, controller, crib, minutes, log):
     return {"ok": False, "because": "planner", "spots": S, "failed_checks": failed, "why": ["A program was tried and failed its simulated cut. That is a limit of this planner, not proof that the part can't be milled."]}
 
 
+# ---------------------------------------------------------------- round parts
+
+def on_a_lathe(p, out, solid, controller, minutes, log):
+    """lathe programs for a part that is round all the way (turn.py)"""
+    from . import turn as lathe
+    try:
+        _, o, w, part, _ = lathe.prepare(solid)
+    except lathe.No as e:
+        return {"ok": False, "because": "shape", "why": [e.text]}
+    import numpy as np
+    Z = lathe.cylinders(part)
+    threads, rest = [], []
+    for t in p["threads"]:                                          # the record gives a size and no place: a round face of that size on the axis is the one
+        r, outside = float(t.get("d") or 0) / 2, bool(t.get("outside"))
+        hit = [(a, b) for a, b, q, out_ in Z if abs(q - r) < 0.02 and out_ == outside]
+        if r and len(hit) == t.get("count", 1):
+            for a, b in hit:
+                at = o + 0.5 * (a + b) * w + r * lathe.across(w)
+                threads.append({"thread": t["thread"], "outside": outside, "at": [float(x) for x in at], "length_mm": float(t["depth"]) if t.get("depth") and float(t["depth"]) < b - a - 0.05 else None})
+        else:
+            rest.append(t)
+    step = os.path.join(out, "turn", "part.step")
+    os.makedirs(os.path.dirname(step), exist_ok=True)
+    shutil.copyfile(p["step"], step)
+    job = {"step": step, "material": p["material"], "threads": threads, "minutes": minutes, "title": p.get("title") or "PART"}
+    lathe.turn(job, os.path.join(out, "turn"), log)
+    with open(os.path.join(out, "turn", "turn.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    if d["result"] != "turn":
+        kind = {"unreachable": "no tool gets there", "not_round": "not round", "thread": "thread", "holding": "holding"}.get(d["because"], "lathe")
+        return {"ok": False, "because": {"size": "unreachable", "holding": "unreachable", "thread": "unreachable", "not_round": "shape"}.get(d["because"], d["because"]), "why": [d["headline"], *d["why"]], "lathe": True,
+                "spots": [{**s, "kind": kind} for s in d["spots"]]}
+    c = "fanuc_lathe" if controller.startswith(("fanuc", "haas")) else "linuxcnc"
+    F = [_file(os.path.join(out, "turn", f["path"]), out, "cut", f"Lathe program, side {f['setup']}", f"{f['name']} code. {d['setups'][f['setup'] - 1]['text']}") for f in d["files"] if f["controller"] == c]
+    F += [_file(os.path.join(out, "turn", f["path"]), out, "cut", f"The same for a {f['name']}, side {f['setup']}", f"{f['name']} code.") for f in d["files"] if f["controller"] != c]
+    F.append(_file(step, out, "model", "STEP file", "The part itself, for the shop or their own CAM."))
+    return {"ok": True, "result": "turn", "headline": d["headline"], "why": [s["text"] for s in d["setups"]] + d["why"], "machine": d["machine"], "tools": [{"name": f"T{t['no']}: {t['name']}", "source": "assumed"} for t in d["tools"]], "sources": d["sources"], "assumes": d["assumes"],
+            "minutes_cutting": d["minutes_cutting"], "bar_mm": d["bar_mm"], "front": d["front"], "by_hand": d["by_hand"] + after({**p, "threads": rest}, "cnc3"), "files": F}
+
+
 # ---------------------------------------------------------------- the answer
 
 def turned(solid):
@@ -664,14 +704,23 @@ def turned(solid):
     return line is not None
 
 
+def round_part(solid):
+    from .turn import find_axis
+    try:
+        a = find_axis(solid.solids()[0]) if len(solid.solids()) == 1 else None
+    except Exception:  # noqa: BLE001 - a face the axis finder can't read is not a round one
+        return False
+    return a is not None and not a[2]
+
+
 def suggest(p, last, solid=None):
     """what to do instead of milling it"""
     plastic = p["material"] in ("delrin", "acrylic_cast")
     if GROUP.get(p["material"]) == "wood":
         return ["Ask for the part again in one thickness, with no pocket, so that it can be sawn from a board or a sheet.", "A joiner can make it from the drawing in several pieces, glued together. Each joint then has to be as strong as the wood round it, and that was not checked."]
     out = []
-    if solid is not None and turned(solid):
-        out.append("It is round about one line, so a shop with a lathe can turn it from the STEP file. There is no lathe program here.")
+    if solid is not None and round_part(solid):
+        out.append("It is round about one line, so a shop with a lathe may still turn it from the STEP file with tools this planner doesn't have.")
     if any(s["kind"] == "sharp inside corner" for s in last.get("spots") or []):
         out.append("Ask for the part again with rounded inside corners, if nothing square has to fit in them.")
     if not plastic and p["material"] and GROUP.get(p["material"]):
@@ -681,7 +730,7 @@ def suggest(p, last, solid=None):
 
 
 def howto(job, out, log, **opts):
-    """verb: a finished part (a `cad make` folder, or a STEP and its material) -> how to make it: laser files for a flat or bent sheet part, a 3-axis program that passed its own replay, a print file, or a refusal that names the spots no cutter reaches (simulation only, nothing made)"""
+    """verb: a finished part (a `cad make` folder, or a STEP and its material) -> how to make it: laser files for a flat or bent sheet part, lathe programs for a round one, a 3-axis program that passed its own replay, a print file, or a refusal that names the spots no cutter reaches (simulation only, nothing made)"""
     from .generator_contract import only_keys
     only_keys("howto", job, {"way", "run", "step", "material", "process", "controller", "crib", "minutes", "k_factor"})
     from build123d import import_step
@@ -702,13 +751,24 @@ def howto(job, out, log, **opts):
         ways = [("bend", lambda: by_bending(p, out, solid, float(job.get("k_factor", 0.4))))]
     else:
         ways = [("laser", lambda: by_laser(p, out, solid)), ("cnc3", lambda: by_mill(p, out, solid, job.get("controller", "linuxcnc"), job.get("crib"), minutes, log))]
+        def lathe(steps=False):
+            """a program that passed its own replay, and beside it the part's own list of work; or the list alone where no program came out of it"""
+            r = on_a_lathe(p, out, solid, job.get("controller", "linuxcnc"), minutes, log) if round_part(solid) else {"ok": False, "why": ["It is not round all the way along."]}
+            own = by_lathe(p, out, solid) if steps else {"ok": False}
+            if not own["ok"] or job.get("way") == "turn" and not r["ok"]:
+                return r
+            return {**r, "start": own["start"]} if r["ok"] else {**own, "assumes": [*own["assumes"], *r["why"][:1]]}
         if job.get("way") == "cnc3":                                # asked for as the second choice
             ways = ways[1:]
+        elif job.get("way") == "turn":
+            ways = [("turn", lambda: lathe(steps=True))]
         elif GROUP.get(p["material"]) == "wood":
             ways.insert(1, ("saw", lambda: by_saw(p, out, solid)))
             ways.append(("bench", lambda: by_bench(p, out, solid, failed)))
         elif p["process"] == "cnc" and not job.get("crib"):
-            ways.insert(0, ("turn", lambda: by_lathe(p, out, solid)))
+            ways.insert(0, ("turn", lambda: lathe(steps=True)))
+        elif round_part(solid):
+            ways.insert(1, ("turn", lathe))
         if p.get("way") in ("mill", "laser", "turn", "saw"):          # the way the part's own list and steps were written for comes first
             ways.sort(key=lambda w: w[0] != {"mill": "cnc3"}.get(p["way"], p["way"]))
             if p["way"] == "mill" and job.get("way") != "cnc3":
@@ -716,7 +776,7 @@ def howto(job, out, log, **opts):
         elif p["process"] == "cnc" and p["asked"] and GROUP.get(p["material"]) != "wood":          # whoever asked for machining gets machining first
             ways.sort(key=lambda w: w[0] == "laser")
     for way, go in ways:
-        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "bench": "Checking whether it can be finished by hand.", "turn": "Checking whether it can be turned from bar.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
+        log("progress", text={"print": "Checking the print file.", "bend": "Unfolding the sheet.", "laser": "Checking whether a laser can cut it.", "saw": "Checking whether it can be sawn from one board.", "bench": "Checking whether it can be finished by hand.", "turn": "Planning both ends on a lathe, then simulating the cut.", "cnc3": "Choosing sides and cutters, then simulating the cut. This can take several minutes."}[way])
         r = go()
         tried.append({"way": way, "ok": r["ok"], "why": r["why"]})
         if r["ok"]:
@@ -734,6 +794,8 @@ def howto(job, out, log, **opts):
                 "no_data": "There is no milling data here for this material.", "shape": "It can't be cut and bent from one sheet as it is."}[because]
         if wood:
             head = "It can't be sawn from one board: it has a pocket or a step, and no router program for it was found."
+        if r.get("lathe"):
+            head, r = r["why"][0], {**r, "why": r["why"][1:] + [q["why"][0] for q in failed if q is not r][:1]}
         doc = {"result": "refused", "because": because, "headline": head, "why": r["why"], "machine": None, "tools": [], "assumes": ["The cutter set is assumed. A longer or thinner cutter could change the answer."] if because in ("unreachable", "planner") else [], "by_hand": [], "files": [],
                "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r, solid)}
     if job.get("way"):

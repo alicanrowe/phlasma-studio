@@ -25,7 +25,7 @@ STOCK = ("plate", "sheet", "block", "round bar", "board", "birch plywood", "fila
 LIVE = ("waiting", "working")
 CLOSED = "PHLASMA was closed before this finished."
 BROKE = "Something inside PHLASMA broke while this was worked out. The part and its checks are not affected."
-WAY = {"laser": "A laser was ruled out", "bend": "Cutting and bending one sheet was ruled out", "cnc3": "A 3-axis mill was ruled out", "print": "Printing was ruled out"}
+WAY = {"laser": "A laser was ruled out", "bend": "Cutting and bending one sheet was ruled out", "cnc3": "A 3-axis mill was ruled out", "print": "Printing was ruled out", "turn": "A lathe was ruled out"}
 SPOT = re.compile(r"\bat x (-?[\d.]+), y (-?[\d.]+), z (-?[\d.]+) mm")
 INSIDE = ("no STEP given",)          # notes of the verb to itself, about what it chose not to hand to a check
 PLAIN = [(re.compile(a), b) for a, b in (          # the cutting rules' own words (cad/buildable.py) -> a sentence anyone can read, same figures
@@ -147,7 +147,7 @@ def dress(doc, d, root, unit=None):
     work = lambda x: units.work(_sentence(x), unit)          # as the files window writes the same lines
     sets = [{**{k: units.work(q[k], unit) for k in ("name", "stock", "zero", "up", "hold")}, "cutters": [_cutter(x, unit) for x in q["cutters"]], "move": q["move"], "block": q["block"]} for q in doc.get("setups") or [] if q.get("move")]
     s0 = doc.get("start")
-    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in doc.get("why") or []],
+    return {"state": "done", "result": doc["result"], "because": doc.get("because"), "headline": _say(doc["headline"], unit), "why": [_say(x, unit) for x in [*(doc.get("why") or []), *([f"The simulated cut takes about {max(1, round(doc['minutes_cutting']))} minutes."] if doc.get("minutes_cutting") else [])]],
             "instead": [] if doc["result"] in ("saw", "turn", "laser") else [" ".join([f"{WAY[t['way']]}.", *(_say(x, unit) for x in t.get("why") or [])]) for t in doc.get("tried") or [] if not t["ok"] and t["way"] in WAY and not (wood and t["way"] == "laser") and t.get("why") != doc.get("why")],
             "machine": {"name": m["name"], "source": _sentence(m["source"] if m["source"].startswith(("assumed", "not on")) else f"Source: {m['source']}")} if m else None,
             "start": [{"name": s0["name"], "spec": units.work(s0["spec"], unit, up=True), "qty": 1}] if s0 else [], "steps": [work(x) for x in doc.get("steps") or []], "setups": sets, "also": doc.get("also"), "second": bool(doc.get("second") or _obj(_state(root)).get("way")),
@@ -176,7 +176,7 @@ def work(root):
     _write(path, st)
     try:
         way = _obj(path).get("way")
-        howto({"run": os.path.join(root, "out"), **({"way": way} if way == "cnc3" else {})}, d, log)
+        howto({"run": os.path.join(root, "out"), **({"way": way} if way in ("cnc3", "turn") else {})}, d, log)
         st["state"] = "done"
     except Exception as e:  # noqa: BLE001 - it ends here: the part stands as it was
         st.update(state="error", detail=f"{type(e).__name__}: {e}")
@@ -215,7 +215,7 @@ class Maker:
     def start(self, rid, root, again=False, way=None):
         """ask, unless it is being worked out or known already; -> the same as get. `way` "cnc3": a milling program, where the first answer is another one"""
         first = given(rid, root)
-        if first and way not in ("cnc3", "p3") or not offered(rid, root):          # back to the answer the part came with
+        if first and way not in ("cnc3", "p3", "turn") or not offered(rid, root):          # back to the answer the part came with
             with self.lock:
                 if rid not in self.live and rid not in self.queue:
                     shutil.rmtree(os.path.join(root, "howto"), ignore_errors=True)
@@ -225,7 +225,7 @@ class Maker:
         with self.lock:
             if not self.closed and rid not in self.live and rid not in self.queue and (again or not folder(root)):
                 shutil.rmtree(os.path.join(root, "howto"), ignore_errors=True)
-                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": [], **({"way": way} if way in ("cnc3", "p3") else {})})
+                _write(_state(root), {"state": "waiting", "started": time.time(), "steps": [], **({"way": way} if way in ("cnc3", "p3", "turn") else {})})
                 self.queue.append(rid)
                 self._next()
         return self.get(rid, root)

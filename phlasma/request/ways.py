@@ -2,7 +2,7 @@
 drawing and "How to make it" all follow it. Nothing here changes the part or its checks.
 
 {"way": "laser"|"bend"|"mill"|"turn"|"saw"|"bench"|"print", "process": the value of the sentence's own word, "word"?: what that word says where it isn't the usual one, "headline", "why": [sentence],
- "machine": {"name", "source"} or None, "also"?: "cnc3" when a milling program can be asked for}"""
+ "machine": {"name", "source"} or None, "also"?: "cnc3", "p3" or "turn" when a milling program, a laser file or a lathe program can be asked for}"""
 import os
 import tempfile
 
@@ -87,7 +87,7 @@ def choose(solid, spec, q, got):
     if timber.plywood(spec) and q["sawn"] and q["process"] == "cnc":
         return out("saw", "cnc", "Saw it from plywood" + (", then drill the holes." if q["stacks"] else "."))
     if q["round"]:
-        return out("turn", "cnc", "Turn it on a lathe from round bar.", machine={"name": "Lathe", "source": ""}, word="turned")
+        return out("turn", "cnc", "Turn it on a lathe from round bar.", machine={"name": "Lathe", "source": ""}, word="turned", also="turn")
     sheet = q.get("plate") or BL.of(solid) if q["flat"] or q.get("plate") else None
     if sheet and (q["process"] == "laser" or not asked):
         t, later = sheet["t"], _after(q, sheet)

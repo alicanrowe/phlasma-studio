@@ -115,7 +115,7 @@ def test_a_round_part_is_turned(tmp_path):
         Cylinder(15, 40)
         Hole(5)
     d = ask(tmp_path, b.part, "6061_T6")
-    assert d["result"] == "turn" and "30 mm across" in d["start"]["spec"] and d["steps"]
+    assert d["result"] == "turn" and "30 mm across" in d["start"]["spec"] and (d.get("steps") or any(f["label"].startswith("Lathe program") for f in d["files"]))
 
 
 def test_a_closed_void_is_never_a_hole_to_drill():
