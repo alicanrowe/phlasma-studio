@@ -234,6 +234,15 @@ def skip_seams(names, skip, a, b):
     return out
 
 
+def _runs(edges):
+    """split mesh edges (k, 2) into joined-up runs: two pieces may share two seams, one on each side of a sleeve"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    u, e = np.unique(edges, return_inverse=True); e = e.reshape(-1, 2)
+    lab = connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(len(u),) * 2), directed=False)[1][e[:, 0]]
+    return [np.flatnonzero(lab == k) for k in np.unique(lab)]
+
+
 def _stack(hinges, uv, X):
     """arguments of SeamBending for several sets of hinges at once: a garment has one SeamBending"""
     H, G, turn, flat = (np.concatenate(z) for z in zip(*hinges))
@@ -623,7 +632,13 @@ def drape(job, out, log, **opts):
             held = {tuple(sorted(e)) for h in hinges for e in np.vstack([h[0][:, [0, 1]], h[0][:, [4, 5]]]).tolist()}  # the collar seam above keeps its own angle
             H6 = H6[[tuple(sorted(e)) not in held for e in H6[:, :2].tolist()]]
             hinges.append((H6, np.full(len(H6), float(o["bend_seam_flat"]) * CLOTH_Q_SCALE), np.zeros(len(H6)), np.ones(len(H6), bool)))
-            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X))  # with the collar seam and the kept folds, which it used to replace
+            n0, names, creases = sum(len(h[0]) for h in hinges[:-1]), [M["name"] for M in G["meshes"]], []
+            for *two, deg in o.get("bend_seam_crease") or ():  # [[piece, piece, degrees off flat], ...]: seams pressed to a crease, as stiff as the rest
+                pa, pb = pid[H6[:, 0]], pid[H6[:, 4]]; i = np.flatnonzero(skip_seams(names, [two], pa, pb))
+                for q in {tuple(sorted(p)) for p in zip(pa[i].tolist(), pb[i].tolist())}:
+                    j = i[[tuple(sorted(p)) == q for p in zip(pa[i].tolist(), pb[i].tolist())]]
+                    for s in _runs(H6[j][:, :2]): creases.append((n0 + j[s], float(deg)))
+            cl.sbend = SeamBending(cl, *_stack(hinges, uv, X), crease=creases)  # with the collar seam and the kept folds, which it used to replace
         log("bend_seam_flat", hinges=int(len(H6)), G=float(o["bend_seam_flat"]))
     T["setup"] = time.time() - t
     t = time.time()
