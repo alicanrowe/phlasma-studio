@@ -337,7 +337,7 @@ export class Stage {
     const said = new Set(), taken = this.mode === 'stress' ? this.keep() : [], lines = [], arrows = [], solid = this.mode === 'stress' ? this.v.shape2() : null, area = this.v.area, top = area ? area.y0 : 0, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     if (solid) for (const [a, b] of this.v.shafts()) { const q = [[a.x, a.y], [b.x, b.y]]; lines.push(q); arrows.push(q); }
     for (const l of this.labels || []) {
-      if (l.says) { const a = this.v.hot?.n, w = this.v.sim?.fixed?.find((f) => f.axis)?.axis, t = l.says + (l.load.far ? a && w && a[0] * w[0] + a[1] * w[1] + a[2] * w[2] > 0.7 ? ', on the wall side' : ', out of sight from here' : ''); if (l.el.textContent !== t) l.el.textContent = t; }
+      if (l.says) { const a = this.v.hot?.n, w = this.v.sim?.fixed?.find((f) => f.axis)?.axis, t = l.says + (l.load.far ? a && w && a[0] * w[0] + a[1] * w[1] + a[2] * w[2] > 0.7 ? ', on the wall side' : this.v.deep ? ', down inside a hole' : ', out of sight from here' : ''); if (l.el.textContent !== t) l.el.textContent = t; }
       const el = l.el, w = el.offsetWidth, hh = el.offsetHeight;
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
       if (l.under) { const p = this.v.project(l.under), row = this.labels.filter((o) => o.under).map((o) => this.v.project(o.under).y).filter((y) => Math.abs(y - p.y) < 24); put(el, p.x - w / 2, Math.max(...row) - 2); continue; } // the name of a flat piece

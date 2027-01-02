@@ -400,9 +400,10 @@ export class Viewer {
     // the wall of a screw hole looks straight at its other side, and is no side to stand on: the face round it is (asked from the middle of the triangle, since a corner lies on the rim)
     const open = pts.filter((h) => !this.covered(h.c.clone().addScaledVector(h.n, this.size * 0.06), h.m, k, h.c.clone().addScaledVector(h.n, this.size * 0.002))); if (open.length) pts.splice(0, pts.length, ...open);
     const from = (az, elev) => eye.set(Math.cos(elev) * Math.cos(az), Math.cos(elev) * Math.sin(az), Math.sin(elev)).multiplyScalar(this.size * 3.4).add(this.mid), squarely = (h) => eye.clone().sub(h.p).normalize().dot(h.n), clear = (h) => !this.covered(h.p.clone().addScaledVector(h.n, this.size * 0.002), h.m, k, eye);
-    from(view.az, view.elev); if (pts.some((h) => squarely(h) > 0.16 && clear(h))) return view; // turned only when the worst spot can't be seen from where the person stands
+    this.deep = false; from(view.az, view.elev); if (pts.some((h) => squarely(h) > 0.16 && clear(h))) return view; // turned only when the worst spot can't be seen from where the person stands
     const sides = []; for (const elev of [view.elev, 0.12, 0.3, 0.55, -0.2, -0.5]) for (let t = 0; t < 24; t++) { const turn = (t / 12 - 1) * Math.PI; from(view.az + turn, elev); for (const h of pts) { const s = squarely(h); if (s > 0.16) sides.push({ h, az: view.az + turn, elev, cost: Math.abs(turn) * 0.5 + Math.abs(elev - view.elev) * 0.8 + (elev < 0 ? 0.6 : 0) - Math.min(s, 0.45) * 2.6 }); } }
     const best = sides.sort((a, b) => a.cost - b.cost).find((q) => { from(q.az, q.elev); return clear(q.h); }); // the best side first, so that few need the slow look through the metal
+    this.deep = !best; // no side shows it: it lies down in a hole
     return best ? { ...view, az: best.az, elev: best.elev } : view;
   }
   /** a hold is named by the middle of its screw hole. Its mark stands in the mouth of the hole, on the side that faces the camera; null when it is no hole, {off} when metal hides it */
