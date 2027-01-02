@@ -192,7 +192,7 @@ def grammar(p):
     FR = r"(?! (?:from|in from|off|inside|above|below|out|x|by)(?= ))"
     R(rf"(?P<v>{LEN})(?: diameter)? (?:bolt circle|bolt-circle|bcd|pcd|p\.c\.d|pitch circle|hole circle|circle(?= |$))(?: diameter)?|(?:bolt circle|bolt-circle|bcd|pcd|pitch circle|hole circle)(?: (?:diameter|of|is|=|:|at))* (?P<w>{LEN})", lambda m: Fact("pat", k="bcd", d=ln(m["v"] or m["w"]), expr=None))
     R(rf"(?:(?:on|in|at|with|arranged|as|a|an|the) )*(?P<a>C\d+) (?:x|by) (?P<b>C\d+) (?:grid|array|matrix)(?: (?:with|at|of|on|,|a|and))* (?P<v>{LEN})(?: (?:spacing|pitch|apart|center|between center))*", lambda m: Fact("pat", k="grid", nu=int(val(m["a"])), nv=int(val(m["b"])), d=ln(m["v"])))
-    R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
+    R(rf"(?:(?:on|in|at|with|to) )*(?:an? |the )?(?:standard |rectangular |square |bolt |hole |mount )*(?P<a>{LEN}) (?:x|by) (?P<b>{LEN}) (?:(?:square|rectangular|rectangle|bolt|hole|mount|spacing|screw|grid|on) )*(?:pattern|grid|center|spacing|pitch|apart|layout|rectangle|hole pattern|{CEN})(?: square)?", lambda m: False if re.match("hole|bolt|screw", m[0]) and re.search(r"[LCSU]\d+(?: [a-z-]+)? $", m.string[:m.start()]) else Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:pattern|spacing|pitch|center|grid)(?: (?:of|is|:|at|=|are))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["b"])))
     R(rf"(?:(?:on|in|at|with) )*(?:an? |the )?(?:standard )?(?P<a>{LEN}) (?:square (?:bolt |hole |mount )?(?:pattern|spacing|grid)|(?:bolt |hole |mount )?square(?= (?:\.|,|;|and|with|pattern|for|on)|$)(?! plate| block)|square center|square)(?! (?:plate|block|base|tube|,? ?{LEN} thick))", lambda m: False if not re.search(rf"(?:hole|bolt|screw|S\d+|clearance|tapped)[^.;]*$", m.string[:m.start()]) else Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["a"])))
     R(rf"(?:on|in|at) (?:an? )?square (?:pattern )?(?:of |with )?(?P<a>{LEN})(?: (?:side|apart|spacing|pitch|center|on a side))*", lambda m: Fact("pat", k="rect", a=ln(m["a"]), b=ln(m["a"])))
@@ -795,10 +795,22 @@ def _name(p):
 _END = r"(?:at|on|in|near) (?:each|both|either) ends?(?: of (?:it|the \w+))?"
 
 
+_NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?(?:\s?(?:mm|cm|in(?:ch(?:es)?)?\b|\"))?"
+_ROUND_PART = re.compile(r"\b(?:spacer|washer|bush(?:ing)?|sleeve|ring|collar|stand-?off|ferrule|flange|tube)s?\b", re.I)
+
+
 def reword(text):
     """the same words in an order the grammar knows: "one hole at each end for M8 screws" is one M8 hole at each end, and a flat strip with stated sizes is a plate. No number is added, left out or changed"""
     t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
     t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
+    if re.search(r"\bholes\b", t, re.I):          # both distances at a corner are the one number; holes along the middle stand in a row
+        t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?)\s+(?:in(?:wards?)?\s+)?from\s+(?:(?:the|each|every|all|its)\s+)*(?:(?:four|4)\s+)?corners?\b", r"\1 from the edges, at the corners", t, flags=re.I)
+        t = re.sub(r"\b(?:along|down) the (?:middle|cent(?:er|re)(?:\s?line)?)\b", "in a row", t, flags=re.I)
+    if _ROUND_PART.search(t):
+        t = re.sub(rf"(?<![\d.])(?<!\d )(?<!mm )(?<!in )\b(OD|ID)\b[\s:=]*({_NUM})(?![\d.])(?!\s*(?:OD|ID)\b(?!\s*[:=]?\s*\d))", r"\2 \1,", t, flags=re.I)
+        t = re.sub(r",(\s*,)+", ",", t)
+        if re.search(r"\b(?:outside|od|outer)\b", t, re.I):
+            t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?\s+(?:inside|inner))\b(?!\s+(?:dia|wid|len))", r"\1 diameter", t, flags=re.I)
     return re.sub(r"\b(?:flat )?(?:strip|flat bar)(?= (?:\d|of (?:steel|alumin|brass|copper|metal)))", "plate", t, flags=re.I) if not re.search(r"\b(?:led|light|weather|rubber|power) strip", t, re.I) else t
 
 
@@ -919,6 +931,10 @@ def _material(p, spec):
         p.unsupported.append(f"two materials ({', '.join(names)})")
         return
     key = known.pop()
+    if key is None and ms[0]["word"].lower() == "plastic":          # a bare family name, as "steel" is
+        spec["material"] = "PLA"
+        p.assume("material", "PLA", "'plastic' is taken as PLA, the commonest grade (matdb.py)")
+        return
     if key is None:
         p.unsupported.append(f"material {ms[0]['word']} (no record; the table has {', '.join(MATERIALS)})")
         return
