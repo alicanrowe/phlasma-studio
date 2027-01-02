@@ -67,7 +67,8 @@ DEFAULTS = {
 # a flag of one of these kinds fails the mold; the rest are warnings
 BLOCKING = {"hygiene", "interference", "no_pour_path", "leak", "floods", "unfilled", "air_trap", "undercut", "shell_stress", "bolt_pullout", "bolts_missing",
             "holddown_bearing", "holddown_end_distance", "holddown_bridge", "shrink_crack", "holddown_no_core", "holddown_rod", "holddown_rod_length", "holddown_rod_hole",
-            "holddown_preload", "holddown_unchecked", "holddown_bench", "holddown_cap", "bolt_room", "unfastened_pair", "no_clearance", "joint_lift", "pull_feature", "puller", "demold_order", "fea_missing_part", "fea_stack", "air_gap"}
+            "holddown_preload", "holddown_unchecked", "holddown_bench", "holddown_cap", "bolt_room", "unfastened_pair", "no_clearance", "joint_lift", "pull_feature", "puller", "demold_order", "fea_missing_part", "fea_stack", "air_gap",
+            "holddown_tie", "holddown_float", "bolt_torque"}
 
 
 def _deep(d, u):
@@ -151,9 +152,22 @@ def bracing(mesh, force, others, gap=0.4, n=6000):
     return {"area_mm2": round(area), "bearing_mpa": F / area if area > 0 else float("inf")}
 
 
+def _push(m, grid, cast, res, h, rho):
+    """(force N, moment N mm about the origin) of the pour on one body"""
+    ms = m if m.edges_unique_length.max() <= 6 * res else m.subdivide_to_size(max_edge=6 * res, max_iter=8)
+    c, n, A = ms.triangles_center, ms.face_normals, ms.area_faces
+    i = np.floor((c + n * 0.75 * res - grid.lo) / res).astype(int)
+    ok = np.all((i >= 0) & (i < grid.n), 1)
+    wet = np.zeros(len(c), bool)
+    wet[ok] = cast[i[ok, 2], i[ok, 1], i[ok, 0]]
+    F = -n[wet] * (form_pressure(rho, (h - c[wet, 2]) / 1000.0) * A[wet] / 1e6)[:, None]
+    return F.sum(0), np.cross(c[wet], F).sum(0)
+
+
 def analyse(job, log=lambda *a, **k: None, keep=None):
     """keep: an optional dict that receives the voxel fill (cast, solid, grid, izh) for pour_fill.py, and
     stops there (no draft, thickness or force work)."""
+    import trimesh
     from scipy import ndimage
     from .assemble import _voxel as vx
     P = _deep(DEFAULTS, job.get("physics"))
@@ -295,8 +309,21 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
     groups = job.get("groups", {})
     gforce = {g: np.zeros(3) for g in groups}
     force, moment, pulls = {}, {}, {}
-    for n in mold_names:
+    over = trimesh.util.concatenate([parts[n] for n in seals if rep["seals"]["not_closed"].count(n) == 0]) if seals else None
+    bears = {n: next((p for p in mold_names if re.search(vx.cfg_of(n, sp).get("on", "^$"), p)), None) for n in seals}        # a soft insert or sleeve hands the pour on to the piece it sits in
+    for n in mold_names + [n for n in seals if bears[n]]:
         m = parts[n]
+        if n in seals:
+            f, t = _push(m, grid, cast, res, h, rho)
+            own = bears[n]
+            force[own], moment[own] = force.get(own, np.zeros(3)) + f, moment.get(own, np.zeros(3)) + t
+            rep["parts"][own]["force_n"] = [round(float(v), 1) for v in force[own]]
+            if own in pulls:
+                rep["parts"][own]["push_off_n"] = round(max(0.0, float(np.dot(force[own], pulls[own]))), 1)
+            for g, pat in groups.items():
+                if re.search(pat, own):
+                    gforce[g] += f
+            continue
         if not rep["parts"][n]["closed_solid"]:
             continue
         ms = m if m.edges_unique_length.max() <= 6 * res else m.subdivide_to_size(max_edge=6 * res, max_iter=8)   # long thin triangles would sample the wrong side
@@ -305,6 +332,14 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
         ok = np.all((idx >= 0) & (idx < grid.n), 1)
         wet = np.zeros(len(c), bool)
         wet[ok] = cast[idx[ok, 2], idx[ok, 1], idx[ok, 0]]
+        if over is not None and wet.any():                     # a face under cord, clay or a soft insert is not wet, whatever the voxel in front of it says
+            i = np.flatnonzero(wet)
+            loc, ri, _ = over.ray.intersects_location(c[i] - 0.3 * nrm[i], nrm[i], multiple_hits=False)
+            near = ((loc - c[i[ri]]) * nrm[i[ri]]).sum(1) < 0.7
+            loc2, rj, _ = over.ray.intersects_location(c[i] + 0.7 * nrm[i], nrm[i], multiple_hits=True)
+            inside = np.bincount(rj, minlength=len(i)) % 2 == 1
+            wet[i[ri[near]]] = False
+            wet[i[inside]] = False
         info = rep["parts"][n]
         info["wet_cm2"] = round(float(A[wet].sum()) / 100, 1)
         if not wet.any():
@@ -371,7 +406,7 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
         v["bolts_by_joint"] = {q: by.count(q) for q in sorted(set(by))}
         grp = next((g for g in job.get("braced_groups", []) if re.search(groups[g], n)), None)
         if grp:
-            br = bracing(parts[n], v["force_n"], [parts[q] for q in mold_names if q != n])
+            br = bracing(parts[n], v["force_n"], [parts[q] for q in mold_names + [s for s in solid_parts if job.get("shims") and re.search(job["shims"], s)] if q != n])
             v["braced"] = {k: round(float(x), 3) for k, x in br.items()}
             if br["bearing_mpa"] * safety <= P["braced_bearing_mpa"]:
                 nb = 0
@@ -399,7 +434,10 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
     up = float(sum(force[n][2] for n in core if n in force)) if core and not hurt and not dry_core else None
     R = P["rods"]
     rep["holddown"] = {"core_uplift_n": None if up is None else round(up, 1), "design_load_n": None if up is None else round(safety * up, 1)}
-    if up is not None and up > 0:
+    tie = P.get("tie")
+    if up is not None and up > 0 and tie:
+        rep["holddown"].update(MG.tie_gate(up, P, solid_parts, bolts, force, moment, flag))
+    elif up is not None and up > 0:
         more, load = MG.holddown(up, P, solid_parts, flag)
         sigma_rod = safety * up / R["count"] / R["area_mm2"]
         W = P["washer"]
@@ -427,10 +465,10 @@ def analyse(job, log=lambda *a, **k: None, keep=None):
             flag("holddown_bridge", "bridge", f"bridge bending {bm['stress_mpa']:.1f} MPa over {Bm['fb_mpa']} MPa")
     # 2b. the preload: who carries it, is each of them in the FEA of the stack, and does any of them stand on air
     rods_in = [n for n in solid_parts if re.search(R["parts"], n)]
-    if rods_in and up is not None and up > 0:
+    if (rods_in or tie) and up is not None and up > 0:
         stack = {n: m for n, m in solid_parts.items() if n not in rods_in}
         sc = MG.contacts(stack)
-        rep["load_path"] = MG.load_path_gate(job, stack, sc, rods_in, flag, job.get("_hashes"))
+        rep["load_path"] = MG.load_path_gate(job, stack, sc, rods_in, flag, job.get("_hashes"), tie)
         rep["air_gaps"] = MG.air_gaps(job, stack, sc, flag, bolts, (rep["load_path"] or {}).get("in_fea", ()))
     # 3. shrink grip on the core, per piece (demold force along the pull)
     grip = {}

@@ -14,7 +14,8 @@ Stress   von Mises, per brick the worst of its four layers along each axis, so b
          largest mean over a brick and the bricks that share a face with it (one brick at a re-entrant corner has no mesh-independent stress).
 job:  "load_path": {"source": regex of the part the bridge pushes on, "sink": regex of the part the rods pull on, "bodies": {regex: {"E_MPa", "res", "nu"?, "allow_MPa"}},
       "push": [{"part": regex, "box": [[x0,y0,z0],[x1,y1,z1]], "force": [fx,fy,fz]}], "feet": {"part": regex, "boxes": [...], "k_n_mm": 1000},
-      "cases": {name: {"push": factor, "pour": true|false, "warp"?: [{"a", "b", "mm", "r_mm"}: a bowed face, mm of air on the z axis, none at r_mm]}}, "zoom"?: [{"parts": regex, "res": [0.6], "keep"?: regex}], "bolts_csv"?: schedule (columns x_mm y_mm z_mm use), "max_mm"?: largest settlement of the source,
+      "cases": {name: {"push": factor, "pour": true|false, "warp"?: [{"a", "b", "mm", "r_mm"}: a bowed face, mm of air on the z axis, none at r_mm],
+      "shut"?: [{"a", "b", "mm"}: bolts that draw a gap of mm shut and then carry]}}, "zoom"?: [{"parts": regex, "res": [0.6], "keep"?: regex}], "bolts_csv"?: schedule (columns x_mm y_mm z_mm use), "max_mm"?: largest settlement of the source,
       "spans": [{"part": regex, "why": text}]}        (spans: see mold_gates.air_gaps)"""
 import csv
 import json
@@ -188,6 +189,7 @@ class Springs:
             self.tied.append(tie)
             self.P.append(P), self.N.append(N)
         cat = lambda v: np.concatenate(v)
+        self.pull = np.zeros(len(self.k[0]) if len(self.k) == 1 else sum(map(len, self.k)))        # mm a tied point is drawn shut by its bolt: see "shut"
         self.raw = cat([c["gap"] for c in cons if c["a"] in B and c["b"] in B])
         self.k, self.gap, self.tied, self.P, self.N = map(cat, (self.k, self.gap, self.tied, self.P, self.N))
         ia, wa, ib, wb = map(cat, (ia, wa, ib, wb))
@@ -210,7 +212,7 @@ class Springs:
         D = np.stack([self.D[d] @ u for d in range(3)], 1)
         op = (D * self.N).sum(1)
         kt = np.where(self.tied, self.k, self.kt)
-        T = -kt[:, None] * (D - self.N * op[:, None]) - (np.where(self.tied | act, self.k * (op + np.where(self.tied, 0.0, self.gap)), 0.0))[:, None] * self.N
+        T = -kt[:, None] * (D - self.N * op[:, None]) - (np.where(self.tied | act, self.k * (op + np.where(self.tied, self.pull, self.gap)), 0.0))[:, None] * self.N
         pairs = {}
         for i, p in enumerate(self.pair):
             pairs.setdefault(p, []).append(i)
@@ -434,6 +436,13 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
                     for k in range(8):
                         np.add.at(f, i[:, k], sg * T * w[:, k:k + 1])
         f = f.ravel()
+        S.pull = np.zeros(len(S.k))
+        for w in q.get("shut", ()):                                 # bolts that draw a gap shut: the force is what it takes to close it, whatever the torque
+            k = np.array([bool((re.search(w["a"], a) and re.search(w["b"], b)) or (re.search(w["a"], b) and re.search(w["b"], a))) for a, b in S.pair]) & S.tied
+            if not k.any() and only is None:
+                raise ValueError(f"load_path.shut: no bolted point between {w['a']!r} and {w['b']!r}")
+            S.pull = np.where(k, float(w["mm"]), S.pull)
+        f = f - S.Bn.T @ (S.k * S.pull)
         known = {p: on for p, _, _, _, _, on in (given or {}).get(case, ())}        # the points are sampled the same way: start from the pattern of the whole stack
         if known:
             seen = {}
@@ -445,7 +454,7 @@ def solve(parts, lp, density, fill, log=lambda *a: None, faces=None, only=None, 
         for lap in range(int(lp.get("slide_laps", 8)) if mu > 0 else 1):
             if lap == 0 and mu > 0 and known:
                 S.slide(u, act, mu)
-            u, act = newton(K, S, f, u, act, R, lambda m: log(f"{case} {m}"), int(lp.get("max_rounds", 40)), bool(known) or lap > 0, np.abs(f[2::3]).sum())
+            u, act = newton(K, S, f, u, act, R, lambda m: log(f"{case} {m}"), int(lp.get("max_rounds", 40)), bool(known) or lap > 0, max(np.abs(f[2::3]).sum(), 100.0))
             change = S.slide(u, act, mu) if mu > 0 else 0.0
             log(f"{case} lap {lap}: {change:.0%} of the friction moved")
             if change < 0.05:
@@ -466,7 +475,7 @@ def _rows(B, S, u, act, cuts=None):
     rows, field = {}, {}
     cross = ndimage.generate_binary_structure(3, 1).astype(float)
     op = S.open(u)
-    N = np.where(S.tied, -(op - S.gap) * S.k, np.where(act, -op * S.k, 0.0))
+    N = np.where(S.tied, -(op - S.gap + S.pull) * S.k, np.where(act, -op * S.k, 0.0))
     for n, b in B.items():
         vm = b.stress(U)
         full = b.frac[tuple(b.el.T)]

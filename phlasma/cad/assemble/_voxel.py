@@ -67,6 +67,11 @@ def parse_pull(p):
     return v / np.linalg.norm(v)
 
 
+def cfg_of(name, spec_parts):
+    """the first entry of the job's "parts" that names a role for this part"""
+    return next((c for p, c in spec_parts.items() if re.search(p, name) and "role" in c), {})
+
+
 def role_of(name, spec_parts):
     for pat, cfg in spec_parts.items():
         if re.search(pat, name) and "role" in cfg:

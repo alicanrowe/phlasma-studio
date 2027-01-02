@@ -99,3 +99,24 @@ def test_a_wall_that_only_touches_carries_nothing_and_a_pressed_one_mu_times_the
     lp["push"] += [{"part": "^A1", "box": [[39.9, -20.1, 0], [40.1, 20.1, 80]], "force": [-1000.0, 0, 0]}, {"part": "^K1", "box": [[-20.1, -20.1, 0], [-19.9, 20.1, 80]], "force": [1000.0, 0, 0]}]
     r = S.solve(parts, lp, 2300.0, 0.0)
     assert 0.3 * push(r) * 0.2 < side(r) <= 0.2 * push(r) * 1.1, (side(r), push(r))
+
+
+def test_a_gap_drawn_shut_by_bolts_presses_with_the_stiffness_of_the_stack(tmp_path):
+    """a beam over two blocks with 0.5 mm of air above one of them: the bolt there pulls with what it takes to bend the beam down, whatever its torque"""
+    at = lambda s, *c: trimesh.creation.box(s, trimesh.transformations.translation_matrix(c))
+    L, b, t, d = 200.0, 30.0, 12.0, 0.5
+    parts = {"CAP_beam": at([L + 30, b, t], 0, 0, t / 2), "D1_air": at([30, b, 30], L / 2, 0, -15 - d), "D2_far": at([30, b, 30], -L / 2, 0, -15), "BASE_p": at([L + 30, b, 20], 0, 0, -40 - d / 2)}
+    parts["D2_far"] = at([30, b, 30 + d], -L / 2, 0, -15 - d / 2)
+    parts["BASE_p"] = at([L + 30, b, 20], 0, 0, -40 - d)
+    csvf = tmp_path / "b.csv"
+    rows = [(x, 0.0, z) for x, z in ((L / 2, 0.0), (-L / 2, 0.0), (L / 2, -30 - d), (-L / 2, -30 - d))]
+    csvf.write_text("x_mm,y_mm,z_mm,ax,ay,az,use\n" + "".join(f"{x},{y},{z},0,0,1,bolt\n" for x, y, z in rows))
+    lp = {"source": "^CAP", "bodies": {"": {"E_MPa": E, "res": 6.0}}, "push": [], "bolts_csv": str(csvf), "tie_mm": 14.0, "cases": {"tight": {"shut": [{"a": "^CAP", "b": "^D1", "mm": d}]}}, "mu": 0.0}
+    r = S.solve(parts, lp, 2300.0, 0.0)
+    v = r["cases"]["tight"]
+    assert 0.3 * d < v["CAP_beam"]["down_mm"] < 1.2 * d, v["CAP_beam"]                # the free end comes down by about the gap
+    half = {"tight": {"shut": [{"a": "^CAP", "b": "^D1", "mm": d / 2}]}}
+    w = S.solve(parts, {**lp, "cases": half}, 2300.0, 0.0)["cases"]["tight"]
+    assert 0.4 < w["CAP_beam"]["down_mm"] / v["CAP_beam"]["down_mm"] < 0.6
+    with pytest.raises(ValueError, match="no bolted point"):                          # a name that matches no bolt is not a pass
+        S.solve(parts, {**lp, "cases": {"tight": {"shut": [{"a": "^CAP", "b": "^Z", "mm": d}]}}}, 2300.0, 0.0)

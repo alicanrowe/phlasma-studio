@@ -4,12 +4,15 @@ Simulation only, nothing built.
   contacts         every pair of pieces whose faces look at each other within `near` mm: area, signed gap (ray along the normal), level.
   pair_gate        a pair touching over 20 cm2 needs a bolt (found in the geometry), a clamp, or a written reason in job "joints".
   clearance_gate   side faces (not stacking faces) need a real gap; nominal contact or overlap fails.
-  find_bolts       coaxial round holes in both flanges of a joint.
+  find_bolts       coaxial round holes in both flanges of a joint, also across a shim (job "shims").
   bolt_room        for each bolt and both ways round: straight entry, head, washers, nut, tail, and a wrench swing or a slim socket; then the
                    choice of head sides is solved so that no two fasteners overlap.
   joint_balance    the assembly is cut at every horizontal joint: net fluid force and tipping moment of everything above, carried by bolts that only
                    pull and flanges that only push (rigid flanges on springs, active set). Weight of the print is left out (safe side).
   holddown         rod yield, washer, bench member, cap bearing, preload, rod length measured between the outer plates, rod holes.
+  tie_gate         no rods: the cap is bolted to the shell (physics.tie). Then the uplift of the core goes through every horizontal joint of the shell (tied_forces), every piece is in the
+                   FEA of the stack, and the closed mold must stand on the bench by the weight of the pour alone.
+  torque_gate      the torque of the build sheet against slick and dry threads (physics.bolt_torque).
   load_path_gate   every piece that carries the rod preload from the cap down to the bench member must be in the FEA of the stack (mold_fea_stack.py), on the STL that is there now.
   air_gaps         a post, washer, rod plate or bolted flange that bears on a plate with air right under it: the plate is a beam, not a seat. Fails unless the span is declared
                    and the plate is in that FEA.
@@ -145,15 +148,15 @@ def find_bolts(parts, cons, bolt):
         seen = []
         for n, o, _ in planes(c):
             A = _loops(parts[c["a"]], n, o - n * 1.2, bolt["hole_mm"])
-            B = _loops(parts[c["b"]], n, o + n * 1.8, bolt["hole_mm"]) if A else []
+            B = _loops(parts[c["b"]], n, o + n * (1.8 + (float(np.median(c["gap"])) if "shims" in c else 0.0)), bolt["hole_mm"]) if A else []
             for p in A:
                 for q in B:
                     d = q - p
                     x = p + n * 1.2
-                    if np.linalg.norm(d - n * (d @ n)) < 1.0 and not any(np.linalg.norm(x - y) < 2 for y in seen):
+                    if np.linalg.norm(d - n * (d @ n)) < 1.0 and not any(np.linalg.norm((x - y) - n * ((x - y) @ n)) < 2 and abs((x - y) @ n) < 6 for y in seen):      # a bent seam splits into planes: one hole, once
                         seen.append(x)
                         A_ = _hole_axis(parts, c["a"], c["b"], x, n, bolt["hole_mm"][1] / 2)
-                        out.append({"pair": f"{code(c['a'])}/{code(c['b'])}", "a": c["a"], "b": c["b"], "at": x, "axis": A_})
+                        out.append({"pair": f"{code(c['a'])}/{code(c['b'])}", "a": c["a"], "b": c["b"], "at": x, "axis": A_, **({"shims": c["shims"]} if "shims" in c else {})})
     return out
 
 
@@ -569,6 +572,83 @@ def holddown(up, P, parts, flag):
     return out, top
 
 
+def tied_forces(core, force, moment, cap, cons, hull):
+    """the core hangs on the cap and the cap is bolted to the shell: what lifts the core goes through every joint of the shell. The side push on the core goes straight into the shell where the
+    two touch (the windows); how high up is not known, so a quarter, half and three quarters up that contact are taken, and the moment left about that height goes to the cap.
+    {name of the case: (force, moment)}, all of them have to hold. With no such contact the cap takes side push and moment too."""
+    z = np.zeros(3)
+    F = sum((np.asarray(force[n], float) for n in core if n in force), z)
+    M = sum((np.asarray(moment[n], float) for n in core if n in moment), z)
+    side = {}
+    for c in cons:
+        o = c["a"] if c["b"] in core else c["b"]
+        if (c["a"] in core) != (c["b"] in core) and o != cap and o in hull:
+            k = (c["gap"] < 0.6) & (np.abs(c["N"][:, 2]) < 0.5)
+            if k.any():
+                side.setdefault(o, []).append(c["P"][k])
+    if not side:
+        f, m = dict(force), dict(moment)
+        f[cap], m[cap] = np.asarray(f.get(cap, z), float) + F, np.asarray(m.get(cap, z), float) + M
+        return {"all on the cap": (f, m)}
+    out, H = {}, np.array([F[0], F[1], 0.0])
+    level = np.vstack([p for v in side.values() for p in v])[:, 2]
+    for q in (0.25, 0.5, 0.75):
+        f, m = dict(force), dict(moment)
+        at = np.array([0, 0, np.quantile(level, q)])
+        for o, v in side.items():
+            w = sum(map(len, v)) / len(level)
+            f[o] = np.asarray(f.get(o, z), float) + H * w
+            m[o] = np.asarray(m.get(o, z), float) + np.cross(at, H * w)
+        f[cap] = np.asarray(f.get(cap, z), float) + [0, 0, F[2]]
+        m[cap] = np.asarray(m.get(cap, z), float) + M - np.cross(at, H)
+        out[f"side push at z {at[2]:.0f}"] = (f, m)
+    return out
+
+
+def tie_gate(up, P, parts, bolts, force, moment, flag):
+    """hold-down without rods: P["tie"] = {"a": regex of the cap, "b": regex of the shell band it is bolted to, "loose"?: regex of pieces that lie on top and carry nothing}.
+    The bolts themselves are in joint_balance; here: is there a tie at all, and does the closed mold stay on the bench."""
+    T = P["tie"]
+    B = [b for b in bolts if (re.search(T["a"], b["a"]) and re.search(T["b"], b["b"])) or (re.search(T["a"], b["b"]) and re.search(T["b"], b["a"]))]
+    out = {"tie_bolts": len(B), "per_bolt_design_n": round(P["safety"] * up / len(B), 1) if B else None, "bolt_cap_n": P["thread_pullout_n"]}
+    if not B:
+        flag("holddown_tie", "cap", f"no bolt found between {T['a']!r} and {T['b']!r}: nothing holds the core down")
+    elif P["safety"] * up / len(B) > P["thread_pullout_n"]:
+        flag("holddown_tie", "cap", f"{P['safety'] * up / len(B):.0f} N on each of {len(B)} tie bolts at {P['safety']}x uplift, {P['thread_pullout_n']:.0f} N allowed")
+    F = sum((np.asarray(v, float) for v in force.values()), np.zeros(3))
+    lo = min((parts[n].bounds for n in force if n in parts), key=lambda b: b[0][2])
+    M = sum((np.asarray(v, float) for v in moment.values()), np.zeros(3)) - np.cross([0, 0, lo[0][2]], F)
+    arm = math.hypot(M[0], M[1]) / max(-F[2], 1e-9)
+    half = float(min(np.abs(lo[:, :2]).min(0)))
+    out.update(net_down_n=round(float(-F[2]), 1), net_side_n=round(float(np.hypot(F[0], F[1])), 1), stands_mm_from_centre=round(arm, 1), foot_half_width_mm=round(half, 1))
+    if F[2] >= 0:
+        flag("holddown_float", "mold", f"the pour lifts the closed mold off the bench: {F[2]:.0f} N up")
+    elif arm > half / P["safety"]:
+        flag("holddown_float", "mold", f"the pour stands the mold {arm:.0f} mm off its centre, foot {half:.0f} mm: it can tip")
+    return out
+
+
+def torque_gate(P, rows, bolts, bolt, flag):
+    """physics.bolt_torque = {"nm", "k": [slick, dry] nut factors, "allow_mpa"}: the torque the build sheet asks for. With the driest thread the clamp is still more than the pour pulls
+    on any bolt (the joint stays shut); with the slickest one neither the washer nor a bare nut presses more than allow_mpa into the plastic."""
+    T = P.get("bolt_torque")
+    if not T:
+        return None
+    lo, hi = (T["nm"] * 1000 / (k * bolt["d_mm"]) for k in (max(T["k"]), min(T["k"])))
+    h = math.pi / 4 * 7.1 ** 2
+    seats = {"washer": math.pi / 4 * bolt["washer_od_mm"] ** 2 - h}
+    if any(b.get("nut") == "pocket" for b in bolts):
+        seats["bare nut"] = math.sqrt(3) / 2 * bolt["af_mm"] ** 2 - h
+    worst = max((r["worst_bolt_n"] or 0.0 for r in rows if not r.get("locked")), default=0.0)
+    out = {"clamp_n": [round(lo), round(hi)], "worst_pull_n": round(worst), "seat_mpa": {k: round(hi / a, 2) for k, a in seats.items()}, "allow_mpa": T["allow_mpa"]}
+    if lo < worst:
+        flag("bolt_torque", "bolts", f"{T['nm']} N m clamps {lo:.0f} N on a dry thread, the pour pulls {worst:.0f} N: the joint opens")
+    for k, a in seats.items():
+        if hi / a > T["allow_mpa"]:
+            flag("bolt_torque", "bolts", f"{T['nm']} N m clamps {hi:.0f} N on a slick thread: {hi / a:.1f} MPa under the {k}, {T['allow_mpa']} allowed")
+    return out
+
+
 # ------------------------------------------------------------------ load path of the preload
 SEAT_REACH = 10.0              # MY CHOICE, mm: a seat counts as supported when something holds the underside of the plate within this distance
 PLATE_MAX = 40.0               # MY CHOICE, mm from the seat down to the underside: thicker than this is a block, and its bending is for the FEA alone
@@ -611,17 +691,19 @@ def load_path(cons, source, sink):
     return down & up
 
 
-def load_path_gate(job, parts, cons, rods, flag, hashes=None):
-    """rods: names of the rods in the model. report: what mold_fea wrote for job "load_path"."""
+def load_path_gate(job, parts, cons, rods, flag, hashes=None, tie=None):
+    """rods: names of the rods in the model. report: what mold_fea wrote for job "load_path". tie: the cap is bolted to the shell, no rods: then every closed piece of the mold carries
+    its share of the lift and has to be in that FEA."""
     import json
     import os
     lp = job.get("load_path")
-    if not rods:
+    if not rods and not tie:
         return None
     if not lp:
         flag("fea_missing_part", "rods", "the rods clamp a stack of pieces and no FEA of that stack is named (job load_path): cap, core, base and bench are unproven under the preload")
         return None
-    path = load_path(cons, lp["source"], lp["sink"])
+    loose = tie.get("loose", "^$") if tie else None
+    path = {n for c in cons for n in (c["a"], c["b"]) if not re.search(loose, n)} if tie else load_path(cons, lp["source"], lp["sink"])
     out = {"pieces": sorted(code(n) for n in path)}
     if not path:
         flag("fea_missing_part", "load path", f"no chain of touching pieces runs from {lp['source']!r} down to {lp['sink']!r}: the preload has nothing to go through")
@@ -737,10 +819,17 @@ def air_gaps(job, parts, cons, flag, bolts=(), in_fea=()):
                      + (": a declared span must also be in the FEA of the stack" if why else ""), at_mm=row["at_mm"])
             rows.append(row)
     for b in bolts:                                                          # a bolt over a hollow: the flanges do not touch around it, tightening bends them together
-        c = next(c for c in cons if {c["a"], c["b"]} == {b["a"], b["b"]})
-        d = c["P"] - b["at"]
-        t = d @ b["axis"]
-        a = float(((np.linalg.norm(d - np.outer(t, b["axis"]), axis=1) < 10) & (np.abs(t) < 3)).sum() * c["dA"])
+        q = [c for c in cons if {c["a"], c["b"]} == {b["a"], b["b"]} and not b.get("shims")]
+        if b.get("shims"):                                                   # across a shim: the smaller of what its two sides carry
+            q = [[c for c in cons if {c["a"], c["b"]} == {b[k], s}] for k in ("a", "b") for s in b["shims"]]
+        a = []
+        for c in (sum(q[:len(b["shims"])], []), sum(q[len(b["shims"]):], [])) if b.get("shims") else (q,):
+            a.append(0.0)
+            for x in c:
+                d = x["P"] - b["at"]
+                t = d @ b["axis"]
+                a[-1] += float(((np.linalg.norm(d - np.outer(t, b["axis"]), axis=1) < 10) & (np.abs(t) < 3) & (x["gap"] < 0.6)).sum() * x["dA"])
+        a = min(a)
         if a < 50:
             flag("air_gap", b["pair"], f"bolt at {np.round(b['at'], 1).tolist()}: the flanges touch over {a:.0f} mm2 within 10 mm of it, the rest is air", at_mm=np.round(b["at"], 1).tolist())
             rows.append({"bolt": b["pair"], "touch_mm2": round(a)})
@@ -821,11 +910,31 @@ def release_gate(core, cons, pulls, grip, ring_z, res, wall, mu, hoop, job, hole
 
 
 # ------------------------------------------------------------------ all of it
+def through_shims(parts, names, shims, near=0.3, thick=4.0):
+    """contacts of pieces that do not touch but clamp a shim between them: the two faces as seen across it, with the shim's names in "shims". A shim counts when both pieces lie on it."""
+    S = [n for n in parts if re.search(shims, n)]
+    by = lambda s, n: np.all(parts[s].bounds[0] < parts[n].bounds[1] + 1) and np.all(parts[n].bounds[0] < parts[s].bounds[1] + 1)
+    hold = {s: {n for n in names if by(s, n) and sum(c["area_cm2"] for c in contacts({s: parts[s], n: parts[n]}, near)) > 0.5} for s in S}
+    out = []
+    for a, b in itertools.combinations(names, 2):
+        via = [s for s in S if a in hold[s] and b in hold[s]]
+        for c in contacts({a: parts[a], b: parts[b]}, thick) if via else ():
+            out.append({**c, "shims": via})
+    return out
+
+
 def joint_gates(job, parts, names, core, force, moment, P, flag, cast_at=None):
-    """contacts, clearance, pairs, bolts and the vertical balance. names: closed mold parts; returns (report, contacts, bolts)."""
+    """contacts, clearance, pairs, bolts and the vertical balance. names: closed mold parts; returns (report, contacts, bolts).
+    job "shims": regex of loose shims (role hardware) that hold seams open for the pour: a bolt may go through such a seam, and every shim has to lie between two pieces."""
     bolt = {**BOLT, **{k: v for k, v in job.get("bolt", {}).items()}}
     M = {n: parts[n] for n in names}
     cons = contacts(M)
+    shimmed = through_shims(parts, names, job["shims"]) if job.get("shims") else []
+    idle = [code(n) for n in parts if job.get("shims") and re.search(job["shims"], n) and not any(n in c["shims"] for c in shimmed)]
+    if idle:
+        flag("unfastened_pair", idle[0], f"{len(idle)} shims do not lie between two pieces: {', '.join(idle[:6])}")
+    far = {frozenset((c["a"], c["b"])) for c in shimmed}
+    cons = [c for c in cons if frozenset((c["a"], c["b"])) not in far] + shimmed
     bolts = find_bolts(M, cons, bolt)
     bolt_room({n: m for n, m in parts.items()}, bolts, bolt, job.get("bolt_rules", ()), cast_at)
     for b in bolts:
@@ -840,7 +949,7 @@ def joint_gates(job, parts, names, core, force, moment, P, flag, cast_at=None):
         bolted[b["pair"]] = bolted.get(b["pair"], 0) + 1
     for c in cons:
         ab = f"{code(c['a'])}/{code(c['b'])}"
-        row = {"pair": ab, "area_cm2": round(c["area_cm2"], 1), "bolts": bolted.get(ab, 0)}
+        row = {"pair": ab, "area_cm2": round(c["area_cm2"], 1), "bolts": bolted.get(ab, 0), **({"shims": [code(s) for s in c["shims"]]} if "shims" in c else {})}
         side = np.abs(c["N"][:, 2]) < 0.9
         if side.sum() * c["dA"] > 100:
             row["side_gap_mm"] = round(float(np.median(c["gap"][side])), 3)
@@ -857,7 +966,14 @@ def joint_gates(job, parts, names, core, force, moment, P, flag, cast_at=None):
                 flag("unfastened_pair", ab, f"touch over {c['area_cm2']:.0f} cm2 with no bolt, clamp or written reason")
         pairs.append(row)
     clamps = [(s["a"], s["b"], float(s["force_n"]), int(s.get("count", 1))) for s in say if s.get("how") == "clamp" and s.get("force_n")]
-    rows = joint_balance([n for n in names if n not in core], cons, bolts, force, moment, clamps)
+    hull = [n for n in names if n not in core]
+    tie = P.get("tie")
+    cap_ = next((n for n in hull if tie and re.search(tie["a"], n)), None)
+    if cap_ and core:
+        rows = [{**r, "case": k} for k, (f, m) in tied_forces(core, force, moment, cap_, cons, hull).items() for r in joint_balance(hull, cons, bolts, f, m, clamps)]
+        rows += [{**r, "case": "shell alone"} for r in joint_balance(hull, cons, bolts, force, moment, clamps)]
+    else:
+        rows = joint_balance(hull, cons, bolts, force, moment, clamps)
     S, cap = P["safety"], P["thread_pullout_n"]
     for r in rows:
         if r.get("locked"):
@@ -870,7 +986,8 @@ def joint_gates(job, parts, names, core, force, moment, P, flag, cast_at=None):
             flag("joint_lift", w, f"worst bolt {r['worst_bolt_n']:.0f} N x{S} over {cap:.0f} N (lift {r['lift_n']:.0f} N, tipping {r['tip_nm']:.0f} N m, {r['bolts']} bolts)")
         if r["clamp_over"]:
             flag("joint_lift", w, f"clamps loaded to {max(r['clamp_over'])} N, over their rating")
-    rep = {"pairs": pairs, "joints": rows, "declared": [{**s, "pairs_covered": u} for s, u in zip(say, used)],
+    torque = torque_gate(P, rows, bolts, bolt, flag)
+    rep = {"pairs": pairs, "joints": rows, "torque": torque, "declared": [{**s, "pairs_covered": u} for s, u in zip(say, used)],
            "bolts": [{k: (np.round(v, 1).tolist() if isinstance(v, np.ndarray) else v) for k, v in b.items() if k not in ("ways", "a", "b")} for b in bolts],
            "hardware": {"bolts": len(bolts), "nuts": len(bolts), "lock_washers": len(bolts), "flat_washers": sum(b["head_washers"] + (b.get("nut") != "pocket") for b in bolts)}}
     return rep, cons, bolts

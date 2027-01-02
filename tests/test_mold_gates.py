@@ -511,3 +511,73 @@ def test_a_bolt_over_a_hollow_fails():
         cons = MG.contacts(P)
         MG.air_gaps({}, P, cons, f, [{"pair": "A1/B1", "a": "A1", "b": "B1", "at": np.array([30.0, 30.0, 8.0]), "axis": np.array([0, 0, 1.0])}])
         assert f.kinds() == ({"air_gap"} if hollow else set())
+
+
+# ---------------------------------------------------------------- the cap bolted to the shell
+def _tied(tie_bolts=H4, seam_bolts=H4, up=800.0, down=-1000.0):
+    """a core that is lifted, a cap on it, two shell rings below each other"""
+    ring = lambda z0, z1, h: box(-60, 60, -60, 60, z0, z1, h)
+    P = {"K1_core": box(-20, 20, -20, 20, -40, -0.1), "A1_low": ring(0, 8, seam_bolts), "D1_top": ring(8, 16, list(seam_bolts) + [(x * 0.6, y * 0.6) for x, y in tie_bolts]),
+         "CAP_lid": box(-30, 30, -30, 30, 16, 24, [(x * 0.6, y * 0.6) for x, y in tie_bolts])}
+    F = {"K1_core": np.array([0, 0, up]), "A1_low": np.array([0, 0, down])}
+    return P, F, {k: np.zeros(3) for k in F}
+
+
+def _tie_run(P, F, M):
+    f = Flags()
+    phys = {**MC.DEFAULTS, "tie": {"a": "^CAP", "b": "^D"}}
+    rep, cons, bolts = MG.joint_gates({"bolt": LONG}, P, list(P), {"K1_core"}, F, M, phys, f)
+    return f, rep, MG.tie_gate(F["K1_core"][2], phys, P, bolts, F, M, f)
+
+
+def test_the_lift_of_the_core_goes_through_every_joint_below_the_cap():
+    f, rep, t = _tie_run(*_tied())
+    assert not f.kinds() & {"holddown_tie", "holddown_float", "joint_lift"}, f
+    assert t["tie_bolts"] == 4 and t["net_down_n"] == 200
+    worst = {r["z"]: r["worst_bolt_n"] for r in rep["joints"] if r["case"] == "all on the cap"}
+    assert abs(worst[8.0] - 200) < 3 and abs(worst[16.0] - 200) < 3                  # 800 N of lift on four bolts at both levels
+    assert "joint_lift" in _tie_run(*_tied(seam_bolts=H4[:2]))[0].kinds()           # a joint far from the cap that lacks bolts
+    assert "holddown_tie" in _tie_run(*_tied(tie_bolts=[]))[0].kinds()              # a cap that only lies there
+    assert "holddown_tie" in _tie_run(*_tied(up=990.0))[0].kinds()                  # 2 x 990 / 4 = 495 N a bolt, 450 allowed
+    assert "holddown_float" in _tie_run(*_tied(down=-700.0))[0].kinds()             # more lift than weight: the whole mold goes up
+
+
+def test_torque_holds_on_a_dry_thread_and_does_not_crush_on_a_slick_one():
+    rows, bolts = [{"worst_bolt_n": 225.0}], [{"nut": "pocket"}]
+    run = lambda nm: (lambda f: (MG.torque_gate({"bolt_torque": {"nm": nm, "k": [0.15, 0.25], "allow_mpa": 10.0}}, rows, bolts, MG.BOLT, f), f))(Flags())
+    r, f = run(0.6)
+    assert not f and r["clamp_n"] == [378, 630] and 9 < r["seat_mpa"]["bare nut"] < 10
+    assert "crush" not in str(run(1.0)[1]) and run(1.0)[1].kinds() == {"bolt_torque"}   # 1,050 N on a bare nut
+    assert run(0.3)[1].kinds() == {"bolt_torque"}                                       # 189 N on a dry thread: less than the pour pulls
+
+
+def _shimmed(shim):
+    P = {"KA_low": box(-40, 40, -30, 30, 0, 8, [(0, 0)]), "KB_top": box(-40, 40, -30, 30, 10, 18, [(0, 0)]), "SH-KA-KB_shim": shim}
+    f = Flags()
+    rep, cons, bolts = MG.joint_gates({"bolt": LONG, "shims": "^SH"}, P, ["KA_low", "KB_top"], set(), {}, {}, MC.DEFAULTS, f)
+    return f, rep, bolts, MG.air_gaps({}, P, MG.contacts(P), f, bolts)
+
+
+def test_a_bolt_through_an_open_seam_counts_when_a_shim_lies_in_it():
+    slot = mf.Manifold.cube([40, 40, 2]).translate([-20, -20, 8]) - mf.Manifold.cylinder(20, 3.8, 3.8, 48).translate([0, 0, 0]) - mf.Manifold.cube([7.6, 40, 9]).translate([-3.8, 0, 5])
+    o = slot.to_mesh()
+    f, rep, bolts, air = _shimmed(trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts)))
+    assert not f, f
+    assert [b["pair"] for b in bolts] == ["KA/KB"] and rep["pairs"][0]["shims"] == ["SH-KA-KB"] and not air
+    assert abs(bolts[0]["ways"][0][2]["grip_mm"] - 18.0) < 0.2
+
+
+def test_a_shim_beside_its_bolt_or_outside_its_seam_is_flagged():
+    f, _, bolts, _ = _shimmed(box(15, 38, -20, 20, 8, 10))
+    assert bolts and "air_gap" in f.kinds()                                     # the flanges bend together at the bolt
+    f, _, bolts, _ = _shimmed(box(45, 70, -20, 20, 8, 10))
+    assert not bolts and "unfastened_pair" in f.kinds()                         # on the floor beside the mold
+
+
+def test_a_bent_seam_that_splits_into_two_planes_gives_one_bolt_per_hole():
+    """two faces 2.3 mm apart in height, one hole: the same bolt seen twice"""
+    P = {"KA_low": box(-40, 40, -30, 30, 0, 8, [(0, 0)]), "KB_top": box(-40, 40, -30, 30, 10, 18, [(0, 0)])}
+    c = [{**c, "shims": ["x"]} for c in MG.contacts(P, 4.0)]
+    k = len(c[0]["P"]) // 2
+    c[0]["P"][:k, 2] += 1.5
+    assert len(MG.find_bolts(P, c, {**MG.BOLT, **LONG})) == 1
