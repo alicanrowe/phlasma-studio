@@ -2,6 +2,7 @@
 copy shop's wide printer (A0, or 36 x 48 in). On paper a piece may be turned any way: the grain is on the arrow, not on the sheet. No words run across a join.
 
 Lengths in mm. ISO 216: A4 is 210 x 297, A0 841 x 1189. ANSI/ASME Y14.1: letter is 8.5 x 11 in; 36 x 48 in is architectural size E."""
+import re
 import zlib
 
 import numpy as np
@@ -183,10 +184,11 @@ def _poly(P, close=False):
 
 def _text(x, y, h, w, turn=None):
     """words starting at a place, or centred on it at an angle"""
+    font = "B" if isinstance(w, BP.Name) else "R"
     if turn is None:
-        return f"BT /F1 {h * 1.35:.2f} Tf {x:.2f} {y:.2f} Td ({_esc(w)}) Tj ET"
+        return f"BT /{font} {h * 1.35:.2f} Tf {x:.2f} {y:.2f} Td ({_esc(w)}) Tj ET"
     c, n, half = np.cos(np.radians(turn)), np.sin(np.radians(turn)), BP.wide(w, h) / 2
-    return f"BT /F1 {h * 1.35:.2f} Tf {c:.4f} {n:.4f} {-n:.4f} {c:.4f} {x - half * c + h / 2 * n:.2f} {y - half * n - h / 2 * c:.2f} Tm ({_esc(w)}) Tj ET"
+    return f"BT /{font} {h * 1.35:.2f} Tf {c:.4f} {n:.4f} {-n:.4f} {c:.4f} {x - half * c + h / 2 * n:.2f} {y - half * n - h / 2 * c:.2f} Tm ({_esc(w)}) Tj ET"
 
 
 def _box(at, w, h, turn):
@@ -253,11 +255,12 @@ def words(lines, head, was, edge, windows):
 
 def _save(path, pages):
     """pages = [(width, height, [drawing operators in mm])]"""
-    objs, kids = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"], []
+    from ..cad.sheet import pdf_type
+    objs, kids = [b"<< /Type /Catalog /Pages 2 0 R >>", None, *pdf_type(3)], []
     for w, h, s in pages:
         z = zlib.compress((f"{PT:.6f} 0 0 {PT:.6f} 0 0 cm\n" + "\n".join(s)).encode("latin-1"))
         objs.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(z) + z + b"\nendstream")
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w * PT:.2f} {h * PT:.2f}] /Resources << /Font << /F1 3 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w * PT:.2f} {h * PT:.2f}] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
         kids.append(f"{len(objs)} 0 R")
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()
     out, at = bytearray(b"%PDF-1.4\n"), []
@@ -272,8 +275,29 @@ def _save(path, pages):
 
 def _square(x, y, unit):
     """a square to measure, its top left corner at a place"""
-    a, say = (101.6, "4 x 4 in") if unit == "in" else (100.0, "100 x 100 mm")
+    a, say = (101.6, "4 \u00d7 4 in") if unit == "in" else (100.0, "100 \u00d7 100 mm")
     return [STYLE["CUT"], _poly([[x, y - a], [x + a, y - a], [x + a, y], [x, y]], True), _text(x + a / 2, y - a / 2, 4, say, 0.0)], a
+
+
+def _labels(tiles, tile, cuts, k, to):
+    """the sheets' names on the cover's small map, each in the clearest place of its own sheet: off every cutting line and every sheet's edge -> [(name, middle, height)]"""
+    from shapely import STRtree, points
+    from shapely.geometry import LineString, box
+    edges = [box(x, y, x + tile[0], y + tile[1]).exterior for _, _, x, y in tiles]
+    tree = STRtree([*edges, *(LineString(np.vstack([P, P[:1]])) for P in cuts)])
+    out = []
+    for r, c, x, y in tiles:
+        name = f"{chr(65 + r)}{c + 1}"
+        g = np.stack(np.meshgrid(np.linspace(x, x + tile[0], 41)[1:-1], np.linspace(y, y + tile[1], 55)[1:-1]), -1).reshape(-1, 2)
+        gap = tree.query_nearest(points(g), return_distance=True, all_matches=False)[1] * k          # mm on the cover
+        for h in (2.2, 1.8, 1.5, 1.2):          # a sheet full of lines gets smaller type
+            ok = gap > np.hypot(BP.wide(name, h), h) / 2 + 0.4
+            if ok.any():
+                break
+        mid = np.array([x + tile[0] / 2, y + tile[1] / 2])
+        at = g[np.argmin(np.where(ok, np.linalg.norm(g - mid, axis=1), np.inf))] if ok.any() else g[np.argmax(gap)]
+        out.append((name, at * k + to, h))
+    return out
 
 
 def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
@@ -288,15 +312,15 @@ def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
     pages, mx, top = [], 15.0, ph - 21.0
     # cover: how to check the scale, which sheet goes where, the sewing order
     square, side = _square(mx, top - 18, unit)
-    s = [_text(mx, top, 4.6, title), _text(mx, top - 7, 3.0, "Print every sheet at 100 %, never fit to page."), _text(mx, top - 12, 3.0, f"Measure this square first: it must be exactly {'4 in' if unit == 'in' else '100 mm'} on each side."), *square]
+    s = [_text(mx, top, 4.6, BP.Name(title)), _text(mx, top - 7, 3.0, "Print every sheet at 100 %, never fit to page."), _text(mx, top - 12, 3.0, f"Measure this square first: it must be exactly {'4 in' if unit == 'in' else '100 mm'} on each side."), *square]
     ox, oy = mx + side + 8, top - 18
     k = min((pw - mx - ox) / (hi[0] - lo[0]), 95.0 / (hi[1] - lo[1]))
     to = np.array([ox - lo[0] * k, oy - hi[1] * k])
     s += ["0.15 w [] 0 d 0.5 G"] + [_poly(np.array([[x, y], [x + tile[0], y], [x + tile[0], y + tile[1]], [x, y + tile[1]]]) * k + to, True) for _, _, x, y in tiles]
     s += [STYLE["CUT"]] + [_poly(L[0][1] * k + to, True) for L, *_ in laid]
-    s += [_text(x * k + to[0] + 20 * k, y * k + to[1] + 20 * k, 2.2, f"{chr(65 + r)}{c + 1}") for r, c, x, y in tiles]
+    s += [_text(*at, h, w, 0.0) for w, at, h in _labels(tiles, tile, [L[0][1] for L, *_ in laid], k, to)]
     y = top - 128.0
-    s.append(_text(mx, y, 4.2, "Order of work"))
+    s.append(_text(mx, y, 4.2, BP.Name("Order of work")))
     for i, t in enumerate(todo):
         row, rows = "", []
         for w in f"{i + 1}. {t}".split():
@@ -309,7 +333,7 @@ def write_pdf(path, drawn, title, todo, key=(), unit="cm"):
         y -= 1.2
     if key:
         y -= 8
-        s.append(_text(mx, y, 4.2, "Edges with the same letter are sewn together"))
+        s.append(_text(mx, y, 4.2, BP.Name("Edges with the same letter are sewn together")))
         for i, (tag, a, b, mm) in enumerate(key):
             s.append(_text(mx + 92 * (i % 2), y - 6 - 5.2 * (i // 2), 2.7, f"{tag}   {a} to {b}, {BP.cm(mm, unit)}"))
     pages.append((pw, ph, s))
@@ -355,12 +379,12 @@ def write_large(path, drawn, title, unit="cm"):
     x0, y0 = turn([[0, 0], [124, 124]], a).min(0) + [x, y]
     square, side = _square(x0 + 2, y0 + 104, unit)
     row, rows = "", []
-    for w in title.split():
-        if BP.wide(f"{row} {w}", 4) > 106:
+    for w in re.sub(r"(?<=\d) (?=(?:mm|cm|in)\b)", "\u00a0", title).split(" "):          # a number keeps its unit
+        if BP.wide(BP.Name(f"{row} {w}".replace("\u00a0", " ")), 4) > 106:
             rows.append(row), (row := "")
         row = f"{row} {w}".strip()
     rows.append(row)
-    pages[n][2].extend([*square, *(_text(x0 + 2, y0 + 108 + 7 * (len(rows) - 1 - i), 4, t) for i, t in enumerate(rows))])
+    pages[n][2].extend([*square, *(_text(x0 + 2, y0 + 108 + 7 * (len(rows) - 1 - i), 4, BP.Name(t.replace("\u00a0", " "))) for i, t in enumerate(rows))])
     _save(path, pages)
     usual = all(w <= paper["roll"][0] and h <= paper["roll"][1] for w, h in sheets)
     return {"paper": paper["large"] if usual else f"a roll {BP.cm(sheets[0][0], unit)} wide", "sheets": len(pages)}

@@ -101,14 +101,41 @@ def test_the_copy_shop_sheets_hold_whole_pieces_apart(verb, job):
 
 
 def test_type_is_as_wide_as_the_font_says():
-    """the widths of Helvetica as matplotlib ships them (Adobe Core 14 AFM)"""
+    """measured in the two font files that go into the PDF"""
     import os
-    matplotlib = pytest.importorskip("matplotlib")
+    ttf = pytest.importorskip("fontTools.ttLib")
 
+    from phlasma.cad import sheet as S
     from phlasma.garment import block_pattern as BP
-    afm = open(os.path.join(matplotlib.get_data_path(), "fonts", "pdfcorefonts", "Helvetica.afm")).read()
-    w = {int(m[1]): int(m[2]) for m in re.finditer(r"^C (\d+) ; WX (\d+)", afm, re.M)}
-    assert all(w[c] == BP.AFM[c - 32] for c in range(32, 127) if c not in (39, 96))          # those two are other characters in the font's own order
+    for key, kind in (("R", str), ("B", BP.Name)):
+        f = ttf.TTFont(os.path.join(S.FONTS, S.TTF[key]))
+        cmap, adv, em = f.getBestCmap(), f["hmtx"], f["head"].unitsPerEm
+        for t in ("Front left", "Cut 2 in leather, grain along the arrow", "100 \u00d7 100 mm"):
+            assert BP.wide(kind(t), 5.0) == pytest.approx(sum(adv[cmap[ord(c)]][0] for c in t) / em * 1.35 * 5.0, rel=0.005)
+
+
+@pytest.mark.parametrize("unit", ["cm", "in"])
+@pytest.mark.parametrize("verb,job", [("vest", {"chest_mm": 1000}), ("skirt", {"waist_mm": 760})])
+def test_the_pattern_is_in_our_type_and_no_sheets_name_lies_on_a_line(tmp_path, verb, job, unit):
+    from shapely.geometry import LineString, Polygon, box
+
+    from phlasma.garment import block_print as PR
+    BP, *_, drawn, _ = _pattern(verb, job)
+    PR.write_pdf(tmp_path / "a.pdf", drawn, "Title", ["One"], unit=unit)
+    PR.write_large(tmp_path / "b.pdf", drawn, "Title", unit)
+    for f in ("a.pdf", "b.pdf"):
+        raw = (tmp_path / f).read_bytes()
+        assert b"DMSans" in raw and b"SpaceGrotesk" in raw and raw.count(b"/FontFile2") == 2 and b"Helvetica" not in raw
+    tile = PR.PAPER[unit]["tile"]
+    place, tiles = PR.nest([Polygon(L[0][1]) for L, _, _ in drawn], tile)
+    cuts = [PR.turn(L[0][1], a) + [x, y] for (L, _, _), (a, x, y) in zip(drawn, place)]
+    k = 0.055
+    got = PR._labels(tiles, tile, cuts, k, np.zeros(2))
+    assert [g[0] for g in got] == [f"{chr(65 + r)}{c + 1}" for r, c, *_ in tiles]
+    lines = [LineString(np.vstack([P, P[:1]]) * k) for P in cuts]
+    for w, at, h in got:
+        half = BP.wide(w, h) / 2
+        assert not any(box(at[0] - half, at[1] - h / 2, at[0] + half, at[1] + h / 2).intersects(q) for q in lines), w
 
 
 def test_a_pattern_in_inches_says_inches(tmp_path):

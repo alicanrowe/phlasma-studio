@@ -1795,6 +1795,11 @@ def _ttf(k):
         return f.read()
 
 
+def font_css():
+    """the two typefaces as rules for an SVG's own style"""
+    return "".join(f'@font-face{{font-family:"{n}";font-weight:{w};src:url(data:font/ttf;base64,{base64.b64encode(_ttf(q)).decode()})}}' for q, n, w in (("R", "DM Sans", 400), ("B", "Space Grotesk", 600)))
+
+
 def _esc(t):
     return str(t).replace("&", "&amp;").replace("<", "&lt;")
 
@@ -1802,9 +1807,8 @@ def _esc(t):
 def svg(pg, title, desc=""):
     grey = lambda g: "#%02x%02x%02x" % ((round(255 * g),) * 3)
     css = "".join(f".{k if k != 'F' else 'ff'}{{stroke:{grey(g)};stroke-width:{w};fill:none{';stroke-dasharray:' + ' '.join(map(str, d)) if d else ''}}}" for k, (w, d, g) in PEN.items())
-    faces = "".join(f'@font-face{{font-family:"{n}";font-weight:{w};src:url(data:font/ttf;base64,{base64.b64encode(_ttf(q)).decode()})}}' for q, n, w in (("R", "DM Sans", 400), ("B", "Space Grotesk", 600)))
     L = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{pg.w:g}mm" height="{pg.h:g}mm" viewBox="0 0 {pg.w:g} {pg.h:g}" role="img"><title>{_esc(title)}</title><desc>{_esc(desc)}</desc>',
-         f"<style>{css}{faces}.v,.t{{stroke-linejoin:round;stroke-linecap:round}}text{{font-family:{FONT};fill:#000}}text[font-weight]{{font-family:{NAMED}}}</style>", f'<rect width="{pg.w:g}" height="{pg.h:g}" fill="#fff"/>']
+         f"<style>{css}{font_css()}.v,.t{{stroke-linejoin:round;stroke-linecap:round}}text{{font-family:{FONT};fill:#000}}text[font-weight]{{font-family:{NAMED}}}</style>", f'<rect width="{pg.w:g}" height="{pg.h:g}" fill="#fff"/>']
     for o in pg.ops:
         if o[0] == "line":
             L.append(f'<polyline class="{o[1] if o[1] != "F" else "ff"}" points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in o[2]) + '"/>')
@@ -1818,6 +1822,24 @@ def svg(pg, title, desc=""):
             _, x, y, s, h, anchor, turn, bold, g, tag = o
             L.append(f'<text x="{x:.2f}" y="{y:.2f}" font-size="{h:g}"' + (f' text-anchor="{anchor}"' if anchor != "start" else "") + (f' transform="rotate(-90 {x:.2f} {y:.2f})"' if turn else "") + (' font-weight="600"' if bold else "") + (f' style="fill:{grey(g)}"' if g else "") + f' textLength="{width(s, h, bold):.2f}" lengthAdjust="spacingAndGlyphs"' + "".join(f' data-{k}="{_esc(v)}"' for k, v in tag.items()) + f">{_esc(s)}</text>")
     return "\n".join(L + ["</svg>"])
+
+
+def pdf_type(n):
+    """the two typefaces as six PDF objects numbered from n: text is font n, names are font n + 1"""
+    def font(key, name, desc):
+        w = WIDTH[key]
+        of = [w.get(bytes([c]).decode("cp1252", "replace"), w["_missing"]) for c in range(32, 256)]
+        return f"<</Type/Font/Subtype/TrueType/BaseFont/{name}/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{' '.join(map(str, of))}]/FontDescriptor {desc} 0 R>>".encode()
+
+    def about(name, box_, up, down, file, weight):
+        return f"<</Type/FontDescriptor/FontName/{name}/Flags 32/FontBBox[{box_}]/ItalicAngle 0/Ascent {up}/Descent {down}/CapHeight 700/StemV {weight}/FontFile2 {file} 0 R>>".encode()
+
+    def program(k):
+        raw = _ttf(k)
+        z = zlib.compress(raw)
+        return f"<</Length {len(z)}/Length1 {len(raw)}/Filter/FlateDecode>>stream\n".encode() + z + b"\nendstream"
+    one, two = "PHLSMA+DMSans-Regular", "PHLSMB+SpaceGrotesk-SemiBold"
+    return [font("R", one, n + 2), font("B", two, n + 3), about(one, "-27 -260 1057 992", 992, -310, n + 4, 80), about(two, "-59 -292 952 984", 984, -292, n + 5, 110), program("R"), program("B")]
 
 
 def pdf(pg, title):
@@ -1854,29 +1876,15 @@ def pdf(pg, title):
     body = zlib.compress("\n".join(C).encode("cp1252"))
     hexed = "<" + ("\ufeff" + title).encode("utf-16-be").hex() + ">"
 
-    def font(key, name, desc):
-        w = WIDTH[key]
-        of = [w.get(bytes([c]).decode("cp1252", "replace"), w["_missing"]) for c in range(32, 256)]
-        return f"<</Type/Font/Subtype/TrueType/BaseFont/{name}/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/Widths[{' '.join(map(str, of))}]/FontDescriptor {desc} 0 R>>".encode()
-
-    def about(name, box_, up, down, file, weight):
-        return f"<</Type/FontDescriptor/FontName/{name}/Flags 32/FontBBox[{box_}]/ItalicAngle 0/Ascent {up}/Descent {down}/CapHeight 700/StemV {weight}/FontFile2 {file} 0 R>>".encode()
-
-    def program(k):
-        raw = _ttf(k)
-        z = zlib.compress(raw)
-        return f"<</Length {len(z)}/Length1 {len(raw)}/Filter/FlateDecode>>stream\n".encode() + z + b"\nendstream"
-    one, two = "PHLSMA+DMSans-Regular", "PHLSMB+SpaceGrotesk-SemiBold"
     objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
             f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {n(pg.w * k)} {n(pg.h * k)}]/Contents 4 0 R/Resources<</Font<</R 5 0 R/B 6 0 R>>>>>>".encode(),
-            f"<</Length {len(body)}/Filter/FlateDecode>>stream\n".encode() + body + b"\nendstream", font("R", one, 8), font("B", two, 9), f"<</Title {hexed}/Producer(PHLASMA)>>".encode(),
-            about(one, "-27 -260 1057 992", 992, -310, 10, 80), about(two, "-59 -292 952 984", 984, -292, 11, 110), program("R"), program("B")]
+            f"<</Length {len(body)}/Filter/FlateDecode>>stream\n".encode() + body + b"\nendstream", *pdf_type(5), f"<</Title {hexed}/Producer(PHLASMA)>>".encode()]
     out, at = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", []
     for i, o in enumerate(objs, 1):
         at.append(len(out))
         out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
     ref = len(out)
-    return out + f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(b"%010d 00000 n \n" % a for a in at) + f"trailer<</Size {len(objs) + 1}/Root 1 0 R/Info 7 0 R>>\nstartxref\n{ref}\n%%EOF\n".encode()
+    return out + f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(b"%010d 00000 n \n" % a for a in at) + f"trailer<</Size {len(objs) + 1}/Root 1 0 R/Info 11 0 R>>\nstartxref\n{ref}\n%%EOF\n".encode()
 
 
 def dxf(pg, path, s):
