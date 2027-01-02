@@ -16,6 +16,7 @@ manufacturer's: every sheet says so, and the checks that follow are advisory rul
 """
 import math
 import os
+import re
 
 import numpy as np
 
@@ -62,6 +63,8 @@ def min_radius(material, t):
     return t, "inside radius >= thickness (soft alloys), thicker/harder needs the maker's chart"
 
 
+# a word or alloy number that says which metal it is; with none of them the bend radius rule has nothing to stand on
+METAL = re.compile(r"steel|stainless|galvan|inox|\b(crs|hrs|hrpo|crca|dc0[1-6]|dx5\d|s235\w*|s275\w*|s355\w*|a36|spcc|secc|sus ?\d+)\b|alumin|copper|brass|bronze|titanium|nickel|zinc|\b(1\d{3}|[2-7]\d{3}|30[1-9]|31[0-9]|321|347|4[1-4]\d)(l|h)?\b", re.I)
 SPEC_KEYS = {"name", "t", "w", "k", "material", "segments", "bends", "cutouts", "widths", "relief", "note", "title"}
 BEND_KEYS = {"angle", "r", "dir", "k", "hem", "gap", "note"}
 CUT_KEYS = {"seg", "x", "y", "d", "w", "h", "note"}
@@ -339,6 +342,8 @@ def checks(spec):
     rmin, why = min_radius(spec.get("material"), t)
     smallr = [b["i"] + 1 for b in bends if b["r"] < rmin - 1e-9 and not b.get("hem")]
     out["bend_radius"] = {"pass": not smallr, "rule": why, "need_mm": round(rmin, 2), "too_tight": smallr}
+    if bends and not METAL.search(str(spec.get("material") or "")):
+        out["bend_radius"]["not_checked"] = f"material {spec.get('material')!r} is not a sheet metal known here, so whether it cracks at these radii was not judged"
     sec = _sections(items, t)
     hit = [[f"{items[i]['kind']} {items[i]['i']}", f"{items[j]['kind']} {items[j]['i']}"] for i in range(len(sec)) for j in range(i + 2, len(sec))
            if sec[i].intersection(sec[j]).area > 1e-3 * t * t]

@@ -11,8 +11,9 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `calibrate` | `verbs.py` | a real-world result disagrees with the simulator: move the parameter, do not add a rule. |
 | `cam` | `verbs.py` | verb: {"part": "demo_bracket" / {"polygon", "holes"} / {"dxf"}, "pocket", "holes", "tools", "ops": [drill / adaptive / pocket_offset / profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only) |
 | `cam3d` | `verbs.py` | mesh or STEP, stock, tools and ops (rough / finish / raster / waterline / rest / pencil / drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine) |
+| `cam3d_auto` | `verbs.py` | mesh or STEP alone -> setups, tools and ops chosen by reach, machine code, and the plan as a cam3d job; replayed, judged and repaired. Result: pass, impossible (each feature that no cutter of the crib gets at, with the size or reach it needs) or fail; only pass is ok (simulation only, nothing run on a machine) |
 | `check` | `verbs.py` | checks only (fast loop while designing): same job as build, no exports |
-| `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "stones": [...]} |
+| `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "checks": {...}, "material"} |
 | `clamp` | `clamp.py` | `phlasma cad clamp requirements.json`: plain requirements in, a verified C-clamp out, with no hand edits. |
 | `cut_nest` | `lasercut.py` | Verb `cut_nest`: laser-cut parts with kerf, tab-and-slot joints, and a sheet nest that respects grain. Simulation only; nothing is cut. |
 | `design` | `verbs.py` | multi-part parametric design (phlasma.cad.design): parts from feature histories, joints whose origins are expressions of the parameters |
@@ -38,12 +39,14 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `optimize` | `optimize.py` | `phlasma cad optimize study.json`: given a verify manifest with a failing or thin margin, search a stated set of changes and propose the cheapest that passes. |
 | `optimize2` | `verbs.py` | `phlasma cad optimize2 study.json`: the study format of optimize_free (manifest with a "design", "free", "margin_floor", "seed", "max_evaluations", "clash_in_loop", |
 | `optimize_free` | `optimize.py` | `phlasma cad optimize_free study.json`: search the free parameters of a feature-tree design with verify's own rows as the judge. |
-| `part_check` | `part_check.py` | is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry) on the re-read file; |
+| `overlay_sheet` | `overlay_sheet.py` | the finished part laid over its drawing, view by view: edges that are not drawn, edges that stand beside their line (with the offset in mm), drawn lines the part has no edge for, each with its place; |
+| `part_check` | `part_check.py` | is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file; |
 | `part_from_sketch` | `verbs.py` | constrained sketch to a solid: solve the sketch (must be fully constrained), extrude its outer chain, cut the circle holes as exact |
 | `pour_fill` | `verbs.py` | phlasma cad pour_fill: shortest-path (eikonal) Bingham fill of the real mold cavity for each feed plan, with sealed-air and pause checks. Simulation only, nothing poured. |
 | `pour_flow` | `verbs.py` | phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured. |
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
 | `pressure_vessel` | `pressure_vessel.py` | Requirements in, a verified pressure tube with two bolted flat end caps out. |
+| `read_sheet` | `read_sheet.py` | read a drawing (PNG, JPG, PDF page): large clean crops with pixel rulers, the dimension arrows, lines and circles found, and a check of your readings against them: one scale per view, |
 | `remesh` | `verbs.py` | clean any mesh (scan, AI model, old export) into one watertight solid at true size, then check it. |
 | `render_assembly` | `assemble.py` | render a `cad assemble` clip with PHLASMA's own path tracer in the K look on black (GPU: run on the tower, never the Mac) |
 | `render_mech` | `verbs.py` | render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only). |

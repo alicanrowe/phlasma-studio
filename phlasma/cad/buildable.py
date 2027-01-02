@@ -341,6 +341,11 @@ def _free(d, name):
 def check(job, rules=None, base="."):
     rules = rules or load_rules()
     rep = {"flat": {}, "machined": {}, "drives": {}}
+    for kind, key in (("flat", "file"), ("machined", "file"), ("drives", "name")):
+        for i, it in enumerate(job.get(kind, [])):
+            if not isinstance(it, dict) or not isinstance(it.get(key), str):
+                from ..core.jobs import BadJob
+                raise BadJob(f"buildable: {kind} [{i}] has no {key!r}")
     for kind, fn in (("flat", check_flat), ("machined", check_machined)):
         for it in job.get(kind, []):
             try:

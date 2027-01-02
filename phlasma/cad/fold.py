@@ -10,8 +10,11 @@ The flat pattern lies in XY with its underside at z = 0, seen from above; "up" t
 beyond it is carried round rigidly.
 
 Refused, with the reason: a line that does not cut the sheet in two (it would tear), bends that overlap or cross, two bends joining the same two pieces, and a K-factor or a radius that cannot be.
+Holes and cutouts nearer a bend than two thicknesses, or in it, fail; "allow_near_bend": ["hole 1", "cutout 2"] says that one is meant. A relief at the end of a bend and a window square across it are told apart (near_bends).
 Checked on the result: one valid body, the volume against areas taken from the flat pattern, no piece passing through another, and the blank found again by unfold.py from the folded solid alone.
-Not here: formed features (louvres, beads, gussets), tapered (conical) bends, springback, and whether a brake can reach the bend. The K-factor is the drawing's or yours, not a maker's."""
+A bend may say "hem": "closed" instead of angle and r: the edge is folded flat on itself (180 degrees, no inside radius), two layers that touch and are one body. "formed": [beads, louvres, gussets] are
+pressed in afterwards: formed.py has their fields. In feature_tree {"type": "fold", ...the same fields} is a body like any other, so holes, rounds and the rest can follow.
+Not here: open and teardrop hems, tapered (conical) bends, springback, and whether a brake can reach the bend. The K-factor is the drawing's or yours, not a maker's."""
 import json
 import math
 import os
@@ -21,8 +24,15 @@ import numpy as np
 from phlasma.core.jobs import BadJob
 from ._occ import occ
 
-KEYS = {"name", "t", "k", "outline", "holes", "cutouts", "bends", "fixed", "requirements", "units", "note"}
-BEND = {"id", "line", "angle", "r", "dir", "line_at", "note"}
+KEYS = {"name", "t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed", "requirements", "units", "note", "allow_near_bend"}
+BEND = {"id", "line", "angle", "r", "dir", "line_at", "hem", "note"}
+
+
+# How near a bend an opening may come. "Keep hole edges about two times the material thickness from the start of the bend radius": The Fabricator, "Design tips for sheet metal: bend relief, small holes, hole distortion
+# near bends, and minimum flange widths", https://www.thefabricator.com/article/bending/design-tips-for-sheet-metal-bend-relief-small-holes-hole-distortion-near-bends-and-minimum-flange-widths (search extract read 2 Jan 2027;
+# the page itself refused to open). Nearer than that fails. Machine Design asks for more, 2.5 t + r for holes and 4 t + r for slots: Greg Paulsen, "Tips for Making Sheet-Metal Parts", 22 Sep 2017,
+# https://machinedesign.com/mechanical/tips-making-sheet-metal-parts (opened 2 Jan 2027); between the two the opening is listed under not_checked. It does not say where the distance starts; here it is the start of the bend.
+NEAR_T = 2.0
 
 
 class FoldError(ValueError):
@@ -143,7 +153,7 @@ def plan(job):
         for o in strips:
             if any((x & y) and sum(z.area for z in _pieces(x & y)) > 1e-9 for x in got for y in o["strips"]):
                 raise FoldError(f"bends {o['b']['id']} and {b['id']} overlap: the bent strips are {o['W']:.2f} and {W:.2f} wide and run into each other")
-        strips.append({"b": b, "p": p + n * mid, "s": s, "n": n, "W": W, "strips": got})
+        strips.append({"b": b, "p": p + n * mid, "s": s, "s0": s.copy(), "n": n, "W": W, "strips": got})
         for g in got:
             flat = flat - g
     flats = _pieces(flat)
@@ -361,7 +371,87 @@ def fold(job):
     if len(parts) > 1 and not hit:
         s = s.fuse(*[p for _, p in parts[1:]], glue=False)
         s = s.clean()
-    return {"solid": s, "volume_by_hand": want, "bends": rows, "collisions": hit, "plan": P}
+    plain, pressed = s, []
+    if job.get("formed") and not hit:
+        from .formed import press
+        s, gain, pressed = press(s.solids()[0], job["formed"], P, M, _put, _local, volume, FoldError)
+        want += gain
+    return {"solid": s, "volume_by_hand": want, "bends": rows, "formed": pressed, "collisions": hit, "plan": P, "plain": plain, "hems": [] if hit else _hems(s, P, M)}
+
+
+def _hems(s, P, M):
+    """each closed hem measured: a line square through the middle of its flap passes 2 t of metal and no gap"""
+    from build123d import Edge
+    out, t = [], P["t"]
+    for q in P["bends"]:
+        if "hem" in q["b"]:
+            j = q["c"] if q["sg"] > 0 else q["a"]
+            c = P["flats"][j].center()
+            a, b = ((M[j] @ np.array([c.X, c.Y, z, 1.0]))[:3] for z in (-1.5 * t, 2.5 * t))
+            hit = Edge.make_line(tuple(a), tuple(b)) & s
+            L = [e.length for e in hit.edges()] if hit else []
+            out.append({"id": q["b"]["id"], "metal_mm": round(sum(L), 5), "want_mm": 2 * t, "pass": len(L) >= 1 and abs(sum(L) - 2 * t) < 1e-4})
+    return out
+
+
+def _openings(job):
+    """{name: polygon} of every hole and cutout in the flat pattern"""
+    from shapely.geometry import Point, Polygon
+    out = {f"hole {i + 1}": Point(*map(float, h["at"])).buffer(float(h["d"]) / 2, quad_segs=32) for i, h in enumerate(job.get("holes", []))}
+    for i, c in enumerate(job.get("cutouts", [])):
+        es = _ordered(_wire(c, f"cutout {i + 1}"))
+        out[f"cutout {i + 1}"] = Polygon([(p.X, p.Y) for e, n in zip(es, es[1:] + es[:1]) for p in _run(e, n)]).buffer(0)
+    return out
+
+
+def _run(e, n):
+    """points along edge e, from the end it does not share with the next edge n, without the last"""
+    k = 1 if e.geom_type.name == "LINE" else 24
+    p = [e @ (i / k) for i in range(k + 1)]
+    far = lambda q: min((q - n @ 0).length, (q - n @ 1).length)
+    return (p if far(p[0]) >= far(p[-1]) else p[::-1])[:-1]
+
+
+def near_bends(job, P):
+    """(problems, notes): holes and cutouts that a bend would pull out of shape. An opening in the middle of a bend, or nearer its start than NEAR_T thicknesses, is one, with two that are wanted left out:
+    a relief (it lies at the end of the bent strip, with no bent metal beyond it) and a window (straight sides square across the bend, its other edges clear of it on both sides; listed, since the strips beside it bend
+    more easily and its corners spread). job["allow_near_bend"]: ["hole 1", "cutout 2"] says that one is meant; it is then listed instead of failed."""
+    from shapely import affinity
+    from shapely.geometry import box
+    ok, bad, notes = job.get("allow_near_bend", []), [], []
+    O, t = _openings(job), P["t"]
+    if not isinstance(ok, list) or set(ok) - set(O):
+        raise BadJob(f"fold: allow_near_bend is a list of openings by name ({', '.join(O) or 'this sheet has none'}), got {ok!r}")
+    for q in P["bends"]:
+        s, n, o, W, r = q["s0"], q["n"], q["p"], q["W"], float(q["b"]["r"])
+        loc = lambda g: affinity.affine_transform(g, [s[0], s[1], n[0], n[1], -float(o @ s), -float(o @ n)])          # x along the bend, y across it, from its middle
+        runs = [[float((np.array([v.X, v.Y]) - o) @ s) for v in g.vertices()] for g in q["strips"]]
+        lo, hi = min(map(min, runs)), max(map(max, runs))
+        for name, g in O.items():
+            g = loc(g)
+            slot = name.startswith("cutout")
+            zone = lambda d: box(lo, -W / 2 - d, hi, W / 2 + d)
+            inside = g.intersection(zone(NEAR_T * t))
+            wide = g.intersection(zone((4 if slot else 2.5) * t + r))
+            where = f"{name} at bend {q['b']['id']}"
+            if inside.area < 1e-9:
+                if wide.area > 1e-9:
+                    gap = box(lo, -W / 2, hi, W / 2).distance(g)
+                    notes.append(f"{where}: {gap:.2f} mm from the start of the bend, more than {NEAR_T:g} t but less than the {'4 t + r for a slot' if slot else '2.5 t + r'} that Machine Design asks for")
+                continue
+            strip = g.intersection(box(lo, -W / 2, hi, W / 2))
+            if strip.area > 1e-9:
+                a0, a1 = strip.bounds[0], strip.bounds[2]
+                if not (lo < a0 - 1e-6 and hi > a1 + 1e-6):
+                    continue                                                  # a relief at the end of the bend
+                if slot and abs(inside.area - (inside.bounds[2] - inside.bounds[0]) * (W + 2 * NEAR_T * t)) < 1e-3 * inside.area:
+                    notes.append(f"{where}: a window across the bend; its sides run square to it, and how far its corners spread was not worked out")
+                    continue
+                how = "lies in the bend and would be stretched open"
+            else:
+                how = f"is {box(lo, -W / 2, hi, W / 2).distance(g):.2f} mm from the start of the bend, needs {NEAR_T * t:.2f} ({NEAR_T:g} t)"
+            (notes if name in ok else bad).append(f"{where} {how}" + ("; allowed by the job" if name in ok else ""))
+    return bad, notes
 
 
 def _checked(job):
@@ -377,18 +467,46 @@ def _checked(job):
     bends = []
     for i, b in enumerate(job["bends"]):
         b = {"id": f"b{i + 1}", **b}
+        if "hem" in b:
+            if b["hem"] != "closed" or {"angle", "r"} & set(b):
+                raise BadJob(f"fold: bend {b['id']}: a hem is 'closed', and has no angle and no r of its own")
+            b.update(angle=180, r=0)
         if set(b) - BEND or {"line", "angle", "r", "dir"} - set(b) or b["dir"] not in ("up", "down") or b.get("line_at", "centre") not in ("centre", "start", "end"):
             raise BadJob(f"fold: bend {b['id']}: needs line, angle, r, dir (up or down) and optionally line_at (centre, start, end); got {sorted(b)}")
         if not 0 < float(b["angle"]) <= 270 or float(b["r"]) < 0 or b["id"] in ids:
             raise BadJob(f"fold: bend {b['id']}: angle over 0 and up to 270 degrees, radius not negative, ids not repeated")
         ids.add(b["id"])
         bends.append(b)
-    return {**job, "bends": bends}
+    from .formed import checked
+
+    def fail(why):
+        raise BadJob(f"fold: {why}")
+    return {**job, "bends": bends, **({"formed": checked(job["formed"], bends, fail)} if job.get("formed") else {})}
+
+
+def body(job, notes=None):
+    """(solid, volume by hand) for feature_tree, every check of `fold` that needs no file already made. What was not worked out is added to the list `notes`"""
+    j = _checked(job)
+    r = fold(j)
+    near, seen = near_bends(j, r["plan"])
+    if near:
+        raise FoldError("; ".join(near[:5]) + '. If that is meant, say so: "allow_near_bend": [its name]')
+    if notes is not None:
+        notes += seen
+    s = r["solid"]
+    if r["collisions"]:
+        raise FoldError("; ".join(r["collisions"][:5]))
+    v = sum(volume(x) for x in s.solids())
+    thin = [h for h in r["hems"] if not h["pass"]]
+    if len(s.solids()) != 1 or not s.is_valid or abs(v - r["volume_by_hand"]) > 1e-5 * v or thin:
+        raise FoldError(f"fold: {len(s.solids())} bodies, {v:.6g} mm3 where the flat pattern gives {r['volume_by_hand']:.6g}" + (f"; hems that do not lie flat: {thin}" if thin else ""))
+    return s.solids()[0], r["volume_by_hand"]
 
 
 def verb(job, out, log, **opts):
     """fold a flat pattern (outline with arcs, holes, bend lines with angle, inside radius, up or down, K-factor) into the finished sheet metal solid; refuses a bend that would tear, overlap or cross another.
-    job: {"t", "k", "outline", "holes", "cutouts", "bends", "fixed", "requirements"}; the format is in fold.py. Writes STEP and fold.json."""
+    Closed hems, and beads, louvres and gussets pressed in (`formed`, see formed.py), each against its own closed form; as a feature of feature_tree the folded body can be worked on.
+    job: {"t", "k", "outline", "holes", "cutouts", "bends", "formed", "fixed", "requirements"}; the format is in fold.py. Writes STEP and fold.json."""
     from build123d import export_step
     j = _checked(job)
     try:
@@ -398,7 +516,10 @@ def verb(job, out, log, **opts):
     except (KeyError, TypeError, IndexError) as e:
         raise BadJob(f"fold: a corner, hole or bend is not written as fold.py says: {e!r}")
     s, want = r["solid"], r["volume_by_hand"]
-    checks = {"clear_of_itself": {"pass": not r["collisions"], "found": r["collisions"][:10]}}
+    near, notes = near_bends(j, r["plan"])
+    checks = {"clear_of_itself": {"pass": not r["collisions"], "found": r["collisions"][:10]},
+              "openings_clear_of_bends": {"pass": not near, "rule": f"hole and cutout edges at least {NEAR_T:g} t from the start of a bend; reliefs at its ends and windows square across it excepted (sources in fold.py)",
+                                          "found": near, **({"not_checked": notes} if notes else {})}}
     outputs = {}
     if not r["collisions"]:
         n, v = len(s.solids()), sum(volume(x) for x in s.solids())
@@ -406,7 +527,19 @@ def verb(job, out, log, **opts):
         checks["volume"] = {"pass": abs(v - want) <= 1e-5 * want, "measured_mm3": round(v, 4), "from_the_blank_mm3": round(want, 4)}
         outputs["step"] = os.path.join(out, f"{job.get('name', 'folded')}.step")
         export_step(s.solids()[0] if n == 1 else s, outputs["step"])
-        checks["unfolds_to_the_blank"] = _unfolds(outputs["step"], r["plan"], j)
+        if r["hems"]:          # two layers that touch are one wall to unfold.py, so a hem is measured instead
+            checks["hems_lie_flat"] = {"pass": all(h["pass"] for h in r["hems"]), "hems": r["hems"]}
+        else:
+            bare = outputs["step"]
+            if r["formed"]:          # nor can it roll out a bead: the same folded sheet before anything was pressed in
+                bare = os.path.join(out, "before_pressing.step")
+                export_step(r["plain"].solids()[0], bare)
+            checks["unfolds_to_the_blank"] = _unfolds(bare, r["plan"], j)
+        if r["formed"]:
+            checks["formed_by_hand"] = {"pass": True, "rows": r["formed"]}          # each was compared with its closed form on the way; one that differs stops the fold
+        from .kernel_ext import gate
+        bad = gate(outputs["step"])[1]
+        checks["solid"] = {"pass": not bad, "faults": bad[:10]}
         if "requirements" in job:
             from .part_check import check_file
             rows, outputs["part_check"], _ = check_file(outputs["step"], job["requirements"], out)

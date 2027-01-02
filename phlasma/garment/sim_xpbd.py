@@ -574,6 +574,9 @@ class Cloth:
         # (layer_order.py, layer_contact.py)
         hooks = [h for h in (getattr(self, "patch", None), getattr(self, "order", None)) if h is not None]
         contact = getattr(self, "contact", None)  # cloth_contact.ClothContact: pieces kept from passing through each other
+        if thick > getattr(self, "_thick", thick):  # a clearance that grows brings the body nearer, as a moving body does
+            wp.launch(k_near_shrink, n, [self.near_r, thick - self._thick + 1e-7], device=self.dev)
+        self._thick = thick
         if contact is not None and (self_r > 0 or contact.always):
             contact.begin()
             hooks.append(contact)
