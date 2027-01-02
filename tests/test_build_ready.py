@@ -474,6 +474,38 @@ def test_rule_7_heat_set_insert_forms_its_own_hole():
     assert run(ins(formed=True), [7])["rules"][7]["status"] == "PASS"
 
 
+def test_hex_head_screw_is_measured_from_under_its_head():
+    """a hex head has no round face: it was read as countersunk, so an M5 x 50 came out 53.5 long"""
+    hexa = mf.Manifold.cylinder(3.5, 4.62, 4.62, 6).translate((0, 0, 50))
+    p = P("M5x50", "fastener", cyl((0, 0, 0), Z, 2.5, 50.1) + hexa)
+    s = B.screw(p)
+    assert s["type"] == "screw" and abs(s["L"] - 50) < 0.01 and abs(B.length(p) - 50) < 0.01
+    p = P("M5x20", "fastener", cyl((0, 0, 0), Z, 2.5, 20) + mf.Manifold.cylinder(2.5, 2.5, 5, 48).translate((0, 0, 17.5)))
+    s = B.screw(p)
+    assert s["type"] == "csk" and abs(s["L"] - 20) < 0.01
+
+
+def test_rule_12_crack_narrower_than_the_laser_cut(tmp_path):
+    """two prongs side by side with a wedge-shaped crack between them (the Stinger upright: a rounded corner and a 4 mm strip added in front of it)"""
+    ezdxf = pytest.importorskip("ezdxf")
+    from phlasma.cad.buildable import check_flat, load_rules
+
+    def asm(pts, k):
+        doc = ezdxf.new(); doc.units = 4
+        doc.modelspace().add_lwpolyline(pts, close=True)
+        doc.saveas(tmp_path / f"{k}.dxf")
+        return Assembly([P("upright", "made", box(0, 60, 0, 40, 0, 8), process="laser", t=8, file=f"{k}.dxf")], base=str(tmp_path))
+    good = [(0, 0), (60, 0), (60, 40), (0, 40)]
+    crack = [(0, 0), (60, 0), (60, 40), (50.4, 40), (50, 36), (50, 40), (0, 40)]
+    wide = [(0, 0), (60, 0), (60, 40), (53, 40), (53, 30), (50, 30), (50, 40), (0, 40)]
+    check(asm(good, "a"), 12)
+    check(asm(wide, "b"), 12)
+    check(asm(crack, "c"), 12, "a crack")
+    rules = load_rules()
+    bad = lambda k: [m for m in check_flat(dict(file=f"{k}.dxf", material="6061", stock_in=0.313), rules, str(tmp_path))["problems"] if "crack" in m]
+    assert bad("c") and not bad("a") and not bad("b")
+
+
 def test_rule_12_measures_the_cut_file(tmp_path):
     ezdxf = pytest.importorskip("ezdxf")
 

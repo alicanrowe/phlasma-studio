@@ -297,7 +297,9 @@ def screw(p):
         return {**out, "type": ty if ty in ("grub", "rod") else "rod", "p": o + d * t.min(), "d": d, "L": float(np.ptp(t))}
     if t[wide].mean() > t.mean():
         d, t = -d, -t
-    csk = ty == "csk" or not hd
+    tw = t[wide]                                          # a hex head has no cylinder either, but it is as wide at its underside as on top; a countersunk one is not
+    hexa = not hd and np.ptp(tw) > 0.3 * m and rad[wide][tw > tw.max() - 0.01].max() > 0.95 * rad.max()
+    csk = ty == "csk" or not (hd or hexa)
     out.update(type=ty if ty == "grub" else "csk" if csk else "screw", head_r=float(rad.max()), head_h=float(np.ptp(t[wide])))
     seat = t.min() if csk else t[wide].max()
     return {**out, "p": o + d * seat, "d": d, "L": float(t.max() - seat)}
@@ -1220,8 +1222,11 @@ def section(p, as_cut=False):
     return unary_union(list(pl.polygons_full)), lambda q: (T @ [q.x, q.y, 0, 1])[:3]
 
 
+KERF = 0.5                                                                  # mm, buildable_rules.json kerf_mm
+
+
 def rule_12(asm):
-    """laser cut sheet: narrowest metal between two cuts, and bends that do not run into each other"""
+    """laser cut sheet: no crack narrower than the laser's own cut, narrowest metal between two cuts, and bends that do not run into each other"""
     from shapely.geometry import LineString
     from shapely.ops import nearest_points
     ps = [p for p in asm.body if p.process == "laser"]
@@ -1229,6 +1234,14 @@ def rule_12(asm):
         return _none("no laser cut part")
     out, n = [], 0
     for p in ps:
+        path = os.path.join(asm.base, p.file or "")
+        if p.file and p.file.lower().endswith(".dxf") and os.path.exists(path):
+            from .buildable import dxf_outline, narrow_cuts
+            poly = dxf_outline(path)
+            if poly is not None:
+                n += 1
+                for w, L, at in narrow_cuts(poly, KERF)[:1]:
+                    out.append(_f(p, f"a crack {w:.2f} mm wide at most and {L:.1f} long at ({at[0]:.1f}, {at[1]:.1f}) in {p.file}: narrower than the laser's cut ({KERF} mm, ASSUMED)"))
         if p.min_bridge:
             n += 1
             path = os.path.join(asm.base, p.file or "")

@@ -166,6 +166,22 @@ def hole_width(ring):
     return min(*sides, 2 * maximum_inscribed_circle(g, tolerance=1e-3).length + 0.01)
 
 
+def narrow_cuts(poly, kerf):
+    """places where a cut runs into a crack narrower than `kerf`: [(width, length, (x, y))], longest first. A laser beam of that width cannot follow both sides,
+    so the metal beside it is burnt away or the crack never opens. The sharp corner of a wide cut does not count, only a crack at least twice as long as the kerf."""
+    import math
+    gap = poly.buffer(kerf / 2, 32).buffer(-kerf / 2, 32).difference(poly)
+    out = []
+    for g in getattr(gap, "geoms", [gap]):
+        if g.is_empty or g.buffer(-0.01).is_empty:            # only the facets of an arc
+            continue
+        xs = list(g.minimum_rotated_rectangle.exterior.coords)
+        a, b = sorted(math.dist(xs[i], xs[i + 1]) for i in range(2))
+        if b > 2 * kerf:
+            out.append((a, b, (g.centroid.x, g.centroid.y)))
+    return sorted(out, key=lambda r: -r[1])
+
+
 def _row(table, mat, inch):
     """the last [stock, long, short] row at or below this stock thickness, or None"""
     rows = [r for r in (table or {}).get(mat, []) if r[0] <= inch + 0.002]
@@ -222,6 +238,9 @@ def check_flat(item, rules, base="."):
         web = min(web, w)
         if w < need - 1e-3:
             bad.append(f"thinnest wall {w:.2f} mm, needs {need:.2f} mm in {t:.2f} mm stock")
+        thin = narrow_cuts(poly, r.get("kerf_mm", 0.5))
+        if thin:
+            bad.append(f"{len(thin)} crack(s) narrower than the laser's {r.get('kerf_mm', 0.5)} mm cut, the longest {thin[0][1]:.1f} mm at ({thin[0][2][0]:.1f}, {thin[0][2][1]:.1f}): widen or close")
         ws = [hole_width(h) for h in poly.interiors]
         small = [x for x in ws if x < hmin - 1e-3]
         if small:

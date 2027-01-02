@@ -2,6 +2,8 @@
   "_source": "Observed on SendCutSend on 2 Dec 2026 and on the Stinger quote. Vendors change stock: re-check before relying on a missing size.",
   "sheet": {
     "web_floor_mm": 1.0,
+    "kerf_mm": 0.5,
+    "_kerf": "ASSUMED, a rounded-up fibre laser cut width, not a vendor figure: a crack in the outline narrower than this cannot be cut as drawn.",
     "web_frac_of_thickness": 0.5,
     "min_hole_frac_of_thickness": 1.0,
     "_min_hole": "SendCutSend material pages (checked 11 Dec 2026): minimum laser hole size equals the material thickness for 5052, same table by thickness. The r13 Stinger files had 88 holes below it. 27 Dec 2026: their per-sheet data (app.sendcutsend.com/materials?sku=<sku>&include_datasheet=true) allows smaller holes, e.g. 1.45 mm in 0.250 in 5052; this rule stays as the conservative default.",
