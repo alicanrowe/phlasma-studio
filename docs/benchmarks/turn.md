@@ -29,7 +29,7 @@ t08, t14 and t26 pass since a366d07a. They are not added to the count.
 
 ## The set before it: 24 of 38
 The first version (83559755) ran on 50 parts by another separate agent: 24 of the 38 meant for a lathe got programs that pass, 12 were refused and 2 stopped with an error. All 12 not meant for a lathe were refused. That set then became
-development material: the version above was mended on it. SET1LINE
+development material: the version above was mended on it. On the final code it gives 33 of 38, and the second set 26 of 31; neither is an unseen count any more. Three of the five left are longer than 5 diameters and need a tailstock.
 
 Both counts are from agents' drawings of everyday round parts, not from a shop's order book.
 
