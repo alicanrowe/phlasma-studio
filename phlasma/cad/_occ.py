@@ -40,6 +40,28 @@ def write_stl(solid, stl):
         if flat.any():                                                                       # triangle with the same corner twice: no area, but it counts as two more uses of its one real edge
             m.update_faces(~flat)          # taking it out changes that count by two, so a mesh with a hole stays one with a hole
             m.export(stl, file_type="stl")
+        if not m.is_watertight and (pairs := _back_to_back(m.faces)).any():          # where a round fades to a hair's breadth two triangles lie back to back on the same three corners: together they bound nothing
+            m.update_faces(~pairs)                                                    # and count twice on each of their edges, so a mesh with a hole stays one with a hole
+            m.export(stl, file_type="stl")
         if m.is_watertight:
             break
     return m
+
+
+def _back_to_back(f):
+    """which triangles have a partner on the same three corners, walked the other way round"""
+    import numpy as np
+    out, seen = np.zeros(len(f), bool), {}
+    key = np.sort(f, axis=1)
+    _, back, n = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    for i in np.flatnonzero(n[back.ravel()] > 1):
+        a = tuple(int(v) for v in f[i])
+        k = a.index(min(a))
+        a = a[k:] + a[:k]
+        b = (a[0], a[2], a[1])
+        if seen.get(b):
+            j = seen[b].pop()
+            out[i] = out[j] = True
+        else:
+            seen.setdefault(a, []).append(i)
+    return out

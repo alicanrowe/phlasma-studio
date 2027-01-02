@@ -1145,6 +1145,7 @@ from ..request.run import make as _make  # noqa: E402 - run.py imports the other
 from .part_check import part_check as _part_check  # noqa: E402
 from .read_sheet import read_sheet as _read_sheet  # noqa: E402
 from .overlay_sheet import overlay_sheet as _overlay_sheet  # noqa: E402
+from .reconcile import reconcile as _reconcile  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
 
 # One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
@@ -1192,6 +1193,7 @@ VERBS = {
     "pour_plan": _pour_plan,
     "pressure_vessel": _pressure_vessel,
     "read_sheet": _read_sheet,
+    "reconcile": _reconcile,
     "overlay_sheet": _overlay_sheet,
     "remesh": remesh,
     "render_mech": render_mech,

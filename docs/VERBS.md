@@ -48,6 +48,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
 | `pressure_vessel` | `pressure_vessel.py` | Requirements in, a verified pressure tube with two bolted flat end caps out. |
 | `read_sheet` | `read_sheet.py` | read a drawing (PNG, JPG, PDF page): large clean crops with pixel rulers, the dimension arrows, lines and circles found, and a check of your readings against them: one scale per view, |
+| `reconcile` | `reconcile.py` | put all printed numbers of a drawing together before modelling: each is a band of half its last digit, drawn relations (tangent, parallel, equal) are exact, scaled positions only a weak pull. |
 | `remesh` | `verbs.py` | clean any mesh (scan, AI model, old export) into one watertight solid at true size, then check it. |
 | `render_assembly` | `assemble.py` | render a `cad assemble` clip with PHLASMA's own path tracer in the K look on black (GPU: run on the tower, never the Mac) |
 | `render_mech` | `verbs.py` | render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only). |

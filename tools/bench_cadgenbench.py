@@ -22,6 +22,7 @@ import time
 import urllib.request
 
 SEED, SEED_FRESH, SEED_THIRD, N = 20270101, 20270103, 20270105, 8
+SEED_FOURTH, N_FOURTH = 20270107, 16          # fixed before any of these sheets was opened; nine drawings stay unseen after it
 REV = "f76f965585817c621d6ea0d150d745adf670e66e"
 URL = "https://huggingface.co/datasets/HuggingAI4Engineering/cadgenbench-data/resolve/" + REV + "/"
 GEN = [i for i in range(101, 151) if i not in (144,)]      # the 49 generation fixtures at this revision
@@ -331,6 +332,9 @@ def sample(which="first"):
     if which == "third":                                              # drawings only, one shot: drawn from what neither sample used
         seen = {*g, *(x for x in sample("fresh")[0])}
         return sorted(random.Random(SEED_THIRD).sample([str(i) for i in GEN if str(i) not in seen], N), key=int), []
+    if which == "fourth":                                             # drawings only, one shot, twice the size
+        seen = {*g, *(x for s in ("fresh", "third") for x in sample(s)[0])}
+        return sorted(random.Random(SEED_FOURTH).sample([str(i) for i in GEN if str(i) not in seen], N_FOURTH), key=int), []
     return g, e
 
 
