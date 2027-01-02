@@ -894,7 +894,7 @@ def run(job, out, log=None):
     import json
     import os
     from . import cam3d as M
-    r = M.cam3d(job, out, log or (lambda *a, **k: None))
+    r = M.cam3d({**job, "_pictures": "when it passes"}, out, log or (lambda *a, **k: None))
     with open(os.path.join(out, "cam3d_report.json")) as f:
         rep = json.load(f)
     rep["pass"] = all(c["pass"] for c in r["checks"].values())

@@ -734,7 +734,8 @@ def many_setups(job, cid, out, log):
         moves.append(mv)
         log("cam3d_setup_done", setup=k + 1, ok=all(c["pass"] for c in ch.values()))
     v = S3.judge_all(mesh, block, done, px, tol, lim, names=job.get("features", ()), cutters=[t.r for t in pl["tools"].values() if t.kind != "drill"], paths=paths)
-    for k, (pose, _) in enumerate(done):
+    clean = all(c["pass"] for c in checks.values()) and not v["gouge"]["islands"] and not v["leftover"]["islands"]
+    for k, (pose, _) in enumerate(done if clean or job.get("_pictures") != "when it passes" else []):          # cam3d_auto tries several plans: a picture of one it drops took as long as the cut
         outs[f"deviation_{k + 1}_png"] = S3.picture(pose, mesh, block, done, px, os.path.join(out, f"deviation_{k + 1}.png"), tol, lim)
     checks["gouge"] = {"pass": not v["gouge"]["islands"], "depth_mm": v["gouge"]["depth_mm"]}
     checks["leftover"] = {"pass": not v["leftover"]["islands"], "depth_mm": v["leftover"]["depth_mm"], "islands": v["leftover"]["count"],
