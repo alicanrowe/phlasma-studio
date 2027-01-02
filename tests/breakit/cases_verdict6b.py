@@ -149,7 +149,17 @@ def near_edge(s):
     s.line((a[0], a[1] + 8), (b[0], b[1] + 8)), s.tip((a[0], a[1] + 8), (-1, 0)), s.tip((b[0], b[1] + 8), (1, 0))
 
 
+def seam(w):
+    """a line across the pocket from wall to wall, in the width w: where a smooth surface runs into the next, a sheet draws it thin; a step is drawn as wide as the outline"""
+    return lambda s: line(s, V_SEC, (60, 23, 7), (60, 23, 12), w)
+
+
 # ---- held out
+def bend(w):
+    """the line where the bend of the foot runs out into the base, seen from above"""
+    return lambda s: line(s, B_TOP, (17, 0, 8), (17, 40, 8), w)
+
+
 TWO = [(20, 8, 2.0, -1, 9), (20, 32, 2.0, -1, 9)]
 TWOX = lambda s: bore_note(s, B_TOP, (20, 8, 8), 2.0, "2X Ø4", 2)
 B_HOLES = lambda n: {"id": "small", "type": "holes", "d_mm": 4, "count": n, "through": True}
@@ -191,6 +201,8 @@ CASES = [
     C("ink-crowd", "good", "dev", "centre lines, a leader and notes on the face, all in the pen of the outline", lambda: calm(full(A.plate(), plate_sheet(ink=crowd)))),
     C("ink-crowd-thin", "good", "dev", "the same with the outline drawn heavier than the rest", lambda: calm(full(A.plate(), plate_sheet(pen=(2.6, 1.2), ink=crowd)))),
     C("ink-groove-missing", "bad", "dev", "a groove 48 x 3 is drawn and the part has none; notes and centre lines all round it", lambda: firm(full(A.plate(), plate_sheet(boxes=[GROOVE], ink=crowd)))),
+    C("seam-thin", "good", "dev", "a line from edge to edge of the section at less than half the outline's width: a smooth edge, or nothing", lambda: calm(full(A.plate(), plate_sheet(pen=(3.0, 1.3), ink=seam(1.3))))),
+    C("seam-wide", "bad", "dev", "the same line as wide as the outline: a step the part has not", lambda: firm(full(A.plate(), plate_sheet(pen=(3.0, 1.3), ink=seam(3.0))))),
     # ---- drawn and not printed: a little off is not wrong, plainly elsewhere is
     C("shape-a-little", "good", "dev", "the pocket's floor, not printed, 0.15 mm higher than drawn: one pixel", lambda: calm(full(A.plate(floor=7.15), plate_sheet()))),
     C("shape-plainly", "bad", "dev", "the pocket's floor 1.5 mm lower than drawn: ten pixels", lambda: firm(full(A.plate(floor=5.5), plate_sheet()))),
@@ -209,6 +221,8 @@ CASES = [
     C("ink-stack-heavy", "good", "heldout", "the same with the annotation drawn heavier than the outline", lambda: calm(B(A.bracket(), bracket_sheet(pen=(1.2, 2.4), ink=stack)))),
     C("ink-window-height", "good", "heldout", "the window's height printed inside the view from the back", lambda: word(B(A.bracket(), bracket_sheet(dims=[((0, 27, 32), (0, 27, 20), -40, "12.0", B_END)]), [*B_ROWS, UP]))),
     C("ink-cut-missing", "bad", "heldout", "a trough across the base is drawn and not built, the annotation heavier than the outline", lambda: firm(B(A.bracket(), bracket_sheet(pen=(1.2, 2.4), boxes=[CUT], ink=stack)))),
+    C("bend-thin", "good", "heldout", "the run-out of a round drawn thin from side to side of the base", lambda: calm(B(A.bracket(), bracket_sheet(pen=(2.8, 1.2), ink=bend(1.2))))),
+    C("bend-wide", "bad", "heldout", "the same line in the outline's width, a step that is not there", lambda: firm(B(A.bracket(), bracket_sheet(pen=(2.8, 1.2), ink=bend(2.8))))),
     C("shape-window-a-little", "good", "heldout", "the window, not printed, 0.12 mm higher than drawn", lambda: calm(B(up_window(0.12), bracket_sheet()))),
     C("shape-window-plainly", "bad", "heldout", "the window 2 mm higher than drawn", lambda: firm(B(up_window(2.0), bracket_sheet()))),
     C("count-two", "good", "heldout", "2X dia 4 in the base", lambda: word(B(less(A.bracket(), (), TWO), bracket_sheet(bores=TWO, ink=TWOX), [*B_ROWS, B_HOLES(2), DIA4]))),
