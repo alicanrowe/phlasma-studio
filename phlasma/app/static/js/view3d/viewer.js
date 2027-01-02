@@ -11,6 +11,8 @@ import { isWood } from './wood.js';
 import { bindTrim } from './trim.js';
 import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
+/** where a part was cut open: at the plane its back half stops on, or along the middle when only the upper front quarter is gone */
+const cutAt = (p, b) => (p.bbox && b.min.y < p.bbox[0][1] + 0.01 ? { ...p, cut: 0, quarter: true } : { ...p, cut: b.min.y });
 /** the metal or cloth itself, not the light on its edges */
 const solid = (x) => x.isMesh && !x.userData.edge;
 const AZ = -Math.PI / 2; // the lights are drawn for a camera standing at -Y
@@ -144,7 +146,7 @@ export class Viewer {
       const pose = [...p.pose];
       if (this.spread) { pose[3] += this.spread[i].x; pose[7] += this.spread[i].y; pose[11] += this.spread[i].z; }
       const k = (joints || []).findIndex((j, n) => bends[n] && j.blend.part === p.id), own = k >= 0 ? geos[i].map(copy) : geos[i];
-      const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(open ? { ...p, cut: boxOf(geos[i]).min.y } : p, open && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
+      const see = p.context && !p.shown && !cut(p), form = p.context && p.id === 'body', cloth = !form && !!(p.material?.double_sided || p.material?.id === 'thread'), mat = form ? linen(formOf(geos[i])) : surface(p.material, cloth, form || cloth ? null : finishOf(open ? cutAt(p, boxOf(geos[i])) : p, open && p.bbox ? new Box3(new Vector3(...p.bbox[0]), new Vector3(...p.bbox[1])) : boxOf(geos[i]), geos[i])); if (!form && p.material?.normal_map) this.weave(mat, p.material, url);
       const seated = parts.find((q) => q.id === `${p.id}_key`); if (seated) mat.userData.seat?.(seated, p); // the seat a key lies in is a deep narrow slot: dark
       const g = this.add(p.id, own, mat, pose, form || p.material?.double_sided || ['thread', 'music_wire'].includes(p.material?.id) ? { edges: 0 } : see ? { edges: geos[i].length > 3 ? 0 : 0.45 } : k >= 0 ? { edges: 0 } : ['motor', 'cast_aluminium'].includes(p.material?.id) ? { edges: 0.3 } : isWood(p.material?.id) ? { edges: 0.28 } : /_key$/.test(p.id) || ['black_plastic', 'rubber'].includes(p.material?.id) ? { edges: 0.3 } : p.finish === 'plate' && parts.length > 1 ? { edges: 1.25 } : {});
       g.userData.round = ['motor', 'cast_aluminium'].includes(p.material?.id) || !form && !cloth && (!!p.section_glb && !!open || finishOf(p, boxOf(geos[i]), geos[i]).round); if (form) g.userData.body = true; else if (open) g.children.forEach((x) => { x.castShadow = false; }); // the half that is left would keep the light off what it holds

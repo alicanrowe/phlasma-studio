@@ -640,6 +640,8 @@ def build(root, a, run):
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
                 finish = "plate" if spec.get("process") in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
+                if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin"):
+                    finish = "milled"                          # cut from a block: the 3D view shows the cutter's passes, not the grain of a sheet
                 specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else {}))]
                 parts, _ = view.write_parts(specs, [], root)
                 N.holds = [f"{make_spec.HOLD}{k}" for k, v in free.items() if _searched(v) and k in make_spec.PARAM and isinstance((params or {}).get(k), (int, float))]
