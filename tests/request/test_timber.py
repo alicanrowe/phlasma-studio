@@ -93,8 +93,10 @@ def test_wood_screws_come_in_lengths_that_are_sold_and_a_thick_back_sinks_their_
     left = timber.under_head(i["wood_screw"])
     assert len(cut) == i["count"] and all(f["cbore"]["d"] >= timber.HEAD * timber.SCREWS[i["wood_screw"]] for f in cut)
     from phlasma.cad.design import _num
-    deep = _num(cut[0]["cbore"]["depth"], {"t_fixed": 22.0, "corner": 70.0})
+    deep = _num(cut[0]["cbore"]["depth"], {"t_fixed": 22.0, "corner": 70.0, "t_load": 22.0, "r": 3.0, "e_fixed": 0.0})
     assert 92.0 - deep <= left and timber.screw_length(i["wood_screw"], 92.0 - deep) is not None
+    low = _num(cut[0]["cbore"]["depth"], {"t_fixed": 19.0, "corner": 41.0, "t_load": 19.0, "r": 3.0, "e_fixed": 0.0})
+    assert low > 60.0 - left + 1          # a short slope: as deep as the screw asks would leave the head standing on it, so the seat goes below its thin side
     assert not timber.settle({**copy.deepcopy(thick), "loads": [{"on": "load", "force_n": [0, 0, -20]}]})["interfaces"][0]["counterbored"]          # a lighter load, a thinner back
 
 

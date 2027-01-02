@@ -296,6 +296,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
         pts = [[S(pa, K(-sa / 2, tA)), far_a], [x0, far_a], [S(x0, K(-sa, out_)), y0], [S(x0, K(-sa, out_)), S(pb, K(-sb / 2, tB))], [S(pa, K(-sa / 2, tA)), S(pb, K(-sb / 2, tB))]]
         p.poly("corner", w, pts if a < b else [[y, x] for x, y in pts], (wlo, whi))
         seat = S(tA, out_)
+        slope = lambda q, r: f"({tA} + {out_} * ({far_a} - ({S(q[b], qa * r)})) / ({far_a} - ({y0})))"
     if sheet:
         c0, c1 = [0] * 3, [0] * 3
         c0[a], c1[a], c0[b], c1[b], c0[w], c1[w] = la[a], ha[a], lb[b], hb[b], wlo, whi
@@ -330,7 +331,7 @@ def _make(p, spec, ribs, g=(0.9, 0.9), fill=False):
         else:
             p.poly("rib", w, tri, (S(c, K(-0.5, tg)), S(c, K(0.5, tg))))
     for f in A:
-        f.make(seat or tA, others=A + B)
+        f.make(seat or tA, others=A + B, **({"face": slope} if fill else {}))
     for f in B:
         f.make(tB, others=A + B, **({"mate": False} if lip and f.kind == "pad" else {}))
     for f in [f for f in B if lip and f.kind == "pad"]:          # as on a hook: what hangs there is no wider than the lip lets it be

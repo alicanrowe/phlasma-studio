@@ -282,7 +282,7 @@ def checks(m, N, spots):
         if _free(r) and r.get("ok"):
             continue
         t = told(r, N)
-        ok = r.get("ok")
+        ok = None if str(r.get("method") or "").startswith("not run") else r.get("ok")          # not reached, because something before it failed: it is not a failure of its own
         if t.get("one") and t["name"] in used:          # the same said of each file: one line for all of them, which fails when one does
             c = next(c for c in out if c["name"] == t["name"])
             c["status"] = c["status"] if ok else "fail"
@@ -753,7 +753,7 @@ def build(root, a, run):
     v = {"id": a["id"], "title": name, "module": a["module"], "verb": "make", "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request") or job.get("text"),
          "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
          "way": (m.get("way") or {}).get("way"), "caveat": caveat(m, spec) if status == "verified" else "", "caveat_more": caveat_more(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
-         "headline": {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
+         "headline": {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n, sum(c["status"] == "open" for c in cs)) if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
     if status == "verified" and not spec.get("loads"):
         v["unchecked"] = "strength"
         v["headline"] += ", strength not checked"

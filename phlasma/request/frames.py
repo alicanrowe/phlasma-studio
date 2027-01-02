@@ -648,6 +648,9 @@ def flange(fr):
 def spacer(fr):
     p = fr.p
     split_boxes(p)
+    if not p.find("dim", a="diameter") and not p.find("dim", a="od") and p.find("dim", a="length"):          # "30 mm across, 40 mm long": as for a disc, across can only be its diameter
+        for f in p.find("dim", a="width")[:1]:
+            f["a"] = "diameter"
     od = fr.dim("od", "diameter")
     bores = p.find("bore")
     idd = bores[0] if bores else None

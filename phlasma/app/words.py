@@ -627,10 +627,10 @@ def bent(v):
     return min(gone, key=figure)
 
 
-def headline(bad, n):
+def headline(bad, n, left=0):
     """what the checks came to when some fail: "1 check fails, 16 pass\""""
-    ok = n - bad
-    return f"{bad} check{' fails' if bad == 1 else 's fail'}" + (f", {ok} pass{'es' if ok == 1 else ''}" if ok else "")
+    ok = n - bad - left
+    return f"{bad} check{' fails' if bad == 1 else 's fail'}" + (f", {ok} pass{'es' if ok == 1 else ''}" if ok else "") + (f", {left} not worked out yet" if left else "")
 
 
 MESHED = re.compile(r"(?:The )?stress peak still moves (\d+) ?% between the meshes.*?strength factor is ([\d.]+), and ([\d.]+) is needed", re.I | re.S)
@@ -863,7 +863,7 @@ def dress(v, root):
                 i["placed"] = bool(re.search(r"\b(?:small(?:er)?|large[r]?|big(?:ger)?|driv(?:ing|en)|input|output) (?:gear|shaft|wheel)|\bpinion\b", str(v.get("request") or a.get("request") or ""), re.I))
     bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
-        v["headline"] = headline(bad, n)
+        v["headline"] = headline(bad, n, sum(c["status"] == "open" for c in v["checks"]))
     for q in v.get("notes") or []:
         q["items"] = [units.work(x, unit, up=True) if q.get("id") == "stock" else units.say(plugs(MESHED.sub(_meshed, x), unit, v.get("inputs") or []), unit) for x in q["items"]]
     thread_sizes(v)

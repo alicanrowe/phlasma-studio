@@ -112,7 +112,7 @@ export function ratio(c) {
 
 /** the answer to the check's own question, in one sentence */
 export function answer(c) {
-  if (c.status === 'open') return 'There isn’t enough information to settle this one.';
+  if (c.status === 'open') return /^not run/i.test(c.method || '') ? 'Not worked out yet. Something before it has to pass first.' : 'There isn’t enough information to settle this one.';
   const yes = c.status === 'pass' ? 'Yes.' : 'No.', lim = regroup(c.limit_text), now = regroup(c.value_text);
   if (c.answer) return `${yes} ${regroup(c.answer)}`; if (c.kind === 'match' && c.actual_text) return `${yes} It’s ${regroup(c.actual_text)}${c.asked_text ? `, where the limit is ${regroup(c.asked_text)}` : ''}.`; if (c.yes_no || !lim || !now) return yes;
   if (c.scale_text) return `${yes} It has ${regroup(c.scale_text)}.`; // one scale: what it comes to, what was asked, and the share that is

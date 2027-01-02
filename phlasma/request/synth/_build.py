@@ -638,8 +638,8 @@ class Face:
         x, y = S(self.f, K(self.s, a)), S(self.f, K(self.s, b))
         return [x, y] if self.s > 0 else [y, x]
 
-    def make(self, t, mate=True, others=(), head_len=None, depth=None, pocket=None):
-        """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part"""
+    def make(self, t, mate=True, others=(), head_len=None, depth=None, pocket=None, face=None):
+        """cut the interface through its plate of thickness t, and reserve the space of screws, drivers and the mating part. `face(point, r)`: the thickness where the back is a slope, at the thin side of a round of radius r, so that every head gets a flat seat"""
         p, i = self.p, self.i
         p.register(i, self.at(), **self.fill)
         skin = self.blind or (depth if depth is not None else t)
@@ -654,6 +654,9 @@ class Face:
                     f.update(getattr(self, "sunk", {}))
                     if getattr(self, "under", None):
                         left = S(t, -self.under)
+                        if face:          # a head sunk only as deep as the screw's length asks would stand on the slope
+                            thin = S(t, N(face(self._on(q, 0), f["cbore"]["d"] / 2)), SHALLOW)
+                            left = f"max({left}, {thin})" if isinstance(left, str) or isinstance(thin, str) else max(left, thin)
                         f["cbore"] = {"d": f["cbore"]["d"], "depth": f"max({SHALLOW}, {left})" if isinstance(left, str) else max(SHALLOW, left)}
                 p.cut(f, pr, self.id)
                 if pocket is not None and self.head and not self.blind:          # the head goes down an open pocket, from the part's far side to its seat

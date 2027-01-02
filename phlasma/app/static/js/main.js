@@ -501,7 +501,7 @@ function plot(tries) {
 
 const headline = (v) => {
   const n = v.checks?.length || 0, bad = (v.checks || []).filter((c) => c.status === 'fail').length, open = (v.checks || []).filter((c) => c.status === 'open').length;
-  return { verified: (open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`) + (v.unchecked ? `, ${v.unchecked} not checked` : ''), failed: bad ? `${bad === 1 ? '1 check fails' : `${bad} checks fail`}${n > bad ? `, ${n - bad} pass${n - bad === 1 ? 'es' : ''}` : ''}` : regroup(v.failure?.title || 'No shape passes'), refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
+  return { verified: (open ? `${n - open} of ${n} checks pass, ${open} not settled` : n === 1 ? 'The one check passes' : `All ${n} checks pass`) + (v.unchecked ? `, ${v.unchecked} not checked` : ''), failed: bad ? `${bad === 1 ? '1 check fails' : `${bad} checks fail`}${n > bad + open ? `, ${n - bad - open} pass${n - bad - open === 1 ? 'es' : ''}` : ''}${open ? `, ${open} not worked out yet` : ''}` : regroup(v.failure?.title || 'No shape passes'), refused: `It can’t be ${v.module === 'garment' ? 'made' : 'built'} as asked`, error: 'It didn’t finish', cancelled: 'Stopped', done: 'Finished' }[v.status] || v.status;
 };
 
 /** changes are waiting: what they are, and the one button that runs them */

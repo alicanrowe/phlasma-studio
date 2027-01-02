@@ -52,6 +52,8 @@ def look(solid, spec, cand, mass_g, th, flat=None):
     bb = solid.bounding_box()
     ext = [float(v) for v in bb.size]
     proc = spec.get("process") or "cnc"
+    if flat and proc == "cnc" and not timber.sawn(spec) and S.look(solid, hs)[0] == "round":          # a long round part has a flat end too, but it comes from bar on a lathe, not out of a thick plate
+        flat = None
     q = {"stacks": stacks, "ext": ext, "process": proc, "threads": th, "mass": mass_g, "kg_mm3": mass_g / 1000.0 / solid.volume, "flat": flat, "volume": solid.volume, "material": spec.get("material")}
     k = "xyz".index(flat["normal"]) if flat else None
     q["t"] = ext[k] if flat else None

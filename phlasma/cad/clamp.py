@@ -32,6 +32,7 @@ SP_88 = 600.0             # MPa proof strength, ISO 898-1 class 8.8
 # plate thicknesses sold in millimetres, mm. 2 to 6, 8, 10, 15, 20, 25, 30: McMaster-Carr, metric 6061 sheets and bars; 12, 16, 40: 1st Choice Metals, 6082-T6 plate (both read 1 Jan 2027)
 PLATE = [2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 16.0, 20.0, 25.0, 30.0, 40.0]
 ROOM = 1.15               # what a size that is free to change is given over what it needs, as for made parts (request/run.py IN_HAND): a choice made here, not a limit. A design that only just passes still passes
+SCREW_ROOM = 1.1          # the same for the screw, which comes in steps: an M6 with 1.14 times what it needs is not worth an M8 and its bigger hole
 N_TWIST, N_BOW = 1.5, 2.0  # factors chosen here. 1.5 on yield is what the pull alone was held to; 2.0 is a little over AISC 360 ch. E for a slender column, 1.67 / 0.877 = 1.90 on the Euler load
 
 
@@ -110,10 +111,10 @@ def winds_to(d, pitch, torque_nm, opening_mm=None):
 
 def pick_screw(force_n, torque_nm, proof_factor=N_TWIST, fatigue_force_n=None, fatigue_factor=1.5, opening_mm=None):
     """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, (b) holds the pull and the twist of that whole torque with `proof_factor` on yield, (c) lasts at `fatigue_force_n`
-    when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with ROOM to spare is preferred to a smaller one that only just passes."""
+    when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with SCREW_ROOM to spare is preferred to a smaller one that only just passes."""
     from .materials import MATERIALS
     T, m = torque_nm * 1000.0, MATERIALS["8.8_steel"]
-    for room in (ROOM, 1.0):
+    for room in (SCREW_ROOM, 1.0):
         for name, d, pitch, At in ISO_COARSE:
             f_hand = T / (K_TORQUE * d)
             if f_hand < force_n or f_hand > hand_limit_n(d, pitch, proof_factor * room):

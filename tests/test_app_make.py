@@ -406,3 +406,18 @@ def test_a_check_with_nothing_to_look_at_is_left_out_and_an_open_hole_gets_no_fi
     hole = lambda t: next(i for i in parse(t)["job"]["spec"]["interfaces"] if i["kind"] == "bore")
     plate = "A flat aluminium plate 120 by 80 mm, 6 mm thick, with four M5 holes 10 mm in from the corners and a 30 mm hole in the middle"
     assert hole(plate)["fit"] == "plain"
+
+
+def test_a_row_that_was_never_reached_is_not_called_a_failure(seen, made):
+    """when the shape itself does not fit, the strength of it was not worked out: that is open, neither a pass nor a fail"""
+    from phlasma.app import words
+    from phlasma.request.judge import _skipped
+    m = {"rows": [_skipped("buckling (main)", "x", 1.0, ">=", 0.0, "the shape does not fit", "assumed")]}
+    assert m["rows"][0]["ok"] is False
+    assert [c["status"] for c in make_view.checks(m, make_view.Names({"interfaces": [], "loads": []}, []), {})] == ["open"]
+    assert words.headline(2, 10, 3) == "2 checks fail, 5 pass, 3 not worked out yet" and words.headline(1, 2) == "1 check fails, 1 passes"
+
+
+def test_a_spacer_may_be_told_across_and_long():
+    job = parse.parse("An aluminium spacer 30 mm across, 40 mm long, with an M8 clearance hole")["job"]
+    assert job["spec"]["size_mm"] == {k: {"eq": v} for k, v in (("x", 30.0), ("y", 30.0), ("z", 40.0))}
