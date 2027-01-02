@@ -123,7 +123,7 @@ export class Stage {
       if (ok === false || this.view !== view || this.tab !== id) return;
       this.shown = view.id;
     }
-    this.v.setting(this.wall(view)); this.spot(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
+    this.v.setting(this.wall(view)); this.glass(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
     if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
     const turned = keep && solid && this.v.orbit.moved; this.frame(turned || keep || (solid && was !== id), turned);
@@ -267,9 +267,9 @@ export class Stage {
   /** the load the open check is about, or the one that was asked for */
   caseFor(cases) { const l = this.check?.load; if (!cases) return null; return (l && (cases.find((c) => c.id === l.id || c.label === l.label) || cases.find((c) => l.value && c.value && Math.abs(c.value - l.value) < 1))) || cases[0]; }
   /** the open check decides which load the stress is shown at */
-  follow(check) { if (this.check?.id === check?.id && this.check === check) return; this.check = check; this.spot(); if (this.mode !== 'stress' || !check) return; const s = this.view?.sims?.find((x) => x.id === this.item), q = this.caseFor(s?.cases?.length > 1 ? s.cases : null); if (q) this.setCase?.(q); }
+  follow(check) { if (this.check?.id === check?.id && this.check === check) return; this.check = check; this.glass(); if (this.mode !== 'stress' || !check) return; const s = this.view?.sims?.find((x) => x.id === this.item), q = this.caseFor(s?.cases?.length > 1 ? s.cases : null); if (q) this.setCase?.(q); }
   /** the open check is about a key inside a wheel: the wheel turns to glass while it is open */
-  spot() { if (this.gl && this.v.size) this.v.spot(['part', 'motion'].includes(this.mode) && /_key$/.test(this.check?.place?.part || '') ? this.check.place.part : null); }
+  glass() { if (this.gl && this.v.size) this.v.spot(['part', 'motion'].includes(this.mode) && /_key$/.test(this.check?.place?.part || '') ? this.check.place.part : null); }
   /** the stress under the pointer */
   probe(e) {
     if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }

@@ -80,6 +80,9 @@ def main(argv=()):
     if root.startswith("fixes "):      # the same warm process can look for changes that cure a failed run
         from . import fixes
         return fixes.search(root[6:])
+    if root.startswith("howto "):      # or work out how a finished part is made
+        from . import howto
+        return howto.work(root[6:])
     runs.hold(root)
     work(root)
     return 0

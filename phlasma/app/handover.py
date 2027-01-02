@@ -112,7 +112,7 @@ def seen(path):
         big = max(x1 - x0, y1 - y0, 1e-6)
         m, by = 0.06 * big, {}
         for layer, p in runs_:
-            thin = layer.upper().startswith(("CENTRE", "GUIDE", "SCORE"))
+            thin = layer.upper().startswith(("CENTRE", "GUIDE", "SCORE", "BEND"))
             by.setdefault(thin, []).append("M" + " ".join(f"{x - x0 + m:.3f} {y1 - y + m:.3f}" for x, y in p))
         t = 0.0022 * big
         dash = f' stroke-dasharray="{6 * t:.2f} {3 * t:.2f}"'
