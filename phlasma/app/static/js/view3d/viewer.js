@@ -204,9 +204,17 @@ export class Viewer {
     this.wipe('ghost'); const g = new Group(); g.name = 'ghost'; this.ghosted = true;
     const was = [...(this.old || [])], all = was.filter(([id, o]) => { const n = now?.get(id); return !n || !same3(o, n); }).map(([, o]) => o), fresh = [...(now || [])].filter(([, n]) => n).map(([, n]) => ({ geos: n.geos, M: n.B })); this.differs = !!this.old && (all.length > 0 || [...(now?.keys() || [])].some((id) => !this.old.has(id)));
     if (all.length) for (const [k, mat, times, over] of outline(this.r)) for (const o of over ? fresh : all) for (const q of o.geos) { const x = times > 1 ? new InstancedMesh(q, mat, times) : new Mesh(q, mat); x.frustumCulled = false; x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = 20 + k; x.userData.noShadow = true; g.add(x); }
-    this.extra.add(g);
+    this.was_ = all; this.extra.add(g);
   }
-  clearGhost() { this.ghosted = false; this.old = null; this.wipe('ghost'); this.draw(); }
+  /** places on the old shape that the new one leaves bare, in pixels, the barest first: where its name can point */
+  ghostSpots() {
+    if (!this.ghosted || !this.was_?.length || !this.size) return []; const on = this.shape2(true), out = [], v = new Vector3();
+    for (const o of this.was_) for (const g of o.geos) { const p = g.getAttribute('position').array, step = 3 * Math.max(1, Math.round(p.length / 3 / 500)); for (let i = 0; i < p.length; i += step) { v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(o.M).applyMatrix4(this.extra.matrixWorld).project(this.cam); const x = ((v.x + 1) / 2) * this.w, y = ((1 - v.y) / 2) * this.h; if (v.z < 1 && this.room([x, y], 12)) out.push([x, y]); } }
+    const free = ([x, y]) => { let n = 0; for (let k = 0; k < 16; k++) for (const r of [6, 14, 24]) if (!on(x + r * Math.cos(k * Math.PI / 8), y + r * Math.sin(k * Math.PI / 8))) n++; return n; };
+    const bare = out.filter((q) => !on(...q)); if (!bare.length) return out.sort((a, b) => b[0] - a[0]).filter((_, i, a) => i < 12 || i >= a.length - 12).map((q) => [...q, 0]); // the new shape covers all of it: its two sides
+    return bare.map((q) => [...q, free(q)]).sort((a, b) => b[2] - a[2]);
+  }
+  clearGhost() { this.was_ = null; this.ghosted = false; this.old = null; this.wipe('ghost'); this.draw(); }
   wipe(name) { for (const g of [...this.extra.children]) if (g.name === name) { g.traverse((x) => { x.material?.dispose?.(); if (name !== 'ghost') x.geometry?.dispose?.(); }); this.extra.remove(g); } }
 
   /** look at some parts with the rest out of the way; null brings everything back */

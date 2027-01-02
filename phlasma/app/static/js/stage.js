@@ -74,7 +74,8 @@ export class Stage {
   clear() { this.pause(); this.view = this.cmp = null; this.tab = null; this.blank(); this.tabs.replaceChildren(); this.list = []; this.back.hidden = this.old.hidden = this.cut.hidden = true; if (this.gl) { this.v.seq++; this.v.clear(); this.v.clearGhost(); this.dims.set([]); this.v.draw(); } this.canvas.style.visibility = 'hidden'; }
   message(...all) { const kids = all.filter(Boolean); this.msg.hidden = !kids.length; this.msg.replaceChildren(...kids); this.el.classList.toggle('lead', !!this.fig && !!kids.length); if (this.fig) this.drawFigure(); }
   /** the words at the top left of a view: one heading, at most one line, the rest folded away */
-  caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line)); }
+  caption(title, line, ...more) { this.say.replaceChildren(...[title ? h('h2', { text: title }) : null, line ? h('p', { text: line }) : null, ...more].filter(Boolean)); this.el.classList.toggle('has-say', !!(title || line));
+    if (this.mode === 'part' && this.under_ != null && this.v?.w && !this.v.orbit.moved && (this.say.offsetHeight > this.under_ + 4) && (title || line)) this.frame(true); } // words that come after the part was framed: it makes room, so that no line runs through them
   url = (p) => api.file(this.view.id, p);
 
   /** before: the version the list of changes compares with, when that isn't prev */
@@ -189,7 +190,7 @@ export class Stage {
   frame(glide, keep = false) {
     if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
-    const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
+    const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight; this.under_ = say || 0;
     this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 84 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
     if (this.mode === 'part' && this.room) for (const k of ['l', 'r']) this.v.pad[k] = Math.max(this.v.pad[k], this.room[k] || 0);
@@ -420,13 +421,15 @@ export class Stage {
       const hit = Object.entries(this.typed_ || {}).find(([k]) => isFor(d, k)), v = hit && (Array.isArray(hit[1]) ? hit[1][0] : hit[1]); if (typeof v !== 'number' || d.path || (p.dims || []).some((q) => q.id === d.id || isFor(q, hit[0]))) return []; return [{ ...d, value: v, b: d.b.map((x, i) => d.a[i] + ((x - d.a[i]) * v) / d.value) }];
     })); // a shape drawn ahead has the sizes in the engine's unit
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }
-    this.sketching = true; const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
+    this.sketching = true; this.dims.name = this.was(base); const joints = p.joints || base.joints, ok = await this.v.preview(parts, { ghost: true, joints, url: this.url });
     if (!ok || this.view !== base || !this.sketching) return;
     this.shown = null; this.old_ = false; this.old.hidden = true; this.caption('', ''); const now = { ...base, parts, dims }; this.v.setting(this.wall(now)); this.dims.set(this.reach(now, this.local(base, dims)), new Map(this.local(base, base.dims).map((d) => [d.id, d.value]))); this.dims.light(this.lit || new Set()); this.dims.hide(false);
     const late = Object.entries(this.typed_ || {}).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]).filter(([k, x]) => typeof x === 'number' && dims.some((d) => isFor(d, k) && Math.abs(x - d.value) > 1e-3)); for (const [k, x] of late) this.dims.typed(k, x); // a size this drawing couldn't follow says so
     if (late.length) this.caption('', this.still(dims));
     this.frame(true, this.v.orbit.moved); this.v.draw();
   }
+  /** what the old outline is called while something is changed: the one size that changed, as it was */
+  was(base) { const keys = Object.keys(this.typed_ || {}), i = keys.length === 1 && base.inputs?.find((q) => q.key === keys[0]); return i && typeof i.value === 'number' ? `${i.unit === 'mm' ? sized(i) : withUnit(shown(i, i.value), shownUnit(i))}, before` : 'Before'; }
   /** back to the solved part */
   async unsketch() { this.typed_ = null; if (!this.sketching) return; this.sketching = false; this.v?.clearGhost(); this.shown = null; if (this.view?.parts?.length) await this.pick('part', null, true); }
 
@@ -440,7 +443,7 @@ export class Stage {
     if (on) await this.over_(prev, view); else await this.v.showParts(this.solid(view), view.joints, this.url);
     if (this.view !== view) return; this.v.setting(this.wall(view)); this.setDims(view, this.prev); this.old.textContent = on && !this.v.differs ? 'The shape is the same' : on ? 'Hide the old shape' : 'Show the old shape'; this.old.setAttribute('aria-pressed', String(on)); this.v.draw();
   }
-  async over_(a, b) { const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
+  async over_(a, b) { this.dims.name = 'Before'; const url = (x) => x; await this.v.showParts(fullPaths(a), a.joints, url); return this.v.preview(fullPaths(b), { ghost: true, joints: b.joints, url }); }
 
   /** two versions, one over the other or next to each other at the same scale */
   async compare(a, b, how) {

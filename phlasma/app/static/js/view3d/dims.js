@@ -194,6 +194,19 @@ export class Dims {
     }
     // a line never runs through words, its own or another's: it stops short of them and goes on after
     const gaps = taken.slice(keepOut.length); for (const [it, [ext, hid, run, ticks, lead, tape_]] of drawn) { const P = it.g.children, put = (k, L_) => P[k].setAttribute('d', L_.map((l, i) => (i && L_[i - 1][2] === l[0] && L_[i - 1][3] === l[1] ? `L${f1(l[2])} ${f1(l[3])}` : L(...l))).join('')), open = (L_) => L_.flatMap((l) => without(l, gaps)); put(0, open(run)); put(1, open(ext)); put(2, open(hid)); put(3, open(run)); put(4, ticks.filter((l) => !gaps.some((q) => hit(q, [Math.min(l[0], l[2]), Math.min(l[1], l[3]), Math.max(l[0], l[2]), Math.max(l[1], l[3])], 0)))); put(5, open(lead)); put(6, open(tape_ || [])); }
+    this.tag(v, taken);
+  }
+  /** the old shape's name beside its outline: where that is barest, clear of the metal, of every size and of its own outline */
+  tag(v, taken) {
+    const t = (this.was ||= { lab: h('div', { class: 'dim was' }), line: s('path', { class: 'lead was' }) }), on = this.name && v.ghosted ? v.ghostSpots() : []; t.lab.style.visibility = t.line.style.visibility = 'hidden'; if (!on.length) return;
+    if (!t.lab.isConnected) { this.box.append(t.lab); this.svg.append(t.line); } if (t.lab.textContent !== this.name) t.lab.textContent = this.name;
+    const w = t.lab.offsetWidth, hh = t.lab.offsetHeight, metal = v.shape2(true), Z = v.area, lines = this.items.filter((it) => it.lab.style.visibility !== 'hidden').map((it) => this.line(it, v, v.outlines())).filter((g) => !g.cloth && !g.hole); let best = null;
+    for (const [x, y, n] of on.slice(0, 120)) for (const k of n ? [16, 30, 50] : [30, 60, 90, 130]) for (const [i, j] of [[-1, 0], [1, 0], [-0.8, -0.7], [0.8, -0.7], [-0.8, 0.7], [0.8, 0.7], [0, -1], [0, 1]]) {
+      const c = [x + i * (k + w / 2), y + j * (k + hh / 2)], q = [c[0] - w / 2, c[1] - hh / 2, c[0] + w / 2, c[1] + hh / 2], cost = k - n * 1.5 + (j ? 6 : 0); if (best && cost >= best.cost) continue;
+      if (q[0] < Z.x0 + 40 || q[2] > Z.x1 - 6 || q[1] < Z.y0 + 4 || q[3] > Z.y1 - 4 || taken.some((z) => hit(q, z)) || lines.some((g) => crosses(q, g.A, g.B))) continue;
+      let bad = n > 0 && on.some((u) => u[0] > q[0] - 7 && u[0] < q[2] + 7 && u[1] > q[1] - 4 && u[1] < q[3] + 4); for (let a = 0; a <= 6 && !bad; a++) for (const b of [0, 0.5, 1]) if (metal(q[0] + (w * a) / 6, q[1] + hh * b)) bad = true; if (!bad) best = { cost, q, x, y };
+    }
+    if (!best) return; const q = best.q, e = [Math.min(q[2] + 3, Math.max(q[0] - 3, best.x)), Math.min(q[3] - 6, Math.max(q[1] + 6, best.y))]; t.lab.style.transform = `translate(${f1(q[0])}px,${f1(q[1])}px)`; t.line.setAttribute('d', L(best.x, best.y, ...e)); t.lab.style.visibility = t.line.style.visibility = '';
   }
   /** the lines of one size as plain segments: from the part, the same where metal hides it, the measured line, its end marks, and the one to the words */
   draw(it, g, { p, q }) {
