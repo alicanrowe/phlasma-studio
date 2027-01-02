@@ -14,6 +14,7 @@ HEAD = 2.0          # the head of a wood screw over its shank. MY CHOICE: a litt
 HARD = (14.3, 20.6, 27.0, 33.3, 38.1, 44.5, 57.2, 69.9)          # 9/16, 13/16, 1 1/16, 1 5/16, 1 1/2, 1 3/4, 2 1/4, 2 3/4 in
 SOFT = (19.05, 25.4, 31.75, 38.1, 50.8, 63.5)                     # 3/4, 1, 1 1/4, 1 1/2, 2, 2 1/2 in
 SLIM = 8.0          # a bracket's reach over the thickness of its board, at most, so that it doesn't twist. MY CHOICE
+STOCKY = 0.5        # and its back is at most this share of its reach thick. MY CHOICE
 SPAN = 0.55         # the screws of a wall bracket take up this share of its reach up the wall, when its height is open. MY CHOICE: with the arm above them the back is then about three quarters as tall as the bracket is deep
 INCH, METRIC = ("#10", "#12", "#14"), ("5 mm", "6 mm", "8 mm")          # the ones chosen from
 RIM = 0.27          # the pull at the edge of a round patch over the pressure on it, (1 - 2 nu) / 2 with nu 0.23: Johnson, Contact Mechanics, section 3.4. Across the grain this splits the wood round a screw's head
@@ -22,7 +23,7 @@ END = 4.0           # shank diameters from a screw to the end of its board: what
 WHY = {"grain": "which way the grain runs is not stated: along the longest part that carries the load, as a maker would run it",
        "flat": "which way the grain runs is not stated: along the longest side",
        "said": "the stated thickness is the board's: the bracket is sawn from it in one piece",
-       "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth, MY CHOICE",
+       "board": "no thickness stated: the thinnest planed board that is at least an eighth of the bracket's depth and holds the load with a back no thicker than half of it, MY CHOICE",
        "dy": "hole spacing not stated: the screws follow the height of the back, about half the bracket's depth in all, MY CHOICE",
        "room": "hole spacing not stated: as far apart as the stated height leaves room for, MY CHOICE",
        "screw": "no screw size stated: a wood screw, MY CHOICE"}
@@ -90,6 +91,15 @@ def _pull(spec, f):
     F, arm, n = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n")), _reach(spec), int(f.get("count") or 1)
     up = [25.0 + i * (f.get("dy") or 25.0) for i in range(n)]
     return F * arm * up[-1] / sum(y * y for y in up) if f["normal"][1] == "x" else F / n
+
+
+def _back(spec, wide):
+    """mm, how thick the leg that bends across the grain has to be in a board this thick: bending at the corner by hand, and half as much again for the hole in it (the simulation asked for 1.3 to 1.5 times
+    the hand figure on oak, beech and pine brackets, 2 Jan 2027). Only chooses the board"""
+    from .matdb import MATERIALS
+    m = MATERIALS[spec["material"]]
+    F = sum(math.hypot(*w["force_n"]) for w in spec.get("loads") or [] if w.get("force_n"))
+    return 1.5 * math.sqrt(6 * F * _reach(spec) / (wide * m["grain"]["tension_across"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
 
 
 def screw(spec, f, inch):
@@ -243,7 +253,7 @@ def settle(spec, text=None, word=None):
             assume("context.board", t["value"], WHY["said"])
         elif not t and ("y" not in size or "size_mm.y" in why):
             lst = board_list(spec["material"])
-            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0), lst[-1])
+            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0 and _back(spec, b) <= STOCKY * _reach(spec)), lst[-1])
             size["y"] = {"eq": v}
             assume("size_mm.y", v, WHY["board"])
             assume("context.board", v, WHY["board"])

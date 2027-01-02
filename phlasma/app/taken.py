@@ -25,7 +25,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"loads$|context\.things$|units$|orientation$|size\.order$|base\.\w$|context\.(?:grid|held_mm|length_meaning|screw_length|clears_mm|pivot|motor|bearing|\w+_screw(?:_mm)?)$|approximate$", r"", lambda v, m, k: ""),
     (r"^grain$", r"not stated", lambda v, m, k: "Grain: along the arm, because you didn\u2019t say. Wood is many times stronger that way, and the arm is the longest part that carries the load." if "part that carries" in m.string else "Grain: along the longest side, because you didn\u2019t say."),
     (r"context\.board$", r"is the board's", lambda v, m, k: f"Board: {_mm(v)} thick, as you said. The bracket is sawn from it in one piece, so that is how wide it is seen from the front."),
-    (r"context\.board$", r"no thickness stated", lambda v, m, k: f"Board: {_mm(v)} thick, because you gave no thickness. It is the thinnest planed board that is an eighth of the bracket\u2019s depth or more, so that it doesn\u2019t twist."),
+    (r"context\.board$", r"no thickness stated", lambda v, m, k: f"Board: {_mm(v)} thick, because you gave no thickness. It is the thinnest planed board that is an eighth of the bracket\u2019s depth or more, and holds the load without a back thicker than half that depth."),
     (r"size_mm\.y$", r"planed board", lambda v, m, k: ""),
     (r"\.d[xy]$", r"follow the height of the back", lambda v, m, k: f"Space between the screws: {_mm(v)}, because you didn\u2019t give one. Screws farther apart pull less, so they follow the height of the back."),
     (r"\.d[xy]$", r"stated height leaves room", lambda v, m, k: f"Space between the screws: {_mm(v)}, as far apart as the height you gave leaves room for."),

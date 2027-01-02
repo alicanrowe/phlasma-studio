@@ -88,6 +88,7 @@ DRIFT = 0.01                                                # share of the load 
 PRESS = 0.05                                                # share of a load that pushes a bolted part onto its base from which the base is not taken for granted. MY CHOICE
 WEAK = 1e-8                                                 # of a support's stiffness, for parts that only rest. MY CHOICE
 STEEL_CLASS = ("8.8", 640.0)                                # MY CHOICE when a screw size is named without a class: ISO 898-1 class 8.8, yield 640 MPa (cad/materials.py 8.8_steel)
+WOOD_MESH = 3.0                                             # a wood screw has two ends where it loads the part, and a small head: so many times more elements before they are coarsened. MY CHOICE
 WOOD_EDGE = 1.5                                             # the same distance in wood: FPL-GTR-282 page 8-16, bolts at least 1.5 diameters from an edge; asked of wood screws too, MY CHOICE
 EDGE_MIN = 1.2                                              # EN 1993-1-8 table 3.3, minimum end and edge distance 1.2 d0 (read in secondary sources: eurocodeapplied.com, sdcverifier.com). A steel rule, applied to every material
 
@@ -872,7 +873,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                 for hl in found[iid]:
                     Rw = washer_d(w, hl["d"]) / 2
                     c = hl["at"] + w["n"] * (w["at"] @ w["n"] - hl["at"] @ w["n"])
-                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v), target[2] * Rw) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]
+                    near += [(c + Rw * (math.cos(a) * u + math.sin(a) * v) - w["n"] * s, target[2] * Rw) for s in ((0.0, hl["length"]) if w.get("wood_screw") else (0.0,)) for a in np.linspace(0, 2 * math.pi, 16, endpoint=False)]          # a wood screw presses under its head as well
     curved = [c for c in M.cyls if c["kind"] == "hole" and not any(np.linalg.norm(np.cross(c["at"] - x["at"], x["axis"])) < 0.02 and abs(c["axis"] @ x["axis"]) > 0.999 for x in under)]
     fine = [max(c["d"] / 2 / target[3], h / 6) for c in curved]
     spend = sum(math.radians(c["arc_deg"]) * c["d"] / 2 * c["length"] / e ** 2 for c, e in zip(curved, fine))
@@ -884,7 +885,7 @@ def _fea(src, M, W, found, mat, cases, fixed, target, ease=1.0, stalled=False):
                      for z in np.linspace(c["lo"], c["hi"], 2 + int(min(c["length"] / (2 * e), 20))) for a in np.linspace(-half, half, 3 + int(half * c["d"] / (1.5 * e)))]
     for _ in range(3):                                       # thin bends, outside rounds and many screws can take five times the elements that were meant: coarsen every local size alike and try again. Curvature safety stays at 0.7 or more: at 0.4 Netgen crashed or hung on a pocketed plate
         m = F.mesh_part(src, h, max(min(0.7, target[1]), target[1] / ease), target[5], [(q, e * ease ** 0.5) for q, e in near])
-        over = len(m["tets"]) / (1.5 * target[0])
+        over = len(m["tets"]) / (1.5 * target[0] * (WOOD_MESH if any(W[i].get("wood_screw") for i in held) else 1.0))
         if over < OVER / 1.5:
             break
         ease *= over

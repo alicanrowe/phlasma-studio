@@ -656,7 +656,7 @@ class Topology:
         self.why, self.stop_at, self.fast, self.known, self.climbed, self.skipped = None, 0, [], [], False, False
         self.corner = CORNER if "r" in (cand.get("free") or {}) or "r_in" in ((cand.get("design") or {}).get("params") or {}) else 1.0
         if _wooden(spec) and spec.get("loads"):
-            self.corner = CORNER if any(i.get("wood_screw") for i in spec.get("interfaces") or []) else WOOD_LOW
+            self.corner = 1.0 if any(i.get("wood_screw") for i in spec.get("interfaces") or []) else WOOD_LOW
         self.asked = self.corner                                  # what a fresh search of this kind of part asks for
         self.effort = float(cand.get("effort") or 1.0)
         self.lean = {s["name"]: self._value(s, min(s["_bins"] - 1, max(0, self._index(s, cand["lean"][s["name"]])))) for s in (self.space.specs if self.space else []) if s["name"] in (cand.get("lean") or {})}
@@ -1175,7 +1175,7 @@ def finalists(tops, judge, log, tries=FINAL_TRIES, seconds=FINAL_S):
 
 
 CORNER = 1.12            # what a shape with a free inside corner is asked for in the search from the start, for the same reason: most first choices then pass the final judge, which saves a second search. MY CHOICE
-WOOD_LOW = 1.5           # the same for wood, whose peak sits beside a washer: on oak brackets the quick mesh read 1.30, 1.36 and 1.41 where the final one read 0.98, 0.97 and 1.08 (2 Jan 2027). MY CHOICE. A wood screw holds under its head and by its shank, and there the two agree: 2.90 and 2.93, 2.29 and 2.29, 3.70 and 3.63, 2.45 and 2.66 (2 Jan 2027), so it is asked for CORNER
+WOOD_LOW = 1.5           # the same for wood, whose peak sits beside a washer: on oak brackets the quick mesh read 1.30, 1.36 and 1.41 where the final one read 0.98, 0.97 and 1.08 (2 Jan 2027). MY CHOICE. A wood screw holds under its head and by its shank, and there the quick mesh reads on the safe side: 2.72 where the final one read 3.56, 3.49 and 4.64, 2.81 and 4.12, 3.68 and 3.71 (2 Jan 2027), so no more than the rule is asked of it
 QUICK_LOW = 1.25         # the quick mesh of the search read the peak stress of an L bracket 3 % low at a 2 mm inside radius, 15 % at 4 mm and 23 % at 1 mm (judge, coarse against final, 2027-01-01): so once it was caught reading low, ask it for this much
 STOUT = (1.2, 1.5)       # how many times the strength asked for a design must have had in the search to be tried when every lightest one failed the final judge. MY CHOICE
 

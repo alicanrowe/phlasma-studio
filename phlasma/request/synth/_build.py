@@ -813,7 +813,7 @@ def family(name, variants):
         return out, "; ".join(f"{', '.join(v)}: {k}" for k, v in why.items())
 
     def go(spec):
-        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process")}, sort_keys=True))
+        return run(json.dumps({k: spec.get(k) for k in ("interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "material", "process", "grain")}, sort_keys=True))
 
     def match(spec):
         out, why = go(spec)
