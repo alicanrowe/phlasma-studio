@@ -195,7 +195,9 @@ def _mesh_surface(path, maxh, grading, curvature, local, real_flats):
             f = os.path.join(tmp, "surface.npz")
             np.savez(f, V=V, T=T, face=face)
             m = SF.mesh_apart({"surface": f}, maxh, grading)
-    except (ValueError, np.linalg.LinAlgError) as e:
+    except (ValueError, np.linalg.LinAlgError) as e:  # then not for the other sizes either: meshes of two different surfaces cannot be compared
+        st = os.stat(path)
+        _read[os.path.abspath(path), st.st_mtime_ns, st.st_size, bool(real_flats)] = None, str(e)
         return None, str(e)
     return {**m, "mid": mid, "solids": 1, "cad_volume": S.volume, "surface": S}, ""
 

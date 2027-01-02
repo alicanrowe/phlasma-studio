@@ -157,7 +157,7 @@ def _turned(x, c, n, w):
         t = math.atan2(t[0], t[1])
         if abs(abs(t) - math.pi / 2) < 0.02:
             return None  # a plane
-        return ("round", a, d, ("line", float(g[:, 0].mean() - math.tan(t) * g[:, 1].mean()), t))
+        return ("round", a + g[:, 1].mean() * d, d, ("line", float(g[:, 0].mean()), t))
     if (np.diff(np.sort((g - g.mean(axis=0)) @ e[1][:, 1])) > 1e-4 * s).sum() < 3:
         return None  # a circle goes through any three rings
     cc, r = _circle(g)
@@ -172,8 +172,8 @@ def _ball(x):
 
 
 # ---------------------------------------------------------------- facets into groups
-def recover(V, F, real_flats=False):
-    """Surface from the corners and facets of a closed STL (merged corners). real_flats: take every facet as meant"""
+def recover(V, F, real_flats=False, free=True):
+    """Surface from the corners and facets of a closed STL (merged corners). real_flats: take every facet as meant. free: round what fits no simple shape but is finely faceted"""
     import trimesh
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -333,13 +333,15 @@ def recover(V, F, real_flats=False):
                         face[s] = -2
                     done = True
     face[face == -2] = -1
-    return _finish(V, F, N, A, face, kinds, plane_of, (f, g, ed, turn), grain, size, real_flats)
+    return _finish(V, F, N, A, face, kinds, plane_of, (f, g, ed, turn), grain, size, real_flats, free)
 
 
+MAX_OFF = 2e-3      # MY CHOICE: x the part size: free form may be rounded by at most this; a file that needs more keeps its flats (and the large error band of an STL)
+MAX_FACES = 2000    # MY CHOICE: an STL that falls into more faces than this has no surface worth looking for
 MAX_TRIES = 250   # MY CHOICE: seeds tried for cones, spheres and rings before the rest is taken as free form
 
 
-def _finish(V, F, N, A, face, kinds, plane_of, edges, grain, size, real_flats):
+def _finish(V, F, N, A, face, kinds, plane_of, edges, grain, size, real_flats, free):
     """groups for the facets that fit no round shape: planes, finely faceted free form, coarse facets"""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -348,8 +350,7 @@ def _finish(V, F, N, A, face, kinds, plane_of, edges, grain, size, real_flats):
     left = face < 0
     area = np.bincount(plane_of, A)
     count = np.bincount(plane_of)
-    fine = (turn >= FLAT_STEP) & (turn <= FINE_STEP) & left[f] & left[g] & (not real_flats)
-    near = [[] for _ in range(0)]
+    fine = (turn >= FLAT_STEP) & (turn <= FINE_STEP) & left[f] & left[g] & (not real_flats and free)
     a, b = np.r_[plane_of[f[fine]], plane_of[g[fine]]], np.r_[plane_of[g[fine]], plane_of[f[fine]]]
     mid = np.full(len(area), np.inf)  # typical size of the flats beside each flat
     o = np.argsort(a, kind="stable")
@@ -852,18 +853,36 @@ def from_file(path, sliver, real_flats=False):
         S = recover(V, F, real_flats)
     S.moved, S.cleaned = cleaned[2], cleaned
     S.put = _placers(S)
-    S.free = [c for c, k in enumerate(S.kinds) if k[0] == "smooth"]
-    S.volume, S.off_mm = _measure(S)
+    S.volume, S.off_mm, free = _measure(S)
+    if free > MAX_OFF * size:  # too coarse to guess: those faces keep their flats
+        S = recover(V, F, False, False)
+        S.moved, S.cleaned = cleaned[2], cleaned
+        S.put = _placers(S)
+        S.volume, S.off_mm, free = _measure(S)
+        f, g, _, turn = S.edges
+        k = (S.face[f] != S.face[g]) & (turn <= MAX_STEP) & (turn > FLAT_STEP)
+        flat = np.array([q[0] == "plane" for q in S.kinds])
+        S.free = np.unique(np.r_[S.face[f[k]], S.face[g[k]]])
+        S.free = [int(c) for c in S.free if flat[c]]
+    else:
+        S.free = [c for c, k in enumerate(S.kinds) if k[0] == "smooth"]
+    if len(S.kinds) > MAX_FACES:
+        raise ValueError(f"its facets make {len(S.kinds)} separate faces")
     return S
 
 
-def _measure(S, n=6):
+def _measure(S):
+    a, b = _measured(S, 3), _measured(S, 6)
+    return (4 * b[0] - a[0]) / 3, *b[1:]  # the error of flat pieces falls with the square of their number
+
+
+def _measured(S, n):
     """volume inside the surface, and how far it lies from the facets: every facet in n x n pieces, each put on its own group"""
     ij = np.array([(i, j) for i in range(n + 1) for j in range(n + 1 - i)])
     at = {tuple(q): k for k, q in enumerate(ij.tolist())}
     tri = np.array([(at[i, j], at[i + 1, j], at[i, j + 1]) for i in range(n) for j in range(n - i)] + [(at[i + 1, j], at[i + 1, j + 1], at[i, j + 1]) for i in range(n) for j in range(n - 1 - i)])
     b = np.column_stack([n - ij.sum(axis=1), ij]) / n
-    vol, off, c0 = 0.0, 0.0, S.V.mean(axis=0)
+    vol, off, free, c0 = 0.0, 0.0, 0.0, S.V.mean(axis=0)
     _, tr, opp, _ = _edge_table(S.F, len(S.V))
     beside = np.zeros((len(S.F), 3), np.int64)  # group across the side opposite each corner
     for s in (0, 1):
@@ -880,8 +899,9 @@ def _measure(S, n=6):
             if len(k):
                 two = np.stack([np.full(len(k), c), beside[S.face == c, i][k]], axis=1)
                 y[k[:, None], s] = _onto(S.put, x[k[:, None], s].reshape(-1, 3), np.repeat(two, len(s), axis=0)).reshape(len(k), len(s), 3)
-        off = max(off, float(np.linalg.norm(y - x, axis=2).max()))
+        far = float(np.linalg.norm(y - x, axis=2).max())
+        off, free = max(off, far), max(free, far if S.kinds[c][0] == "smooth" else 0.0)
         x = y
         q = x[:, tri] - c0
         vol += float(np.einsum("fti,fti->", q[:, :, 0], np.cross(q[:, :, 1], q[:, :, 2]))) / 6
-    return vol, off
+    return vol, off, free
