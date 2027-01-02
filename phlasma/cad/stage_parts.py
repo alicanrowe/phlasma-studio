@@ -262,7 +262,7 @@ def screws(a, g):
     add("support_screws", 4, g["support_screw"], [(u, s * PILLOW["holes"] / 2, g["packer"] + PILLOW["foot"] + WASHER[4]) for u in (g["near"], g["far"]) for s in (-1, 1)], down, low, washer=True)
     add("bracket_screws", 4, g["foot_screw"], [(u, v, -g["seat"] - T - WASHER[4]) for u, v in g["foot"]], rise, low, washer=True)
     add("motor_screws", d, n, [(face, i * pcd, g["axis"] + k * pcd) for i in (-1, 1) for k in (-1, 1)], (1, 0, 0), None if d == 5 else f"{a}_motor_ends", nut=d == 5)
-    add("nut_bracket_screws", 4, 16, [(0, v, up - 4.4) for v in (-11, 11)], down, f"{a}_nut_bracket")
+    add("nut_bracket_screws", 4, _length(4, g["t_up"] - 4.4, NUT_DEEP[0]), [(0, v, up - 4.4) for v in (-11, 11)], down, f"{a}_nut_bracket")
     h = NUT["holes"] / 2
     add("nut_screws", 3, 16, [(-NUT_T / 2, i * h, g["axis"] + k * h) for i in (-1, 1) for k in (-1, 1)], (1, 0, 0), f"{a}_nut")
     return out
