@@ -115,7 +115,7 @@ def shown(v, base, as_unit=None):
     f = SCALE.get(base, {}).get(as_unit)
     if not f or as_unit == base or not isinstance(v, (int, float)):
         return v, base
-    return (force if base == "N" else tidy)(v / f), as_unit
+    return (force if base in ("N", "kg") else tidy)(v / f), as_unit
 
 
 def read(got, inputs, reads):

@@ -111,3 +111,16 @@ def test_reading_a_run_in_the_other_system_changes_no_number_of_the_job():
 def test_an_old_value_keeps_the_unit_it_had_on_screen():
     d, = words.changes("clamp", {"force_n": 400}, {"force_n": 60 * units.G0}, units.Units({"force_n": "kg"}), units.Units({}))
     assert d["text"] == "Clamp force 400 N \u2192 60 kg"
+
+
+def test_a_converted_load_is_round_and_a_typed_one_stays():
+    assert units.shown(2000, "N", "lb") == (450, "lb")
+    assert units.shown(60, "kg", "lb") == (132, "lb")
+    assert units.shown(123.45 * units.LBF, "N", "lb")[0] == 123.45          # typed in pounds, so kept as typed
+
+
+def test_a_bar_sold_in_mm_keeps_them_beside_the_inches():
+    from phlasma.app import howto
+    text = "Cut it flat from 12 mm A36 steel flat bar, then bend it."
+    assert howto._head(text, units.Units({"depth_mm": "in"})) == "Cut it flat from 0.472 in (12 mm) A36 steel flat bar, then bend it."
+    assert howto._head(text, units.Units({"depth_mm": "mm"})) == text

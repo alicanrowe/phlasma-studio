@@ -75,7 +75,7 @@ const tidy = (x) => (Math.abs(x * 64 - Math.round(x * 64)) < 2e-3 * Math.max(1, 
 export const stepOf = (i) => { const k = scaleOf(i), st = i.step || 1; if (k === 1) return st; if (i.show_unit === 'in') for (const q of [1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 5]) if (q * k >= st * 0.75) return q * k; for (const q of [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100]) if (q * k >= st) return q * k; return st; };
 /** a load that was converted, as a person would say it: 2,000 N is 450 lb, not 449.62. One typed in this unit is exact to two places and stays as typed (units.py force) */
 const load = (x) => (Math.abs(x) < 10 || Math.abs(x - Number(x.toFixed(2))) < 1e-7 * Math.abs(x) ? tidy(x) : Number(x.toPrecision(3)));
-export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : (i.unit === 'N' ? load : tidy)(v / scaleOf(i)));
+export const shown = (i, v) => (typeof v !== 'number' ? v : scaleOf(i) === 1 ? Number(v.toPrecision(10)) : (i.unit === 'N' || i.unit === 'kg' ? load : tidy)(v / scaleOf(i)));
 /** the unit the sizes of a part are read in, for one that has no value of its own yet */
 export const lengthIn = (v) => [...(v?.dims || []), ...(v?.inputs || [])].find((q) => q.unit === 'mm' && q.show_unit)?.show_unit;
 /** the same as text: inches the way a tape reads them */

@@ -461,3 +461,10 @@ def test_a_stress_that_has_not_settled_is_said_plainly():
 
 def test_less_than_nothing_is_said_as_none():
     assert W.times(-0.09) == "0\u00d7" and W.times(0.41) == "0.41\u00d7" and W.times(1.1) == "1.10\u00d7"
+
+
+def test_an_old_gear_run_reads_with_todays_name_and_keeps_its_working():
+    from phlasma.app import words, working, wrong
+    new = words.NEW["Teeth hand over smoothly"]
+    assert new == "Teeth overlap enough" and words.OLD[new] in working.SAY
+    assert wrong.SAYS[new] == wrong.SAYS[words.OLD[new]]
