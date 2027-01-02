@@ -168,7 +168,7 @@ def screws(spec, cand, q, rows=None):
         word = re.search(r"\b(wall|post|column|door|fence|ceiling|beam|bench|table|floor|frame|motor|plate)\b", str(spec.get("text") or ""), re.I)
         stud = next((r["screw"] for r in rows or [] if r.get("name") == f"{i.get('id')}: screw withdrawal" and r.get("screw")), None)
         shelf = bool(ws) and not fixed and i["normal"][1] == "z"
-        out.append({"stud": stud, "shelf": shelf, "behind": timber.behind(spec), "screw": ws or i["screw"], "wood": bool(ws), "d": d, "count": int(i.get("count") or 1), "tapped": tapped, "grip": float(np.median([h["len"] - bored(h) for h in mine])) if mine else None, "head": "sunk" if i.get("countersunk") else "pocket" if i.get("counterbored") else "flat",
+        out.append({"stud": stud, "shelf": shelf, "behind": timber.behind(spec), "screw": ws or i["screw"], "wood": bool(ws), "d": d, "count": int(i.get("count") or 1), "tapped": tapped, "grip": float(np.median([h["len"] - bored(h) for h in mine])) if mine else None, "thin": min((h["len"] - bored(h) for h in mine), default=None), "head": "sunk" if i.get("countersunk") else "pocket" if i.get("counterbored") else "flat",
                     "on": ("the " + (word[1].lower() if word and word[1].lower() in ("wall", "post", "column", "door", "fence", "ceiling", "beam") else "wall") if wall else "what it is fixed to") if fixed else "the part that goes on it", "wall": wall, "tab": SCREWS.get(i.get("screw"))})
     return out
 
@@ -187,7 +187,7 @@ def buy(spec, q, got, sc):
         if s["grip"] is None:
             continue
         if s["wood"]:
-            G, what = _mm(s["grip"]), "Shelf screw" if s.get("shelf") else "Wall screw" if s["wall"] and any(x.get("shelf") for x in sc) else "Wood screw"
+            G, what = (f"{_mm(s['thin'])} mm to " if _mm(s["thin"]) != _mm(s["grip"]) else "") + _mm(s["grip"]), "Shelf screw" if s.get("shelf") else "Wall screw" if s["wall"] and any(x.get("shelf") for x in sc) else "Wood screw"
             if s.get("stud"):
                 st = s["stud"]
                 behind = s["behind"][1] or "the stud"
@@ -306,6 +306,20 @@ def steps(spec, cand, q, got, sc):
             for dd, deep, end in g[0]["steps"][1:]:
                 if end:
                     left = next((s_["grip"] for s_ in sc if s_["d"] and abs(s_["d"] - d) < 0.06 and s_["grip"]), None) if len({round(h["steps"][-1][1], 1) for h in g}) > 1 or any(f.get("id") == "corner" for f in cand["design"]["features"]) else None
+                    each = sorted(((h["at"][2], h["len"] - h["steps"][-1][1]) for h in g), reverse=True) if left else []          # a slope's low holes go deeper, so that their heads too have a flat seat: then one figure would spoil them
+                    if len({_mm(x) for _, x in each}) > 1:
+                        left = None
+                        runs_ = []
+                        for _, x in each:
+                            if runs_ and runs_[-1][0] == _mm(x):
+                                runs_[-1][1] += 1
+                            else:
+                                runs_.append([_mm(x), 1])
+                        where = [("the top" if k == 0 else "the bottom" if k == len(runs_) - 1 else "the next") + (f" {c}" if c > 1 else " one") for k, (_, c) in enumerate(runs_)]
+                        stops = ", ".join(f"{x} mm at {w}" for (x, _), w in zip(runs_, where))
+                        L.append(f"Bore {n} {_mm(dd)} mm across for the screw heads, with a flat-bottomed bit, from the sloping edge, with the back flat on the table of a drill press. Stop where this much wood is left: {stops}.")
+                        how += f", in the middle of {'that one' if len(g) == 1 else 'those'}"
+                        continue
                     L.append(f"Bore {n} {_mm(dd)} mm across for the screw heads, with a flat-bottomed bit, " + (f"from the sloping edge, with the back flat on the table of a drill press. Stop where {_mm(left)} mm of wood is left." if left else f"{_mm(deep)} mm deep."))
                     how += f", in the middle of {'that one' if len(g) == 1 else 'those'}"
         if fit and cut:
