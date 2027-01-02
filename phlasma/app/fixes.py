@@ -276,7 +276,7 @@ def _reach(app, fixes):
             C.pick_screw(most, T, fatigue_force_n=most, opening_mm=float(job["opening_mm"]))
         except BadJob:
             continue
-        return f"{num(T)} N m on the handle just reaches {num(most)} N, with nothing to spare. {num(less)} N keeps about a tenth in hand." if 1.02 < most / less < 1.3 else ""
+        return f"{num(T)} N m on the handle just reaches {num(most)} N, with nothing to spare. {num(less) if less == int(less) else less} N keeps about a tenth in hand." if 1.02 < most / less < 1.3 else ""
     return ""
 
 
