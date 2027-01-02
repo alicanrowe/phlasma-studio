@@ -13,7 +13,8 @@ def kinds(t):
 @pytest.mark.parametrize("text,kind", [
     ("Black anodised.", "finish"), ("Powder coated red", "finish"), ("Ra 0.8 on the bore", "finish"), ("4140 hardened to 40 HRC", "heat treatment"), ("Bore H7", "fit"), ("press fit for the pin", "fit"), ("Flat within 0.05", "tolerance"),
     ("bore +/- 0.05", "tolerance"), ("Square to within a tenth of a mm", "tolerance"), ("M6 left hand thread", "thread"), ("Qty 10", "quantity"), ("Two off.", "quantity"), ("one left and one right", "left and right"), ("engrave A1 on top", "marking"),
-    ("food safe", "use"), ("used outdoors in salt water", "use"), ("gets to 120 C in use", "use"), ("it sees a million cycles", "use"), ("weld it on afterwards", "other work"), ("no visible tool marks", "other work"), ("white PLA please", "colour")])
+    ("food safe", "use"), ("used outdoors in salt water", "use"), ("gets to 120 C in use", "use"), ("it sees a million cycles", "use"), ("weld it on afterwards", "other work"), ("no visible tool marks", "other work"), ("white PLA please", "colour"), ("standoff, PETG, orange.", "colour"), ("other post needs the opposite hand", "left and right"), ("stay under 60 euro", "other work"),
+    ("31.5 +0.02/0", "tolerance"), ("plus 0.05 minus nothing", "tolerance"), ("grind it to h6.", "fit"), ("stamp a G on top", "marking"), ("minus 25 here in winter", "use"), ("it must go in by hand but not rattle", "fit")])
 def test_each_kind_of_wish_is_heard(text, kind):
     assert kind in [k for k, _ in kinds(text)], kinds(text)
 
@@ -103,3 +104,68 @@ def test_a_size_that_nothing_uses_is_sent_back():
     assert "dims.p" in L.accept(json.dumps(s), TEXT, json.dumps(FACTS))["refused"]
     s = json.loads(json.dumps(PART))
     assert "another temper" in L.accept(json.dumps(s), TEXT.replace("6061", "6061-T4"), json.dumps(FACTS))["refused"]
+
+
+def test_an_insert_named_beside_its_hole():
+    hole = {"quote": "4 mm hole 8 deep in each end", "d": 4, "type": "hole_at"}
+    assert not W.threads("Standoff 22 long. 4 mm hole 8 deep in each end, for those M3 brass inserts you melt in.", [], [hole])
+    assert W.threads("Standoff 22 long with a 4 mm hole 8 deep in each end. M3 brass inserts in the side.", [], [hole])
+
+
+def _plate(points, d=7):
+    from build123d import Box, Cylinder, Pos
+    s = Box(300, 150, 10)
+    for x, y in points:
+        s -= Pos(x, y, 0) * Cylinder(d / 2, 20)
+    return s
+
+
+def _ok(solid, *fs):
+    from phlasma.request import facts as F
+    from phlasma.request.factcheck import fact_rows
+    r = fact_rows(solid, {"schema": F.SCHEMA, "facts": [dict(f) for f in fs]})
+    return bool(r) and all(x["ok"] for x in r)
+
+
+def test_two_equal_rows_hold_the_count_together():
+    fs = [{"fact": "holes", "count": 6, "d_mm": 7, "quote": "six holes, three along the top and three along the bottom"}, {"fact": "spacing", "mm": 100, "pattern": "row", "d_mm": 7, "quote": "100 apart"}]
+    two = [(x, y) for x in (-100, 0, 100) for y in (-50, 50)]
+    assert _ok(_plate(two), *fs)
+    assert not _ok(_plate(two[:5] + [(90, 50)]), *fs)
+    assert not _ok(_plate(two), {**fs[0], "quote": "six holes in a row"}, fs[1])
+
+
+def test_four_round_a_middle_one():
+    fs = [{"fact": "holes", "count": 5, "d_mm": 7, "quote": "five holes, one dead centre and four around it"}, {"fact": "spacing", "dx": 80, "dy": 40, "pattern": "rect", "d_mm": 7, "quote": "on 80 x 40 centres"}]
+    four = [(x, y) for x in (-40, 40) for y in (-20, 20)]
+    assert _ok(_plate([*four, (0, 0)]), *fs) and not _ok(_plate([*four, (10, 0)]), *fs)
+
+
+def test_what_a_reader_only_notes_is_still_said():
+    """a wish no rule knows, which the reader put in its notes, is listed as used by nothing"""
+    from phlasma.request import llm_spec as L
+    t = TEXT + " My uncle wants it to look old."
+    r = L.accept(json.dumps({**PART, "notes": [{"quote": "My uncle wants it to look old", "why": "looks"}]}), t, json.dumps({**FACTS, "notes": ["My uncle wants it to look old"]}))
+    assert not r["refused"], r["refused"]
+    assert ["My uncle wants it to look old"] == next(a["value"] for a in r["assumed"] if a["key"] == "context.unread")
+
+
+def test_a_bore_nobody_sized_is_asked_for():
+    from phlasma.request import llm_spec as L
+    t = "6061 plate 60 x 40 x 8 mm with two M6 clearance holes 40 apart and a bore for the shaft in the middle"
+    s = json.loads(json.dumps(PART))
+    s["dims"]["b"] = {"value": 20, "why": "not given, an ordinary size"}
+    s["solid"].append({"id": "bore", "type": "hole_at", "at": ["L/2", "W/2", "T"], "axis": "-z", "d": "b", "through": True, "quote": "a bore for the shaft in the middle"})
+    r = L.accept(json.dumps(s), t, json.dumps(FACTS))
+    assert "how big is the hole" in r["refused"] and r["missing"]
+    s["dims"]["b"] = {"value": 12, "quote": "a 12 mm bore"}
+    s["solid"][-1]["quote"] = "a 12 mm bore for the shaft"
+    assert not L.accept(json.dumps(s), t.replace("a bore", "a 12 mm bore"), json.dumps(FACTS))["refused"]
+
+
+def test_two_numbers_behind_the_holes_can_be_read_two_ways():
+    t = "Back plate with four M8 clearance holes, 90 high x 60 wide."
+    size = {"facts": [{"fact": "size", "quote": "90 high x 60 wide", "mm": 90}]}
+    assert "taken as the size of the part" in W.two_ways(t, size)
+    assert "taken as the spacing" in W.two_ways(t, {"facts": [{"fact": "spacing", "quote": "90 high x 60 wide"}]})
+    assert W.two_ways("Plate 90 x 60 with four M8 holes on 70 x 40", size) is None

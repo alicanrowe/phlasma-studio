@@ -2197,7 +2197,7 @@ def _make(spec, doc, out, log, stages, judge, opts):
     doc["asked"] = W.account(spec.get("text"), spec, extra.get("fits") or (), doc["clearances"])
     doc["unread"] = next((a["value"] for a in spec.get("assumed") or [] if a.get("key") == "context.unread"), [])
     doc["quantity"] = W.quantity(spec.get("text") or "") or 1
-    doc["warnings"] += [W.says(w) for w in doc["asked"] if w["state"] != "met"] + W.stands(spec.get("text"), spec.get("material")) + [x for x in [W.units(spec.get("text"))] if x]
+    doc["warnings"] += [W.says(w) for w in doc["asked"] if w["state"] != "met"] + W.stands(spec.get("text"), spec.get("material")) + [x for x in [W.units(spec.get("text")), W.two_ways(spec.get("text"), doc.get("facts"))] if x]
     bad = [r for r in doc["rows"] if not r["ok"]]
     if bad or not extra["record_ok"]:
         doc.update(status="failed", reason="the written files do not match the judged part: " + "; ".join(_say(r) for r in bad) if bad else f"the evidence record was not accepted: {extra['record_why']}")

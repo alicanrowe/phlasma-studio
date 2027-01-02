@@ -311,7 +311,7 @@ def _load(answer):
     return d
 
 
-_PUSH = r"\b(?:i|you|we|they|he|she|someone|somebody|hand|hands|arm|foot) (?:\w+ ){0,2}?(?:puts?|push(?:es)?|pulls?|press(?:es)?|leans?|yanks?|applies|apply|crank(?:s)?|turns?|twists?)\b|\b(?:push|pull|force|clamp(?:ing)?|thrust|preload|bump|yank)(?:es|s|ed)?\b"
+_PUSH = r"\b(?:i|you|we|they|he|she|someone|somebody|hand|hands|arm|foot) (?:\w+ ){0,2}?(?:puts?|push(?:es)?|pulls?|press(?:es)?|leans?|yanks?|applies|apply|crank(?:s)?|turns?|twists?)\b|\b(?:push|pull|force|clamp(?:ing)?|thrust|preload|bump|yank|haul|shove|tug|kick|drag|heave)(?:es|s|ed|d)?\b"
 _TAP, _CSK, _CBORE = r"\btapped\b|\bthreaded\b|\bthreads?\b|\btap\b", r"\bcounter-?s[iu]nk\b", r"\bcounter-?bor"
 # shape words that a reading should account for in a quote. A missing one is a doubt, not an error: many name the part, not a detail of it
 _SHAPE = (r"fillet\w*|round(?:ed)?|radius\w*|chamfer\w*|bevel\w*|taper\w*|slots?|slotted|grooves?|notch\w*|keyway|ribs?|gussets?|flanges?|lips?|hooks?|hex(?:agonal)?|knurl\w*|splines?|spokes?|lugs?|boss(?:es)?|hubs?|"
@@ -370,6 +370,14 @@ def _words(spec, text):
             (soft if solid and word != "countersunk" else hard).append(f"the request says {m[0]!r} and the spec has no {word} hole")
         elif has and not m:
             soft.append(f"the spec has a {word} hole; the request does not use the word")
+    for f in solid:          # a hole whose size nobody gave: for a bore or a pin the part is worthless when the guess is off, so it is asked; for a screw or a lightening hole the guess is said
+        d = spec["dims"].get(f.get("d")) if isinstance(f.get("d"), str) else None
+        said_ = f"{f.get('quote') or ''} {(d or {}).get('quote') or ''}"
+        if f.get("type") == "hole_at" and d and d.get("value") is not None and not S.readings(said_):
+            if re.search(r"\b(?:bore[ds]?|keyed|keyway|shaft|spindle|axle|arbou?r|bearing|pin)\b", said_, re.I) and not re.search(r"insert|lighten|fit|suit", said_, re.I):
+                spec["missing"].append({"key": f"solid.{f['id']}.d", "question": f"how big is the hole ({f.get('quote') or f['id']!r})? The request gives no size, and {d['value']:g} mm would be a guess"})
+            elif not any(x.startswith("hole size") for x in soft):
+                soft.append(f"hole size not in the request: {d['value']:g} mm for {f.get('quote') or f['id']!r} is the reader's choice")
     for t in S.readings(text):
         if t["k"] == "K" and spec["loads"] and not re.search(_ASIDE, low):
             mine = [w["force_n"] for w in spec["loads"] if w.get("force_n") and S._close(math.hypot(*w["force_n"]), t["v"] / 1000 * S.G0)]
@@ -508,9 +516,9 @@ def accept(answer, text, facts=None):
     lost = (res["facts"] or {}).get("unmeasured")
     if lost:
         spec["assumed"].append({"key": "context.unmeasured", "value": "; ".join(f"{u['quote']!r} ({u['why']})" for u in lost), "why": "the second reading found this in the request and no measurement holds the part to it: look at it yourself"})
-    left = W.unread(text, [str(q) for r in (spec, res["facts"] or {}) for q in _quotes(r)] + [w["says"] for w in W.asks(text)])
+    left = W.unread(text, [str(q) for r in (spec, res["facts"] or {}) for q in _quotes({k: v for k, v in r.items() if k != "notes"})] + [w["says"] for w in W.asks(text)])
     if left:
-        spec["assumed"].append({"key": "context.unread", "value": left, "why": "words of the request that neither reading used: see whether the part needs them"})
+        spec["assumed"].append({"key": "context.unread", "value": left, "why": "words of the request that nothing here acts on: see whether the part needs them"})
     if res["doubts"]:
         spec["assumed"].append({"key": "context.doubts", "value": res["doubts"], "why": "seen while checking the reading; none of them proves it wrong"})
     res.update(job={"text": text, "spec": spec, **({"facts": res["facts"]} if res["facts"] else {})}, assumed=spec["assumed"])

@@ -540,6 +540,7 @@ class _Checker:
                 raise Unmeasurable("a row without a pitch")
             want, how = need(2), f"longest straight row of holes {_f(mm)} mm apart"
             for p in pts:
+                rows = []
                 for i, j in itertools.permutations(range(len(p)), 2):
                     e = p[j] - p[i]
                     if abs(np.linalg.norm(e) - mm) <= FTOL:
@@ -547,6 +548,10 @@ class _Checker:
                         while (np.linalg.norm(p - (p[i] + k * e / np.linalg.norm(e) * mm), axis=1) <= FTOL * 1.5).any():
                             k += 1
                         best = max(best, (k, 0))
+                        rows.append((k, frozenset(int(np.linalg.norm(p - (p[i] + m * e), axis=1).argmin()) for m in range(k))))
+                two = {s for k, s in rows if k == best[0]}
+                if best[0] < want and best[0] > 2 and len(two) > 1 and re.search(r"\brows\b|\bline[sd] of\b|\beach (?:side|edge|long)|\bboth (?:sides|edges)|\btop\b.{0,40}\bbottom\b", " ".join(str(g.get("quote") or "") for g in self.fs if g["_kind"] in ("holes", "spacing")), re.I):          # "three along the top and three along the bottom": the count is of all the rows, which share no hole
+                    best = (len(frozenset().union(*two)), 0) if sum(map(len, two)) == len(frozenset().union(*two)) else best
         elif pat == "rect":
             a, b = f.get("dx") or mm, f.get("dy") or mm or f.get("dx")
             if not a or not b:
@@ -561,6 +566,9 @@ class _Checker:
                         k = [int(np.linalg.norm(p - x, axis=1).argmin()) for x in (p[i] + q, p[j] + q)]
                         if all(np.linalg.norm(p[m] - x) <= 1.5 * FTOL for m, x in zip(k, (p[i] + q, p[j] + q))):
                             on |= {i, j, *k}
+                            mid = int(np.linalg.norm(p - (p[i] + p[j] + q) / 2, axis=1).argmin()) if want % 4 == 1 else None
+                            if mid is not None and np.linalg.norm(p[mid] - (p[i] + p[j] + q) / 2) <= 1.5 * FTOL:          # "one dead centre and four around it"
+                                on.add(mid)
                 best = max(best, (len(on), 0))
         elif pat == "circle":
             D = f.get("bcd_mm") or mm

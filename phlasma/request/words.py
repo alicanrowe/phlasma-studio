@@ -12,29 +12,29 @@ import re
 from . import matdb
 
 _COAT = (r"(?:hard |clear |black |red |blue |natural |type (?:ii|iii|2|3) )*anodi[sz]\w*|alodin\w*|chromat\w*|passivat\w*|powder[- ]?coat\w*|e-?coat\w*|cerakote\w*|(?:spray[- ]?)?paint(?:ed|ing|(?= it| them|\b(?= ?(?:black|white|red|finish))))|"
-         r"(?:nickel|zinc|chrome|gold|silver|tin|copper|cadmium|electroless)[- ](?:plat\w*|nickel plat\w*|coat\w*)|(?<!hook )(?<!\w)plated|plating|hot[- ]?dip\w*|galvani[sz]\w*|polish\w*|mirror finish|brushed(?: finish)?|(?:bead|sand|shot|grit|media)[- ]?blast\w*|satin|matte?(?= )|"
+         r"(?:nickel|zinc|chrome|gold|silver|tin|copper|cadmium|electroless)[- ](?:plat\w*|nickel plat\w*|coat\w*)|(?<!hook )(?<!\w)plated|(?:yellow|clear|black|blue) zinc|zinc (?:on it|please)|plating|hot[- ]?dip\w*|galvani[sz]\w*|(?:electro-?)?polish\w*|mirror finish|brushed(?: finish)?|(?:bead|sand|shot|grit|media)[- ]?blast\w*|satin|matte?(?= )|"
          r"gloss\w*|black(?:ened| oxide\w*)|oil(?:ed)? finish|varnish\w*|lacquer\w*|stain(?=ed\b)\w*|wax(?=ed\b)\w*|tumbled|burnish\w*|lapped|honed|surface finish|ra ?\d+(?:\.\d+)?(?: ?(?:um|\u00b5m|\u03bcm|micron\w*))?|rz ?\d+(?:\.\d+)?|primer|primed|rubberi[sz]ed|vapou?r[- ]smooth\w*|dyed")
 _COLOUR = r"black|white|red|blue|green|yellow|orange|gr[ae]y|purple|pink|brown|clear|transparent|translucent|ral ?\d{4}"
 _PLASTIC = r"pla|petg|abs|asa|nylon|acetal|delrin|pom|acrylic|plastic|perspex|plexiglas{1,2}|filament|print"
 _HEAT = (r"(?:case|surface|through|flame|induction)[- ]?harden\w*|pre-?hard\w*|harden\w*|nitrid\w*|carburi[sz]\w*|quench\w*(?: and temper\w*| & temper\w*)?|heat[- ]?treat\w*|tempered|stress[- ]?reliev\w*|normali[sz]ed|annealed|"
          r"(?:to )?\d+(?: ?(?:-|to) ?\d+)? ?(?:hrc|hrb|hv|hb)\b|(?:hrc|rockwell c?) ?\d+(?: ?(?:-|to) ?\d+)?")
-_FIT = (r"(?:press|interference|push|slid(?:e|ing)|slip|(?:free )?running|tight|snug|loose|close|transition|force|shrink|light press|friction|medium|normal)[- ]fit\w*|snug(?:ly)?|(?<![a-z\d.])(?:h[5-9]|h1[0-3]|g[5-7]|f[6-8]|k[5-7]|m6|n[67]|p[67]|js?[67]|r6|s6)(?:/[a-z]\d{1,2})?(?![a-z\d.])(?=[^x\d]|$)")
-_TOL = (r"(?:\+ ?/ ?-|\+-|\u00b1|plus or minus|plus/minus|give or take) ?\d*\.?\d+(?: ?(?:mm|in\b|inch|\"|thou|microns?|um|deg\w*))?|[+-] ?\d*\.?\d+ ?/ ?[+-] ?\d*\.?\d+(?: ?mm)?|toleranc\w*(?: of)?(?: \d*\.?\d+ ?(?:mm|in|thou)?)?|iso ?2768(?:[- ]?[a-z]{1,2})?|"
+_FIT = (r"(?:press|interference|push|slid(?:e|ing)|slip|(?:free )?running|tight|snug|loose|close|transition|force|shrink|light press|friction|medium|normal)[- ]fit\w*|snug(?:ly)?|(?:in |on |out |off )?by hand(?= but| and|[.,;]|$)|(?:not|no|without) (?:rattl\w*|wobbl\w*|play|slop)|rattl\w*|(?<![a-z\d.])(?:h[5-9]|h1[0-3]|g[5-7]|f[6-8]|k[5-7]|m6|n[67]|p[67]|js?[67]|r6|s6)(?:/[a-z]\d{1,2})?(?!\.?[a-z\d])|(?:pressed|driven|hammered) (?:in|into|onto|on)\b")
+_TOL = (r"[+-] ?\d*\.?\d+ ?/ ?[+-]? ?\d*\.?\d+(?: ?mm)?|plus \d*\.?\d+,? ?(?:and )?minus (?:\d*\.?\d+|nothing|zero|nil)|\d+ ?(?:microns?|um|\u00b5m|\u03bcm) (?:on|of|over)\b|(?:\+ ?/ ?-|\+-|\u00b1|plus or minus|plus/minus|give or take) ?\d*\.?\d+(?: ?(?:mm|in\b|inch|\"|thou|microns?|um|deg\w*))?|[+-] ?\d*\.?\d+ ?/ ?[+-] ?\d*\.?\d+(?: ?mm)?|toleranc\w*(?: of)?(?: \d*\.?\d+ ?(?:mm|in|thou)?)?|iso ?2768(?:[- ]?[a-z]{1,2})?|"
         r"(?:flat|straight|square|round|parallel|true|concentric|coaxial|perpendicular|level)(?:ness|ity|icity|ism)?(?: \w+){0,3}? (?:with)?in (?:a |\d)[\w.]*(?: (?:tenth|hundredth|thou|of|a|mm|deg\w*|half))*|(?:concentric\w*|coaxial\w*|parallel\w*|perpendicular\w*|flatness|runout|run-out) (?:to|of|with|under|below|less than) (?:\w+ )?\d*\.?\d+ ?(?:mm|in\b|thou|deg\w*)?|"
         r"(?:with)?in (?:\d+ )?(?:thou|microns?|a (?:tenth|hundredth)(?: of an? (?:mm|millimet\w+))?)|precision|runout|run-out|true position")
 _NUM = r"(?:\d+|two|three|four|five|six|seven|eight|nine|ten|twelve|a dozen|half a dozen|a couple|a few|several|both|twenty|fifty|a hundred)"
-_MANY = (rf"(?:qty|quantity)[ :.]*{_NUM}|(?:(?<=[.;,:] )|^)x ?\d+$|{_NUM}[- ]off\b|{_NUM} (?:of (?:them|these|those)|copies|pieces|pcs|identical|sets?|pairs?)\b|(?:need|want|make|order|print|give|cut|like)(?: me| us)? {_NUM}(?= (?:of|please|in total|altogether)\b|[.,;]?$)|"
+_MANY = (rf"(?:qty|quantity)[ :.]*{_NUM}|{_NUM} needed\b|(?:(?<=[.;,:] )|^)x ?\d+$|{_NUM}[- ]off\b|{_NUM} (?:of (?:them|these|those)|copies|pieces|pcs|identical|sets?|pairs?)\b|(?:need|want|make|order|print|give|cut|like)(?: me| us)? {_NUM}(?= (?:of|please|in total|altogether)\b|[.,;]?$)|"
          rf"(?:a |one |set of |\bin )?(?:pairs?)\b(?= of| please|[.,;:]|$)|set of {_NUM}|{_NUM} please\b|batch of \d+|a dozen|half a dozen|(?:i|we) (?:need|want|have) {_NUM} (?:of )?(?:them|these)?(?=[.,;]|$)")
-_HAND = r"(?:one |a )?left(?:[- ]hand(?:ed)?)?(?: one)?(?:,? (?:and|&|plus) |, )(?:one |a )?right(?:[- ]hand(?:ed)?)?(?: one| version)?|mirror(?:ed)? (?:pair|image|copy|version)|handed pair|(?:the )?other (?:one )?(?:is )?mirrored"
-_MARK = r"engrav\w*|emboss\w*|deboss\w*|stamped|logo\w*|letter(?:ing|s)\b|(?<!foot)(?<!\w)etch\w*|part number\w*|serial number\w*|\blabel(?:led|ed|s)?\b|mark(?:ed)? (?:it |them )?(?:with|as)\b|initials|monogram\w*|my name|scale markings?|graduat\w*"
-_USE = (r"-?\d+ ?(?:\u00b0 ?|deg(?:rees)? ?)(?:c|f|celsius|fahrenheit)\b|\d+ ?c\b(?= in| use|[.,;]|$)|high temp\w*|heat[- ]?(?:resist\w*|proof)|(?<!\w)hot (?:water|oil|air|engine|exhaust)|oven|dish ?washer\w*|boil\w*|freez\w*|sub-?zero|outdoors?|outside all year|weather\w*|sunlight|in the sun|uv\b(?:[- ]\w+)?|"
+_HAND = r"(?:a )?(?:right|left)[- ](?:side|hand) (?:one|version)|(?:the )?(?:opposite|other) hand(?:ed)?\b|like in a mirror|(?:one |a )?mirror(?:ed)? one|(?:one |a )?left(?:[- ]hand(?:ed)?)?(?: one)?(?:,? (?:and|&|plus) |, )(?:one |a )?right(?:[- ]hand(?:ed)?)?(?: one| version)?|mirror(?:ed)? (?:pair|image|copy|version)|handed pair|(?:the )?other (?:one )?(?:is )?mirrored"
+_MARK = r"engrav\w*|scrib\w*|(?:stamp|punch|scratch|laser|cast|write|put|paint) (?:a |an |the |my |our |in )?(?:[\w-]+ ){0,2}?(?:\"?[A-Z0-9-]{1,8}\"?|number|name|arrow|line|mark|date|logo|initials?|letters?|text|sign) (?:on|in|near|at|into|for)\b|emboss\w*|deboss\w*|stamped|logo\w*|letter(?:ing|s)\b|(?<!foot)(?<!\w)etch\w*|part number\w*|serial number\w*|\blabel(?:led|ed|s)?\b|mark(?:ed)? (?:it |them )?(?:with|as)\b|initials|monogram\w*|my name|scale markings?|graduat\w*"
+_USE = (r"(?:minus|below|down to -) ?\d+(?= (?:here|in|outside|degrees|deg|c\b)|[.,;]|$)|(?:shak|rattl|vibrat)(?:es?|ing) at \d+ ?hz|\bpoison\w*|\btoxi\w*|non-?toxic|\beats?\b|\beaten\b|lead[- ]free|-?\d+ ?(?:\u00b0 ?|deg(?:rees)? ?)(?:c|f|celsius|fahrenheit)\b|\d+ ?c\b(?= in| use|[.,;]|$)|high temp\w*|heat[- ]?(?:resist\w*|proof)|(?<!\w)hot (?:water|oil|air|engine|exhaust)|oven|dish ?washer\w*|boil\w*|freez\w*|sub-?zero|outdoors?|outside all year|weather\w*|sunlight|(?:in |gets |full )(?:the )?(?:full )?sun\b|coolant|\boily\b|gets? (?:very |really )?hot\b|uv\b(?:[- ]\w+)?|"
         r"(?:salt|sea|chlorinated|pool) ?water|marine|sub-?merged|under ?water|water-?(?:proof|tight)|air-?tight|leak\w*|gas-?tight|sealed|pressure[- ]tight|food[- ]?(?:safe|grade|contact)|drinking water|potable|(?:fire|flame)[- ]?(?:rated|retardant|proof|resist\w*)|ul ?94|v-?0\b|"
         r"chemical\w*|acid\w*|solvent\w*|bleach|corrosi\w*|rust\w*|stainproof|(?:electrically )?(?:insulat|conductiv)\w*|(?:non|anti)[- ]?magnet\w*|(?:anti|esd)[- ]?static\w*|esd\b|\w+ (?:million|thousand|hundred|\d+) cycles|(?:million|thousand|\d+) (?:cycles|times a day|strokes|openings)|cyclic\w*|fatigue|"
-        r"vibrat\w*|shock\w*|impact\w*|(?:take|survive|withstand)s? (?:a |the )?(?:knocks?|drops?|falls?|bumps?|hits?|kicks?)|dropped|knock(?:s|ed) about|child[- ]?(?:safe|proof)|steril\w*|autoclav\w*|bio-?compatib\w*|skin[- ]safe|low[- ]friction|self[- ]lubricat\w*|wear[- ]?resist\w*|scratch[- ]?(?:proof|resist\w*)|non-?slip|creep")
-_DO = (r"(?<!spot-)weld(?:ed|ing|s)?(?! nut)\b|braz(?:e|ed|ing)\b|solder\w*|glue\w*|epox\w*|bond(?:ed|ing)\b|rubber (?:foot|feet|pad|lining|sleeve|grip)s?|felt\b|de-?burr\w*|(?:break|round|ease|soften)\w* (?:all |the |any )*(?:sharp )?edges|no sharp (?:edges|corners)|no (?:visible )?(?:tool|machining|layer|support) (?:marks?|lines?|scars?)|"
-       r"without supports?|no supports?|support[- ]free|as cheap\w* as\b|cheap(?:ly|est)?\b|(?:before|by) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|tomorrow)|balanc(?:e|ed|ing)\b|certif\w*|traceab\w*|ce mark\w*|inspect\w*|first article|knurl\w*|o-?ring\w*")
+        r"vibrat\w*|shock\w*|impact\w*|\bbump(?:s|ed)?\b|(?:take|survive|withstand)s? (?:a |the )?(?:knocks?|drops?|falls?|bumps?|hits?|kicks?)|dropped|knock(?:s|ed) about|child[- ]?(?:safe|proof)|steril\w*|autoclav\w*|bio-?compatib\w*|skin[- ]safe|low[- ]friction|self[- ]lubricat\w*|wear[- ]?resist\w*|scratch[- ]?(?:proof|resist\w*)|non-?slip|creep")
+_DO = (r"(?<!spot-)weld(?:ed|ing|s)?(?! nut)\b|braz(?:e|ed|ing)\b|solder\w*|glue\w*|loctite\w*|(?:bed|bedded|set|seal(?:ed)?) (?:it |them |this )?(?:down )?(?:in|with) (?:sealant|silicone|epoxy|mortar|concrete|grout|3m\b)|epox\w*|bond(?:ed|ing)\b|rubber (?:foot|feet|pad|lining|sleeve|grip)s?|felt\b|de-?burr\w*|(?:break|round|ease|soften)\w* (?:all |the |any )*(?:sharp )?edges|no sharp (?:edges|corners)|no (?:visible )?(?:tool|machining|layer|support) (?:marks?|lines?|scars?)|"
+       r"without supports?|no supports?|support[- ]free|as cheap\w* as\b|(?:\d+(?:\.\d+)? ?(?:euros?|eur|dollars?|usd|bucks|quid|pounds? each|gbp)\b|[$\u20ac\u00a3] ?\d+(?:\.\d+)?)|(?:by|before|until) (?:the )?\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|asap\b|urgent\w*|cheap(?:ly|est)?\b|(?:before|by) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|tomorrow)|balanc(?:e|ed|ing)\b|certif\w*|traceab\w*|ce mark\w*|inspect\w*|first article|knurl\w*|o-?ring\w*")
 _THREAD = r"left[- ]?hand(?:ed)?|lh\b|(?:extra )?fine(?:[- ]pitch)?(?= (?:thread|m\d)| ?pitch)|(?<=\d )fine(?= (?:thread|tapped))|fine[- ]pitch|heli-?coil\w*|thread(?:ed)?[- ]?inserts?|heat[- ]?set(?: inserts?)?|(?:brass|knurled|press|melt)(?:-in)? inserts?|inserts?\b|keensert\w*|self[- ]tapping|(?<=m\d )\d[hg]\b|(?<=m\d\d )\d[hg]\b|thread ?lock\w*|rolled threads?"
-KINDS = [("thread", _THREAD), ("finish", _COAT), ("colour", rf"(?:{_COLOUR})(?= (?:{_PLASTIC})\b)|(?<=\bin )(?:{_COLOUR})(?=[.,;]|$| please)|(?<=\b(?:pla|abs|asa) )(?:{_COLOUR})\b|(?<=\bpetg )(?:{_COLOUR})\b"), ("heat treatment", _HEAT), ("fit", _FIT), ("tolerance", _TOL),
+KINDS = [("thread", _THREAD), ("finish", _COAT), ("colour", rf"(?:(?:bright|smoked|signal|traffic|safety|light|dark|natural|matt?e?) ?-?)(?:{_COLOUR})\b|(?:{_COLOUR})(?= (?:if (?:you|possible)|colou?r)\b)|(?:{_COLOUR})(?= (?:{_PLASTIC})\b)|(?<=\bin )(?:{_COLOUR})(?=[.,;]|$| please)|(?<=[,;.] )(?:{_COLOUR})(?=[.,;]|$| please)|(?<=\b(?:pla|abs|asa) )(?:{_COLOUR})\b|(?<=\bpetg )(?:{_COLOUR})\b"), ("heat treatment", _HEAT), ("fit", _FIT), ("tolerance", _TOL),
          ("left and right", _HAND), ("quantity", _MANY), ("marking", _MARK), ("use", _USE), ("other work", _DO)]
 KINDS = [(k, re.compile(rf"(?<![\w-])(?:{p})" if not p.startswith("(?<=") else p, re.I)) for k, p in KINDS]
 _NO = re.compile(r"(?:\b(?:no|not|don'?t|do not|doesn'?t|needn'?t|without|never|isn'?t|un|nor|skip the|instead of|rather than)\b)(?: (?:need|have|to|be|get|it|any|a|the|worry|about|bother|require\w*|has))*\s*$", re.I)
@@ -147,9 +147,19 @@ _TPI = re.compile(r"(?<![\w/])(#\d+|\d+/\d+|1)(?:\"| in)?[- ](\d\d?)(?: ?(unc|un
 _FINE = {3: .35, 4: .5, 5: .5, 6: .75, 8: 1.0, 10: 1.25, 12: 1.25, 14: 1.5, 16: 1.5, 20: 1.5}          # the usual fine pitches, ISO 261/262
 
 
+def _sentence(text, at):
+    a = max([m.end() for m in re.finditer(r"[;!?\n]|\.(?!\d)", text[:at])], default=0)
+    m = re.search(r"[;!?\n]|\.(?!\d)", text[at:])
+    return a, at + m.start() if m else len(text)
+
+
+_INSERT = re.compile(r"\b(?:heli-?coil\w*|heat[- ]?set(?: inserts?)?|(?:threaded|brass|knurled|press|melt)(?:-in)? inserts?|inserts?|keensert\w*)\b", re.I)
+
+
 def threads(text, have, solid=()):
     """one sentence for each thread detail of the words that the part's threads (`have`, callouts like "M6x1" or "1/4-20 UNC") do not show. `solid`: the elements of the reading, whose quotes say which hole takes an insert"""
     from ..cad import threads as T
+    from . import schema as S
     from .factcheck import INCH
     out, mine = [], set()
     for h in have:
@@ -172,12 +182,13 @@ def threads(text, have, solid=()):
         if D and (m[3] or int(m[2]) in tpi and m[0][len(m[1])] == "-"):
             want.append((m[0].strip(), round(D * 25.4, 2), round(25.4 / int(m[2]), 3)))
     for raw, d, p in want:
-        mate = re.search(r"\b(?:stud|bolt|screw|nut|shaft|spindle|rod)s?\b", text[text.find(raw) + len(raw):][:20], re.I) and not re.search(r"\btap|thread", text[max(0, text.find(raw) - 30):text.find(raw) + len(raw) + 30], re.I)
+        mate = _INSERT.search(text[slice(*_sentence(text, text.find(raw)))]) or re.search(r"\b(?:stud|bolt|screw|nut|shaft|spindle|rod)s?\b", text[text.find(raw) + len(raw):][:20], re.I) and not re.search(r"\btap|thread", text[max(0, text.find(raw) - 30):text.find(raw) + len(raw) + 30], re.I)
         if not mate and not any(abs(a - d) < 0.02 and abs(b - p) < 0.01 for a, b in mine):
             out.append(f"the request says {raw!r}, a thread with {p:g} mm pitch; the part has {', '.join(have) or 'no thread'}")
-    for m in re.finditer(r"\b(?:heli-?coil\w*|heat[- ]?set(?: inserts?)?|threaded inserts?|(?:brass|knurled|press|melt)(?:-in)? inserts?|keensert\w*)\b", text, re.I):
-        mine = [f for f in solid if m[0].lower() in str(f.get("quote") or "").lower()]
-        if not mine or any(f.get("thread") or f.get("hole") == "tapped" for f in mine):
+    for m in list(_INSERT.finditer(text))[:1]:
+        a, b = _sentence(text, m.start())          # "4 mm hole in each end, for those M3 inserts": the hole and the insert may stand in two quotes of one sentence
+        mine = [f for f in solid if f.get("type") not in ("box", "prism") and any(p < b and a < q for p, q in S.spans(str(f.get("quote") or ""), text)) and (f.get("d") or f.get("thread") or f.get("hole") or f.get("d_mm"))]
+        if not any(not f.get("thread") and f.get("hole") != "tapped" for f in mine):
             out.append(f"the request says {m[0]!r}: that hole takes an insert and is drilled larger than a tapped one. Give it as a plain hole with d and a why (the insert's own hole size), these words in the quote and no thread")
     return list(dict.fromkeys(out))
 
@@ -194,7 +205,7 @@ def account(text, spec=None, held=(), rooms=()):
             state, how = "open", "nothing here looks at this: strength was worked out for one steady load at room temperature, and the material's other properties were not looked up"
         elif k == "other work":
             how = "written on the drawing in these words; it is not in the model, and its effect on strength was not looked at" if re.search(r"weld|braz|glue|epox|bond|solder", low) else how
-            if re.search(r"cheap|monday|tuesday|wednesday|thursday|friday|week|tomorrow", low):
+            if re.search(r"cheap|euro|eur\b|dollar|usd|bucks|quid|pounds|gbp|[$\u20ac\u00a3]|asap|urgent|(?:by|before|until) (?:the )?\d|monday|tuesday|wednesday|thursday|friday|week|tomorrow", low):
                 state, how = "open", "no price or delivery is looked at"
             elif re.search(r"o-?ring", low):
                 state, how = "open", "the shape is made as described; whether the seal works was not looked at"
@@ -205,7 +216,7 @@ def account(text, spec=None, held=(), rooms=()):
             how = "only one of the two is modelled and checked; the drawing asks for the mirrored one as well"
         elif k == "marking":
             state, how = "open", "not in the model"
-            if re.search(r"engrav|emboss|deboss|etch|stamp|logo|letter|label|number|mark|name|initial|monogram|graduat", low):
+            if re.search(r"punch|scratch|laser|cast|write|put|paint|arrow|line|engrav|scrib|emboss|deboss|etch|stamp|logo|letter|label|number|mark|name|initial|monogram|graduat", low):
                 state = "drawing"
                 how = "written on the drawing in these words; it is not cut into the model"
         elif k == "fit":
@@ -295,6 +306,21 @@ def heard(text):
 def says(w):
     """one line of the account"""
     return f"\"{w['says'] if len(w['says']) < 90 else w['words']}\" ({w['kind']}): {w['how']}"
+
+
+_AFTER = re.compile(r"\bholes?,? \(?(\d[\d./-]*(?: ?(?:mm|cm|in|\"))?(?: (?:high|tall|wide|long|deep))? ?(?:x|by) ?\d[\d./-]*(?: ?(?:mm|cm|in\b|\"))?(?: (?:high|tall|wide|long|deep)\b)?)", re.I)
+
+
+def two_ways(text, facts=None):
+    """"a plate with four M8 holes, 90 x 60": the two numbers may be the plate or the spacing. Says which was taken, or None"""
+    m = _AFTER.search(text or "")
+    if not m:
+        return None
+    from . import schema as S
+    a, b = m.span(1)
+    as_ = {f["fact"] for f in (facts or {}).get("facts") or [] if any(p < b and a < q for p, q in S.spans(str(f.get("quote") or ""), text))}
+    how = "the spacing of the holes" if "spacing" in as_ else "the size of the part" if "size" in as_ else None
+    return how and f"{m[1]!r} stands right behind the holes in the request and was taken as {how}. If it is {'the size of the part' if how.startswith('the spacing') else 'the spacing of the holes'}, the part is wrong: say which it is"
 
 
 def units(text, spec=None):
