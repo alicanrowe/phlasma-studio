@@ -9,6 +9,7 @@
   loft     {"sections": [{"sketch", "outer"} or {"sketch", "circle"}, ...], "mode"}: flat (ruled) sides between parallel sketches. Line k of one outline meets line k of the next.
   fillet / chamfer   "edges": [{"of": feature, "cap": "start"|"end", "lines"|"arcs"|"circles": [names]}, {"of": feature, "side": [points]}], with "r" or "d".
            {"of": feature, "meets": feature} is every edge where the surfaces of those two meet (a boss on a plate, a hole through a curved wall), which no sketch draws.
+           {"at": [x, y, z]} is the one edge that runs through this point (1e-3), as `left` in the history names it; an edge that goes on smoothly into the next takes that along.
            "cap" is the sketch plane (start) or the far face (end) of that extrude. "side" is the edge a sketch point sweeps. With "hole": feature the names are taken from that feature's sketch
            instead: the rim a hole leaves in the cap. An edge is found again from its sketch, so it cannot drift to another one; if it is no longer on the body the rebuild stops.
 
@@ -284,6 +285,17 @@ def _shapely(P, z):
 
 
 # ------------------------------------------------------------------------------------------------ edges by name
+def _one_arc(hits, solid):
+    """the edges of `hits` that nobody would call different ones: a round wall's seam is no edge at all, and where the seam cuts a circle in two the halves are one. Else None"""
+    from ._occ import occ
+    T = occ("BRep").BRep_Tool
+    real = [(k, e) for k, e in hits if not any(T.IsClosed_s(e.wrapped, f.wrapped) for f in solid.faces() if any(e.wrapped.IsSame(x.wrapped) for x in f.edges()))]
+    if not real or any(e.geom_type.name != "CIRCLE" for _, e in real):
+        return [real[0][0]] if len(real) == 1 else None
+    at = [(*tuple(e.arc_center), e.radius) for _, e in real]
+    return [k for k, _ in real] if max(math.dist(a, at[0]) for a in at) < 1e-6 else None
+
+
 def named_edges(solid, specs, made):
     """edges of the body that lie on the curves the names stand for. made: {feature: {"sketch", "plane", "z0", "depth", "draft"}}"""
     got, seen = [], set()
@@ -292,7 +304,23 @@ def named_edges(solid, specs, made):
     E = [(e, [np.array(tuple(e.position_at(t))) for t in (0, .25, .5, .75, 1)]) for e in solid.edges()]
     for q in specs:
         if not isinstance(q, dict):
-            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets}")
+            raise ExtError("edges is 'vertical', 'all', or a list of {of, cap, lines|arcs|circles} / {of, side} / {of, meets} / {at}")
+        if "at" in q:          # a point on one edge, as `left` in the history names it
+            try:
+                p = np.array([float(v) for v in q["at"]])
+            except (TypeError, ValueError):
+                p = np.zeros(0)
+            if set(q) != {"at"} or p.shape != (3,) or not np.isfinite(p).all():
+                raise ExtError(f"edge {q}: 'at' is a point [x, y, z] in numbers, and stands alone")
+            from .skin_ext import gap
+            hits = [k for k, (e, _) in enumerate(E) if gap(p, e)[0] < 1e-3]
+            one = _one_arc([(k, E[k][0]) for k in hits], solid) if len(hits) > 1 else None
+            hits = one or hits
+            if len(hits) != 1 and not one:
+                raise ExtError(f"edge {q}: " + ("no edge of the body passes there" if not hits else f"{len(hits)} edges meet there: give a point further along the one that is meant"))
+            got += [E[k][0] for k in hits if k not in seen]
+            seen |= set(hits)
+            continue
         if "meets" in q:
             if set(q) != {"of", "meets"}:
                 raise ExtError(f"edge {q}: 'meets' goes with 'of' and nothing else")
