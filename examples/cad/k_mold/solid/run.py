@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Panel stiffness, buckling and seam contact on the K mold pieces: simulation only, nothing built.
 
-usage: run.py [--mold DIR_OR_ZIP] [--job k_mold_revd.job.json] [--out DIR] [--only TEXT] [-j 1] [--list]
-  --mold  the assembled-position STLs: a folder, or the repo's k-mold-revd-assembled-stl.zip. Default: $PHLASMA_KMOLD, else the zip in
+usage: run.py [--mold DIR_OR_ZIP] [--job k_mold_reve.job.json] [--bolts bolt_schedule.csv] [--out DIR] [--only TEXT] [-j 1] [--list]
+  --mold  the assembled-position STLs: a folder, or the repo's k-mold-reve-assembled-stl.zip. Default: $PHLASMA_KMOLD, else the zip in
           /home/user/concrete-mold-casting. The files are only read and copied to OUT; they never go into this repo (it is public).
-  --job   the mold job (density, fill level, skin). Default: $PHLASMA_KMOLD_JOB, else k_mold_revd.job.json two folders above the zip.
+  --job   the mold job (density, fill level, skin). Default: $PHLASMA_KMOLD_JOB, else k_mold_reve.job.json two folders above the zip.
+  --bolts the mold's bolt schedule: where a bolt really goes in (a pull-only hole holds nothing). Default: bolt_schedule.csv next to the job.
 k_mold_solid.json lists the checks. Python instead of a plain verify manifest, because a manifest has no way to say "the wet face" of an STL: here the wet
 faces are found with the ray test `mold_fea` uses, and handed to solid_fea / solid_buckling / solid_contact as functions.
 Each check runs in its own process (Netgen can crash on an STL), and prints value, limit, verdict and time. OUT/table.json holds everything."""
 import argparse
 import concurrent.futures as cf
+import csv
 import glob
 import hashlib
 import json
@@ -25,9 +27,10 @@ import zipfile
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = "/home/user/concrete-mold-casting/examples/k-concrete-vessels/rev-d"
+REPO = "/home/user/concrete-mold-casting/examples/k-concrete-vessels/rev-e"
 TOLS = (0.1, 0.06, 0.03, 0.15, 0.2, 0.3)       # mm: STL clean-up tried in this order until Netgen accepts the piece
 G = 9.80665
+TAPE_GAP = 0.15                                # mm: faces closer than this carry load. Side seams are 0.10 apart and taped shut, keys are 0.20 apart and not taped (rev e README)
 WASHER_R = 8.0                                 # 1/4 in flat washer, 5/8 in OD (seam_bolts.py WASHER_R)
 
 
@@ -63,24 +66,75 @@ def _mesh_try(f, h, out):
     return subprocess.run([sys.executable, "-c", code, f, str(h), out], capture_output=True, timeout=300).returncode == 0
 
 
-def tets(out, name, h):
+def _wild(m, h, out):
+    """tets from fTetWild (pytetwild, MPL 2.0, optional: pip install pytetwild, or a folder in $PHLASMA_TETWILD), which takes the STLs that Netgen's crashes on.
+    Surface kept within 0.15 mm. It makes coarse elements smaller where walls are thin, so the finer mesh asks for 0.7 x the edge."""
+    import importlib
+    import types
+    for p in [os.environ.get("PHLASMA_TETWILD")] + sys.path:
+        if p and os.path.isdir(os.path.join(p, "pytetwild")):
+            pkg = types.ModuleType("pytetwild")                                          # its __init__ wants pyvista, which only plots
+            pkg.__path__ = [os.path.join(p, "pytetwild")]
+            sys.modules["pytetwild"] = pkg
+            break
+    else:
+        return False
+    was = os.getcwd()
+    os.chdir(os.path.dirname(out))                                                       # it drops __tracked_surface.stl, the mold's shape, where it runs
+    W, L = importlib.import_module("pytetwild.PyfTetWildWrapper"), float(np.linalg.norm(m.extents))
+    v, c = W.tetrahedralize_mesh(np.ascontiguousarray(m.vertices, np.float64), np.ascontiguousarray(m.faces, np.uint32), True, False, h / L, 0.0, 0.15 / L, 10.0, False, 2, 80, 6, True, False, False,
+                                 np.zeros((0, 3)), np.zeros((0, 4), np.int32), np.zeros(0))
+    os.chdir(was)
+    a = v[c[:, 0]]
+    six = np.einsum("ij,ij->i", np.cross(v[c[:, 1]] - a, v[c[:, 2]] - a), v[c[:, 3]] - a)
+    c[six < 0] = c[six < 0][:, [0, 2, 1, 3]]
+    if abs(abs(six).sum() / 6 / m.volume - 1) > 0.01:
+        return False
+    used, back = np.unique(c, return_inverse=True)
+    np.savez(out, points=v[used], tets=back.reshape(c.shape), by="fTetWild")
+    return True
+
+
+def _whole(m):
+    """fTetWild can leave a few elements that hang on nothing, or on one edge: a loose crumb makes the static answer meaningless. Keep the one body joined face to face"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    t = m["tets"]
+    F = np.sort(t[:, [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]].reshape(-1, 3), axis=1)
+    o = np.lexsort(F.T)
+    k = (F[o[1:]] == F[o[:-1]]).all(1)
+    lab = connected_components(coo_matrix((np.ones(k.sum()), (o[1:][k] // 4, o[:-1][k] // 4)), shape=(len(t),) * 2), directed=False)[1]
+    n = np.bincount(lab)
+    if n.max() < 0.999 * len(t):
+        raise RuntimeError(f"the mesh is in pieces of {sorted(n.tolist())[-3:]} elements")
+    used, back = np.unique(t[lab == n.argmax()], return_inverse=True)
+    return {"points": m["points"][used], "tets": back.reshape(-1, 4)}
+
+
+def tets(out, name, h, only_wild=False):
     """tet mesh of a piece at size h; the STL is cleaned by at most tol first (edges shorter than that, flat spots), which real exports need"""
     import manifold3d as mf
     import trimesh
-    npz = os.path.join(out, "mesh", f"{name}_{h:g}.npz")
+    npz = os.path.join(out, "mesh", f"{name}_{h:g}{'w' * only_wild}.npz")
     os.makedirs(os.path.dirname(npz), exist_ok=True)
+    wild = os.path.join(out, "mesh", name + ".wild")                                     # Netgen gave up on this piece before
     if not os.path.exists(npz):
         m = load(out, name)
         M = mf.Manifold(mf.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
-        for tol in TOLS:
+        for tol in () if only_wild or os.path.exists(wild) else TOLS:
             o = M.simplify(tol).to_mesh()
             f = os.path.join(out, "mesh", f"{name}_{tol:g}.stl")
             trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts)).export(f)
             if _mesh_try(f, h, npz):
                 break
         else:
-            raise RuntimeError(f"Netgen cannot mesh {name} at {h:g} mm with any clean-up from {min(TOLS)} to {max(TOLS)} mm")
-    return dict(np.load(npz))
+            if not _wild(m, h if h > 10 else 0.7 * h, npz):
+                raise RuntimeError(f"Netgen cannot mesh {name} at {h:g} mm with any clean-up from {min(TOLS)} to {max(TOLS)} mm, and fTetWild is not there or failed")
+            if not only_wild:
+                open(wild, "w").close()
+    d = np.load(npz)
+    m = {k: d[k] for k in d.files if k != "by"}
+    return m if "faces" in m else _whole(m)
 
 
 # ---------------------------------------------------------------- where the concrete presses, and what holds the piece
@@ -112,10 +166,9 @@ class Skin:
 
 
 class Piece:
-    def __init__(self, out, job, name):
+    def __init__(self, out, job, name, c_gap=TAPE_GAP):
         import trimesh
         from scipy.spatial import cKDTree
-        from phlasma.cad import mold_fea as MF
         self.name, self.m = name, load(out, name)
         names = [os.path.basename(f).split("_")[0] for f in glob.glob(os.path.join(out, "stl", "*.stl"))]
         core = re.compile(job["groups"]["core"])
@@ -135,14 +188,15 @@ class Piece:
         self.wet_skin = Skin(self.wet, 1.0)
         p = self.rho * G * (self.H - c[:, 2]) * 1e-9
         self.push = -(n * (p * A)[:, None])[wet].sum(0)
-        self.holes = MF.hole_points(self.m) if not self.core else np.zeros((0, 3))             # only the two shoulder keys' neighbours have holes in the core
-        self.hole_tree = cKDTree(self.holes) if len(self.holes) else None
+        self.bolts = [b for b in job["_bolts_in"] if name in b["pieces"]]
         self.touch = None
         if self.core:                                                                           # held where it is pressed into its neighbours, as in mold_fea
             P, fi = trimesh.sample.sample_surface(self.m, 20000, seed=6)
             pn = self.m.face_normals[fi]
             k = pn @ (self.push / np.linalg.norm(self.push)) > 0.1
-            self.touch = cKDTree(P[k][Skin(trimesh.util.concatenate(near), 1.0).on(P[k], 0.6)])
+            on = Skin(trimesh.util.concatenate(near), 1.0).on(P[k], c_gap)
+            self.touch_cm2 = float(on.sum() * self.m.area / 20000 / 100)
+            self.touch = cKDTree(P[k][on]) if on.sum() > 3 else None
 
     def p_at(self, z):
         return self.rho * G * max(self.H - z, 0.0) * 1e-9
@@ -164,14 +218,14 @@ class Piece:
         return out
 
     def held(self, x, y, z, skip=None):
-        """under the bolts' washers (5 mm round each 7.1 mm hole, mold_fea's rule); a core piece also on its contact faces"""
+        """under the bolts' washers (5 mm round each 7.1 mm hole, mold_fea's rule); a core piece also on the faces that the push presses on a neighbour"""
         P = np.stack([np.ravel(x), np.ravel(y), np.ravel(z)], 1)
         ok = np.zeros(len(P), bool)
-        if self.hole_tree is not None:
-            T = self.holes if skip is None else self.holes[~skip(self.holes)]
-            if len(T):
-                from scipy.spatial import cKDTree
-                ok |= np.isfinite(cKDTree(T).query(P, distance_upper_bound=5.0)[0])
+        for b in self.bolts:
+            if skip is None or not skip(b):
+                Q = P - b["at"]
+                a = Q @ b["axis"]
+                ok |= (np.linalg.norm(Q - a[:, None] * b["axis"], axis=1) < 3.55 + 5.0) & (np.abs(a) < b["grip"] + 1.0)
         if self.touch is not None:
             ok |= np.isfinite(self.touch.query(P, distance_upper_bound=2.7)[0])
         return ok.reshape(np.shape(x))
@@ -188,6 +242,8 @@ def stiffness(c, out, job):
     from scipy.spatial import cKDTree
     from phlasma.cad import solid_fea as SF
     P, res = Piece(out, job, c["piece"]), []
+    if c.get("hold") == "bolts":
+        P.touch = None
     for h in c["h_mm"]:
         m = tets(out, c["piece"], h)
         M = SF.Model(m["points"], m["tets"])
@@ -212,13 +268,14 @@ def stiffness(c, out, job):
 
 
 def buckling(c, out, job):
-    """linear buckling of one piece under the full liquid head. The mesh comes from the STL file the clean-up made.
+    """linear buckling of one piece under the full liquid head.
     The print's strength stands in for a yield stress; the 10 MPa panel limit is judged in the stiffness check, which leaves out the peaks at the supports' edges."""
     from phlasma.cad import solid_buckling as B
     P = Piece(out, job, c["piece"])
     h1, h2 = c["h_mm"]
-    tets(out, c["piece"], h1), tets(out, c["piece"], h2)                                # finds a clean-up both sizes accept
-    stl = sorted(glob.glob(os.path.join(out, "mesh", c["piece"] + "_*.stl")), key=os.path.getmtime)[-1]
+    ms = {h: tets(out, c["piece"], h, c.get("mesher") == "fTetWild") for h in (h1, h2)}
+    B.SC.mesh_curved = lambda src, h, *a, **k: {"maxh_used": h, "solids": 1, **ms[h]}        # the spec can only name a file: hand over the meshes made above
+    stl = glob.glob(os.path.join(out, "stl", c["piece"] + "_*.stl"))[0]
     t, R = c["skin_mm"], c["radius_mm"]
     spec = {"name": c["name"], "geometry": stl, "maxh_mm": h1, "refine": h2, "E_mpa": c["E_mpa"], "nu": c.get("nu", 0.38), "yield_mpa": c["limits"]["strength_mpa"], "min_peak_yield_factor": 1.0,
             "fixes": [{"select": P.held}], "loads": P.loads(), "min_load_factor": c["min_load_factor"], "knockdown": round(B.cylinder_knockdown(R, t), 3), "max_mesh_change": c.get("max_mesh_change", 0.1)}
@@ -238,15 +295,35 @@ def rod(c, out, job):
     return [{k: q[k] for k in ("text", "value", "op", "limit", "unit", "pass")} for q in r["rows"]], r.get("result")
 
 
+def seam_plane(c, job):
+    """normal and a point of a flat seam, from the schedule's bolts through it"""
+    b = [b for b in job["_bolts_in"] if b["pieces"] == set(c["seam"])]
+    if not b:
+        raise SystemExit(f"no bolt between {c['seam']} in the schedule")
+    n = b[0]["axis"] * np.sign(b[0]["axis"][np.argmax(np.abs(b[0]["axis"]))])
+    return n, np.mean([q["at"] for q in b], axis=0)
+
+
+def seam_gap(P, n, p0):
+    """how far the piece's seam face is from the seam plane (the seams are cut 0.1 mm apart)"""
+    k = np.abs(P.m.face_normals @ n) > 0.999
+    d = (P.m.triangles_center[k] - p0) @ n
+    w = P.m.area_faces[k]
+    k = np.abs(d) < 0.35
+    return float(abs((d[k] * w[k]).sum() / w[k].sum()))
+
+
 def seam(c, out, job):
     """two real pieces (or one against a rigid plane) pressed together by their bolts while the concrete pushes them: does a gap run through the flange?"""
     from phlasma.cad import solid_contact as C
-    n, p0 = np.array(c["normal"], float), np.array(c["point"], float)
-    n /= np.linalg.norm(n)
-    on = lambda Q: np.abs((Q - p0) @ n) < 9.0  # noqa: E731       hole walls of the bolts through this seam
-    bolts, bodies = [np.array(b, float) for b in c["bolts"]], {}
+    n, p0 = seam_plane(c, job)
+    here = [b for b in job["_bolts_in"] if b["pieces"] == set(c["seam"])]
+    on = lambda b: b["pieces"] == set(c["seam"])  # noqa: E731       the bolts through this seam
+    bolts, bodies = [b["at"] for b in here], {}
+    pcs = []
     for nm in c["pieces"]:
         P = Piece(out, job, nm)
+        pcs.append(P)
 
         def washer(x, y, z, b=None):
             Q = np.stack([x, y, z], -1) - b
@@ -265,7 +342,8 @@ def seam(c, out, job):
         bodies[nm] = b
     plane = {"plane": {"point": p0.tolist(), "normal": n.tolist()}, "tol": 0.25}
     a = c["pieces"][0]
-    k = {"name": "seam", "a": a, "select_a": plane, "search_mm": 3.0, "must_stay_closed": 0.01}
+    gap = sum(seam_gap(q, n, p0) for q in pcs)
+    k = {"name": "seam", "a": a, "select_a": plane, "search_mm": 3.0, "must_stay_closed": 0.01, "clearance_mm": -gap}   # tape fills the gap: the seam starts shut
     k.update({"b": c["pieces"][1], "select_b": plane} if len(c["pieces"]) > 1 else
              {"rigid": {"plane": {"point": p0.tolist(), "normal": (n * np.sign((Piece(out, job, a).m.centroid - p0) @ n)).tolist()}}})
     spec = {"name": c["name"], "bodies": bodies, "contacts": [k]}
@@ -290,11 +368,112 @@ def seam(c, out, job):
             row(c["name"], f"gap that runs right through the flange between the bolts: {w:.3g} mm ({b_['worst_gap_mm']:.3g} on the finer mesh)", w, "<=", c["limits"]["leak_gap_mm"], "mm")], runs
 
 
-KINDS = {"stiffness": stiffness, "buckling": buckling, "rod": rod, "seam": seam}
+def faces(P, out, gap=0.6):
+    """flat faces of a core piece that lie within `gap` of a neighbour: area, real gap, and whether they face the push (+1) or look away from it (-1)"""
+    import trimesh
+    p, f = trimesh.sample.sample_surface(P.m, 60000, seed=6)
+    N, cm2, u, got = P.m.face_normals[f], P.m.area / 60000 / 100, P.push / np.linalg.norm(P.push), []
+    for path in sorted(glob.glob(os.path.join(out, "stl", "*.stl"))):
+        n = os.path.basename(path).split("_")[0]
+        x = trimesh.load(path) if n != P.name and not n.startswith("HD") else None
+        if x is None or np.any(x.bounds[0] > P.m.bounds[1] + 1) or np.any(x.bounds[1] < P.m.bounds[0] - 1):
+            continue
+        S = Skin(x, 1.0)
+        d, i = S.tree.query(p, distance_upper_bound=2.5)
+        ok = np.nonzero(np.isfinite(d))[0]
+        g = ((S.p[i[ok]] - p[ok]) * N[ok]).sum(1)
+        ok, g = (q[((S.n[i[ok]] * N[ok]).sum(1) < -0.95) & (np.abs(g) < gap)] for q in (ok, g))
+        for q in np.unique(N[ok].round(1), axis=0):
+            k = (N[ok].round(1) == q).all(1)
+            if k.sum() * cm2 > 0.3:
+                got.append({"neighbour": n, "normal": (q + 0.0).tolist(), "cm2": round(k.sum() * cm2, 2), "gap_mm": round(float(np.median(g[k])), 3), "faces_push": round(float((N[ok][k] @ u).mean()), 3)})
+    return got
+
+
+def support(c, out, job):
+    """what really holds a core key against the concrete: the faces near a neighbour, and the clamp its bolts need if they alone hold the push along `direction` by friction"""
+    P, v = Piece(out, job, c["piece"]), np.array(c["direction"], float)
+    f = abs(float(P.push @ v / np.linalg.norm(v)))
+    across = [b for b in P.bolts if abs(b["axis"] @ v) < 0.5 * np.linalg.norm(v)]           # a bolt along the push clamps nothing against it
+    need = f / max(len(across), 1) / c["friction"]
+    return [row(c["name"], f"its {len(across)} bolts across the push need {need:.3g} N of clamp each to hold {f:.3g} N of inward push by friction {c['friction']:g}", need, "<=", c["preload_n"], "N")], \
+        {"push_n": P.push.round(1).tolist(), "bolts": [b["id"] for b in P.bolts], "faces": faces(P, out)}
+
+
+def rests(c, out, job):
+    """a neck key as it really sits: hung on its two key bolts as a hinge (their friction cannot hold the turning moment), turned by the concrete until its bottom
+    lands on the piece below. That gap is measured on the STLs; the sides, 0.2 mm off and looking away from the push, never touch."""
+    from phlasma.cad import solid_contact as C
+    P = Piece(out, job, c["piece"])
+    low = [q for q in faces(P, out) if q["neighbour"] == c["on"] and q["normal"][2] < -0.95][0]
+    z0 = float(P.m.bounds[0][2])
+    hinge = lambda x, y, z: np.any([(np.linalg.norm(np.stack([x, y, z]) - (b["at"] + (np.stack([x, y, z], -1) - b["at"]) @ b["axis"][:, None] * b["axis"]).T, axis=0) < 3.9) & (np.abs((np.stack([x, y, z], -1) - b["at"]) @ b["axis"]) < b["grip"]) & (z > b["at"][2] + 2.9) for b in P.bolts], axis=0)  # noqa: E731
+    spec = {"name": c["name"], "bodies": {c["piece"]: {"mesh": lambda s: tets(out, c["piece"], c["h_mm"][0 if s == 1 else 1]), "E_mpa": c["E_mpa"], "nu": 0.38, "yield_mpa": c["limits"]["stress_mpa"],
+            "fixes": [{"select": hinge, "on": "points"}], "loads": P.loads(6)}},
+            "contacts": [{"name": "bottom", "a": c["piece"], "select_a": {"plane": "z", "at": z0, "tol": 0.3}, "rigid": {"plane": {"point": [0, 0, z0 - max(low["gap_mm"], 0)], "normal": [0, 0, 1]}}, "search_mm": 3.0, "must_stay_closed": 0.001}]}
+    runs = []
+    for k in (1.0, 1 / 1.5):
+        cm, r = C.solve_spec(C._normalise(spec), "", k)
+        B = cm.bodies[c["piece"]]
+        vm, U = B.von_mises(B.nodal_stress()), np.linalg.norm(np.asarray(B.u).reshape(-1, 3), axis=1)
+        X = B.mesh.p.T
+        far = np.min([np.linalg.norm(X - b["at"] - ((X - b["at"]) @ b["axis"])[:, None] * b["axis"], axis=1) for b in P.bolts], axis=0) > 3.55 + 5 + 6
+        runs.append({"kkt": r["kkt"]["max"], "defl_mm": float(U.max()), "stress_mpa": float(vm[far].max()), "stress_at": X[far][vm[far].argmax()].round(1).tolist(), "on_bottom_n": r["contacts"][0]["normal_force_n"], "closed": r["contacts"][0]["closed_fraction"], "gap_mm": low["gap_mm"]})
+    a, b = runs
+    w, t = (b[q] + abs(b[q] - a[q]) for q in ("defl_mm", "stress_mpa"))
+    return [row(c["name"], "the contact solution settles and balances", max(a["kkt"], b["kkt"]), "<=", 1e-6, "relative"),
+            row(c["name"], f"moves {w:.3g} mm at most ({b['defl_mm']:.3g} on the finer mesh), {b['on_bottom_n']:.3g} N on {c['on']}", w, "<=", c["limits"]["deflection_mm"], "mm"),
+            row(c["name"], f"bending stress {t:.3g} MPa ({b['stress_mpa']:.3g} on the finer mesh), more than 6 mm from the bolts", t, "<=", c["limits"]["stress_mpa"], "MPa")], runs
+
+
+def bearing(P, b, n, side):
+    """where the piece's flat face under this washer really is, along n from the bolt's middle"""
+    X, k = P.m.triangles_center - b["at"], P.m.face_normals @ n * side > 0.999
+    a = X @ n
+    k &= (np.linalg.norm(P.m.vertices[P.m.faces] - b["at"] - ((P.m.vertices[P.m.faces] - b["at"]) @ n)[..., None] * n, axis=2).min(1) < WASHER_R) & (np.abs(a * side - b["grip"] / 2) < 1.0)
+    if not k.any():
+        raise RuntimeError(f"no flat face of {P.name} under the washer of {b['id']}")
+    return float((a[k] * P.m.area_faces[k]).sum() / P.m.area_faces[k].sum())
+
+
+def flattened(m, here, at, n):
+    """fTetWild keeps a face within 0.15 mm; solid_bolted_fe wants the one under a washer within 0.02: move those nodes onto it"""
+    X = m["points"].copy()
+    for b in here:
+        Q = X - b["at"]
+        a = Q @ n
+        k = (np.linalg.norm(Q - a[:, None] * n, axis=1) < WASHER_R + 4) & (np.abs(a - at[b["id"]]) < 0.2)
+        X[k] += (at[b["id"]] - a[k])[:, None] * n
+    return {**m, "points": X}
+
+
+def bolted(c, out, job):
+    """a seam with real bolts (solid_bolted_fe): preload, slip, bearing under the washers. PROVISIONAL: that module has open findings."""
+    from phlasma.cad import solid_bolted_fe as BF
+    n, p0 = seam_plane(c, job)
+    here = [b for b in job["_bolts_in"] if b["pieces"] == set(c["seam"])]
+    bodies, pcs = {}, [Piece(out, job, q) for q in c["pieces"]]
+    s = {P.name: float(np.sign((P.m.centroid - p0) @ n)) for P in pcs}
+    at = {P.name: {b["id"]: bearing(P, b, n, s[P.name]) for b in here} for P in pcs}
+    for P in pcs:
+        others = lambda x, y, z, P=P: P.held(x, y, z, skip=lambda b: b["pieces"] == set(c["seam"]))  # noqa: E731
+        bodies[P.name] = {"mesh": (lambda scale, nm=P.name: flattened(tets(out, nm, round(c["h_mm"][0] * scale, 2), True), here, at[nm], n)), "E_mpa": c["E_mpa"], "nu": c.get("nu", 0.38), "yield_mpa": c["limits"]["strength_mpa"], "fixes": [{"select": others}], "loads": P.loads(4)}
+    plane = {"plane": {"point": p0.tolist(), "normal": n.tolist()}, "tol": 0.25}
+    a, b = c["pieces"]
+    spec = {"name": c["name"], "bodies": bodies, "contacts": [{"name": "seam", "a": a, "select_a": plane, "b": b, "select_b": plane, "search_mm": 3.0, "friction": c["friction"], "clearance_mm": -sum(seam_gap(q, n, p0) for q in pcs)}],
+            "bolts": [{"name": q["id"], "d_mm": 6.35, "pitch_mm": 1.27, "bearing_d_mm": 11.11, "proof_mpa": c["bolt_proof_mpa"], "yield_mpa": c["bolt_yield_mpa"], "washer": {"d_mm": 15.875, "t_mm": 1.6}, "preload_n": c["preload_n"],
+                       "head": {"body": a, "at": (q["at"] + n * at[a][q["id"]]).tolist()}, "nut": {"body": b, "at": (q["at"] + n * at[b][q["id"]]).tolist()}} for q in here], **c.get("spec", {})}
+    r = BF.bolted_fe_check(spec, "")
+    return [{k: q[k] for k in ("text", "value", "op", "limit", "unit", "pass")} for q in r["rows"]], r.get("result")
+
+
+KINDS = {"stiffness": stiffness, "buckling": buckling, "rod": rod, "seam": seam, "support": support, "bolted": bolted, "rests": rests}
 
 
 def child(path):
     q = json.load(open(path))
+    q["job"]["_bolts_in"] = [{"id": b["id"], "pieces": set(b["pieces"].split("/")), "at": np.array([float(b[k]) for k in ("x_mm", "y_mm", "z_mm")]), "axis": (lambda v: v / np.linalg.norm(v))(np.array([float(b[k]) for k in ("ax", "ay", "az")])),
+                              "grip": float(b["grip_mm"])} for b in q["job"]["_schedule"]]
     rows, detail = KINDS[q["case"]["kind"]](q["case"], q["out"], q["job"])
     json.dump({"rows": rows, "detail": detail}, open(path + ".out", "w"), default=float)
 
@@ -320,12 +499,13 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--child":
         return child(sys.argv[2])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--mold", default=os.environ.get("PHLASMA_KMOLD") or os.path.join(REPO, "stl", "k-mold-revd-assembled-stl.zip"))
-    ap.add_argument("--job", default=os.environ.get("PHLASMA_KMOLD_JOB") or os.path.join(REPO, "k_mold_revd.job.json"))
+    ap.add_argument("--mold", default=os.environ.get("PHLASMA_KMOLD") or os.path.join(REPO, "stl", "k-mold-reve-assembled-stl.zip"))
+    ap.add_argument("--job", default=os.environ.get("PHLASMA_KMOLD_JOB") or os.path.join(REPO, "k_mold_reve.job.json"))
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "k_mold_solid"))
     ap.add_argument("--only", default="")
     ap.add_argument("-j", type=int, default=1)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--bolts", default=None)
     a = ap.parse_args()
     man = json.load(open(os.path.join(HERE, "k_mold_solid.json")))
     cases = [{**man["defaults"], **c} for c in man["checks"] if a.only in c["name"]]
@@ -343,6 +523,8 @@ def main():
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         open(mark, "w").write(stamp)
     job, res = json.load(open(a.job)), []
+    sched = a.bolts or os.path.join(os.path.dirname(os.path.abspath(a.job)), "bolt_schedule.csv")
+    job["_schedule"] = [q for q in csv.DictReader(open(sched)) if q["use"] == "bolt"]
     with cf.ThreadPoolExecutor(a.j) as ex:
         for r in ex.map(one, [(c, out, job) for c in cases]):
             res.append(r)
