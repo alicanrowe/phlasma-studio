@@ -189,7 +189,7 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
         got, sc = WS.stock(solid, spec, q), WS.screws(spec, made, q, fin.get("rows"))
         tapped, tol = WS.callouts(spec, solid, q)
         gdt = WS.datums(solid, spec, made, q, tol)
-        say, way = WS.note(spec, q), q["way"]
+        say, way = WS.note(spec, q, sc), q["way"]
         if q["sawn"]:          # a wooden part sawn from one board: its outline at full size, with a cross on every hole, to stick on the wood
             from ..cad import blank
             blank.pattern(solid, q["sawn"], p(".dxf"))
@@ -242,7 +242,14 @@ def write_all(spec, cand, params, fin, out, log, screws=()):
                          "Can the part be made from the drawing alone?"))
         if sent:
             rows[-1]["warning"] = f"the drawing alone is not enough: {len(sent)} curved or slanting faces have no size on it ({sent[0]}{', and others' if sent[1:] else ''}), and the sheet sends the reader to the STEP file for them"
-        DL.lists(out, WS.buy(spec, q, got, sc), WS.steps(spec, made, q, got, sc))
+        todo = WS.steps(spec, made, q, got, sc)
+        DL.lists(out, WS.buy(spec, q, got, sc), todo)
+        from . import pattern_pdf, timber
+        if q["sawn"] and timber.sawn(spec):          # the same pattern on home paper
+            try:
+                pattern_pdf.write(solid, q["sawn"], spec, got, todo, out)
+            except Exception as e:  # noqa: BLE001 - the DXF pattern is there, and the part is no worse for it
+                log("pattern_error", "warn", error=f"{type(e).__name__}: {e}")
     except Exception as e:  # noqa: BLE001 - a hidden-line failure is a missing drawing, and a missing drawing is a failed row
         log("drawing_error", "error", error=f"{type(e).__name__}: {e}")
         rows.append(_row("drawing written", 0.0, 1.0, ">=", "pass", f"cad/drawing.py raised {type(e).__name__}: {str(e)[:120]}", "Was the drawing made?"))

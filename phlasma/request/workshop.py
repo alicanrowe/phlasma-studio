@@ -352,8 +352,15 @@ def steps(spec, cand, q, got, sc):
     if sc and sc[0]["wall"] and not sc[0]["tapped"]:
         st, (kind, behind) = sc[0].get("stud"), sc[0].get("behind") or (None, "")
         into = re.sub("^an? ", "the ", behind or "") or "the stud"
+        pin = timber.pilot(st["name"]) if st and st.get("name") else None
+        if pin:          # from the face the part lies on, so the gauge on the drill is set once
+            far = math.floor((st["length"] - min(x for x in (sc[0]["thin"], sc[0]["grip"]) if x is not None)) / (3.175 if spec.get("grid") == "in" else 1.0) + 1e-6) * (3.175 if spec.get("grid") == "in" else 1.0)
+            L.append(f"Hold the part against {sc[0]['on']}, level it and mark the holes through it. Find the middle of {into} first: every screw has to go into it.")
+            L.append(f"Take the part away and drill a pilot hole at each mark with a {pin[1]} bit, {_mm(far, 3)} mm deep from the face of {sc[0]['on']}. That is what the Wood Handbook asks for in softwood, so that the screw holds and doesn't split {into}.")
+            L.append("Screw it on with every screw, turned in and not hammered.")
         tail = (f" Every one has to go into the middle of {into}, so find it first." if st else "" if kind in ("stud", "timber", "post") else f" {sc[0]['on'][:1].upper() + sc[0]['on'][1:]} and its fixings are not checked.")
-        L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and screw it on with every screw.{tail}")
+        if not pin:
+            L.append(f"Hold the part against {sc[0]['on']}, level it, mark the holes through it and screw it on with every screw.{tail}")
     if any(x.get("shelf") for x in sc):
         L.append("Lay the shelf on the arm and drive the shelf screws up into it from below.")
     if got.get("shape") == "board":
@@ -385,14 +392,21 @@ def finish(spec, q):
     return None if not _metal(spec.get("material")) else "profile" if q["process"] == "sheet" or q["way"]["way"] == "laser" and q["face"] else "cut"
 
 
-def note(spec, q):
+def _pilots(sc):
+    """the holes to drill in the stud, for the drawing's notes, "" when no screw goes into one"""
+    st = next((s["stud"] for s in sc if s.get("stud")), None)
+    pin = timber.pilot(st["name"]) if st and st.get("name") else None
+    return f" Pilot holes in the stud: {pin[1]} drill." if pin else ""
+
+
+def note(spec, q, sc=()):
     """the workshop note of the drawing, in the same words as the other sheets"""
     if q["process"] == "fdm":
         return "3D print solid, 100% infill. Remove supports and brim."
     if timber.solid(spec) and q["process"] != "laser":
-        return f"Grain runs {timber.grain_words(spec)}. Clear, straight-grained wood. Round edges lightly and sand along the grain."
+        return f"Grain runs {timber.grain_words(spec)}. Clear, straight-grained wood. Round edges lightly and sand along the grain." + _pilots(sc)
     if timber.plywood(spec) and q["sawn"] and not q["flat"]:
-        return "Saw from plywood with the layers in the plane of this outline. Round edges lightly and sand."
+        return "Saw from plywood with the layers in the plane of this outline. Round edges lightly and sand." + _pilots(sc)
     bend = " Bend radii are inside radii." + (f" The flat pattern takes a K-factor of {K_FACTOR:g}, our choice." if q.get("blank") else "") if q["process"] == "sheet" and not q["flat"] else ""
     way = q["way"]["way"]
     start = f"Laser or waterjet the outline from {_mm(q['t'])} mm {'sheet' if q['t'] < 3 else 'plate'}. " if way == "laser" and q["face"] and _metal(spec.get("material")) else ""

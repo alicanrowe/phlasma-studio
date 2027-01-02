@@ -214,7 +214,7 @@ def words(lines, head, was, edge, windows):
     from shapely import STRtree
     from shapely.geometry import LineString, Polygon
     from shapely.prepared import prep
-    body = Polygon(next(P for k, P, _ in lines if k == "STITCH"))
+    body = Polygon(next((P for k, P, _ in lines if k == "STITCH"), next(P for k, P, _ in lines if k == "CUT")))          # a wooden part has no stitch line
     cut = prep(Polygon(next(P for k, P, _ in lines if k == "CUT")).buffer(0.5))
     marks = [LineString(P) for k, P, c in lines if k in ("GRAIN", "NOTCH", "FOLD")]
     panes = [w.buffer(-1.0) for w in windows]

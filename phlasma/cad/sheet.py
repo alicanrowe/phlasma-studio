@@ -63,6 +63,9 @@ def width(s, h=TEXT, bold=False):
 INCH = contextvars.ContextVar("inch", default=None)          # a sheet for someone who works in inches: every size in inches, its millimetres in brackets after it
 
 
+WOOD = contextvars.ContextVar("wood", default=False)          # a sheet for a wooden part: a screw head's recess is given by the wood that stays under it, because it may start from a slope
+
+
 def _inch():
     v = INCH.get()
     return os.environ.get(UNITS) == "in" if v is None else v
@@ -687,6 +690,10 @@ def _stacks(hs, shape):
                     sunk = (2 * R_, 2 * math.degrees(math.atan2(R_ - r, deep)))
                     lo, hi = min(lo, float(Q @ ax)), max(hi, float(Q @ ax))
             out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, rs in sorted(steps.items()) for a, b in sorted(rs)]})
+    if WOOD.get():
+        for h in out:
+            if h["through"] and len(h["steps"]) == 2 and h["steps"][1][2]:
+                h["left"] = h["len"] - h["steps"][1][1]
     return out
 
 
@@ -694,7 +701,7 @@ def _groups(stacks):
     """equal holes, as one note each"""
     out = {}
     for h in stacks:
-        out.setdefault((h["through"], tuple(round(c, 1) for c in h["sunk"] or ()), *((round(d, 2), round(n, 1)) for d, n, _ in h["steps"])), []).append(h)
+        out.setdefault((h["through"], tuple(round(c, 1) for c in h["sunk"] or ()), *((round(d, 2), round(h["left"] if "left" in h else n, 1)) for d, n, _ in h["steps"])), []).append(h)
     return list(out.values())
 
 
@@ -795,6 +802,8 @@ def _hole_words(group, places, spec, tapped):
     tol = f"{' ' + spec['class'] if spec.get('class') else ''} {sign(hi)}/{sign(lo)}" if lo or hi else ""
     text = f"{n}\u00d8{size(h['d'])}{tol}{sep}{how}{both}"
     steps = h["steps"][1:]
+    if "left" in h:
+        return f"{text}\ncounterbore \u00d8{size(steps[0][0])},\n{size(h['left'])} of wood left under the head"
     if len(steps) == 1 and steps[0][2]:
         return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep"
     if len(steps) == 2 and steps[0][2] and steps[1][2] and steps[0][0] == steps[1][0] and abs(steps[0][1] - steps[1][1]) < 0.01:

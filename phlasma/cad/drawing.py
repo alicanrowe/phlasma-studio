@@ -135,9 +135,11 @@ def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, f
         from build123d import Compound
         shape = Compound(shape.wrapped)
     was = S.INCH.set(("wood" if (meta or {}).get("finish") == "wood" else True) if (S._inch() if inch is None else inch) else False)          # wood is measured with a tape: fractions too
+    wood = S.WOOD.set((meta or {}).get("finish") == "wood")
     try:
         pg, out, s = S.compose(shape, title, size, info, fast, gdt, driving, meta, main, data, tapped, threads, rings, picture, notes, zones)
     finally:
+        S.WOOD.reset(wood)
         S.INCH.reset(was)
     os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
     with open(out_svg, "w", encoding="utf-8") as f:

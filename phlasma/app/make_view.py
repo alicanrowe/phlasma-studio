@@ -607,6 +607,9 @@ def dims(spec, design, params, box, N, holds):
                 a[z] = c[z] = bh[z]
                 off = [0.0, 0.0, 0.0]
                 off[z] = 0.6 * g
+                if nm == "t_fixed" and k != 2 and any(f.get("id") == "corner" for f in design.get("features") or []):          # the back is that thick at its foot alone: the corner above it is filled
+                    a[2] = c[2] = bl[2]
+                    off = [0.0, 0.0, -0.6 * g]
                 out.append(D(f"held_{nm}", make_spec.hold_label(nm), b["size"][k], a, c, off, pin=f"{make_spec.HOLD}{nm}", step=0.5))
     for i in N.ins:          # a wall someone asked for: the same wall, with its own input
         if re.match(r"dim_\d+$", i["key"]) and isinstance(i["value"], (int, float)) and round(i["value"], 2) not in have:
@@ -989,6 +992,11 @@ def record(out):
 def files(root, out, m):
     from . import view
     fs = [f for f in view._files(root, out) if not re.search(r"/(?:record|verify|search|howto)/", f["path"])]
+    for f in fs:
+        if f["name"] in ("pattern-letter.pdf", "pattern-a4.pdf"):
+            with open(os.path.join(root, f["path"]), "rb") as fh:
+                n = re.search(rb"/Type /Pages .*?/Count (\d+)", fh.read(), re.S)
+            f.update(paper="letter" if "letter" in f["name"] else "A4", **({"sheets": int(n[1])} if n else {}))
     return fs
 
 
