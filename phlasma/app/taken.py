@@ -62,6 +62,7 @@ ROWS = [  # (key, words in the record's reason, the line: str.format with v (the
     (r"context\.left_out$", r"", lambda v, m, k: ""),
     (r"context\.finish$", r"", lambda v, m, k: f"Finish: {v}. It is written down, and doesn\u2019t change the shape."),
     (r"quantity$", r"", lambda v, m, k: f"How many: {v:g}. This is one of them; they are all alike." if isinstance(v, (int, float)) else ""),
+    (r"^t$", r"from stock", lambda v, m, k: f"Thickness: {_mm(v)}, a sheet that is sold." if v else ""),
     (r"start_angle_deg$|\.grid$|window\.depth_mm$|outline_[uv]$|\.at\.[xyz]$|\.along$", r"bolt circle on|square grid|pocket as deep|is taken along|taken as the origin|own face is the far one|slot direction|opening's axis", lambda v, m, k: ""),
     (r"\.at(?:\.[xyz])?$", r"in line with the first|set from|one in-plane", lambda v, m, k: "Place of the other end: in line with the first, because you didn\u2019t say."),
     (r"\.l_mm$", r"slot length", lambda v, m, k: f"Length of the slot: {_mm(v)}, three times its width, because you didn\u2019t say."),

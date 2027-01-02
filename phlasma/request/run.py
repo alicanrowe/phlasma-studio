@@ -1398,7 +1398,10 @@ def _moves(spec, tops):
         if tall.get("eq") or tall.get("max"):
             was_h = tall.get("eq") or tall.get("max")
             put(f"size_mm.{high}", was_h, [up(was_h * lack, long(was_h)), up(was_h * lack * extra, long(was_h))], lambda s, to: s["size_mm"].update({high: {q: (to if q in ("eq", "max") else v) for q, v in tall.items()}}))
-    return out, (share, t, r)
+    return sorted(out, key=lambda m: not m[0].endswith(".screw")), (share, t, r)          # larger screws give up least
+
+
+THINNER = (0.35, 0.5)     # of the range of its thickness: what a cure is tried at before the thickest. MY CHOICE
 
 
 def _moved(spec, top, move, stages, judge, log):
@@ -1419,7 +1422,15 @@ def _moved(spec, top, move, stages, judge, log):
             rec = new.ev(free)
             if new.rank(rec)[0]:
                 continue
-            fin = judge(s2, c, rec["params"], "final")
+            tries = [rec]
+            if new.space and "t" in free:                         # the strongest design is the thickest, and a stress beside a screw settles worse there: thinner ones that hold go first, and are lighter
+                v = next(v for v in new.space.specs if v["name"] == "t")
+                thin = [new.ev({**free, "t": new._value(v, int(new._index(v, free["t"]) * part))}) for part in THINNER]
+                tries = [r2 for r2 in thin if not new.rank(r2)[0]] + tries
+            for rec in tries[:2]:
+                fin = judge(s2, c, rec["params"], "final")
+                if "error" not in fin and all(w["ok"] for w in fin["rows"]):
+                    break
         except Exception as e:  # noqa: BLE001 - a change that can't be drawn is no cure
             log("relax_error", "warn", tried=name, error=f"{type(e).__name__}: {e}")
             continue
