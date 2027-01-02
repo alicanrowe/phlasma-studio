@@ -3518,6 +3518,600 @@
   "detail": "['history']",
   "commit": "a5b2e11"
  },
+ "close12/ball_in_a_closed_box": {
+  "area": "mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['solids']",
+  "commit": "e1a8e86"
+ },
+ "close12/bearing_alone": {
+  "area": "verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/buildable_row_without_file": {
+  "area": "buildable",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError('file')",
+  "commit": "e1a8e86"
+ },
+ "close12/clamp_one_number_range": {
+  "area": "clamp",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: TypeError('cannot unpack non-iterable int object')",
+  "commit": "e1a8e86"
+ },
+ "close12/collar_15_along": {
+  "area": "feature_tree",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/collar_in_place": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/collar_stated_at_its_face": {
+  "area": "feature_tree",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/comment_key_build": {
+  "area": "build",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/comment_key_linkage": {
+  "area": "linkage",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/counterbore_from_below": {
+  "area": "step_edit",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "op 1: [-30, -15, 0] is not on the surface with material ahead of it along the axis (at is the mouth, axis points into the part)",
+  "commit": "e1a8e86"
+ },
+ "close12/counterbore_over_the_edge": {
+  "area": "step_edit",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "op 1: [30, 15, 10] is not on the surface with material ahead of it along the axis (at is the mouth, axis points into the part)",
+  "commit": "e1a8e86"
+ },
+ "close12/datum_on_no_face": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError('bottom')",
+  "commit": "e1a8e86"
+ },
+ "close12/dumbbell_through_a_plate": {
+  "area": "mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: [{\"check\": \"function\", \"why\": \"no function was declared with expect(), so none was tested\"}, {\"check\": \"fits\", \"why\": \"no fit was declared with fit(), so none was measure",
+  "commit": "e1a8e86"
+ },
+ "close12/flatness_below_zero": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/gear_power_and_torque_agree": {
+  "area": "spur_gear",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/gear_power_ten_times_low": {
+  "area": "spur_gear",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/hole_in_its_lug": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/hole_in_the_other_lug": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/jack_lubrication_unknown": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError(('steel', 'bronze', 'wet'))",
+  "commit": "e1a8e86"
+ },
+ "close12/jack_nut_of_cheese": {
+  "area": "screw_jack",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError(('steel', 'cheese', 'oiled'))",
+  "commit": "e1a8e86"
+ },
+ "close12/joint_kind_continuous": {
+  "area": "mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: [{\"check\": \"function\", \"why\": \"no function was declared with expect(), so none was tested\"}, {\"check\": \"fits\", \"why\": \"no fit was declared with fit(), so none was measure",
+  "commit": "e1a8e86"
+ },
+ "close12/joint_kind_hinge": {
+  "area": "mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: [{\"check\": \"function\", \"why\": \"no function was declared with expect(), so none was tested\"}, {\"check\": \"fits\", \"why\": \"no fit was declared with fit(), so none was measure",
+  "commit": "e1a8e86"
+ },
+ "close12/key_assembly_mates": {
+  "area": "assembly_mates",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_build": {
+  "area": "build",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_check_mesh": {
+  "area": "check_mesh",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_drawing": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_laser_p3": {
+  "area": "laser_p3",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_linkage": {
+  "area": "linkage",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/key_mech": {
+  "area": "mech",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: [{\"check\": \"function\", \"why\": \"no function was declared with expect(), so none was tested\"}, {\"check\": \"fits\", \"why\": \"no fit was declared with fit(), so none was measure",
+  "commit": "e1a8e86"
+ },
+ "close12/key_part_from_sketch": {
+  "area": "part_from_sketch",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/lanced_tab_with_relief": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/lid_travel_opens_up": {
+  "area": "design",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/lid_travel_through_base": {
+  "area": "design",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/lift_goes_below_the_base": {
+  "area": "design",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/lift_goes_up": {
+  "area": "design",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/material_laser": {
+  "area": "laser_p3",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/material_laser_ply": {
+  "area": "laser_p3",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/material_sheetmetal": {
+  "area": "sheetmetal",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/material_sheetmetal_steel": {
+  "area": "sheetmetal",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/modifier_misspelt": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/one_hole_across_two_bores": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['holes_3']",
+  "commit": "e1a8e86"
+ },
+ "close12/pin_hole_one_wall_only": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/pin_hole_through_a_tube": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['holes_4']",
+  "commit": "e1a8e86"
+ },
+ "close12/position_zero_at_mmc": {
+  "area": "drawing",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/position_zero_without_mmc": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/recorded_whole": {
+  "area": "verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/recorded_without_from": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError('from')",
+  "commit": "e1a8e86"
+ },
+ "close12/recorded_without_text": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError('text')",
+  "commit": "e1a8e86"
+ },
+ "close12/recorded_without_value": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError('value')",
+  "commit": "e1a8e86"
+ },
+ "close12/requirement_with_no_check": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/rotor_in_an_open_pot": {
+  "area": "mech",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: [{\"check\": \"function\", \"why\": \"no function was declared with expect(), so none was tested\"}, {\"check\": \"fits\", \"why\": \"no fit was declared with fit(), so none was measure",
+  "commit": "e1a8e86"
+ },
+ "close12/section_bent_about_its_normal": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/section_bent_about_nothing": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/section_strong_way": {
+  "area": "verify",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/section_weak_way_other_arm": {
+  "area": "verify",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/shaft_fillet_over_smaller_step": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/shaft_fillet_under_the_bearing": {
+  "area": "shaft_bearing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/shaft_small_fillet": {
+  "area": "shaft_bearing",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/size_limits_reversed": {
+  "area": "drawing",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/slot_beside_the_bend": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/slot_inside_the_bend": {
+  "area": "fold",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/slot_well_clear": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/spring_g_measured": {
+  "area": "spring",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/spring_g_ten_times_low": {
+  "area": "spring",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "false_pass",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
+ "close12/stage_nut_of_cheese": {
+  "area": "stage",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "crash",
+  "result": "crash",
+  "detail": "RuntimeError: status error: KeyError(('steel', 'cheese', 'dry'))",
+  "commit": "e1a8e86"
+ },
+ "close12/window_across_the_bend": {
+  "area": "fold",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "not_checked: []",
+  "commit": "e1a8e86"
+ },
  "close9/cnc-blunt-vee-good": {
   "area": "cad.check",
   "truth": "good",
