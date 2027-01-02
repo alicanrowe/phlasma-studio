@@ -163,15 +163,16 @@ def moves(spec, n):
         tos = [round(math.ceil(f["dy"] * k / step - 1e-9) * step, 3) for k in (1.25, 1.5)]
         high = (spec.get("size_mm") or {}).get("z") or {}
         high = high.get("eq") or high.get("max")
-        tos = [v for v in tos if not high or v * (f["count"] - 1) <= high - corner(spec, f) - 2 * END * f["d_mm"]]
+        tos = [v for v in tos if not high or v * (f["count"] - 1) <= high - corner(spec, f) - 2 * END * (f.get("d_mm") or float(str(f["screw"])[1:]))]
         if tos:
             out.append((f"interfaces.{n}.dy", f["dy"], tos, put(f"interfaces.{n}.dy", f"{who}.dy")))
         if f["count"] < 4:
             out.append((f"interfaces.{n}.count", f["count"], [f["count"] + 1], put(f"interfaces.{n}.count", f"{who}.count", f"{who} two screws")))
-    row = next((r for r in (INCH, METRIC) if f["wood_screw"] in r), INCH if f["wood_screw"].startswith("#") else METRIC)
-    big = [s for s in row if SCREWS[s] > SCREWS[f["wood_screw"]]][:2]
-    if big:
-        out.append((f"interfaces.{n}.wood_screw", f["wood_screw"], big, put(f"interfaces.{n}.wood_screw", f"{who}.screw", f"context.{f['id']}_screw")))
+    if f.get("wood_screw"):                                        # run.py offers the larger machine screws
+        row = next((r for r in (INCH, METRIC) if f["wood_screw"] in r), INCH if f["wood_screw"].startswith("#") else METRIC)
+        big = [s for s in row if SCREWS[s] > SCREWS[f["wood_screw"]]][:2]
+        if big:
+            out.append((f"interfaces.{n}.wood_screw", f["wood_screw"], big, put(f"interfaces.{n}.wood_screw", f"{who}.screw", f"context.{f['id']}_screw")))
     t = ((spec.get("size_mm") or {}).get("y") or {}).get("eq")
     if t and is_bracket(spec):
         up = [b for b in board_list(spec["material"]) if t * 1.1 < b <= 2 * t][:2]

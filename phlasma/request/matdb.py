@@ -40,8 +40,8 @@ def _wood(tree, g, strength, ratio, mu, note=""):
     """a solid wood with its grain. EL is the bending modulus as printed: the handbook adds 10 % to take the shear out of it, which is left out (MY CHOICE, on the soft side). Across the grain the ring
     direction of a board is not known, so the wood is taken as equally soft and weak every way across (the tangential modulus, the softer one)"""
     mor, el, cl, cr, s, t = strength
-    return _m("wood", el * ratio[0], mu[1], t, t, g * 1.12, f"{tree}: FPL-GTR-282 Wood Handbook ch. 5, research.fs.usda.gov/treesearch/62244, tables 5-1 to 5-3a, 12 % moisture, averages of clear straight-grained wood" + (f"; {note}" if note else "")
-              + ". Specific gravity is ovendry weight on the volume at 12 %, so a dry board weighs 1.12 times that", "table 5-2, mu_RT", basis="break across the grain", isotropic=False,
+    return _m("wood", el * ratio[0], 0.30, t, t, g * 1.12, f"{tree}: FPL-GTR-282 Wood Handbook ch. 5, research.fs.usda.gov/treesearch/62244, tables 5-1 to 5-3a, 12 % moisture, averages of clear straight-grained wood" + (f"; {note}" if note else "")
+              + ". Specific gravity is ovendry weight on the volume at 12 %, so a dry board weighs 1.12 times that", MY + ": 0.30, for hand rules that know no direction; the judge solves with the two of table 5-2, mu_LT and mu_RT, in `grain`", basis="break across the grain", isotropic=False,
               grain={"EL": float(el), "ET": round(el * ratio[0], 1), "GLT": round(el * ratio[1], 1), "nuLT": mu[0], "nuTT": mu[1], "tension": float(mor), "crush": float(cl), "tension_across": float(t), "crush_across": float(cr), "shear": float(s), "shear_across": round(ROLLING * s, 2)})
 
 

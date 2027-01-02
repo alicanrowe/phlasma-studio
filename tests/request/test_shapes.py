@@ -163,19 +163,19 @@ def test_a_load_no_bendable_sheet_holds_is_not_searched_in_sheet():
 
 
 def test_wood_gets_a_screw_whose_washer_spreads_the_pull():
-    a, b = (next(i for i in _spec(t)["interfaces"] if i["role"] == "fixed")["screw"] for t in ("An oak shelf bracket 8 inches deep that holds 40 kg", "An oak shelf bracket 8 inches deep that holds 40 kg, three M5 screws"))
-    assert int(a[1:]) > 5 and b == "M5"
+    a, b = (next(i for i in _spec(t)["interfaces"] if i["role"] == "fixed") for t in ("An oak shelf bracket 8 inches deep that holds 40 kg", "An oak shelf bracket 8 inches deep that holds 40 kg, three M5 screws"))
+    assert a["wood_screw"] and a["d_mm"] > 5 and a["screw"] is None and b["screw"] == "M5"          # wood screws unless machine screws were asked for
 
 
 def test_cures_keep_the_material_and_say_how_far():
     spec = R.defaults(_spec("An oak shelf bracket 200 mm deep and 20 mm thick that holds 40 kg, three M5 screws"))
-    c = next(c for c in R.default_stages()["candidates"](spec) if c["id"] == "angle_gussets")
+    c = next(c for c in R.default_stages()["candidates"](spec) if c["id"] == "angle_plain")          # sawn from the one board that was asked for, so no gussets
     t = R.Topology(c, spec, None, lambda *a, **k: None)
     row = {"name": "strength (main)", "value": 1.5, "limit": 3.0, "op": ">=", "ok": False, "margin": 0.5, "method": "beside the washer of screw 1 of mount"}
     t.seen["x"] = {"rows": [row], "mass_g": 1000.0, "params": {}}
     moves, (share, *_) = R._moves(spec, [t])
     by = {m[0]: m for m in moves}
-    assert share == 0.5 and moves[0][0].endswith(".screw") and {"loads.0.force_n", "stated_dims.0.value"} <= set(by)
+    assert share == 0.5 and moves[-1][0] == "loads.0.force_n" and {"interfaces.0.dy", "interfaces.0.count", "interfaces.0.screw", "size_mm.y"} <= set(by)
     _, was, tos, change = by["loads.0.force_n"]
     assert all(v <= was * share / R.SPARE + 1e-6 for v in tos)
     s2 = __import__("copy").deepcopy(spec)

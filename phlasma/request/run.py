@@ -1384,7 +1384,7 @@ def _moves(spec, tops):
             first = next((m for m, k in enumerate(big) if (tab[k]["washer"] / a["washer"]) ** 2 * (tab[k]["d"] / a["d"] if rows else 1) >= lack), len(big) - 1)
             if big:
                 out.append((f"interfaces.{n}.screw", i["screw"], big[first:first + 2], lambda s, to, n=n, rows=rows: s["interfaces"][n].update(screw=to, **{q: 8 * tab[to]["d"] for q in rows})))
-        if i.get("wood_screw") and i.get("role") == "fixed":
+        if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern" and (i.get("wood_screw") or i.get("screw") in tab and timber.solid(spec)):
             out += timber.moves(spec, n)
     for n, d in enumerate(spec.get("stated_dims") or []):
         if d["what"] in THICK and d.get("op", "eq") in ("eq", "max") and isinstance(d["value"], (int, float)):
