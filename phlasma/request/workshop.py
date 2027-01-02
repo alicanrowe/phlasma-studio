@@ -34,9 +34,9 @@ def material(key):
     return t[:1].upper() + t[1:]
 
 
-def _mm(v):
+def _mm(v, places=2):
     from ..cad.sheet import _plain          # the same rounding as on the drawing
-    return _plain(v, 2)
+    return _plain(v, places)
 
 
 def _n(n, one):
@@ -139,7 +139,7 @@ def stock(solid, spec, q):
         got["sheet"] = f"{_mm(sold)} mm {word}" + (", milled" if sold > q["t"] + 0.02 else "")
         got["shape"] = word
     elif got["shape"] == "round bar":
-        got["sheet"] = f"{_plain(got['d'], 3)} mm round bar" if got.get("d") else "Round bar"
+        got["sheet"] = f"{_mm(got['d'], 3)} mm round bar" if got.get("d") else "Round bar"
     else:
         got["sheet"] = got["say"].replace("at least ", "")
     return got
@@ -287,7 +287,7 @@ def steps(spec, cand, q, got, sc):
         else:
             L.append(f"Have the outline cut from the DXF cutting file with a laser{' or a waterjet' if metal else ' or a router'}, or mark it out from the drawing and saw it." + _in_file(q))
     elif q["round"]:
-        L.append(f"Saw the bar to {_plain(got['long'], 3)} mm: the ends are faced after that." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
+        L.append(f"Saw the bar to {_mm(got['long'], 3)} mm: the ends are faced after that." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
         L.append("Face both ends. The outside stays as the bar is sold." if got.get("d") and len(q["outside"]) == 1 and abs(got["d"] - q["outside"][0]) < 0.02 else "Face both ends and turn the outside to the sizes on the drawing.")
     else:
         L.append(f"Saw a block that finishes at {box} mm, with {DL.FACING:g} mm over on each size.")
