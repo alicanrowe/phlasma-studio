@@ -327,6 +327,15 @@ def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     assert "pulled" not in seen()["caveat"] and "taller" not in seen()
 
 
+def test_a_change_can_name_the_stock_it_starts_from():
+    """ "from flat bar, bent" was not understood (2 Jan 2027)"""
+    from phlasma.app import parse
+    job = parse.parse("A steel wall bracket that holds 400 N, 150 mm from the wall, with two M8 screws")["job"]
+    for words, process in (("from flat bar, bent", "sheet"), ("use angle", "sheet"), ("mill it", "cnc"), ("from plate", "cnc")):
+        r = parse.edit(words, "make", job, None)
+        assert r["job"].get("process") == process or r["set"].get("process") == process, (words, r)
+
+
 def test_reach_is_the_depth_and_an_assumed_load_goes_with_it():
     """an assumed load stayed 138 mm out when the bracket grew, so the longer bracket was checked for less than its tip (2 Jan 2027)"""
     from phlasma.app import make_spec, parse

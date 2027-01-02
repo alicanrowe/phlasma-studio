@@ -22,6 +22,7 @@ METAL = {"6061_T6": "6061-T6 aluminium", "5052_H32": "5052 aluminium", "7075_T6"
          "A1008_CS": "cold-rolled sheet steel", "4140_annealed": "4140 steel, annealed", "brass_C360": "C360 brass", "Ti_6Al_4V": "Ti-6Al-4V titanium", "S235": "S235 steel", "S355": "S355 steel", "C45": "C45 steel", "galvanised_CS": "galvanised sheet steel",
          "bronze_C932": "C932 bronze", "cfrp_plate": "carbon fibre plate", "acrylic_cast": "cast acrylic", "delrin": "Delrin", "birch_ply": "birch plywood", "yellow_pine": "southern yellow pine", "white_pine": "eastern white pine"}
 PROCESS = {"cnc": "machined", "laser": "laser cut", "sheet": "bent from sheet", "fdm": "3D printed"}
+FORM = r"(?:(?:(?:made|cut|bent|folded|saw|cut it|make it|bend it|sawn|milled|machined) )*(?:from|out of|of|use|using|as) (?:a |an |one |some |piece of )*)"          # "cut it from", before the form of metal a part starts from
 SAWN = {"cnc": "sawn and sanded", "laser": "laser cut"}          # what the same ways of making it are called in solid wood; a laser is offered there only when it was asked for, because these are boards and not thin sheets (MY CHOICE)
 GRAINS = (("arm", "along the arm"), ("back", "up the back"), ("width", "across the width"))
 DIRS = {"down": "downward", "up": "upward", "out": "straight out", "in": "straight in", "side": "sideways"}
@@ -768,10 +769,14 @@ def edit(text, job, units=None, drawn=None):
                 put[k] = size
             t = blank(*m.span())
     for rx, key, v in ((r"countersunk|countersink|csk|flush heads?", "_head", "sunk"), (r"counterbored?", "_head", "pocket"), (r"tapped|threaded", "_hole", "tapped"), (r"clearance|pass[ -]through", "_hole", "clearance"), (r"press[ -]?fit|press", "_fit", "press"), (r"h7", "_fit", "H7"), (r"sliding(?: fit)?|loose", "_fit", "clearance"),
-                       (r"laser[ -]?cut|laser", "process", "laser"), (r"3d[ -]?print(?:ed|ing)?|print(?:ed)?", "process", "fdm"), (r"machined|cnc|milled", "process", "cnc"), (r"(?:(?:bent|folded|made|bend it|fold it|make it|cut)\s+(?:up\s+)?(?:from|out of|in|of)\s+(?:(?:a|one|single|thin)\s+)*(?:metal\s+)?sheet(?:\s+metal)?)|(?:from|in|out of) (?:metal )?sheet(?: metal)?|bent|folded|bend it|fold it|sheet metal", "process", "sheet"),
+                       (r"laser[ -]?cut|laser", "process", "laser"), (r"3d[ -]?print(?:ed|ing)?|print(?:ed)?", "process", "fdm"), (r"machined|cnc|milled|mill it|machine it", "process", "cnc"), (rf"{FORM}?flat (?:bar|strip)s?(?:,? (?:bent|folded))?", "process", "sheet"), (rf"{FORM}(?:rolled |steel )?angle(?: iron| bar| section)?|angle iron", "process", "angle"), (rf"{FORM}(?:flat |solid )?plate", "process", "plate"), (r"(?:(?:bent|folded|made|bend it|fold it|make it|cut)\s+(?:up\s+)?(?:from|out of|in|of)\s+(?:(?:a|one|single|thin)\s+)*(?:metal\s+)?sheet(?:\s+metal)?)|(?:from|in|out of) (?:metal )?sheet(?: metal)?|bent|folded|bend it|fold it|sheet metal", "process", "sheet"),
                        (r"downwards?|straight down", "_dir", "down"), (r"upwards?|lifting", "_dir", "up"), (r"sideways", "_dir", "side"), (r"(?:pull(?:ed|ing)?|straight) out(?:wards?)?|outwards?", "_dir", "out")):
         m = re.search(rf"\b(?:{rx})\b", t)
         ks = [k for k in by if k == key or key[0] == "_" and k.endswith(key)]
+        if m and v == "angle":
+            v, notes["process"] = "sheet", "rolled angle isn\u2019t worked out here, so it is the same L bent from flat metal"
+        elif m and v == "plate":          # an L is an outline out of a plate and drilled across; a flat part is cut from it as it is
+            v = "cnc" if len({str(i.get("normal"))[-1:] for i in (job.get("spec") or {}).get("interfaces") or []}) > 1 else "laser"
         if m and ks:
             for k in ks:
                 if v in [c["value"] for c in by[k]["choices"]]:

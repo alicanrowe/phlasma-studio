@@ -41,10 +41,11 @@ def _page(views, title, meta, rows, out, name, free=None):
         for d in v.sizes:
             v.add(*d[:4], **d[4])
     best = None
-    for paper in ("A4", "A3"):
+    for paper in S.papers()[:2]:
         W, H = S.PAPER[paper]
+        deep = S._notes(meta, None, False, W)["deep"]
         for s in S.SCALES:
-            x0, y0, x1, y1 = S.EDGE + 3, S.EDGE + 3, W - S.EDGE - 3, H - S.EDGE - S.BLOCK - 2
+            x0, y0, x1, y1 = S.EDGE + 3, S.EDGE + 3, W - S.EDGE - 3, H - S.EDGE - deep - 2
             tw = wide_ + 6 if rows else 0.0
             need = [v.plan(s) for v in views]
             w, h = [(v.b[2] - v.b[0]) * s for v in views], [(v.b[3] - v.b[1]) * s for v in views]

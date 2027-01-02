@@ -343,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
     def _howto(self, rid, root):
         got = self.server.maker.get(rid, root)
         if got is None:
-            raise Problem(409, "How to make it is only worked out for a part made from one piece that passes its checks.")
+            raise Problem(409, "How to make it is only said of a part that passes its checks.")
         return got
 
     def _events(self, rid, root):

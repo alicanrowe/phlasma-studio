@@ -183,6 +183,19 @@ def test_closing_the_app_ends_it_and_the_next_start_says_so(app):
     assert howto.Maker(None).get(rid, root) == {"state": "stopped", "why": howto.CLOSED}
 
 
+def test_a_finished_part_says_how_it_is_made_without_being_asked(app):
+    """the way chosen with its files, the stock of its shopping list and the steps of the files window, for a requested part and for a thing with a generator of its own"""
+    for verb, way in (("make", {"way": "laser", "headline": "Laser cut it from 6 mm A36 steel.", "why": [], "machine": {"name": "Laser", "source": "a list"}, "also": "cnc3"}), ("clamp", None)):
+        rid, root = part(verb=verb)
+        if way:
+            runs._write(os.path.join(root, "out", "make.json"), {"status": "verified", "way": way, "files": {"step": "/elsewhere/part.step"}})
+        runs._write(os.path.join(root, "out", "buy.json"), [{"name": "Plate, A36 steel", "qty": 1, "spec": "6 mm thick", "note": ""}, {"name": "Screw M6", "qty": 2, "spec": "M6", "note": ""}])
+        runs._write(os.path.join(root, "out", "todo.json"), ["Cut it.", "File the edges."])
+        a = at(app, rid)
+        assert a["state"] == "done" and a["given"] and len(a["steps"]) == 2 and a["start"] == [{"name": "Plate, A36 steel", "spec": "6 mm thick", "qty": 1}]
+        assert (a["headline"], a["also"]) == ((way["headline"], "cnc3") if way else (howto.MADE["clamp"], None))
+
+
 @pytest.mark.parametrize("kw", [{"verb": "clamp"}, {"status": "failed"}, {"status": "refused"}, {"step": False}])
 def test_it_is_offered_only_for_a_checked_part_of_one_piece(app, kw):
     rid, root = part(**kw)

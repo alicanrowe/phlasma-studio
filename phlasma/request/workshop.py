@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from ..cad import blank as BL, deliver as DL, fits
-from . import timber
+from . import timber, ways
 
 LENGTHS = (4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200)          # mm, lengths a socket head cap screw is sold in: ISO 4762, as tabulated at fasten.it (the page synth/_shared.py reads its heads from)
 WIDEST = 200.0        # mm, the widest board most yards sell without asking. MY CHOICE
@@ -59,9 +59,14 @@ def look(solid, spec, cand, mass_g, th, flat=None):
     if proc == "sheet" and not flat:
         q["t"] = next((v for n, v in _numbers(cand).items() if n == "t"), None)
         q["blank"] = blank(solid, q["t"])
-    q["sold"] = _sold(q["t"], spec) if flat else None
+    q["plate"] = None if flat or q["round"] else ways.sheet_of(solid, spec, q)          # not flat to the eye, because a screw hole runs across it: an L cut out of a 20 mm plate
+    if q["plate"]:
+        q["t"] = q["plate"]["t"]
+    q["face"] = flat["normal"] if flat else q["plate"]["axis"] if q["plate"] else None          # the face its cutting file is drawn on
+    q["sold"] = _sold(q["t"], spec) if q["face"] else None
     q["sawn"] = BL.of(solid) if timber.sawn(spec) and proc == "cnc" else None          # one outline out of a board or a sheet, and round holes
     q["inner"] = sorted({round(r, 2) for _, _, r in S._fillets(solid) if r > 0.3})
+    q["way"] = ways.choose(solid, spec, q, stock(solid, spec, q))
     return q
 
 
@@ -104,7 +109,8 @@ def stock(solid, spec, q):
         f = q.get("blank")
         if f:
             a, b = timber.tape(spec, f["long"]), timber.tape(spec, f["wide"])
-            return {"shape": "sheet", "say": f"{_mm(t)} mm thick, {_mm(a)} x {_mm(b)} mm before bending", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{round(t, 3):g} mm sheet, {_mm(a)} x {_mm(b)} mm flat",
+            bar = t > ways.BAR + 1e-6          # too thick for what is sold as sheet
+            return {"shape": "flat bar or plate" if bar else "sheet", "say": f"{_mm(t)} mm thick, {_mm(a)} x {_mm(b)} mm before bending", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{round(t, 3):g} mm {'bar or plate' if bar else 'sheet'}, {_mm(a)} x {_mm(b)} mm flat",
                     "spare": f"That is the finished flat shape, as on the drawing: ask for a little more if you cut it yourself. It is worked out with a K-factor of {K_FACTOR:g}, our choice, and a bending shop may correct it for its own tools."}
         a, b = math.ceil(sum(sorted(ext)[1:])), math.ceil(sorted(ext)[1])
         return {"shape": "sheet", "say": f"{_mm(t)} mm thick, {a} x {b} mm", "kg": round(a * b * t * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm sheet, bent",
@@ -123,8 +129,8 @@ def stock(solid, spec, q):
         return {**b, "shape": "board", "say": f"{'a sawn board' if b['sawn'] else 'a planed board'} at least {_mm(b['sawn'] or t)} x {_mm(L)} x {_mm(W)} mm, the length along the grain" + (f", to plane to {_mm(t)} mm thick" if b["sawn"] else ""),
                 "kg": round((b["sawn"] or t) * L * W * q["kg_mm3"], 3), "sheet": f"{_mm(t)} mm board",
                 "spare": f"The board is {_mm(b['over'][0])} mm longer and {_mm(b['over'][1])} mm wider than the part, our choice. Choose a piece that is dry and has no knots: the strength is that of clear, straight-grained wood.{glue}"}
-    got = DL.stock(solid, name, q["t"] if q["flat"] else None, rho=q["kg_mm3"] * 1e9, sold=q["sold"])
-    if q["flat"]:
+    got = DL.stock(solid, name, q["t"] if q["face"] else None, rho=q["kg_mm3"] * 1e9, sold=q["sold"])
+    if q["face"]:
         sold = q["sold"]
         word = "sheet" if q["t"] < 3 or not _metal(name) else "plate"
         got["sheet"] = f"{_mm(sold)} mm {word}" + (", milled" if sold > q["t"] + 0.02 else "")
@@ -174,7 +180,7 @@ def buy(spec, q, got, sc):
     n = material(spec.get("material"))
     rows = [{**DL.item({"filament": f"Filament, {n}", "plywood": n}.get(got["shape"], f"{got['shape'].capitalize()}, {n}"), 1, got["say"], f"The finished part weighs {DL.weight(q['mass'] / 1000)}." + (f" {got['spare']}" if got.get("spare") else "")), **({"kg": got["kg"]} if got.get("kg") else {})}]
     held = bool(spec.get("loads"))          # a load was checked, and the screws and washers with it
-    grade = f", {GRADE}" if held else ""
+    grade = f", {GRADE}" if held else ""          # said of metal screws alone: a wood screw has no such class
     for s in sc:
         if s["grip"] is None:
             continue
@@ -220,7 +226,8 @@ def _cuts(q, h):
 
 def _marked(q, h, small=True):
     """the cutting file shows this hole only as a cross, to drill after: straight through, but narrower than a laser or a waterjet may cut in a sheet this thick"""
-    return bool(q["flat"]) and h["through"] and BL.in_file(q.get("material"), q.get("t") or 0.0, h["d"]) != small and abs(h["axis"]["xyz".index(q["flat"]["normal"])]) > 0.999
+    face = q.get("face") or (q.get("flat") or {}).get("normal")
+    return bool(face) and h["through"] and BL.in_file(q.get("material"), q.get("t") or 0.0, h["d"]) != small and abs(h["axis"]["xyz".index(face)]) > 0.999
 
 
 def _in_file(q):
@@ -250,7 +257,7 @@ def steps(spec, cand, q, got, sc):
         f = q.get("blank")
         if f:
             n, of = sum(h["round"] for h in f["holes"]), len(q["stacks"])
-            L.append(f"Cut the flat shape, {_mm(timber.tape(spec, f['long']))} x {_mm(timber.tape(spec, f['wide']))} mm, from {_mm(q['t'])} mm sheet: with a laser or a waterjet from the DXF cutting file, or by hand from the flat pattern on the drawing." + (" The holes are in the file." if n == of > 1 else " The hole is in the file." if n == of == 1 else ""))
+            L.append(f"Cut the flat shape, {_mm(timber.tape(spec, f['long']))} x {_mm(timber.tape(spec, f['wide']))} mm, from {_mm(q['t'])} mm {'flat bar or plate' if q['t'] > ways.BAR + 1e-6 else 'sheet'}: with a laser or a waterjet from the DXF cutting file, or by hand from the flat pattern on the drawing." + (" The holes are in the file." if n == of > 1 else " The hole is in the file." if n == of == 1 else ""))
             b = f["bends"]
             L.append(" ".join(f"Bend {'it' if len(b) == 1 else f'line {i}'} {x['dir']} by {x['angle_deg']:.4g}\u00b0 to an inside radius of {_mm(x['r_inner'])} mm." for i, x in enumerate(b, 1)) + " Up is towards you, seen as the flat pattern is drawn. Drill or cut every hole before you bend.")
         else:
@@ -266,11 +273,16 @@ def steps(spec, cand, q, got, sc):
         L.append("Saw it out a little outside the line, with a bandsaw or a jigsaw, then plane or sand down to the line.")
         if q["sawn"] is None:
             L.append("Cut away the rest with a router and a chisel, to the sizes on the drawing.")
-    elif q["flat"]:
-        sold = q["sold"]
+    elif q["face"]:
+        sold, metal = q["sold"], _metal(spec.get("material"))
         if sold > q["t"] + 0.02:
             L.append(f"Mill the {_mm(sold)} mm plate down to {_mm(q['t'])} mm.")
-        L.append("Cut the outline from the DXF cutting file with a laser, a waterjet or a router, or mark it out from the drawing and saw it." + _in_file(q))
+        if q["way"]["way"] == "mill":
+            L.append("Mark the outline out on the plate from the drawing, or stick a full-size print of the DXF file on it, and saw it out a little outside the line.")
+            r = f" The rounded inside corners are {' and '.join(_mm(x) for x in inner[:3])} mm in radius: use a cutter no wider than {_mm(2 * inner[0])} mm there." if inner else ""
+            L.append("Mill the edges to the sizes on the drawing." + r)
+        else:
+            L.append(f"Have the outline cut from the DXF cutting file with a laser{' or a waterjet' if metal else ' or a router'}, or mark it out from the drawing and saw it." + _in_file(q))
     elif q["round"]:
         L.append(f"Saw the bar to {_mm(max(ext) + DL.FACING) if got.get('shape') == 'round bar' else 'length'} mm." if got.get("shape") == "round bar" else "Saw the piece to length, with a little over for facing.")
         L.append("Face both ends and turn the outside to the sizes on the drawing.")
@@ -302,9 +314,11 @@ def steps(spec, cand, q, got, sc):
             bit = next((timber.BITS[s_["screw"]] for s_ in sc if s_["wood"] and s_["screw"] in timber.BITS and s_["d"] and abs(s_["d"] - d) < 0.06), None)
             if got.get("shape") == "board" and any(x.get("shelf") for x in sc):          # two rows: which one this is
                 n = _n(len(g), "shelf screw hole" if abs(g[0]["axis"][2]) > 0.999 else "wall screw hole")
-            L.append(f"{'Bore' if big else 'Drill'} {n} " + (f"with a {bit} in bit, {how}." if bit else f"{_mm(d)} mm across, {how}."))
-        elif cut and proc == "cnc" and not big:
-            L.append(f"If you saw the outline by hand, drill {n} {_mm(d)} mm across, {how}.")
+            L.append(f"{'Bore' if big else 'Drill'} {n} " + (f"with a {bit} in bit, {how}." if bit else f"{_mm(d)} mm across, {how}.") + (f" {wide(d, through)}" if big and got.get("shape") not in ("board", "plywood") else ""))
+        elif cut and q["way"]["way"] == "mill":
+            L.append(f"{'Bore' if big else 'Drill'} {n} {_mm(d)} mm across, {how}." + (f" {wide(d, through)}" if big else ""))
+        elif cut and proc in ("cnc", "laser"):
+            L.append(f"If you saw the outline by hand, {'make' if big else 'drill'} {f'the {_mm(d)} mm hole' if len(g) == 1 else f'{n} {_mm(d)} mm across'}, {how}." + (f" {wide(d, through)}" if big else ""))
         if sunk and proc != "fdm":
             L.append(f"Countersink {'it' if len(g) == 1 else 'them'} to {_mm(sunk[0])} mm across at {sunk[1]:.0f}\u00b0, so the screw heads sit flush.")
         for (dd, deep, end), k in Counter((a, round(b, 2), c) for a, b, c in g[0]["steps"][1:]).items():
@@ -330,13 +344,28 @@ def steps(spec, cand, q, got, sc):
     return L
 
 
+STEP_DRILL = 30.0          # mm: the widest hole a stepped or blacksmith's drill makes in a pillar drill (ours)
+HOLE_SAW = 150.0          # mm: about the widest hole saw a tool shop keeps (ours)
+
+
+def wide(d, through):
+    """how to make a hole that no ordinary drill makes, by its size"""
+    if not through:
+        return "Mill it, or use a boring head on a milling machine."
+    if d <= STEP_DRILL:
+        return "Drill it in steps with a large drill in a pillar drill, or bore it on a milling machine."
+    if d <= HOLE_SAW:
+        return "Use a hole saw just under that size and file or bore it out to the line, or a boring head on a milling machine."
+    return "Drill a hole inside the line, saw round with a jigsaw and a metal blade, and file to the line. A boring head on a milling machine makes it truly round."
+
+
 def finish(spec, q):
     """how the sheet speaks of surfaces and tolerances (sheet._block): "profile" for a metal part cut from sheet or plate, whose edges may stay as cut, "cut" for one machined all over, "wood" in a woodworker's words"""
     if q["process"] == "fdm":
         return None
     if timber.solid(spec) and q["process"] != "laser":
         return "wood"
-    return None if not _metal(spec.get("material")) else "profile" if q["flat"] or q["process"] == "sheet" else "cut"
+    return None if not _metal(spec.get("material")) else "profile" if q["process"] == "sheet" or q["way"]["way"] == "laser" and q["face"] else "cut"
 
 
 def note(spec, q):
@@ -348,7 +377,9 @@ def note(spec, q):
     if timber.plywood(spec) and q["sawn"] and not q["flat"]:
         return "Saw from plywood with the layers in the plane of this outline. Round edges lightly and sand."
     bend = " Bend radii are inside radii." + (f" The flat pattern takes a K-factor of {K_FACTOR:g}, our choice." if q.get("blank") else "") if q["process"] == "sheet" and not q["flat"] else ""
-    return f"Break sharp edges {EDGE:g} mm. Finish as {'cut' if q['flat'] else 'machined' if not bend else 'bent'}, no coating.{bend}"
+    way = q["way"]["way"]
+    start = f"Laser or waterjet the outline from {_mm(q['t'])} mm {'sheet' if q['t'] < 3 else 'plate'}. " if way == "laser" and q["face"] and _metal(spec.get("material")) else ""
+    return f"{start}Break sharp edges {EDGE:g} mm. Finish as {'bent' if bend else 'cut' if way == 'laser' else 'turned' if way == 'turn' else 'machined'}, no coating.{bend}"
 
 
 def callouts(spec, solid, q):

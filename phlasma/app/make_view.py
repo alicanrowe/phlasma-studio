@@ -651,6 +651,8 @@ def _inputs(a, m):
             p, why = _process(m)
             if p:
                 i.update(value=p, source="assumed", why=why)
+        if i["key"] == "process" and i.get("choices") and i["value"] == (m.get("way") or {}).get("process") and m["way"].get("word"):          # "turned", "bent from flat bar"
+            i["choices"] = [{**c, "label": m["way"]["word"]} if c["value"] == i["value"] else c for c in i["choices"]]
     for i in ins:
         if i["type"] == "choice" and i["value"] is not None:          # what was left open has been chosen, so "any" is no longer a value
             i["choices"] = [c for c in i["choices"] if c["value"] is not None]
@@ -663,7 +665,9 @@ def _why_material(m):
 
 
 def _process(m):
-    p = (m.get("spec") or {}).get("process")
+    p, way = (m.get("spec") or {}).get("process"), m.get("way") or {}
+    if way.get("process") and way["process"] != p:          # found once the shape was known: the word follows the way it is really made
+        return way["process"], "you didn\u2019t say, and this is the plainest way to make the shape that came out"
     if p:
         return p, "you didn\u2019t say, so it was picked while the part was worked out"
     how = [r.get("method", "").split(":")[0] for r in m.get("rows") or [] if r["name"].startswith("make (")]
@@ -698,7 +702,7 @@ def build(root, a, run):
                 spec = settle(spec, solid)
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
-                finish = "plate" if spec.get("process") in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
+                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
                 if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin"):
                     finish = "milled"                          # cut from a block: the 3D view shows the cutter's passes, not the grain of a sheet
                 specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else _run_of(spec)))]
@@ -724,7 +728,7 @@ def build(root, a, run):
     n = len(cs)
     v = {"id": a["id"], "title": name, "module": a["module"], "verb": "make", "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request") or job.get("text"),
          "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
-         "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
+         "way": (m.get("way") or {}).get("way"), "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
          "headline": {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
     if status == "verified" and not spec.get("loads"):
         v["unchecked"] = "strength"

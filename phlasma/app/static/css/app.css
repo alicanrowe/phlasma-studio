@@ -275,7 +275,7 @@ summary:hover{color:#fff}
 .vers-at{color:var(--mid);font-size:.9rem}.vers .now .vers-go{font-weight:600}.vers .link{color:#d5d5d5;font-size:.93rem}.vers .mark:not(.mark-fail){color:var(--mid)}
 
 /* ---- how to make it: a line under the files, and the window it opens */
-.howto{margin-top:14px;color:var(--mid)}.howto .link{color:#e4e4e4}.howto-gist:not(:empty)::before{content:"";display:inline-block;width:.75em}.howto-at{margin-top:10px;padding-left:12px;border-left:2px solid #fff;color:#fff}.howto-ways{display:flex;gap:4px 20px;flex-wrap:wrap;margin-top:6px}
+.howto{margin-top:14px;color:var(--mid)}#howto .dlg-body{padding-top:20px}.howto.held>p{min-height:3lh}.howto-start+.howto-start{margin-top:10px}.howto .link{color:#e4e4e4}.howto-gist:not(:empty)::before{content:"";display:inline-block;width:.75em}.howto-at{margin-top:10px;padding-left:12px;border-left:2px solid #fff;color:#fff}.howto-ways{display:flex;gap:4px 20px;flex-wrap:wrap;margin-top:6px}
 .howto-head{font:500 1.24rem/1.35 var(--display);letter-spacing:-.01em;text-wrap:balance;margin-bottom:5px}.howto-spots li{padding:8px 0}.howto-spots .f-kind{flex:none}.howto-label{margin-top:28px}#howto .f-say+:is(ul,ol){margin-top:8px}#howto .run h2{font-size:1.24rem}
 .setup-room{width:600px;height:340px}.setup-pic{position:relative;aspect-ratio:600/340;margin-top:12px}.setup-pic img{width:100%;display:block}.setup-pic span{position:absolute;transform:translate(-50%,-50%);font-size:.93rem;font-weight:600}.setup div{display:grid;grid-template-columns:9rem 1fr;gap:12px;padding:8px 0;border-top:1px solid #262626}.setup dt{color:var(--mid)}.setup dd{margin:0;color:#dcdcdc;text-wrap:pretty}.setup ol{list-style:none;margin:0;padding:0}.setup+.files{margin-top:0}
 

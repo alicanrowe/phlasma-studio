@@ -703,10 +703,35 @@ class Face:
 
 
 # ---------------------------------------------------------------- bent sheet
+SHEET_T = 6.0          # mm: about the thickest plate a job shop bends. MY CHOICE
+BAR_T = {"A36": 12.0}          # mm: flat bar and plate bent cold past that, for a load no sheet holds. The thickest on the A36 list in cad/buildable_rules.json; the AISI bending table that judge.BAR_BEND reads goes on to 3/4 in
+
+
+def bar(spec):
+    """True when a bracket in this metal is bent from flat bar: a hand sum says that no sheet a shop bends will do"""
+    return spec.get("material") in BAR_T and spec.get("process") == "sheet" and too_thin(spec, spec["material"], SHEET_T)
+
+
+def too_thin(s, key, t):
+    """True when a hand sum says that metal this thick will not do: with one screw above the other the upper one is pulled by the load's moment over their distance, and the metal bends round its washer by
+    6 T / t^2 or more (the final check of two such brackets read 6.1 and 8.4 with M5 and M8 washers on 4.75 mm aluminium, 2 Jan 2027). Only chooses what to look for first"""
+    from ..matdb import MATERIALS as tab
+    i = next((i for i in s.get("interfaces") or [] if i.get("role") == "fixed" and i.get("kind") == "bolt_pattern"), None)
+    f = (s.get("loads") or [{}])[0].get("force_n") if len(s.get("loads") or []) == 1 else None
+    on = f and next((x for x in s["interfaces"] if x["id"] == s["loads"][0]["on"]), None)
+    if not (i and on and i.get("layout") == "line" and i.get("dy") and not i.get("dx") and (i.get("count") or 0) > 1):
+        return False
+    k = "xyz".index(i["normal"][1])
+    at = (on.get("at") or [None] * 3)[k]
+    if not isinstance(at, (int, float)):
+        return False
+    return 6 * math.hypot(*(x for n, x in enumerate(f) if n != k)) * abs(at) / (i["dy"] * (i["count"] - 1)) / t ** 2 > tab[key]["sy"] / ((s.get("limits") or {}).get("min_safety_factor") or tab[key]["sf"])
+
+
 def bend_least(spec):
     """least inside bend radius over thickness, from the judge's table so that both read one number"""
-    from ..judge import BEND_T
-    return BEND_T.get(spec.get("material"), (1.0,))[0]
+    from ..judge import BAR_BEND, BEND_T
+    return max(BEND_T.get(spec.get("material"), (1.0,))[0], BAR_BEND[0] if bar(spec) else 0.0)
 
 
 def sheet_r(p, t, ids):

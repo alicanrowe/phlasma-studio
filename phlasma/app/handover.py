@@ -11,7 +11,7 @@ from .runs import _obj, _read
 GROUPS = ["cut", "send", "print", "buy", "proof", "more"]
 FOLDER = {"cut": "Cut it", "send": "Send to a shop", "print": "Print at home", "buy": "Buy", "proof": "Keep with it", "more": "More formats"}          # inside export.zip, numbered by `folders`
 NAMES = {"xcar": "X carriage", "ycar": "Y carriage", "base": "Base plate", "nut": "Nut", "screw": "Screw", "frame": "Frame", "housing": "Bearing housing", "cap": "End cap", "tube": "Tube", "key": "Key", "pinion": "Pinion", "gear": "Gear", "shaft": "Shaft", "spring": "Spring", "pad": "Swivel pad"}
-RANK = ["DXF pattern to cut", "DXF cutting file", "DXF tooth outline", "G-code toolpath", "STEP solid", "STEP made parts in place", "PDF drawing", "PDF pattern to print", "PDF pattern for a copy shop", "CSV shopping list", "HTML check report", "STL mesh", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model"]
+RANK = ["DXF pattern to cut", "DXF pattern, full size", "DXF cutting file", "DXF tooth outline", "G-code toolpath", "STEP solid", "STEP made parts in place", "PDF drawing", "PDF pattern to print", "PDF pattern for a copy shop", "CSV shopping list", "HTML check report", "STL mesh", "SVG drawing", "SVG pattern", "DXF drawing", "GLB 3D model"]
 ONE = {  # files with a name of their own -> (part, group, label, about)
     "pattern.dxf": ("Pattern pieces", "cut", "DXF pattern to cut", "Every piece at full size, in mm, for a laser or knife cutter. Cut lines, stitch lines and marks are on layers of their own."),
     "pattern.svg": ("Pattern pieces", "more", "SVG pattern", "The same pieces at full size, black on white."),
@@ -47,7 +47,7 @@ def _lacks(v, part):
     """what a cutting file leaves out, in a sentence. A clamp's or a stage's outline holds no holes at all; a plate's holds every hole that goes straight through, and what it can't is a step of its own in the list of work"""
     if v.get("verb") in ("clamp", "stage"):
         return "The holes aren\u2019t in it: drill them from the drawing."
-    if v.get("verb") != "make":
+    if v.get("verb") != "make" or v.get("way") == "saw":          # a pattern marks every hole
         return ""
     got = [m for m in (re.match(r"(?:Drill|Bore) (?:(\d+) holes? |the )", str(t)) for t in v.get("todo") or [] if "right through, and tap" not in str(t)) if m]          # older lists say that of a hole the file does make
     n = sum(int(m[1] or 1) for m in got)
@@ -76,7 +76,8 @@ def files(v):
         elif v.get("verb") == "make":
             part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
             if ext == ".dxf" and not stem.endswith(".drawing"):
-                group, label, about = "cut", "DXF cutting file", "The flat sheet before bending, at full size, in mm, for a laser or waterjet. The bend lines are on a layer of their own: don\u2019t cut them." if any(str(t).startswith("Bend ") for t in v.get("todo") or []) else "The outline at full size, in mm, for a laser, waterjet or router." if not wooden(v) else "The outline at full size, in mm, for a router, or to print and stick on the board as a pattern to saw along."
+                group, label, about = "cut", "DXF cutting file", "The flat sheet before bending, at full size, in mm, for a laser or waterjet. The bend lines are on a layer of their own: don\u2019t cut them." if any(str(t).startswith("Bend ") for t in v.get("todo") or []) else "The outline at full size, in mm, to print and stick on the board as a pattern to saw along. Crosses and dashed lines show the holes." if v.get("way") == "saw" or wooden(v) else "The outline at full size, in mm, to print and stick on the plate, or for a waterjet." if v.get("way") == "mill" else "The outline at full size, in mm, for a laser, waterjet or router."
+                label = "DXF pattern, full size" if v.get("way") == "saw" else label
             elif ext == ".stl" and now == "fdm":
                 group, label, about = "print", "STL for a 3D printer", "The part itself, in mm. Open it in your printer\u2019s slicer."
         elif "/cut/" in path and ext == ".dxf":
@@ -188,6 +189,8 @@ def packed(root, v):
     from . import howto
     got = [(f["group"], f["save_as"], f["path"]) for f in files(v)]
     more = [] if v.get("status") == "failed" else howto.files(root)
+    if any(g == "cut" and n.endswith(".dxf") for g, n, _ in got):          # each outline once: the one worked out for "How to make it" is the same again
+        more = [(n, p) for n, p in more if not n.endswith(".dxf")]
     where, out, used = folders({g for g, _, _ in got} | {"more"}), [], set()
     for folder, name, path in [*((where[g], n, p) for g, n, p in got), *(("How to make it", n, p) for n, p in more), (where["more"], "job.json", "app.json")]:
         name = f"{folder}/{name}"

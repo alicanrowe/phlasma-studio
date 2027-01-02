@@ -84,7 +84,7 @@ def metric(text):
     def one(m):
         a, b = float(m[1]), float(m[2])
         return m[2] if abs(a * 25.4 - b) < 0.0125 + 0.006 else m[0]          # half of the last place of either
-    return re.sub(rf"({NUM})\s\[({NUM})\]", one, text)
+    return re.sub(rf"({NUM})\s\[({NUM})\]", one, re.sub(rf"(?:\d+ )?\d+/\d+ \(({NUM})\)(?= \[)", r"\1", text))          # a wooden part's "5 1/2 (5.5) [139.7]" says its fraction first
 
 
 def tag(axis, points):

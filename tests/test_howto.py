@@ -47,7 +47,7 @@ def plate(t=6.0, hole=8.0, L=80, W=50):
 def test_steel_plate_goes_to_the_laser_and_says_who_stocks_it(tmp_path):
     from phlasma.cad.buildable import dxf_outline
     d = ask(tmp_path, plate(), "A36")
-    assert d["result"] == "laser" and d["machine"]["source"] and not d["stock_checked"] and any("does not list 6 mm" in a for a in d["assumes"])
+    assert d["result"] == "laser" and "RapidDirect" in d["machine"]["source"] and d["stock_checked"]          # SendCutSend has no 6 mm
     assert dxf_outline(str(tmp_path / "out" / "cut.dxf")).area == pytest.approx(80 * 50 - 2 * np.pi * 16, rel=1e-3)
     assert ask(tmp_path, plate(6.35), "A36")["stock_checked"]
 

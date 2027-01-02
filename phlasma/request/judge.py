@@ -602,6 +602,10 @@ def _soften(rows, warn):
 BEND_T = {"6061_T6": (3.0, "MY CHOICE: 3 t for 6061-T6, between the 2 to 4 t of Aircraft Spruce's cold-bend chart (extract)"), "7075_T6": (6.0, "MY CHOICE: 7075-T6 is normally not bent cold"),
           "304_annealed": (1.0, "fictiv.com sheet metal table, stainless 304 1.0 to 2.0 t (extract)"), "5052_H32": (1.0, "sendcutsend.com 5052 page, as low as 1 t (extract)")}
 
+# plate and flat bar of A36 over 6 mm, where the sheet tables above stop: 1.5 t up to 3/4 in, whichever way the bend lies. AISI RP98-1, Fabrication Guidelines for Cold Bending, Table 7, "Suggested Minimum Inside Bend Radii for Cold
+# Forming" (buildusingsteel.org, republished May 2022; read 2 Jan 2027)
+BAR_BEND = (1.5, "AISI RP98-1 Table 7, A36 plate up to 3/4 in: 1.5 t")
+
 
 def _wall_limit(mat, process, spec):
     lim = (spec.get("limits") or {}).get("min_wall_mm")
@@ -684,6 +688,8 @@ def _process(M, mat, process, spec, cand):
         bends = [c for c in inner if any(g["kind"] == "boss" and g["arc_deg"] < 350 and abs(g["d"] / 2 - c["d"] / 2 - T) < 0.02 and abs(g["axis"] @ c["axis"]) > 1 - 1e-6 and np.linalg.norm(g["at"] - c["at"]) < 0.02 for g in M.cyls)]
         sharp = [e for e in M.concave_edges() if e["straight"] and e["length"] > 2 * T]
         K, why = BEND_T.get(mat["key"], (1.0, "fictiv.com sheet metal table, cold rolled steel and 5052 0.5 to 1.0 t (extract); the cautious end, and MY CHOICE for metals it does not list"))
+        if mat["key"] == "A36" and T > 6.0 + 1e-6:
+            K, why = BAR_BEND
         even = sum(x["area"] for x in w if abs(x["t"] - T) < 0.02) * 2
         from shapely.geometry import Polygon
         # a sheet edge is a strip T wide, straight or L-shaped: L T / (L + T) < T. Holes are ignored, or a perforated face would look like a strip
