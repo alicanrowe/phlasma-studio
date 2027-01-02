@@ -12,8 +12,11 @@ What is judged: n, the factor by which ALL loads could be multiplied before the 
   3. S-N curve at the asked reliability: MIL-HDBK-5G equations with their standard error, an estimate from the tensile strength for steel, or the job's own sourced curve. Strength falls with
      roughness (FKM), size (Shigley) and, for a part weaker than the specimens, with its tensile strength.
   4. Palmgren-Miner over all cycles with the allowed sum 0.3 (FKM) when there is more than one kind; then the curve goes on falling below the fatigue limit.
-No answer, but a refusal that says what is missing: a material without fatigue data, aluminium for infinite life, lives beyond the tests, sharp inside corners without a radius.
-Not covered: welds, threads, fretting at clamps and press fits, corrosion, temperature, residual stress, cast or printed metal, plastic strain (low-cycle fatigue), crack growth.
+     The entries of `cycles` are taken in their worst order, so the swing from one to another counts.
+  5. Several solids in one file, or a weld: the whole part is also held to the class of the stated joint (stress range at 2e6 cycles, slope 3).
+No answer, but a refusal that says what is missing: a material without fatigue data, aluminium for infinite life, lives beyond the tests, sharp inside corners without a radius, a joint without a class,
+a load case that a cycle does not mention, a strength or modulus that is not that of the named metal.
+Not covered: the local stress of a weld toe, threads, fretting at clamps and press fits, corrosion, temperature, residual stress, cast or printed metal, plastic strain (low-cycle fatigue), crack growth.
 Sources, comparisons with tests and their errors: docs/benchmarks/solid_fatigue.md.
 """
 import json
@@ -120,6 +123,8 @@ def turning(F):
         return [(F, 1.0)]
     if x is not None:
         return [(np.stack([F[int(np.abs(x - hi).argmin())], F[int(np.abs(x - lo).argmin())]]), c) for lo, hi, c in rainflow(closed(x))]
+    if len(F) < 4:
+        return [(F, 1.0)]
     d = d[:, move] / np.ptp(F[:, move], axis=0)
     C = d.shape[1]
     if C == 2:
@@ -128,7 +133,7 @@ def turning(F):
         a = (a + np.append(a[1:], a[0] + math.pi)) / 2
         W = np.stack([np.cos(a), np.sin(a)], axis=1)
     else:
-        W = np.concatenate([np.eye(C), np.random.default_rng(0).normal(size=(2000, C))])
+        W = np.concatenate([np.eye(C), np.random.default_rng(0).normal(size=(1000, C))])
     most = 1.0
     for x in (d @ W.T).T:
         most = max(most, sum(c for lo, hi, c in rainflow(closed(x)) if hi - lo > 0.01 * np.ptp(x)))
@@ -146,7 +151,7 @@ def on_line(F):
 
 def between(entries, infinite):
     """the cycles of a whole life in the worst order of its entries, so with the swings from one entry to another. entries: [([(states, count per time), ...], times)]; infinite: times do not matter.
-    Loads that change in step: highest peak with lowest valley, then the next ones; no order makes more cycles of any size. Else: the rarest entry takes part, as often as it happens, in a cycle
+    Loads that change in step: highest peak with lowest valley, then the next ones; no order makes more cycles that span any given range. Else: the rarest entry takes part, as often as it happens, in a cycle
     through its own states and those of all others, then the next one with the rest, and so on: for any stress that is at least as much (docs/benchmarks/solid_fatigue.md).
     Returns ([(states, count)], True if that adds or widens a cycle)"""
     own = [np.unique(np.concatenate([F for F, _ in todo]), axis=0) for todo, _ in entries]
@@ -1090,12 +1095,14 @@ def solid_fatigue(job, out, log, **opts):
     job: {geometry, maxh_mm, refine?, fixes: [{select, dofs?, on?}] as in solid_fea,
           material (materials.py name) or E_mpa + nu + yield_mpa + sut_mpa,
           fatigue?: a name of FATIGUE (6061_T6, 2024_T4, 2024_T3_sheet, 2014_T6, 7075_T6, 4340_125ksi, 4340_150ksi, 4340_200ksi: MIL-HDBK-5G) | "estimate" (steel, from sut_mpa and family: steel | stainless) |
-            {source, sut_mpa, family: steel | stainless | aluminium, points: [[cycles, stress amplitude MPa], ...], R, std_error_log_life | survival_pct, walker_m? (0.5), endless? (false)};
+            {source, sut_mpa, family: steel | stainless | aluminium, points: [[cycles, stress amplitude MPa], ...], R, std_error_log_life | survival_pct, walker_m? (0.5), endless? (false; needs points up to 1e6 cycles)};
             known materials have a default; anything else without data is refused,
           load_cases: {"name": [{select, force | pressure}], ...},
-          cycles: [{max: {"name": factor, ...}, min: {...}, count} | {path: [{...}, ...], count}: any states, also out of phase | {rotate: [caseX, caseY], with?: {...}, count}: a load turning round the part |
+          cycles (every state names every load case, 0 if it is off): [{max: {"name": factor, ...}, min: {...}, count} | {path: [{...}, ...], count}: any states, also out of phase, counted by rainflow | {rotate: [caseX, caseY], with?: {...}, count}: a load turning round the part |
                    {history: [factors], case?, with?, count: repeats}: rainflow], count: how often in the whole life, or "infinite" for all of them,
-          min_factor? (1.3, on all loads), reliability_pct? (99), surface?: {finish: polished | ground | machined | cold-drawn | hot-rolled | as-forged} | {rz_um} (machined), size_mm?,
+          separate_blocks?: true if the entries of cycles never follow each other (else the swings between them count),
+          joint?: {what, fat_mpa, source}: class of a steel weld or joint, stress range at 2e6 cycles; needed, with bonded: true, for a file of several solids,
+          min_factor? (1.3, on all loads), reliability_pct? (99), surface?: {finish: polished | ground | machined | cold-drawn | hot-rolled | as-forged} | {rz_um: cut surface} (machined), size_mm?,
           loading?: "bending" for an estimate when the critical stress is known to be bending (else push-pull), support?: "fkm" to count the stress gradient at holes and fillets ("none"),
           torsion_ratio? (0.577), corner_radius_mm? (without it a sharp inside corner is refused), stress_error_band?, max_mesh_change? (0.15), bonded?, deep_support?, grading?}. Unknown keys are refused."""
     job = {**job, **opts}

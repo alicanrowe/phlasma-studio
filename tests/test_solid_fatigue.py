@@ -232,7 +232,7 @@ OWN = {"source": "test report 12, table 3", "sut_mpa": 300, "family": "aluminium
     ({"cycles": [{"max": {"pull": 1}, "min": {"pull": 1}, "count": 10}]}, "does not change"),
     ({"cycles": [{"max": {"pull": 1}, "min": {"pull": 0}, "count": 10, "cnt": 1}]}, "cnt"),
     ({"cycles": [{"history": [1, True], "count": 10}]}, "history"),
-    ({"cycles": [{"max": {}, "min": {"pull": 0}, "count": 10}]}, "does not change"),
+    ({"cycles": [{"max": {}, "min": {"pull": 0}, "count": 10}]}, "does not say what 'pull'"),
     ({"material": None, "E_mpa": 7e4, "nu": 0.33, "yield_mpa": 200, "sut_mpa": 260}, "no fatigue data"),
     ({"fatigue": "estimate"}, "not made for aluminium"),
     ({"fatigue": "4340_125ksi"}, "steel"),
@@ -254,7 +254,14 @@ OWN = {"source": "test report 12, table 3", "sut_mpa": 300, "family": "aluminium
     ({"bonded": "false"}, "bonded"),
     ({"loads": []}, "loads"),
     ({"load_cases": {"pull": [{"select": P("x", 50), "force": [0, 0, 0]}]}}, "zero"),
-    ({"load_cases": {"pull": PULL["load_cases"]["pull"], "spare": PULL["load_cases"]["pull"]}}, "in no cycle"),
+    ({"load_cases": {"pull": PULL["load_cases"]["pull"], "spare": PULL["load_cases"]["pull"]}}, "does not say what 'spare'"),
+    ({"load_cases": {"pull": PULL["load_cases"]["pull"], "spare": PULL["load_cases"]["pull"]}, "cycles": [{"max": {"pull": 1, "spare": 0}, "min": {"pull": 0, "spare": 0}, "count": 10}]}, "in no cycle"),
+    ({"load_cases": {"pull": PULL["load_cases"]["pull"], "spare": PULL["load_cases"]["pull"]}, "cycles": [{"history": [1, 0], "case": "pull", "count": 10}]}, "does not say what 'spare'"),
+    ({"sut_mpa": 350}, "is not 6061_T6"),
+    ({"yield_mpa": 310}, "is not 6061_T6"),
+    ({"E_mpa": 207e3}, "another metal"),
+    ({"separate_blocks": "no"}, "separate_blocks"),
+    ({"joint": {"what": "transverse butt weld", "fat_mpa": 36, "source": "a standard, table 3"}}, "aluminium joint"),
     ({"load_cases": {"pull": [{"select": P("x", 50), "force": [1, 0, 0], "constant": True}]}}, "constant"),
 ])
 def test_refused(d, change, words):
@@ -265,3 +272,101 @@ def test_refused(d, change, words):
 def test_own_curve(d):
     r = F.fatigue_fe_check({**PULL, "fatigue": OWN}, str(d))["result"]
     assert r["fatigue_source"] == OWN["source"] and r["curve"]["cycles"][1] == pytest.approx(1e7 * 10 ** (-2.3263 * 0.3), rel=1e-3)
+
+
+def turn(hi, lo, n):
+    return {"max": {"p": hi}, "min": {"p": lo}, "count": n}
+
+
+def kinds(cycles, cases=("p",), **kw):
+    got, n, words = F.read_cycles({"cycles": cycles, **kw}, list(cases))
+    return sorted((q[:, 0].max(), q[:, 0].min(), None if n is None else n[i]) for i, q in enumerate(got)), " ".join(words)
+
+
+def test_swings_between_entries():
+    a, b = turn(1, 0.9, 1e6), turn(-0.9, -1, 2e6)
+    got, words = kinds([a, b])
+    assert got == [(-0.9, -1, 1e6), (1, -1, 1e6)] and "counted too" in words
+    got, words = kinds([a, b], separate_blocks=True)
+    assert got == [(-0.9, -1, 2e6), (1, 0.9, 1e6)] and "NOT counted" in words
+    assert kinds([turn(1, -1, 1e3), turn(0.5, -0.5, 1e7)]) == ([(0.5, -0.5, 1e7), (1, -1, 1e3)], "")  # one inside the other: nothing to add
+    assert kinds([turn(1, 0, "infinite"), turn(0, -1, "infinite")])[0] == [(1, -1, None)]
+
+
+def test_worst_order_of_entries_against_random_orders():
+    """damage of every order tried, rainflow over the whole life, is no more than what `between` counts: for two load cases to rounding, for one up to 8 % in stress at slope 4 (mean stress), which the sum of 0.3 covers"""
+    rng = np.random.default_rng(3)
+
+    def damage(got, w, p):
+        t = 0.0
+        for S, c in got:
+            x = S @ w
+            a, hi = np.ptp(x) / 2, x.max()
+            t += c * (a if hi <= a else math.sqrt(hi * max(a, hi / 4))) ** p
+        return t
+    for cases, most in ((1, 1.1), (2, 1 + 1e-6)):
+        for _ in range(60):
+            states = [rng.normal(size=(2 if cases == 1 else rng.integers(2, 5), cases)).round(2) for _ in range(rng.integers(2, 5))]
+            n = rng.integers(1, 5, len(states))
+            got = F.between([(F.turning(S), int(c)) for S, c in zip(states, n)], False)[0]
+            for w in rng.normal(size=(3, cases)):
+                x = np.concatenate([states[i] @ w for i in rng.permutation(np.repeat(np.arange(len(n)), n))])
+                real = damage([(np.array([[lo], [hi]]), c) for lo, hi, c in F.rainflow(F.closed(x))], np.ones(1), 4)
+                assert real <= most ** 4 * damage(got, w, 4)
+
+
+def test_path_counts_its_swings():
+    a = np.arange(24) * math.pi / 12
+    loop = np.stack([np.cos(a), np.sin(a + 0.5)], axis=1)
+    assert [c for _, c in F.turning(loop)] == [1]                                                 # once round is one cycle
+    assert [c for _, c in F.turning(np.tile(loop, (5, 1)))] == [5]
+    assert [c for _, c in F.turning(np.stack([np.cos(a), np.sin(2 * a)], axis=1))] == [2]         # the second load swings twice
+    assert [c for _, c in F.turning(np.tile([[1.0, 2.0], [-1.0, -2.0]], (200, 1)))] == [200]
+    rng = np.random.default_rng(5)
+    for _ in range(40):  # no stress swings more often than counted
+        S = rng.normal(size=(12, int(rng.integers(2, 4)))).round(1)
+        n = F.turning(S)[0][1]
+        for w in rng.normal(size=(20, S.shape[1])):
+            x = S @ w
+            assert sum(c for lo, hi, c in F.rainflow(F.closed(x)) if hi - lo > 0.02 * np.ptp(x)) <= n + 1e-9
+
+
+def test_strength_spread_where_the_curve_is_flat():
+    for name in ("4340_125ksi", "4340_150ksi", "4340_200ksi"):
+        d = F.FATIGUE[name]
+        assert F.mil_law(d, 99).s[-1] <= F.mil_law(d).s[-1] * (1 - 0.08 * 2.3263) * 1.0001
+    own = {"source": "own rig tests", "sut_mpa": 440, "family": "steel", "R": -1, "std_error_log_life": 0.5, "endless": True, "points": [[1e4, 300], [1e6, 200]]}
+    law = F.read_law({"fatigue": own, "sut_mpa": 440}, 99)[0]
+    assert law.s[-1] == pytest.approx(200 * (1 - 0.08 * 2.3263), rel=1e-4) and law.N[-1] == pytest.approx(1e6) and (np.diff(law.s) <= 1e-9).all()
+    with pytest.raises(BadJob, match="endless is not believed"):
+        F.read_law({"fatigue": {**own, "points": [[1e4, 300], [9e5, 200]]}, "sut_mpa": 440}, 99)
+
+
+def test_rough_surface_by_number_is_never_better_than_by_name():
+    law = F.estimate_law(1000, "steel", 99)
+    k = lambda s: F.part_law(law, 1000, {"surface": s}, 5.0)[1]["surface"][0]  # noqa: E731
+    assert k({"rz_um": 100}) == k({"finish": "machined"}) and k({"rz_um": 12}) == k({"finish": "ground"}) and k({"rz_um": 199}) <= k({"rz_um": 100})
+    with pytest.raises(BadJob, match="skin"):
+        k({"rz_um": 200})
+
+
+def test_joint_class(tmp_path):
+    """two bars end to end under +-P: with FAT 90 the factor is (90 / 2) (2e6 / N)^(1/3) / amplitude, less the move from 95 to 99 % of the joints; the bar alone is better"""
+    bd = pytest.importorskip("build123d")
+    two = bd.Compound([bd.Box(30, 10, 10), bd.Pos(30, 0, 0) * bd.Box(30, 10, 10)])
+    bd.export_step(two, str(tmp_path / "two.step"))
+    job = {"geometry": "two.step", "maxh_mm": 6, "material": "1018_cold_drawn", "bonded": True, "fixes": [{"select": P("x", -15)}], "load_cases": {"p": [{"select": P("x", 45), "force": [2000, 0, 0]}]},
+           "cycles": [turn(1, -1, 1e6)]}
+    with pytest.raises(BadJob, match="a joint tires long before"):
+        F.fatigue_fe_check(job, str(tmp_path))
+    joint = {"what": "transverse butt weld, as welded", "fat_mpa": 90, "source": "EN 1993-1-9, table and detail as the drawing says"}
+    for bad, words in (({"fat_mpa": 300}, "fat_mpa"), ({"what": "glue"}, "what"), ({"source": ""}, "source")):
+        with pytest.raises(BadJob, match=words):
+            F.fatigue_fe_check({**job, "joint": {**joint, **bad}}, str(tmp_path))
+    with pytest.raises(BadJob, match="for ever"):
+        F.fatigue_fe_check({**job, "joint": joint, "cycles": [turn(1, -1, "infinite")]}, str(tmp_path))
+    r = F.fatigue_fe_check({**job, "joint": joint}, str(tmp_path))
+    want = 45 * (2e6 * 10 ** (-0.3 * (2.3263 - 1.6449)) / 1e6) ** (1 / 3)
+    j = r["result"]["judged"]
+    assert j["strength_mpa"] == pytest.approx(want, rel=1e-3) and "that decides" in r["rows"][0]["text"]
+    assert 20 * 0.99 < want / j["before_band"] < 20 * 1.45  # 20 MPa far from the clamp, up to 1.4 x at its rim
