@@ -865,7 +865,7 @@ def feature_tree(job, out, log, **opts):
     """parametric feature history (phlasma.cad.features): sketches, extrudes, cuts, fillets, patterns, built in order from named
     parameters, every reference by name. Arc outlines, tilted sketch planes, draft, revolve, loft, fillets and chamfers on named edges: features_ext.py.
     Shell, draft on faces, sweep, smooth loft, fillet_rest (every edge not named), pattern_group and mirror: model_ext.py. Checks: every sketch fully constrained, every add adds material and every cut removes some,
-    closed-form volume on extrudes, one valid solid at the end. With job["table"] (rows of parameter overrides) the whole history is
+    closed-form volume on extrudes, one valid solid at the end, and the written STEP read back: valid, closed, every face of it meshing (if not, `solid.broken_by` names the feature that broke it). With job["table"] (rows of parameter overrides) the whole history is
     rebuilt per row and every row must succeed. Writes STEP, STL and history.json. With job["requirements"] (the drawing's dimensions, see
     part_check) each one is measured on the written STEP and an unmet one fails the run; without them nothing says the part is the one asked for."""
     from . import features as FT
@@ -887,7 +887,12 @@ def feature_tree(job, out, log, **opts):
         name = job.get("name", "part")
         step, stl = os.path.join(out, f"{name}.step"), os.path.join(out, f"{name}.stl")
         export_step(res["solid"], step)
-        checks["mesh"] = {"pass": bool(write_stl(res["solid"], stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
+        from . import kernel_ext as KX
+        back, bad = KX.gate(step)          # the file is what others get, so the file is what is judged
+        checks["solid"] = {"pass": not bad, "faults": bad[:10], "rule": "the STEP file read back is a valid closed solid, and every face of it is valid by itself and takes a mesh, coarse and fine"}
+        if bad:
+            checks["solid"]["broken_by"], checks["solid"]["first_fault"] = KX.first_broken(res["states"])
+        checks["mesh"] = {"pass": bool(write_stl(back, stl).is_watertight), "rule": "the STL is closed: every edge is shared by two triangles"}
         outputs.update(step=step, stl=stl)
         _stated(job, step, out, outputs, checks)
         bb = res["solid"].bounding_box().size
