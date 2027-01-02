@@ -28,7 +28,7 @@ export class Howto extends Pane {
   set(a) {
     const was = this.a, done = on(was) && !on(a); this.a = a; clearTimeout(this.t); if (!a) return; if (on(a)) this.t = setTimeout(() => this.look(), 1000);
     this.ask.textContent = on(a) ? 'Working out how to make it' : 'How to make it';
-    this.gist.textContent = a.state === 'done' && a.given && this.v.module === 'garment' ? 'It has the sewing order.' : a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
+    this.gist.textContent = a.state === 'error' ? 'It couldn’t be worked out.' : on(a) ? 'It can take minutes. You can carry on meanwhile.' : '';
     this.line.hidden = !this.gist.textContent;
     if (this.d.open) { this.draw(); if (done) this.told.textContent = a.state === 'done' ? regroup(a.headline) : a.why || ''; if (document.activeElement === document.body) this.d.querySelector('.dlg-head button').focus(); }
   }
