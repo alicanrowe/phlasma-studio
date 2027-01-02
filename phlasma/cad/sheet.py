@@ -32,7 +32,8 @@ UNITS = "PHLASMA_DRAWING_UNITS"          # set by the app for a run: "in" when t
 NAME, NAMED_H = 6.0, 3.0          # mm under a view for its name, and how high its letters are
 CELL = 0.4          # mm: raster used to rule out most places for a note at once
 # ISO 5455 (1, 2, 5 and their tens) with the steps between them that GOST 2.302-68 also lists, 4:1, 2.5:1, 1:2.5 and 1:4, so that a part fills its sheet
-SCALES = [50, 20, 10, 5, 4, 2.5, 2, 1, 1 / 2, 1 / 2.5, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
+# and 1:1.5, an intermediate scale: most plates of 100 to 200 mm are too tall for A3 at full size and sit lost on it at half
+SCALES = [50, 20, 10, 5, 4, 2.5, 2, 1, 1 / 1.5, 1 / 2, 1 / 2.5, 1 / 4, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500]
 # pitch of ISO coarse threads, mm (ISO 261)
 COARSE = {3: 0.5, 4: 0.7, 5: 0.8, 6: 1.0, 8: 1.25, 10: 1.5, 12: 1.75, 14: 2.0, 16: 2.0, 20: 2.5, 24: 3.0}
 TAP_DRILL = {3: 2.5, 4: 3.3, 5: 4.2, 6: 5.0, 8: 6.8, 10: 8.5, 12: 10.2}      # mm, coarse threads, ISO 2306 (as listed by Accu Components and Fractory, read 1 Jan 2027)
@@ -41,6 +42,15 @@ with open(os.path.join(FONTS, "widths.json"), encoding="utf-8") as _f:
     WIDTH = json.load(_f)          # advance widths in thousandths of the height, "R" for text and "B" for names
 PEN = {"v": (0.5, None, 0.0), "h": (0.25, (2.4, 1.2), 0.25), "c": (0.18, (7.0, 1.2, 1.2, 1.2), 0.0), "z": (0.5, (5.0, 1.2, 0.8, 1.2), 0.0), "d": (0.18, None, 0.0), "x": (0.13, None, 0.0), "f": (0.25, None, 0.0), "F": (0.5, None, 0.0), "t": (0.25, None, 0.0)}          # width, dashes, grey
 LAYER = {"v": "VISIBLE", "h": "HIDDEN", "c": "CENTRE", "z": "CENTRE", "d": "DIMENSIONS", "x": "HATCH", "f": "FRAME", "F": "FRAME", "t": "VISIBLE"}
+
+
+SAME = str.maketrans({"\u2300": "\u00d8", "\u2205": "\u00d8", "\u2212": "-", "\u2011": "-", "\u03bc": "\u00b5", "\u2044": "/", "\u202f": " ", "\u00a0": " "})          # signs the sheet's typefaces don't have, and the ones they do have that say the same
+
+
+def unprintable(text, bold=False):
+    """the characters of a text that a sheet can't print: the PDF would show a question mark for each"""
+    w = WIDTH["B" if bold else "R"]
+    return sorted({c for c in str(text) if c not in w or not c.encode("cp1252", "ignore")})
 
 
 def width(s, h=TEXT, bold=False):
@@ -126,6 +136,7 @@ class Page:
 
     def text(self, x, y, s, h=TEXT, anchor="start", turn=False, bold=False, grey=0.0, tag=None):
         """(x, y) is the baseline at the anchor; turn: reads upwards; tag: what on the part it speaks of, for sheet_check.py"""
+        s = str(s).translate(SAME)
         self.ops.append(("text", float(x), float(y), s, h, anchor, turn, bold, grey, tag or {}))
         self.boxes.append(box(x, y, s, h, anchor, turn, bold))
 
@@ -619,7 +630,15 @@ def _stacks(hs, shape):
         q = np.array(h["at"]) + ax * (end - float(np.array(h["at"]) @ ax) + sign * 0.05)
         return any(inside(s, q + f * n * h["d"] / 2) for s in solids for f in (0.0, 0.85))
     cones = [(c, [(np.array(P), r) for P, r in c["rims"]]) for c in SC.faces(shape) if c["kind"] == "CONE"] if any(_gt(f) == "CONE" for f in shape.faces()) else []
+    floors = [f for f in SC.faces(shape) if f["kind"] == "TORUS"] if any(_gt(f) == "TORUS" for f in shape.faces()) else []
     for runs in lines.values():
+        for n, (a, b, h) in enumerate(runs):          # a recess with a rounded floor is as deep as its floor, not as its straight wall
+            ax = np.array(h["axis"])
+            for f in floors:
+                at = float(f["p"] @ ax)
+                if np.linalg.norm(np.cross(f["p"] - np.array(h["at"]), ax)) < 0.03 and abs(f["R"] + f["r"] - h["d"] / 2) < 0.02:
+                    a, b = (at - f["r"], b) if abs(at - a) < 0.02 else (a, at + f["r"]) if abs(at - b) < 0.02 else (a, b)
+            runs[n] = (a, b, h)
         runs.sort(key=lambda r: r[:2])
         pack = [[runs[0]]]
         for r in runs[1:]:
@@ -629,7 +648,11 @@ def _stacks(hs, shape):
             steps = {}
             for a, b, h in p:
                 k = round(h["d"], 2)
-                steps[k] = (min(a, steps.get(k, (a, b))[0]), max(b, steps.get(k, (a, b))[1]))
+                was = next((q for q in steps.setdefault(k, []) if a <= q[1] + 0.1 and b >= q[0] - 0.1), None)          # the same width again at the other end is a second recess, not one hole between the two
+                if was:
+                    was[:] = [min(a, was[0]), max(b, was[1])]
+                else:
+                    steps[k].append([a, b])
             h0 = min(p, key=lambda r: r[2]["d"])[2]
             ends = [metal(next(r[2] for r in p if r[i] == e), e, sg) for i, e, sg in ((0, lo, -1), (1, hi, 1))]
             ax = np.array(h0["axis"])
@@ -641,7 +664,7 @@ def _stacks(hs, shape):
                 if float(np.linalg.norm(np.cross(P - at, ax))) < 0.03 and abs(float(c["n"] @ ax)) > 0.9999 and any(abs(r - h["d"] / 2) < 0.02 for _, _, h in p) and min(abs(float(P @ ax) - e) for e in (lo, hi)) < 0.05 and deep > 0.35 * R_ and R_ > r:
                     sunk = (2 * R_, 2 * math.degrees(math.atan2(R_ - r, deep)))
                     lo, hi = min(lo, float(Q @ ax)), max(hi, float(Q @ ax))
-            out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, (a, b) in sorted(steps.items())]})
+            out.append({"at": at, "axis": h0["axis"], "sunk": sunk, "d": h0["d"], "len": hi - lo, "through": not any(ends), "steps": [(d, b - a, a < lo + 0.02 or b > hi - 0.02) for d, rs in sorted(steps.items()) for a, b in sorted(rs)]})
     return out
 
 
@@ -735,7 +758,7 @@ def full_thread(name, deep):
 def _hole_words(group, places, spec, tapped):
     h = group[0]
     n = f"{places}\u00d7 " if places > 1 else ""
-    both = ", at both ends" if len(group) == 2 * places else f", {len(group)} in all" if len(group) > places else ""
+    both = (", both faces" if h["d"] > 2 * h["len"] and not h["through"] else ", at both ends") if len(group) == 2 * places else f", {len(group)} in all" if len(group) > places else ""
     how = "through" if h["through"] else f"{size(h['len'])} deep"
     sep = " " if h["through"] else ", "
     if tapped:
@@ -752,6 +775,8 @@ def _hole_words(group, places, spec, tapped):
     steps = h["steps"][1:]
     if len(steps) == 1 and steps[0][2]:
         return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep"
+    if len(steps) == 2 and steps[0][2] and steps[1][2] and steps[0][0] == steps[1][0] and abs(steps[0][1] - steps[1][1]) < 0.01:
+        return f"{text}\ncounterbore \u00d8{size(steps[0][0])}, {size(steps[0][1])} deep, both faces"
     if steps:
         seat = (spec or {}).get("_seat") or (0, "", "")          # a bearing's seat among the steps: its own limits and finish
         text += "\n" + ", ".join(f"\u00d8{size(d)} {seat[1] + ' ' if abs(d - seat[0]) < 0.02 else ''}{'by ' + size(k) + ' deep' if end else 'groove ' + size(k) + ' wide'}" for d, k, end in steps) + (f"\n{seat[2]} in the seat" if seat[2] else "")
@@ -1633,6 +1658,7 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     """-> (Page, facts). meta: {part, material, thickness, finish, quantity, tolerance, date, note}; data: [(name, value)] rows for a small table (gear data)"""
     _read_all(gdt or {})
     meta = dict(meta or {})
+    blank = meta.pop("flat", None)
     meta["number"], meta["revision"] = number(shape, {"part": title, **meta})
     meta["free"] = bool(meta.get("free")) or not fast and fits(shape) is None and any(f["kind"] not in ("PLANE", "CYLINDER", "CONE", "TORUS", "SPHERE") or f["kind"] in ("CYLINDER", "CONE") and SC._along(f["n"]) is None for f in SC.faces(shape))
     tapped = {float(k): v for k, v in (tapped or {}).items()}
@@ -1657,6 +1683,10 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
     M, top, right = views[0], T.get("Top"), T.get("Right")
     holes_ = _hole_rows(M.table) if M.table else []
     th, tw = (6.2 + HOLES_L * len(holes_) + 1.2 * len(M.table) + 2, HOLES_W) if holes_ else (6.0 * len(data or []), 60.0 if data else 0.0)
+    tabled = th
+    if blank:
+        blank = _laid(blank)
+        th, tw = th + blank["h"], max(tw, blank["w"])
     for face in (gdt or {}).get("datums", {}).values():
         if _at_point(face):
             continue
@@ -1745,9 +1775,11 @@ def compose(shape, title, paper=None, info=None, fast=False, gdt=None, driving=N
                     N = [(*M.at(*M.flat(P)), *(float(np.dot(q["out"], M.V[k])) * sg for k, sg in (("x", 1), ("u", -1)))) for P in q["at"]]
                     ok = Note(q["text"], N, q.get("frames") or ()).place(pg, area) and ok
                 if holes_:
-                    ok = all([_holes_table(pg, holes_, x1 - HOLES_W, y1 - th), _letters(pg, M, s), ok])
+                    ok = all([_holes_table(pg, holes_, x1 - HOLES_W, y1 - tabled), _letters(pg, M, s), ok])
                 if data:
-                    ok = ok and _table(pg, data, x1 - 62, y1 - th - 2)
+                    ok = ok and _table(pg, data, x1 - 62, y1 - tabled - 2)
+                if blank:
+                    _flat_pattern(pg, blank, x1 - blank["w"], y1 - th)
                 for v in views:          # the name under its view, in line with the one beside it
                     row = [q for q in views if abs(q.py + h(q) - v.py - h(v)) < 0.01]
                     y = v.py + h(v) + max(q.low for q in row) + 3.4
@@ -2000,6 +2032,65 @@ def _letters(pg, v, s):
     return ok and at is not None
 
 
+FLAT = (120.0, 62.0)          # mm of paper the flat pattern of a bent part may take, beside its views. MY CHOICE
+
+
+def _laid(r):
+    """the flat pattern of unfold.py turned so that its bend lines stand upright, its scale, and the paper it needs with its sizes: {"s", "w", "h", "rings", "round", "bends", "size"}"""
+    (a, b), (c, d) = r["bends"][0]["line"]
+    turn = abs(c - a) > abs(d - b)
+    x0, y0, x1, y1 = r["polygon"].bounds
+    at = (lambda p: (y1 - p[1], p[0] - x0)) if turn else (lambda p: (p[0] - x0, p[1] - y0))          # a quarter turn, never a mirror: up stays up
+    size_ = (y1 - y0, x1 - x0) if turn else (x1 - x0, y1 - y0)
+    s = next((s for s in SCALES if s <= 1 and size_[0] * s <= FLAT[0] and size_[1] * s <= FLAT[1]), SCALES[-1])
+    bends = [{**b, "line": [at(p) for p in b["line"]]} for b in r["bends"]]
+    round_ = [(*at((h["x"], h["y"])), h["d"] / 2) for h in r["holes"] if h["round"]]
+    inner = [[at(p) for p in q.coords] for q in r["polygon"].interiors]
+    inner = [q for q in inner if not any(math.hypot(np.mean([p[0] for p in q[:-1]]) - x, np.mean([p[1] for p in q[:-1]]) - y) < 0.1 for x, y, _ in round_)]
+    up = sorted((b for b in bends if abs(b["line"][0][0] - b["line"][1][0]) < 0.01), key=lambda b: b["line"][0][0])
+    return {"s": s, "w": max(size_[0] * s + 24, 62.0), "h": size_[1] * s + 4.2 * len(bends) + 34, "rings": [[at(p) for p in r["polygon"].simplify(0.005).exterior.coords], *inner], "round": round_, "bends": bends, "upright": up, "size": size_}
+
+
+def _flat_pattern(pg, q, x, y):
+    """the sheet before bending, with what the person at the brake needs: each bend line, which way it goes, how far and how tight, and where it lies from the left edge"""
+    s, (L, B) = q["s"], q["size"]
+    x0, top = x + (q["w"] - 12 - L * s) / 2, y + 4 + 4.2 * len(q["bends"])
+    at = lambda p: (x0 + p[0] * s, top + (B - p[1]) * s)
+    for ring in q["rings"]:
+        pg.line("v", [at(p) for p in ring])
+    for a, b, r in q["round"]:
+        pg.circle("v", *at((a, b)), r * s)
+    for n, b in enumerate(q["bends"]):
+        (ax, ay), (bx, by) = sorted((at(p) for p in b["line"]), key=lambda p: p[1])
+        high = y + 4.2 * (n + 1)
+        pg.line("c", [(ax, high + 1.2 if b in q["upright"] else ay), (bx, by + 2)])
+        words = f"Bend {b['dir']} {b['angle_deg']:.4g}\u00b0, R{size(b['r_inner'])} inside"
+        half = width(words, SMALL + 0.3) / 2
+        pg.text(min(max(ax, x + half), x + q["w"] - half), high if b in q["upright"] else ay - 1.2, words, SMALL + 0.3, "middle")
+    low = top + B * s
+
+    def along(a, b, yy):
+        pg.line("d", [(a, yy), (b, yy)]), arrow(pg, a, yy, -1, 0), arrow(pg, b, yy, 1, 0)
+    y_ = low
+    for b in q["upright"]:
+        y_ += 7
+        e = at(b["line"][0])[0]
+        pg.line("d", [(e, low + 2.5), (e, y_ + 1)])
+        along(x0, e, y_)
+        pg.text((x0 + e) / 2, y_ - 1, size(b["line"][0][0]), SMALL + 0.5, "middle")
+    y_ += 7
+    along(x0, x0 + L * s, y_)
+    pg.text(x0 + L * s / 2, y_ - 1, size(L), SMALL + 0.5, "middle")
+    for e in (x0, x0 + L * s):
+        pg.line("d", [(e, low + 1), (e, y_ + 1)])
+    e = x0 + L * s
+    pg.line("d", [(e + 6, top), (e + 6, low)]), arrow(pg, e + 6, top, 0, -1), arrow(pg, e + 6, low, 0, 1)
+    for v in (top, low):
+        pg.line("d", [(e + 1, v), (e + 7, v)])
+    pg.text(e + 5, (top + low) / 2, size(B), SMALL + 0.5, "middle", turn=True)
+    pg.text(x0 + L * s / 2, y_ + 5, f"Flat pattern, {scale_text(s)}", NAMED_H, "middle", grey=0.25)
+
+
 def _table(pg, data, x, y):
     w, a = 62.0, 33.0
     for i, (k, v) in enumerate(data):
@@ -2079,10 +2170,12 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
         pg.text(x, y + 3.2, name, 2.0, grey=0.35)
         h = 4.4 if big else 3.2
         pg.text(x, y + (8.6 if big else 8.2), _fit(str(text), room, h, big), h, bold=big)
-    cut, inch = meta.get("finish") == "cut", _inch()
+    how, inch = meta.get("finish"), _inch()          # "cut": machined; "profile": an outline cut from plate, whose edges may stay as they come, save the ones in meta["fine"]; "wood"
+    cut, fine = how == "cut", meta.get("fine")
     rough = ROUGH + (" (125 \u00b5in)" if inch else "")
     note = ["Simulation only. Nothing has been built or measured. No engineer has checked it.",
-            "General tolerance ISO 2768-m. No special fit unless a note says so. " + (f"Cut faces {rough}, faces of the stock as bought." if cut else "No surface finish asked for.") + (" Frames: ASME Y14.5." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else "") if gdt else ""),
+            "Keep every size within " + ("1/32 in." if inch else "1 mm.") + " Sand to 180 grit." if how == "wood" else          # what a hand-made wooden part is held to, and the last paper before oil or varnish (both ours)
+            "General tolerance ISO 2768-m. No special fit unless a note says so. " + (f"Cut faces {rough}, faces of the stock as bought." if cut else "Edges may stay as the laser or waterjet leaves them" + (f", except {fine}: {rough}." if fine else ".") if how == "profile" else "No surface finish asked for.") + (" Frames: ASME Y14.5." + (" A boxed size is exact: the frame on the hole gives its tolerance." if gdt == "boxed" else "") if gdt else ""),
             *(["Sizes are in inches, with millimetres in brackets." + (" The note below is in millimetres." if meta.get("note") and meta.get("place") else "")] if inch else []), *([FREE] if meta.get("free") else []), *([meta["note"] if meta.get("place") else both(meta["note"])] if meta.get("note") else []), *([both(info)] if info else [])]
     if meta.get("only"):          # a thing that is ordered, not cut: the notes about cut faces and general tolerances are not for it
         note = [note[0], *(["Sizes are in inches, with millimetres in brackets."] if inch else []), *map(both, meta["only"])]
@@ -2107,8 +2200,11 @@ def _block(pg, title, meta, s, paper, info, gdt, fast):
     cell(2, 2, "Make" if meta.get("quantity") else "Drawn by", meta.get("quantity") or "PHLASMA")
     x, y = col[3] + 2, t + 2 * row          # the surface symbol of ISO 1302: a tick, closed with a bar where the face is cut
     pg.text(x, y + 3.2, "Surfaces", 2.0, grey=0.35)
+    if how in ("profile", "wood"):
+        pg.text(x, y + 8.2, _fit("See the note" if fine else "As cut" if how == "profile" else "Sanded, 180 grit", col[4] - col[3] - 4, 3.2), 3.2)
     v = [(x + 0.4, y + 7.0), (x + 1.8, y + 9.4), (x + 4.6, y + 4.6)]
-    pg.line("f", [*v, (x + (14.5 if cut else 4.6), y + 4.6)])
+    if how not in ("profile", "wood"):
+        pg.line("f", [*v, (x + (14.5 if cut else 4.6), y + 4.6)])
     if cut:
         pg.line("f", [v[0], (v[0][0] + 2.8, v[0][1])])
         pg.text(x + 5.2, y + 8.6, ROUGH.replace(" \u00b5m", ""), 2.8)

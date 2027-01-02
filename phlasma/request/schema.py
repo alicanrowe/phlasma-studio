@@ -190,7 +190,7 @@ def _interface(raw, n):
             f["points"] = [[_num(c, f"{key}.points[{i}]") for c in p] for i, p in enumerate(pts)]
         if f["countersunk"] and f["counterbored"]:
             raise BadJob(f"{key} cannot be both countersunk and counterbored")
-        if f["counterbored"] and not f["screw"]:
+        if f["counterbored"] and not f["screw"] and not f.get("wood_screw"):
             raise BadJob(f"{key}: a counterbored hole needs a screw size")
     elif kind == "bore":
         _pick(f["fit"], FITS, key + ".fit")

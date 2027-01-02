@@ -389,3 +389,20 @@ def test_bearing_seats_say_where_they_are_and_how_true():
     from phlasma.cad import shaft_bearing as SB
     got = SB.seat_rules({"bearing_data": {"d": 17, "D": 35}}, 120)
     assert got["shaft"] == (-0.003, 0.005) and got["shaft_form"] == 0.005 and got["housing"] == (0.0, 0.016) and got["line"] == 0.03
+
+
+def test_a_recess_with_a_rounded_floor_is_as_deep_as_its_floor_and_every_sign_prints(tmp_path):
+    """a gear's web: two pockets with a web between them once read as one hole right through, and its note printed "?" for a diameter"""
+    from phlasma.cad import sheet as S, sheet_check as SC
+    s = Cylinder(65, 20)
+    for z in (-1, 1):
+        cut = Pos(0, 0, z * 7.25) * Cylinder(56, 5.5) - Pos(0, 0, z * 7.25) * Cylinder(20, 5.5)
+        s = s - cut
+    rim = [e for e in s.edges() if abs(abs(e.center().Z) - 4.5) < 0.01 and abs(e.length - 2 * math.pi * 56) < 0.1]
+    s = (fillet(rim, 2) - Cylinder(8, 40)).solids()[0]
+    DR.sheet(s, "Gear blank", str(tmp_path / "a.svg"), meta={"note": "Pitch circle \u2300120, root \u2300112."})
+    text = (tmp_path / "a.svg").read_text(encoding="utf-8")
+    said = " ".join(re.findall(r"<text [^>]*>([^<]*)</text>", text))
+    assert "112, 5.5 deep, both faces" in said and "112, 20 deep" not in said and "112 through" not in said
+    assert not SC.blanks(text) and "\u2300" not in said and "\u00d8120" in said
+    assert S.unprintable("10 \u2316") and not S.unprintable("\u00d810 \u00b0 \u00b5")

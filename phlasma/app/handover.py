@@ -18,7 +18,7 @@ ONE = {  # files with a name of their own -> (part, group, label, about)
     "garment.glb": ("Whole garment", "more", "GLB 3D model", "The draped shape, for a viewer or a render."),
     "assembly.step": ("Made parts, in place", "send", "STEP made parts in place", "Every part you make, named and in its place. Bought parts aren't in it."),
     "buy.csv": ("To buy", "buy", "CSV shopping list", "Everything to buy, with how many, what size and, for metal, what it weighs. Opens in a spreadsheet."),
-    "sealed_record.json": ("Proof", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
+    "sealed_record.json": ("Check data", "more", "JSON check data", "The same record for a computer to read, with a seal that shows if it was altered.")}
 KIND = {  # ending -> (group, label, about)
     ".step": ("send", "STEP solid", "The part itself, in mm. What a machine shop or another CAD program asks for."), ".pdf": ("send", "PDF drawing", "Views, sizes and notes on one sheet. Send it with the solid."), ".nc": ("cut", "G-code toolpath", "For the machine it was made for. Read it through before running it."),
     ".stl": ("more", "STL mesh", "For a 3D printer."), ".svg": ("more", "SVG drawing", "The drawing again, for a web page or a vector program."), ".dxf": ("more", "DXF drawing", "The drawing again, to scale, for a CAD program. Not a cutting file."),
@@ -76,28 +76,28 @@ def files(v):
         elif v.get("verb") == "make":
             part, now = (v.get("title") or "Part") if ext != ".html" else "Proof", next((i["value"] for i in v.get("inputs") or [] if i["key"] == "process"), None)
             if ext == ".dxf" and not stem.endswith(".drawing"):
-                group, label, about = "cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router." if not wooden(v) else "The outline at full size, in mm, for a router, or to print and stick on the board as a pattern to saw along."
+                group, label, about = "cut", "DXF cutting file", "The flat sheet before bending, at full size, in mm, for a laser or waterjet. The bend lines are on a layer of their own: don\u2019t cut them." if any(str(t).startswith("Bend ") for t in v.get("todo") or []) else "The outline at full size, in mm, for a laser, waterjet or router." if not wooden(v) else "The outline at full size, in mm, for a router, or to print and stick on the board as a pattern to saw along."
             elif ext == ".stl" and now == "fdm":
                 group, label, about = "print", "STL for a 3D printer", "The part itself, in mm. Open it in your printer\u2019s slicer."
         elif "/cut/" in path and ext == ".dxf":
             inner = path.split("/cut/")[1].split("/")
             part = NAMES.get(inner[0], _nice(inner[0])) if len(inner) > 1 else "Frame" if v["verb"] == "clamp" else v["title"]
-            group, label, about = ("cut", "DXF tooth outline", "The true teeth and hole at full size, in mm, for wire cutting or a laser.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
+            group, label, about = ("send", "DXF tooth outline", "The true teeth and hole at full size, in mm, for reference: have the teeth hobbed or wire cut.") if v["verb"] == "spur_gear" else ("cut", "DXF cutting file", "The outline at full size, in mm, for a laser, waterjet or router.")
         elif stem.endswith(".holes"):
             part = NAMES.get(stem[:-6], _nice(stem[:-6]))
             label, about = "DXF hole guide", "The outline with every drill size and centre line, for marking out. Not a cutting file."
         elif f["name"] == f"{v.get('verb')}.json":
-            part, group, label, about = "Proof", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
+            part, group, label, about = "Check data", "more", "JSON measurements and checks", "Every size measured on the finished garment, for a computer to read."
         if failed and group in ("cut", "send", "buy"):
             if ext != ".pdf":
                 continue          # a part that fails its checks is there to be looked at, not to be made
             group, about = "more", "Views and sizes, to look at. It fails a check, so don't make it from this."
         what = re.sub(r"( at home|, \d+ sheets?).*", "", label.split(" ", 1)[-1])
         lacks = _lacks(v, part) if group == "cut" else ""
-        out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
+        out.append({**f, **({"lacks": lacks} if lacks else {}), "part": part, "group": group, "label": label, "about": about, "save_as": re.sub(r"\W+", "-", (f"{part} " if part not in ("Proof", "Check data", "To buy", "Pattern pieces", "Made parts, in place") else "") + what).lower() + ext})          # the ending says the format
     order = {p: i for i, p in enumerate(dict.fromkeys([*(NAMES.get(p["id"], p["name"]) for p in v.get("parts") or []), *(f["part"] for f in out)]))}
     rank = lambda f: next((i for i, r in enumerate(RANK) if f["label"].startswith(r)), 99)
-    return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("Made parts, in place", "Proof", "To buy"), order[f["part"]], rank(f)))
+    return sorted(out, key=lambda f: (GROUPS.index(f["group"]), f["part"] in ("Made parts, in place", "Proof", "Check data", "To buy"), order[f["part"]], rank(f)))
 
 
 def _plain(t):

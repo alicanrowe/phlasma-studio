@@ -1,6 +1,7 @@
 """What a workshop gets with a requested part: a sheet with its material, stock and finish and a size for every face, a shopping list and the steps (phlasma/request/workshop.py)."""
 import glob
 import json
+import math
 import os
 import re
 
@@ -47,3 +48,51 @@ def test_the_steps_and_the_cutting_file_agree_on_the_holes():
     q = {"flat": {"normal": "z"}, "stacks": [hole((0, 0, 1)), hole((1, 0, 0)), hole((0, 0, 1), False)]}
     from phlasma.request import workshop as WS
     assert [WS._cuts(q, h) for h in q["stacks"]] == [True, False, False] and WS._in_file(q) == " 1 of the 3 holes is in the file."
+
+
+def test_one_flat_size_on_the_list_the_drawing_and_the_cutting_file(tmp_path):
+    """a bracket bent from sheet once had three sheet sizes, and holes of straight lines in its cutting file"""
+    ezdxf = pytest.importorskip("ezdxf")
+    from build123d import Axis, Box, Cylinder, Pos, Rot, fillet
+
+    from phlasma.cad import drawing as DW, sheet_check as SC, unfold as U
+    from phlasma.request import workshop as WS
+    s = (Pos(50, 0, 2.5) * Box(100, 80, 5)) + (Pos(2.5, 0, 30) * Box(5, 80, 60))
+    s = fillet([e for e in s.edges().filter_by(Axis.Y) if abs(e.center().X - 5) < 0.01 and abs(e.center().Z - 5) < 0.01], 5)
+    s = fillet([e for e in s.edges().filter_by(Axis.Y) if abs(e.center().X) < 0.01 and abs(e.center().Z) < 0.01], 10)
+    for y in (-28, 0, 28):
+        s = s - Pos(0, y, 40) * Rot(0, 90, 0) * Cylinder(3.3, 40)
+    s = s.solids()[0]
+    spec = {"material": "A36", "process": "sheet", "name": "angle-bracket", "loads": [{"on": "x"}]}
+    q = WS.look(s, spec, {"design": {"params": {"t": 5.0}, "features": []}}, s.volume * 7.85e-3, [])
+    got = WS.stock(s, spec, q)
+    f = q["blank"]
+    assert f["long"] == pytest.approx(100 + 60 - 20 + math.pi / 2 * (5 + 0.4 * 5), abs=0.02) and f["wide"] == pytest.approx(80, abs=0.01)
+    assert got["say"] == "5 mm thick, 151 x 80 mm before bending" and got["sheet"] == "5 mm sheet, 151 x 80 mm flat" and got["kg"] == pytest.approx(151 * 80 * 5 * 7.85e-6, rel=1e-3)
+    todo = " ".join(WS.steps(spec, {"design": {"features": []}}, q, got, []))
+    assert "151 x 80 mm, from 5 mm sheet" in todo and "90\u00b0" in todo and "holes are in the file" in todo
+    U.write_flat(f, str(tmp_path / "a.dxf"))
+    round_ = [e for e in ezdxf.readfile(tmp_path / "a.dxf").modelspace().query("CIRCLE") if e.dxf.layer == "CUT_INNER"]
+    assert len(round_) == 3 and {round(2 * e.dxf.radius, 3) for e in round_} == {6.6}
+    DW.sheet(s, "Bracket", str(tmp_path / "a.svg"), meta={"flat": f, "thickness": got["sheet"], "finish": WS.finish(spec, q)})
+    read = SC.check(s, str(tmp_path / "a.svg"))
+    said = " ".join(re.findall(r"<text [^>]*>([^<]*)</text>", (tmp_path / "a.svg").read_text(encoding="utf-8")))
+    assert not read["missing"] and not read["wrong"] and re.search(r"Bend (up|down) 90\u00b0, R5 inside", said) and "Flat pattern, 1:" in said and "As cut" in said
+
+
+def test_the_class_of_a_screw_is_on_the_list_only_where_a_load_was_checked():
+    from phlasma.request import workshop as WS
+    from phlasma.request.synth._shared import SCREWS
+    sc = [{"screw": "M6", "wood": False, "d": 6.6, "count": 2, "tapped": False, "grip": 5.0, "head": "flat", "on": "the wall", "wall": True, "tab": SCREWS["M6"]}]
+    got = {"shape": "plate", "say": "5 mm thick", "kg": 0.1}
+    for loads, said in (([{"on": "x"}], True), ([], False)):
+        rows = WS.buy({"material": "A36", "loads": loads}, {"mass": 100.0}, got, sc)
+        assert ("class 8.8" in rows[1]["spec"]) is said and ("strength check" in rows[2]["note"]) is said
+
+
+def test_a_sheet_is_bought_in_the_sizes_of_its_own_units():
+    from phlasma.request import run as R, workshop as WS
+    assert 5.0 in R.stock_mm("A36")[0] and not any(4.5 < t < 5 for t in R.stock_mm("A36")[0])
+    assert 4.7625 in R.stock_mm("A36", True)[0] and 4.7625 in R.stock_mm("6061_T6", True)[0]          # 3/16 in, not the 0.188 a list prints
+    assert R.stock_mm("5052_H32")[0] == R.stock_mm("5052_H32", True)[0]          # no metric list was found
+    assert WS._sold(7.0, {"material": "A36"}) == 8.0 and WS._sold(3.175, {"material": "6061_T6", "grid": "in"}) == 3.175

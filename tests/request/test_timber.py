@@ -80,3 +80,28 @@ def test_an_assumed_board_reads_as_sixteenths_in_an_inch_request():
     from phlasma.app import parse
     job = parse.parse("An ash bracket 9 inches deep that holds 50 lb")["job"]
     assert job["spec"]["size_mm"]["y"]["eq"] == pytest.approx(21 * 1.5875, abs=1e-6)          # 1 5/16 in, table 6-4
+
+
+def test_wood_screws_come_in_lengths_that_are_sold_and_a_thick_back_sinks_their_heads():
+    assert timber.screw_length("#10", 25.4) == 63.5 and timber.screw_length("5 mm", 30) == 70 and timber.screw_length("#14", 90) is None
+    thin, thick = spec_of("An oak shelf bracket 5 inches deep that holds 10 lb"), spec_of("An oak shelf bracket 10 inches deep that holds 90 lb")
+    assert not thin["interfaces"][0].get("counterbored")
+    i = thick["interfaces"][0]
+    assert i["counterbored"] and "longest screw" in why(thick)["interfaces.mount.counterbored"]
+    c = angle.make(thick)[0]
+    cut = [f for f in c["design"]["features"] if f.get("cbore")]
+    left = timber.under_head(i["wood_screw"])
+    assert len(cut) == i["count"] and all(f["cbore"]["d"] >= timber.HEAD * i["d_mm"] for f in cut)
+    from phlasma.cad.design import _num
+    deep = _num(cut[0]["cbore"]["depth"], {"t_fixed": 92.0})
+    assert 92.0 - deep <= left and timber.screw_length(i["wood_screw"], 92.0 - deep) is not None
+    assert not timber.settle({**copy.deepcopy(thick), "loads": [{"on": "load", "force_n": [0, 0, -20]}]})["interfaces"][0]["counterbored"]          # a lighter load, a thinner back
+
+
+def test_the_rough_board_is_one_size_in_whole_millimetres_or_sixteenths():
+    s = spec_of(OAK)
+    a = timber.rough(s, [254.0, 38.1, 200.0])
+    assert a["t"] == 38.1 and a["sawn"] == 45 and a["rough"] == (279, 212)
+    b = timber.rough({**s, "grid": "in"}, [254.0, 38.1, 200.0])
+    assert b["sawn"] == pytest.approx(44.45) and all(abs(v / 1.5875 - round(v / 1.5875)) < 1e-6 for v in b["rough"])
+    assert timber.rough({**s, "material": "white_pine"}, [254.0, 38.1, 200.0])["sawn"] is None          # pine is sold planed

@@ -370,7 +370,7 @@ def clamp(job, out, log, **opts):
     S = DL.size
     pin, fits = DL.spring_pin(max(1.5, round(d / 3 * 2) / 2), k["hub_d"])
     inch = _inch()          # two units side by side leave no room for the longer words
-    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}"},
+    made = [("frame", built["frame"]["solid"], "Clamp frame", mat, G_frame, f"Break sharp edges 0.5 mm. Drill the hole {d1:g} and tap it M{d:g} x {pitch:g} through. Saw, laser or waterjet the outline from the cutting file.", {"thickness": t, "tapped": f"M{d:g}", "finish": "profile", "fine": "the inside of the lower jaw, where the work sits, and the two inside corners, where cracks start"},
              [{**S("Jaw gap", G, (W, a, t), (W, a + G, t), "right"), "text": f"{G:g} ({O:g} open{'' if inch else ' with the pad on'})"}, {**S("Throat", T, (a, a, t), (a + T, a, t), "bottom"), "text": f"({T:g} throat)"},
               {**S("Hole from the back", names["XS"], (0, H, t / 2), (names["XS"], H, t / 2), "top"), "basic": True}, {**S("Hole from face A", t / 2, (names["XS"], H, 0), (names["XS"], H, t / 2), "left"), "basic": True}, S("Arm", a, (0, H, t), (a, H, t), "top"), S("Width", W, (0, 0, t), (W, 0, t), "bottom"), S("Height", H, (0, 0, t), (0, H, t), "left"),
               S("Plate", t, (0, 0, 0), (0, 0, t), "right"), S("Inside corner radius", r, (a + r, a + r, t), (a, a + r, t), "radius")]),

@@ -569,16 +569,19 @@ def defaults(spec):
 _STOCK_KEY = (("6061", "6061"), ("5052", "5052"), ("304", "304"), ("4130", "4130"), ("a36", "A36"), ("1018", "A36"), ("a1008", "A36"))
 
 
-def stock_mm(material):
-    """sheet thicknesses a laser vendor stocks, in mm, and where the list comes from. Source: cad/buildable_rules.json (SendCutSend, observed 2 Dec 2026; the 6061 list was
-    read again on sendcutsend.com/materials/6061-aluminum on 1 Jan 2027: same sizes plus 0.100 in). Low-carbon steels use the vendor's A36 list."""
-    rules = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cad", "buildable_rules.json")))
+def stock_mm(material, inch=False):
+    """sheet thicknesses that are sold, in mm, and where the list comes from (cad/buildable_rules.json). A request in millimetres gets the sheets sold in whole millimetres, where the metal
+    is sold so; one in inches (`inch`) gets a laser vendor's list (SendCutSend, observed 2 Dec 2026; the 6061 list was read again on 1 Jan 2027), its 0.188 in read as the 3/16 in it is.
+    Low-carbon steels use the A36 list."""
+    rules = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cad", "buildable_rules.json")))["sheet"]
     m = str(material or "").lower()
     if m == "birch_ply":
         return list(timber.PLY), "a birch plywood mill's list, request/timber.py"
     k = next((v for p, v in _STOCK_KEY if p in m), None)
-    lst = rules["sheet"]["stock_in"].get(k, [])
-    return [round(x * 25.4, 3) for x in lst], f"SendCutSend {k} sheet list, cad/buildable_rules.json" if lst else None
+    if not inch and rules["stock_mm"].get(k):
+        return [float(x) for x in rules["stock_mm"][k]], f"{k} sheets sold in millimetres, cad/buildable_rules.json"
+    lst = [round(x * 16) / 16 if abs(x * 16 - round(x * 16)) < 0.02 else x for x in rules["stock_in"].get(k, [])]
+    return [round(x * 25.4, 4) for x in lst], f"SendCutSend {k} sheet list, cad/buildable_rules.json" if lst else None
 
 
 def variables(cand, spec):
@@ -596,7 +599,7 @@ def variables(cand, spec):
             continue
         lo, hi = float(s["low"]), float(s["high"])
         if name == flat_t and (spec.get("process") in ("laser", "sheet") or timber.plywood(spec)):
-            lst, src = stock_mm(spec.get("material"))
+            lst, src = stock_mm(spec.get("material"), spec.get("grid") == "in")
             ch = [t for t in lst if lo - 1e-6 <= t <= hi + 1e-6]
             if ch:
                 notes.append(f"{name} from stock: {src}")
@@ -2068,7 +2071,7 @@ def _too_thin(s, key):
     if not (i and on and i.get("layout") == "line" and i.get("dy") and not i.get("dx") and (i.get("count") or 0) > 1):
         return False
     k = "xyz".index(i["normal"][1])
-    at, t = (on.get("at") or [None] * 3)[k], max([x for x in stock_mm(key)[0] if x <= 6.0], default=6.0)
+    at, t = (on.get("at") or [None] * 3)[k], max([x for x in stock_mm(key, s.get("grid") == "in")[0] if x <= 6.0], default=6.0)
     if not isinstance(at, (int, float)):
         return False
     return 6 * math.hypot(*(x for n, x in enumerate(f) if n != k)) * abs(at) / (i["dy"] * (i["count"] - 1)) / t ** 2 > tab[key]["sy"] / ((s.get("limits") or {}).get("min_safety_factor") or tab[key]["sf"])
