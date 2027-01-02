@@ -192,3 +192,38 @@ def test_the_examples_give_one_of_each_answer(tmp_path):
 
 def test_a_sheet_the_vendor_does_not_list_names_the_next_one_it_does():
     assert H.thicker("6061_T6", 4.0) == 4.75 and H.thicker("A36", 12.0) == 12.7 and H.thicker("A36", 13.0) is None and H.thicker("7075_T6", 4.0) is None
+
+
+def test_thick_plate_is_not_sent_to_a_laser(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "by_mill", lambda *a, **k: {"ok": False, "because": "planner", "why": ["not tried"]})
+    d = ask(tmp_path, Box(60, 40, 30), "A36")
+    assert "12.7 mm" in next(t for t in d["tried"] if t["way"] == "laser")["why"][0]
+
+
+@pytest.mark.parametrize("gap", [39.7, 7.0])
+def test_a_u_with_equal_legs_unfolds(tmp_path, gap):
+    t, h, w = 3.0, 60.0, 40.0
+    with BuildPart() as b:
+        Box(gap + 2 * t, w, h)
+        with Locations((0, 0, t)):
+            Box(gap, w, h, mode=Mode.SUBTRACT)
+        lo = b.edges().filter_by(Axis.Y).filter_by(lambda e: e.center().Z < -h / 2 + t + 1e-3)
+        fillet(lo.filter_by(lambda e: e.center().Z > -h / 2 + 1e-3), t)
+        fillet(b.edges().filter_by(Axis.Y).filter_by(lambda e: abs(e.center().Z + h / 2) < 1e-3), 2 * t)
+    d = ask(tmp_path, b.part, "A36", process="sheet")
+    assert d["result"] == "bend" and "2 bends" in d["why"][1], d["why"]
+
+
+def test_a_round_part_is_told_from_one_with_a_hole_beside_the_middle():
+    from build123d import Cone
+    with BuildPart() as b:
+        Cylinder(20, 10)
+        with Locations((0, 0, 10)):
+            Cone(20, 8, 10)
+        Cylinder(4, 40, mode=Mode.SUBTRACT)
+    assert H.turned(b.part) and "lathe" in H.suggest({"material": "A36"}, {}, b.part)[0]
+    with BuildPart() as c:
+        Cylinder(20, 10)
+        with Locations((9, 0, 0)):
+            Cylinder(3, 40, mode=Mode.SUBTRACT)
+    assert not H.turned(c.part) and not H.turned(Box(5, 5, 5))

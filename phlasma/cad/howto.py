@@ -183,7 +183,16 @@ def thicker(material, t):
     return min((round(25.4 * s, 2) for s in B.load_rules()["sheet"]["stock_in"].get(SHOP.get(material, material), []) if 25.4 * s > t), default=None)
 
 
+def thickest(material):
+    """the thickest sheet of it the vendor cuts, mm; for a material it does not list, the thickest of any"""
+    from . import buildable as B
+    have = B.load_rules()["sheet"]["stock_in"]
+    return round(25.4 * max(have.get(SHOP.get(material, material)) or [s for v in have.values() for s in v]), 2)
+
+
 def _sheet_cut(p, src, t, out, bent=None):
+    if t > thickest(p["material"]) + 0.05:
+        return {"ok": False, "why": [f"{_mm(t)} mm is thicker than any sheet of it on the cutting service's list, which ends at {_mm(thickest(p['material']))} mm."]}
     bad, lacks, warn = _shop(p, src, t, out, step=bent is None)
     if bad:
         return {"ok": False, "why": bad}
@@ -332,6 +341,8 @@ def _run_auto(job, out, minutes, log):
         err.seek(0)
         said = err.read()
     os.remove(jp)
+    if q.returncode == -9:
+        return None, "killed"
     if q.returncode or not os.path.exists(rp):
         return None, (said.strip().splitlines() or ["no output"])[-1]
     with open(rp) as f:
@@ -444,7 +455,7 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
         shutil.rmtree(d, ignore_errors=True)
         if err == "time":
             return {"ok": False, "because": "time", "why": [f"The plan was not finished after {minutes:g} minutes."]}
-        return {"ok": False, "because": "planner", "why": ["The planner stopped with an error."], "error": err}
+        return {"ok": False, "because": "planner", "why": ["The planner was stopped from outside, most often because the computer ran out of memory. Close other programs and try again." if err == "killed" else "The planner stopped with an error."], "error": err}
     o = r["outputs"]
     with open(o["auto_report"]) as f:
         rep = json.load(f)
@@ -482,10 +493,35 @@ def by_mill(p, out, solid, controller, crib, minutes, log):
 
 # ---------------------------------------------------------------- the answer
 
-def suggest(p, last):
+def turned(solid):
+    """is every face round about one common line, or flat across it? Then a lathe makes it"""
+    from build123d import GeomType
+    line = None
+
+    def off(p):
+        d = p - line.position
+        return (d - line.direction * d.dot(line.direction)).length
+
+    for f in sorted(solid.faces(), key=lambda f: f.geom_type == GeomType.PLANE):
+        if f.geom_type == GeomType.PLANE:
+            if line is None or abs(f.normal_at().dot(line.direction)) < 1 - 1e-6 or any(e.geom_type != GeomType.CIRCLE or off(e.arc_center) > 1e-4 for e in f.edges()):
+                return False
+            continue
+        if f.geom_type not in (GeomType.CYLINDER, GeomType.CONE, GeomType.TORUS):
+            return False
+        a = f.axis_of_rotation
+        if a is None or line is not None and (abs(a.direction.dot(line.direction)) < 1 - 1e-6 or off(a.position) > 1e-4):
+            return False
+        line = line or a
+    return line is not None
+
+
+def suggest(p, last, solid=None):
     """what to do instead of milling it"""
     plastic = p["material"] in ("delrin", "acrylic_cast")
     out = []
+    if solid is not None and turned(solid):
+        out.append("It is round about one line, so a shop with a lathe can turn it from the STEP file. There is no lathe program here.")
     if any(s["kind"] == "sharp inside corner" for s in last.get("spots") or []):
         out.append("Ask for the part again with rounded inside corners, if nothing square has to fit in them.")
     if not plastic and p["material"] and GROUP.get(p["material"]):
@@ -535,7 +571,7 @@ def howto(job, out, log, **opts):
         head = {"unreachable": f"It can't be milled: no straight cutter gets at {_count(S)}.", "fault": "", "planner": "No milling program that passes its own check was found.", "time": "No milling program was found in the time allowed.",
                 "no_data": "There is no milling data here for this material.", "shape": "It can't be cut and bent from one sheet as it is."}[because]
         doc = {"result": "refused", "because": because, "headline": head, "why": r["why"], "machine": None, "tools": [], "assumes": ["The cutter set is assumed. A longer or thinner cutter could change the answer."] if because in ("unreachable", "planner") else [], "by_hand": [], "files": [],
-               "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r)}
+               "spots": S[:MAX_SPOTS], "more_spots": max(0, len(S) - MAX_SPOTS), "suggest": suggest(p, r, solid)}
     doc.update(schema="phlasma.howto/1", tried=tried, label=LABEL, material=p["material"], seconds=round(time.time() - t0, 1))
     for f in doc["files"]:
         if not os.path.getsize(os.path.join(out, f["path"])):
