@@ -1,16 +1,18 @@
 // Small DOM helpers shared by every piece of the page.
+/** an apostrophe as it is printed, in whatever words are put on the page */
+const curl = (t) => (typeof t === 'string' ? t.replace(/([a-z])'(?=[a-z]|[\s,.;:?!)]|$)/gi, '$1\u2019') : t);
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
+    else if (k === 'text') el.textContent = curl(v);
     else if (k === 'data') Object.assign(el.dataset, v);
     else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
     else el.setAttribute(k, v === true ? '' : v);
   }
-  el.append(...kids.flat(3).filter((x) => x != null && x !== false));
+  el.append(...kids.flat(3).filter((x) => x != null && x !== false).map(curl));
   if (tag === 'details' && !props?.ontoggle) { const k = el.querySelector('summary')?.textContent; if (k in folds) el.open = folds[k]; } // what a person opened stays open when the words round it are written again
   return el;
 }
@@ -25,7 +27,7 @@ export function s(tag, props, ...kids) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v);
   }
-  el.append(...kids.flat(3).filter((x) => x != null && x !== false));
+  el.append(...kids.flat(3).filter((x) => x != null && x !== false).map(curl));
   return el;
 }
 

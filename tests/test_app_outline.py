@@ -16,7 +16,7 @@ def plan(tmp_path, *inputs):
     js = tmp_path / "js"
     shutil.copytree(JS, js, ignore=shutil.ignore_patterns("view3d"))
     (tmp_path / "package.json").write_text('{"type": "module"}')
-    rows = [{"key": k, "value": v, "unit": u, "source": s, "label": k} for k, v, u, s in inputs]
+    rows = [{"key": k, "value": v, "unit": u, "source": s, "label": name[0] if name else k} for k, v, u, s, *name in inputs]
     (tmp_path / "t.js").write_text("globalThis.addEventListener = () => {}; globalThis.matchMedia = () => ({});\n"
                                    "const { plan } = await import('./js/outline.js');\nconsole.log(JSON.stringify(plan(" + json.dumps(rows) + ")));\n")
     r = subprocess.run(["node", "t.js"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
@@ -39,3 +39,9 @@ def test_a_bracket_is_dashed_and_its_load_is_where_it_was_asked_for(tmp_path):
 
 def test_too_little_to_draw_gives_no_outline(tmp_path):
     assert plan(tmp_path, ("material", "A36", "", "assumed")) is None
+
+
+def test_a_wooden_bracket_with_wood_screws_is_drawn(tmp_path):
+    """a walnut bracket stopped the page: its screws have a name of their own, and no thread to measure them by"""
+    p = plan(tmp_path, ("size_x", 254, "mm", "stated", "Depth"), ("size_y", 44, "mm", "assumed", "Board thickness"), ("i0_wscrew", "#14", "", "assumed"), ("i0_count", 2, "", "stated"), ("i0_dy", 140, "mm", "assumed"), ("load0", 30, "kg", "stated"), ("load0_dir", "down", "", "assumed"), ("i1_reach", 254, "mm", "assumed"))
+    assert any("#14" in m["text"] for m in p["marks"]) and any(m.get("arrow") for m in p["marks"])

@@ -322,7 +322,7 @@ def test_cures_of_a_wooden_bracket_are_named_by_the_values_of_its_sentence(tmp_p
 def test_the_pull_on_the_wall_screws_is_said_and_a_taller_leg_offered(seen):
     pull = {"on": "mount", "case": "main", "each_n": 367.7, "total_n": 1103.0, "screws": 3, "hardest": 3, "arm_mm": 24.0, "moment_nmm": 26478.0, "screw": "M6", "by": "leverage", "taller": {"set": {"e_fixed": 70.0}, "by_mm": 54.0, "each_n": 113.2, "mass_g": 667.0, "params": {}}}
     v = seen(pull=pull)
-    assert "Each screw is pulled out with about 370 N" in v["caveat"] and "54 mm taller it is about 110 N" in v["caveat"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
+    assert "Each screw is pulled out with about 370\u202fN (38 kg)" in v["caveat"] and "54 mm taller it is about 110\u202fN (11 kg)" in v["caveat"] and v["taller"]["set"] == {"hold_e_fixed": [70.0, 70.0]}
     assert any("turning moment, 26 N m" in x for n in v["notes"] for x in n["items"])
     assert "pulled" not in seen()["caveat"] and "taller" not in seen()
 

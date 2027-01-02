@@ -17,8 +17,8 @@ export const figure = (c) => (match(c) ? regroup(c.actual_text || c.short) : c.y
 export const ranked = (view) => (view.checks || []).map((c) => ({ c, r: ratio(c), w: checkWords(c) }));
 export const tightest = (view) => { const l = ranked(view); return l.find((x) => x.c.status === 'fail') || l.find((x) => x.c.id === view.closest?.id); };
 
-/** what several failed checks have in common, in two or three words: the size the person fixed */
-const blame = (cause) => { const k = cause.keys || [cause.key], a = k.includes('a_mm'), t = k.includes('t_mm'); return a && t ? 'Frame too thin' : a ? 'Frame too narrow' : t ? 'Plate too thin' : `${cause.label} can’t stay as you fixed it`; };
+/** what several failed checks have in common, in two or three words: the size the person locked */
+const blame = (cause) => { const k = cause.keys || [cause.key], a = k.includes('a_mm'), t = k.includes('t_mm'); return a && t ? 'Frame too thin' : a ? 'Frame too narrow' : t ? 'Plate too thin' : `${cause.label} can’t stay as you locked it`; };
 /** how a garment fits: the room in it first, then its length */
 const fitOf = (view) => (view.module === 'garment' ? (view.checks || []).filter((c) => match(c) && c.actual_text && /^(Room round|Length)/.test(c.name)).sort((a, b) => /^Length/.test(a.name) - /^Length/.test(b.name)) : []);
 /** the check the line under the verdict is about */
@@ -62,7 +62,7 @@ export class Proof {
     const open = this.sel === c.id, fail = c.status === 'fail', bar = !plain && !c.yes_no && !match(c) && c.status !== 'open' && !(c.status === 'pass' && (r == null || r > 10)), x0 = r ?? 0, x = at(r), id = `check-${c.id}`, fig = figure(c);
     const then = old && figure({ ...old, ...(c.was || {}) }), was = old && then !== fig ? then : ''; // said in the units this version is said in
     const btn = h('button', { type: 'button', class: 'check-head', 'aria-expanded': String(open), 'aria-controls': open ? id : null, onclick: () => this.onSelect(open ? null : c.id) },
-      h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
+      h('span', { class: 'check-name' }, fail || !bar ? mark(c.status) : null, h('span', { text: regroup(fail && c.wrong ? c.wrong : w.name) }), h('span', { class: 'sr', text: `, ${{ pass: 'passes', fail: 'fails', open: 'not settled' }[c.status]}. ` })),
       h('span', { class: 'check-fig' }, was ? h('small', { text: `was ${was}` }) : null, h('b', { text: fig })), match(c) && c.asked_text ? h('span', { class: 'check-ask', text: regroup(c.asked_text) }) : null, c.reason ? h('span', { class: `check-ask${bar ? ' flush' : ''}`, text: regroup(c.reason) }) : null,
       bar ? h('span', { class: 'track', 'aria-hidden': 'true' },
         h('span', { class: `bar${broken(x0) ? ' broken' : ''}`, style: { '--to': x, '--from': old ? at(ratio(old)) : x } }),
@@ -76,7 +76,7 @@ export class Proof {
     const on = c.inputs || [], held = this.held.filter((x) => on.includes(x.key)), keys = on.map((k) => this.view.inputs.find((i) => i.key === k)).filter(Boolean);
     const frame = c.place?.part === 'frame' || /\b(frame|arm|spine|plate)\b|beside the screw/i.test(c.name), sizes = this.sizes.filter((d) => on.includes(d.pin) || (c.sizes || []).includes(d.pin) || frame); // sizes the solver chose can be changed here too
     const ways = c.levers?.length ? new Map(c.levers.map((q, n) => [q.key, { n, way: q.way }])) : null, way = (i) => { const q = ways?.get(i.key); if (!q) return i.label; const mm = /_mm$/.test(i.key), rate = /rpm|speed|_h$/.test(i.key); return q.way === 0 ? `another ${i.label}` : q.way > 0 ? `${mm ? 'larger' : 'more'} ${i.label}` : `${mm ? 'smaller' : rate ? 'lower' : 'less'} ${i.label}`; };
-    const all = [...held.map((x) => ({ key: x.key, label: `${x.label.toLowerCase()} (fixed)`, held: true })), ...sizes.map((d) => ({ key: d.pin, label: low(d.label) })), ...keys.map((i) => ({ key: i.key, label: low(i.label) }))].filter((i) => !ways || ways.has(i.key)).sort((a, b) => (ways ? ways.get(a.key).n - ways.get(b.key).n : 0)), wk = c.method || c.assumes ? working(c) : null;
+    const all = [...held.map((x) => ({ key: x.key, label: `${x.label.toLowerCase()} (locked)`, held: true })), ...sizes.map((d) => ({ key: d.pin, label: low(d.label) })), ...keys.map((i) => ({ key: i.key, label: low(i.label) }))].filter((i) => !ways || ways.has(i.key)).sort((a, b) => (ways ? ways.get(a.key).n - ways.get(b.key).n : 0)), wk = c.method || c.assumes ? working(c) : null;
     return h('div', { class: 'check-body', id },
       h('p', {}, c.question ? `${regroup(c.question)} ` : '', h('strong', { text: answer(c) })),
       c.group === 'rule' ? h('p', { class: 'check-why', text: 'This is a rule of thumb about shape, not a strength. Meeting it exactly is enough.' }) : null,
@@ -91,12 +91,12 @@ const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']
 
 /** one plain line about how close it is; a size the person holds is named first when it is the cause */
 export function summary(view) {
-  const m = tightest(view), c = view.failure?.cause; if (!m) return '';
+  const m = tightest(view), c = view.failure?.cause; if (view.status === 'failed' && m?.c.status !== 'fail' && view.failure?.reason) return regroup(view.failure.reason); if (!m) return ''; // no check of its own failed: the search says why it stopped
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
   if (view.closest?.unsure && m.c.status !== 'fail') return regroup(view.closest.text);
   if (view.failure?.bends) return [c ? regroup(c.text) : '', regroup(view.failure.bends)].filter(Boolean).join(' ');
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;
   const far = own ? `only ${figure(m.c)} what’s needed` : match(m.c) ? `it came to ${figure(m.c)}` : '', is = own ? `has ${far}` : match(m.c) ? far.slice(3) : 'is a plain no';
-  return c ? `${regroup(c.text)} The worst check ${is}.` : `${regroup(m.c.name)}: no${far ? `, ${far}` : ''}.`;
+  return c ? `${regroup(c.text)} The worst check ${is}.` : `${m.c.wrong ? regroup(m.c.wrong) : `${regroup(m.c.name)}: no`}${far ? `${m.c.wrong ? ':' : ','} ${far}` : ''}.`;
 }

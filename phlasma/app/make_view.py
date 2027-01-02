@@ -831,6 +831,7 @@ def refused(raw):
 
 
 def _plainly(s):
+    s = re.sub(r"mesh convergence \((\w+)[^)]*\): reached (\d+(?:\.\d+)?) ?, needs <= (\d+(?:\.\d+)?)(?: \(\w+\))?", lambda m: f"Worked out more finely, its {'bending' if m[1].startswith(('defl', 'bend')) else 'highest stress'} still changes by {float(m[2]):.0%}, and {float(m[3]):.0%} is the most that counts as settled", s)
     s = make_spec.plain(s)
     s = re.sub(r"\bsize_mm\.([xyz])\b", lambda m: {"x": "the size along x", "y": "the size along y", "z": "the height"}[m[1]], s)
     s = re.sub(r"\bmin_safety_factor\b", "the safety margin", s)
@@ -1161,7 +1162,7 @@ def pictures(root, f, m, spec):
         way = {"yield": "gives way", "break": "breaks"}.get(str(mat.get("basis")).split(" ")[0], "gives way")
         solid_wood = timber.solid(spec)
         top = check if seen > peak else peak
-        note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {top:.3g} MPa. " if solid_wood else f"The highest stress is {top:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so this is {sy / max(top, 1e-9):.3g} times what it takes, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
+        note = (f"The colours show how hard the wood is worked, along and across its grain together, as a pull across the grain. The highest is {top:.3g} MPa. " if solid_wood else f"The highest stress is {top:.3g} MPa. ") + f"{material(spec['material'])[:1].upper() + material(spec['material'])[1:]} {way} at {sy:g} MPa, so it could take {sy / max(top, 1e-9):.3g} times this, and {sf:g} times is asked. Right beside the screws the picture is held at that figure: the washers carry the load into the part there, and that is checked by itself."
         out.append({"id": f"stress{n if len(cases) > 1 else ''}", "kind": "stress", "title": "Stress" if len(cases) < 2 else f"Stress, {make_spec._nice(case).lower()}", "part": "part", "state": "done", "glb": url, "max_mpa": round(seen, 2), "peak_at": [round(float(x), 3) for x in c["at"]], "breaks": solid_wood or mat.get("basis") == "break",
                     **({"governs": {"mpa": round(check, 2), "from": "check", "reason": "This is the check's number: it was worked out more than once, with the part cut into small blocks of different sizes, and the check keeps the highest it found beside a screw."}} if check and check > 1.02 * seen else {}), "yield_mpa": sy, "max_disp_mm": round(float(c["disp"]), 5),
                     "loads": loads, "fixed": fixed, "compare": None, "note": note if row is None or row.get("ok") or top <= sy else note + (" It would break." if solid_wood else " It would stay bent or break."), "elements": int(c["tets"]), "seconds": None, "design_mpa": round(sy / sf, 2)})

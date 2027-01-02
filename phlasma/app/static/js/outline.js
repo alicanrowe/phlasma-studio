@@ -12,7 +12,7 @@ export function plan(inputs) {
   const by = new Map(inputs.map((i) => [i.key, i])), num = (k) => (typeof by.get(k)?.value === 'number' && by.get(k).value > 0 ? by.get(k).value : null), given = (k) => by.get(k)?.source === 'stated', lines = [], marks = [];
   const line = (pts, sure, soft) => lines.push({ pts, sure, soft }), ring = (c, r, u, v, sure) => line(Array.from({ length: 49 }, (_, n) => { const a = (n * Math.PI) / 24; return c.map((q, k) => q + r * (Math.cos(a) * u[k] + Math.sin(a) * v[k])); }), sure);
   const size = (k, a, b, out, text) => { const i = by.get(k); marks.push({ a, b, out, text: text || (i.unit === 'mm' ? sized(i) : withUnit(shown(i, i.value), shownUnit(i))), sure: given(k) }); }, X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
-  const holes = [0, 1, 2, 3].filter((n) => by.has(`i${n}_screw`) || by.has(`i${n}_count`) || by.has(`i${n}_d`)).map((n) => { const k = (q) => `i${n}_${q}`, count = num(k('count')) || 1, dx = num(k('dx')), dy = num(k('dy')); return { n, k, count, dx, dy, d: num(k('d')) || big(by.get(k('screw'))) || 5, screw: by.has(k('screw')), dk: by.has(k('d')) ? k('d') : k('screw') }; });
+  const holes = [0, 1, 2, 3].filter((n) => by.has(`i${n}_screw`) || by.has(`i${n}_wscrew`) || by.has(`i${n}_count`) || by.has(`i${n}_d`)).map((n) => { const k = (q) => `i${n}_${q}`, count = num(k('count')) || 1, dx = num(k('dx')), dy = num(k('dy')), sk = ['screw', 'wscrew'].map(k).find((q) => by.has(q)); return { n, k, count, dx, dy, d: num(k('d')) || (sk === k('wscrew') ? null : big(by.get(sk))) || 5, screw: !!sk, dk: by.has(k('d')) ? k('d') : sk }; }).filter((q) => q.dk);
   const spots = (q) => (q.count === 1 ? [[0, 0]] : q.dx && q.dy && q.count === 4 ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * q.dx / 2, b * q.dy / 2]) : q.count === 2 && (q.dx || q.dy) && !(q.dx && q.dy) ? [-1, 1].map((a) => (q.dx ? [a * q.dx / 2, 0] : [0, a * q.dy / 2])) : []); // a pattern whose places aren't known is left out
 
   const D = num('outside_d'), W = num('size_x'), H = num('size_y'), T = num('size_z');
@@ -25,7 +25,8 @@ export function plan(inputs) {
     const q = holes.find((o) => o.count === 1); if (q) marks.push({ at: [0, 0, t], text: q.screw ? String(by.get(q.dk).value) : sized(by.get(q.dk)), sure: given(q.dk) });
     return { lines, marks, dashed: lines.some((l) => !l.sure) };
   }
-  if (W && H) {
+  const deep = /^Depth/.test(by.get('size_x')?.label || '') && [...by.keys()].some((k) => /_reach$/.test(k)); // a bracket's depth is how far it stands off the wall, not the side of a plate
+  if (W && H && !deep) {
     const t = T || Math.max(W, H) * 0.08, x = W / 2, y = H / 2, a = [-x, -y], b = [x, -y], c = [x, y], d = [-x, y], sx = given('size_x'), sy = given('size_y'), sz = !!T && given('size_z'), up = (p, z) => [...p, z];
     line([up(a, t), up(b, t)], sx); line([up(d, t), up(c, t)], sx); line([up(a, 0), up(b, 0)], sx); line([up(b, t), up(c, t)], sy); line([up(a, t), up(d, t)], sy); line([up(b, 0), up(c, 0)], sy); for (const p of [a, b, c]) line([up(p, 0), up(p, t)], sz);
     size('size_x', up(a, 0), up(b, 0), [0, 1, 0]); size('size_y', up(b, 0), up(c, 0), [0, 1, 0]); if (T) size('size_z', up(a, 0), up(a, t), [-1, 0, 0]);
@@ -40,7 +41,7 @@ export function plan(inputs) {
   line([[0, -b, -h], [0, b, -h], [0, b, h], [0, -b, h], [0, -b, -h]], false);
   for (const q of holes.filter((o) => o.screw || o.count > 1)) for (const [u, v] of spots(q)) ring(q.dx ? [0, u, v] : [0, 0, v], q.d / 2, Y, Z, given(q.dk));
   if (fix) { const k = fix.dx ? fix.k('dx') : fix.k('dy'), p = fix.dx ? [[0, -gap / 2, 0], [0, gap / 2, 0]] : [[0, 0, -gap / 2], [0, 0, gap / 2]]; size(k, ...p, fix.dx ? [0, -1, h] : [-1, 0, b], `${fix.count} × ${fix.screw ? by.get(fix.dk).value : ''}${fix.screw ? ', ' : ''}${sized(by.get(k))} apart`); }
-  const far = Math.max(out + (pipe ? pipe.d * 0.7 : gap * 0.12), 1), low = -h + t, mid = low + (pipe ? pipe.d / 2 : 0), w = Math.min(b, Math.max(gap * 0.2, 6)) * 0.8; // the arm is anybody's guess, so it is dashed
+  const far = Math.max(deep && W > out ? W : out + (pipe ? pipe.d * 0.7 : gap * 0.12), 1), low = -h + t, mid = low + (pipe ? pipe.d / 2 : 0), w = Math.min(b, Math.max(gap * 0.2, 6)) * 0.8; // the arm is anybody's guess, so it is dashed
   line([[0, -w, low], [far, -w, low], [far, w, low], [0, w, low]], false); line([[0, -w, low - t], [far, -w, low - t], [far, w, low - t]], false); line([[far, -w, low], [far, -w, low - t]], false); line([[far, w, low], [far, w, low - t]], false);
   if (pipe) { const r = pipe.d / 2, l = w * 1.5, a0 = Math.atan2(0.9, 0.55), near = (a, y) => [out + r * Math.cos(a), y, mid + r * Math.sin(a)], sure = given(pipe.dk); ring([out, -l, mid], r, X, Z, sure); line(Array.from({ length: 25 }, (_, n) => near(a0 + 0.75 - (n * Math.PI) / 24, l)), sure); for (const a of [a0 + 0.75, a0 + 0.75 - Math.PI]) line([near(a, -l), near(a, l)], sure); marks.push({ at: [out + r, l, mid], text: sized(by.get(pipe.dk)), sure, side: true }); }
   if (num(rk)) size(rk, [0, -w, low - t], [out, -w, low - t], [0, 1, 0]);

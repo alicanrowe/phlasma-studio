@@ -301,7 +301,7 @@ def _plan(path, verb):
 def _head(path, mtime_ns, size):
     v = _obj(path)
     kg = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
-    return {**{k: v.get(k) for k in ("title", "status", "seconds", "headline")}, "weight": {"value": kg["value"], "unit": kg["unit"]} if kg and v["status"] != "refused" else None} if v.get("status") else None
+    return {**{k: v.get(k) for k in ("title", "status", "seconds", "headline", "unchecked")}, "weight": {"value": kg["value"], "unit": kg["unit"]} if kg and v["status"] != "refused" else None} if v.get("status") else None
 
 
 def _view_head(root):
@@ -312,6 +312,38 @@ def _view_head(root):
     except OSError:
         return None
     return _head(p, st.st_mtime_ns, st.st_size)
+
+
+def ahead(rid, created):
+    """what a waiting run waits for: {"say": "the oak bracket", "more": how many others stand in between}, or None when nothing is before it"""
+    got = []
+    for d in sorted(os.listdir(runs_dir()), reverse=True)[:60]:          # names begin with the time, so the live ones are among the last
+        r = root_of(d) if d != rid else None
+        a = _obj(os.path.join(r, "app.json")) if r else {}
+        if a.get("state") in LIVE and (a.get("created") or 0) <= (created or 0) and held(r):
+            got.append((a["state"] != "running", a.get("created") or 0, a))
+    return {"say": called(min(got, key=lambda q: q[:2])[2]), "more": len(got) - 1} if got else None
+
+
+def called(a):
+    """a run in a few words, for a sentence about it, such as the walnut shelf bracket"""
+    from . import words
+    title, spec = words.low(str(a.get("title") or "part before it")), (a.get("job") or {}).get("spec") or {}
+    if spec.get("material"):
+        from ..request import timber
+        from .make_spec import material
+        if timber.solid(spec) or "ply" in spec["material"]:
+            title = f"{words.low(material(spec['material'])).removeprefix('white ').removeprefix('hard ').removeprefix('black ')} {title}"
+    return f"the {title}"
+
+
+def drawn(rid):
+    """{input key: mm}: the sizes of a made part as they are on its picture, also the ones nobody gave"""
+    r = root_of(rid) if rid else None
+    dims = (_obj(os.path.join(r, "view", "view.json")) if r else {}).get("dims") or []
+    got = {d["id"]: d["value"] for d in dims if re.fullmatch(r"size_[xyz]", str(d.get("id"))) and isinstance(d.get("value"), (int, float))}
+    thick = next((d["value"] for d in dims if d.get("label") == "Thickness" and isinstance(d.get("value"), (int, float))), None)
+    return {**got, **({"thick": thick} if thick else {})}
 
 
 def info(rid):
@@ -328,7 +360,7 @@ def info(rid):
     v, parent = v or {}, a.get("parent")
     n, m = version(rid), version(parent) if root_of(parent) and _asked(root_of(parent)).get("verb") == a.get("verb") else None
     return {"id": rid, "version": n, "from_version": m, "thumb": bool(thumb(root)), "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), **_family(rid, a)}
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), "unchecked": v.get("unchecked"), "started": a.get("started"), "after": ahead(rid, a.get("created")) if status == "queued" else None, **_family(rid, a)}
 
 
 THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts

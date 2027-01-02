@@ -112,7 +112,7 @@ export function ratio(c) {
 export function answer(c) {
   if (c.status === 'open') return 'There isn’t enough information to settle this one.';
   const yes = c.status === 'pass' ? 'Yes.' : 'No.', lim = regroup(c.limit_text), now = regroup(c.value_text);
-  if (c.kind === 'match' && c.actual_text) return `${yes} It’s ${regroup(c.actual_text)}${c.asked_text ? `; you ${regroup(c.asked_text)}` : ''}.`; if (c.yes_no || !lim || !now) return yes;
+  if (c.answer) return `${yes} ${regroup(c.answer)}`; if (c.kind === 'match' && c.actual_text) return `${yes} It’s ${regroup(c.actual_text)}${c.asked_text ? `, where the limit is ${regroup(c.asked_text)}` : ''}.`; if (c.yes_no || !lim || !now) return yes;
   if (c.scale_text) return `${yes} It has ${regroup(c.scale_text)}.`; // one scale: what it comes to, what was asked, and the share that is
   if (c.unit === 'x' && typeof c.limit === 'number') return c.limit === 1 ? yes : `${yes} It comes to ${now}, and ${lim} is asked for.`;
   return `${yes} It’s ${now}, and ${/^at most/.test(lim) ? `${lim} is allowed` : /^at least/.test(lim) ? `${lim} is needed` : `it has to be ${lim}`}.`;

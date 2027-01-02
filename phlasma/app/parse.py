@@ -124,6 +124,7 @@ def parse(text):
     if out.get("refused"):
         from . import make_spec
         out["near"] = make_spec.near(text)
+        out.update(make_spec.furniture(text) or {})
     return out
 
 
@@ -465,7 +466,7 @@ HOW = {"a (?:little )?bit|a little|slightly|somewhat|a touch|a tad": 0, "much|fa
 BY = ((1.1, 1.25, 1.5), (1.25, 1.5, 2.0))          # a size or a load; a safety margin
 PLAIN = set("""a an the it its it's this that these those to of in by for with and or but then also make made making be is are was should can could would will you please i i'd i'll we want need like me my our us have has give gives set change let get put use using go up down out so if at from on off as into than now just same only instead rather
     about around maybe perhaps bit little much lot far way slightly somewhat very too touch tad great deal considerably part piece thing one some all any new value number size sizes there here when while which what ok okay yes no not do does don't keep leave stay still again next try bring take turn turned add build built design called each both per
-    increase raise extend lengthen widen deepen open reduce lower decrease shorten cut drop more less hold held holding fix fixed unfix let's made from material version another different""".split())
+    increase raise extend lengthen widen deepen open reduce lower decrease shorten cut drop more less hold held holding fix fixed unfix mm cm inch inches lock locked unlock let's made from material version another different""".split())
 TIMES = {"double": 2.0, "twice": 2.0, "triple": 3.0, "halve": 0.5, "half": 0.5}
 PARTS = {"clamp": {"a_mm": r"frame(?: width)?|spine|arms?", "t_mm": r"plate(?: thickness)?"}}          # sizes the generator picks, which a person may hold
 
@@ -483,12 +484,39 @@ def _held(t, verb):
         if m:
             out[k], t = None, t[:m.start()] + " ; " + t[m.end():]
             continue
-        m = re.search(rf"\b(?:{name})\b(?:\s+(?:is|to|be|at|of|width|thickness|held|fixed))*\s+(\d+(?:\.\d+)?\s*[a-z\"]*)(?:\s+(?:wide|thick))?|(\d+(?:\.\d+)?\s*[a-z\"]*)\s+(?:wide |thick )?(?:{name})\b", t)
+        m = re.search(rf"\b(?:{name})\b(?:\s+(?:is|to|be|at|of|width|thickness|held|fixed|locked))*\s+(\d+(?:\.\d+)?\s*[a-z\"]*)(?:\s+(?:wide|thick))?|(\d+(?:\.\d+)?\s*[a-z\"]*)\s+(?:wide |thick )?(?:{name})\b", t)
         q = m and next((q for q in _numbers(" " + (m[1] or m[2]) + " ") if q["kind"] in ("length", "bare")), None)
         if q and q["v"] > 0:
             v = round(q["v"] * 2) / 2
             v = int(v) if v == int(v) else v          # held sizes move in half millimetres
             out[k], t = [v, v], t[:m.start()] + " ; " + t[m.end():]
+    return out, t
+
+
+def by_label(t, ins, units=None):
+    """a value called by the very name the window gives it: "motor margin 1.9x", "extra width at the hem 22 cm". Those words are the window's own, so they are always understood.
+    -> ({key: (value in the input's unit, the unit it was typed in or None)}, the text without them)"""
+    out, names = {}, []
+    for i in ins:
+        if i["type"] == "number" or i.get("number"):
+            whole = re.sub(r"\s+", " ", i["label"].lower().replace("\u2019", "'"))
+            names += [(whole, i), (whole.split(",")[0], i)]
+    for name, i in sorted(names, key=lambda q: -len(q[0])):          # the longest first, so that "wall thickness" is not read as the thickness
+        if i["key"] in out:
+            continue
+        m = re.search(rf"(?<![\w-])(?:the\s+|its\s+)?{re.escape(name)}(?:\s*(?:=|:|\b(?:is|to|of|at|be|should be|must be)\b))*\s+(?=\d|\.\d)", t)
+        q = m and next((q for q in _numbers(t[m.end():] + " ") if q["at"] == 0), None)
+        if not q or q.get("pair") or re.match(rf"\s*(?:{GROW}|{SHRINK}|%|percent|to\s*\d|x\s*\d|by\s*\d)", t[m.end() + q["end"]:]):
+            continue
+        reads = READS.get(i["unit"], {})
+        if q["kind"] != "bare" and q["kind"] not in reads:
+            continue
+        own = U.pick(units, i["unit"], i["key"]) if units is not None else None
+        v = q["v"] * (reads[q["kind"]][0] if q["kind"] != "bare" else U.SCALE.get(i["unit"], {}).get(own, 1))
+        typed = U.named(i["unit"], q["f"] * reads[q["kind"]][0]) if q.get("f") and q["kind"] != "bare" else None
+        end = m.end() + q["end"]
+        end += re.match(r"(?:\s*(?:x|times)\b)?", t[end:]).end() if i["unit"] == "x" else 0
+        out[i["key"]], t = (round(v, 4), typed), t[:m.start()] + " ; " + t[end:]
     return out, t
 
 
@@ -502,7 +530,7 @@ def _new_request(t, verb):
     return bool(other) and bool(re.search(rf"\b(?:an?|another|new)\s+(?:[\w-]+\s+){{0,3}}?(?:{names})\b|^\s*(?:{names})\b", t))
 
 
-def edit(text, verb, job, units=None):
+def edit(text, verb, job, units=None, drawn=None):
     """a follow-up on an open part -> {"edit": True, "verb", "module", "set": {key: value, or null to let go of a held size}, "job": the whole new job, "changes" (words.changes),
     "understood": a sentence, "assumed", "missing", "unread", "refused"}; None when the text asks for another part. Words of comparison count from what the
     part is now: "20 mm deeper", "twice the force", "10% faster". A number that could be two different sizes is left unread, not guessed. `units`: the run's own
@@ -511,14 +539,18 @@ def edit(text, verb, job, units=None):
     t = _clean(text)
     if verb == "make":
         from . import make_spec
-        return make_spec.edit(text, job, units)
-    if not t.strip() or verb not in CATALOG or _new_request(t, verb):
+        return make_spec.edit(text, job, units, drawn)
+    if not t.strip() or verb not in CATALOG:
+        return None
+    called, t = by_label(t, CATALOG[verb]["inputs"], units if units or CATALOG[verb]["module"] != "garment" else words.length_unit(verb, text))
+    if (not called or re.search(r"[a-z]{3,}", t)) and _new_request(t, verb):
         return None
     spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}
     now = {k: job.get(k, i["default"]) for k, i in spec.items()}
-    put, missing, notes, unread, typed, lower = {}, [], {}, [], {}, ""
+    put, missing, notes, unread, typed, lower = {}, [], {}, [], {k: u for k, (_, u) in called.items() if u}, ""
     held, t = _held(t, verb)
     put.update(held)
+    put.update({k: v for k, (v, _) in called.items()})
     m = (words.MARGIN.get(verb) in spec) and re.search(r"\b(?:safety|margin|factor)(?:\s+(?:margin|factor|of|safety|to|at|is))*\s+(\d+(?:\.\d+)?)(?:\s*(?:x|times))?(?![\w.]*\d)|(?<![\w.])(\d+(?:\.\d+)?)\s*(?:x|times)?\s+(?:safety(?:\s+(?:margin|factor))?|margin|factor of safety)\b", t)
     if m:          # the number of times over, said by its name
         put[words.MARGIN[verb]], t = float(m[1] or m[2]), t[:m.start()] + " ; " + t[m.end():]
@@ -583,7 +615,7 @@ def edit(text, verb, job, units=None):
             put[k] = round(q["v"] * READS[spec[k]["unit"]].get(q["kind"], (1, None))[0], 4)
         for k, by in steps:
             put[k] = now[k] + by
-        typed = U.read(got, CATALOG[verb]["inputs"], READS)
+        typed.update(U.read(got, CATALOG[verb]["inputs"], READS))
         unread = [q["text"] for q in qs if not any(q["at"] == g["at"] for g in got.values())]
         chosen, missing = _choose(t, verb)
         put.update(chosen)

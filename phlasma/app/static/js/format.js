@@ -48,7 +48,7 @@ export function measure(text, base, k = 1) {
 }
 export const unit = (u) => UNIT[u] ?? u ?? '';
 const tight = (u) => (u === '°' || u === '%' ? '' : THIN);
-export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
+export const withUnit = (v, u) => { const w = unit(u), n = u === 'in' && typeof v === 'number' ? inches(v) : typeof v === 'number' && v && Math.abs(v) < 0.01 ? String(Number(v.toPrecision(1))) : num(v); return w && n ? `${n}${tight(w)}${w}` : n || w; };
 
 /** a number is shown in the unit the person typed; the job keeps the engine's own (units.py has the same table) */
 const LBF = 4.4482216152605, SCALE = { mm: { mm: 1, cm: 10, in: 25.4, m: 1000, ft: 304.8 }, N: { N: 1, kN: 1000, lb: LBF, kg: 9.80665 }, 'N m': { 'N m': 1, 'N cm': 0.01, 'lb in': LBF * 0.0254, 'lb ft': LBF * 0.3048 }, MPa: { MPa: 1, bar: 0.1, psi: 0.00689475729, kPa: 0.001 }, kg: { kg: 1, g: 0.001, lb: LBF / 9.80665 }, 'mm/s': { 'mm/s': 1, 'cm/s': 10, 'm/s': 1000, 'in/s': 25.4, 'mm/min': 1 / 60, 'm/min': 1000 / 60, 'in/min': 25.4 / 60 } };
@@ -109,7 +109,7 @@ export const nice = (x) => { const t = String(x ?? '').replace(/_+|-+(?!\w*\d)/g
 /** lower-case the first word, unless it's a name like X or M6 */
 export const low = (t) => (/^[A-Z][a-z’']/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 /** how many times what's needed, the one way every margin is said. A failure never rounds up to enough */
-export const times = (r) => (r == null ? '' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
+export const times = (r) => (r == null ? '' : r <= 0 ? '0×' : r > 10 ? 'over 10×' : `${r < 1 ? Math.min(0.99, Number(r.toFixed(2))) : r >= 3 ? Number(r.toFixed(1)) : r.toFixed(2)}×`);
 const ONES = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 export const count = (n) => ONES[n] || String(n);
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
