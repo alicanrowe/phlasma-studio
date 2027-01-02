@@ -10025,6 +10025,222 @@
   "detail": "bad_job overlay_sheet: unknown keys ['sheet']; known: ['dpi', 'image', 'limit_mm', 'name', 'note', 'page', 'step', 'views']",
   "commit": "aa9f5292"
  },
+ "verdict6b/conflict-chain": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['sizes_put_aside'] ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/conflict-chain-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['views_laid_over']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/conflict-left-out": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['sizes_put_aside'] ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/conflict-part-wrong": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['d0', 'views_laid_over']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/conflict-row": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['d3'] ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-one": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job dimension d5: unknown keys ['count']; known: ['at', 'exact', 'from', 'id', 'kind', 'leader', 'note', 'nts', 'span', 'to', 'value', 'vertex', 'view']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-printed-only": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job dimension d5: unknown keys ['count']; known: ['at', 'exact', 'from', 'id', 'kind', 'leader', 'note', 'nts', 'span', 'to', 'value', 'vertex', 'view']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-right": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job dimension d5: unknown keys ['count']; known: ['at', 'exact', 'from', 'id', 'kind', 'leader', 'note', 'nts', 'span', 'to', 'value', 'vertex', 'view']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-rounds": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['edge_callouts_placed']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-three": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "bad_job dimension d5: unknown keys ['count']; known: ['at', 'exact', 'from', 'id', 'kind', 'leader', 'note', 'nts', 'span', 'to', 'value', 'vertex', 'view']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/count-two": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "bad_job dimension d5: unknown keys ['count']; known: ['at', 'exact', 'from', 'id', 'kind', 'leader', 'note', 'nts', 'span', 'to', 'value', 'vertex', 'view']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-crowd": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-crowd-thin": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-cut-missing": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['sheet_dimensions_listed', 'views_laid_over']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-groove-missing": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['views_laid_over']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-inside": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-near-edge": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-stack": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['sheet_dimensions_listed']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-stack-heavy": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['sheet_dimensions_listed']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/ink-window-height": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "ok ",
+  "commit": "99851dfc"
+ },
+ "verdict6b/shape-a-little": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['views_laid_over']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/shape-plainly": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['views_laid_over', 'coverage']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/shape-window-a-little": {
+  "area": "part_check",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "check_failed ['views_laid_over', 'coverage']",
+  "commit": "99851dfc"
+ },
+ "verdict6b/shape-window-plainly": {
+  "area": "part_check",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "check_failed ['views_laid_over', 'coverage']",
+  "commit": "99851dfc"
+ },
  "verifier/bearing-axial-ignored": {
   "area": "lifecycle.bearing_life",
   "truth": "bad",
