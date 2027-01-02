@@ -174,3 +174,18 @@ def test_a_stated_order_gives_the_side_whatever_is_seen_first():
     for _ in range(40):
         cl.step(1 / 480, 8, self_r=1e-5)
     assert (_height(cl.positions(), m) > 0).all()
+
+
+def test_a_jump_in_the_first_step_does_not_swap_the_sheets():
+    """20 mm apart when contact starts, then 6 mm through each other at once, as when the body pushes a garment off the skin: brought back
+    only if the sides were read before the jump"""
+    for first, held in ((0.04, True), (0.01, False)):
+        cl, m = _fall(True, 0, 0.02)
+        cl.contact.always, cl.contact.first = True, first
+        cl.contact.begin()
+        x = cl.x.numpy().copy()
+        x[m:, 2] -= 0.026
+        cl.x.assign(x), cl.xp.assign(x)
+        for _ in range(20):
+            cl.step(1 / 480, 8, self_r=0.0)
+        assert bool((_height(cl.positions(), m) > 0).all()) == held
