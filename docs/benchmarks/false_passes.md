@@ -1,6 +1,6 @@
 # False-pass score: known-wrong parts PHLASMA used to accept (1 Jan 2027)
 
-Simulation only, nothing built. `tests/breakit/` holds 732 cases (528 wrong parts, 204 right ones; the table counts the wrong ones) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
+Simulation only, nothing built. `tests/breakit/` holds 1108 cases (761 wrong parts, 347 right ones; the table counts the wrong ones) whose truth is known by construction, closed form or a published number. A **false pass** is a wrong part that PHLASMA's own
 checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is what still passes today, each with its reason in `tests/breakit/open.json`. Reproduce: `PYTHONPATH=. python -m tests.breakit.harness`.
 
 | Area | dev: bad cases | false passes before | crashes before | open now | held out: bad cases | false passes before | crashes before | open now |
@@ -15,10 +15,17 @@ checks accept. "Before" is frozen in `tests/breakit/baseline.json`; "open" is wh
 | Stress analysis, topology optimisation, structural rows | 25 | 17 | 3 | 14 | 25 | 15 | 1 | 11 |
 | Siblings of the nine closed below | 9 | 9 | 0 | 0 | 17 | 15 | 0 | 0 |
 | **Blind round**: author had not seen the checks | 0 | 0 | 0 | 0 | 94 | 17 | 1 | 0 |
-| **Total** | **215** | **168** | **14** | **14** | **313** | **163** | **20** | **11** |
+| New modelling operations | 8 | 0 | 1 | 0 | 9 | 0 | 0 | 0 |
+| Drawing reading | 7 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| **Blind round 3**: a new author who had not seen the checks | 0 | 0 | 0 | 0 | 116 | 9 | 1 | 0 |
+| Siblings of blind round 3's faults | 42 | 31 | 9 | 0 | 0 | 0 | 0 | 0 |
+| Drawing overlay and stated dimensions | 10 | 0 | 0 | 0 | 11 | 0 | 0 | 0 |
+| Rounds, sketches, pressed sheet features | 12 | 1 | 0 | 0 | 12 | 2 | 0 | 0 |
+| **Total** | **294** | **200** | **24** | **14** | **467** | **174** | **21** | **11** |
 
 How to read it
 - **The blind round is the fairest number here.** Its author had read only the manual, the examples and the error messages: 17 of 94 wrong parts passed and 4 of 32 right ones were refused (2 of those 4 came from malformed cases, later corrected). "Open now" in that row is after fixes. See `breakit_blind2.md`.
+- **Blind round 3 is the newest blind number**: 9 of 116 wrong parts passed, 4 of 51 right ones were refused, 1 crashed. "Open now" is after fixes. Two right parts stay refused on purpose, and the hole-to-bend rule now also refuses one right part of `cadgen2` until the job names the hole. See `breakit_blind3.md`.
 - "Crashes before" counts wrong parts only.
 - The cases were written by reading the code to find weak spots, so the "before" share is not a failure rate for ordinary jobs.
 - One author wrote each lane's cases and fixes. Held-out cases were not used to design fixes, with these exceptions: 19 fabrication cases (`p2-`) were written after the fixes, one of them led to a further fix, and

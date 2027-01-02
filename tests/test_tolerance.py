@@ -71,8 +71,8 @@ def test_design_parameter_propagates_through_the_mate_to_the_next_part():
     assert z0 == pytest.approx(10 + 4)                                     # base 10 + lid 4: the lid sits on the base top
     assert D.measure(job, {"bt": 12.5})["lid_top_front"][2] == pytest.approx(12.5 + 4)          # the base changed, the mate on the lid followed
     assert D.measure(job, {"lt": 7.0})["lid_top_front"][2] == pytest.approx(10 + 7)
-    # opened 90 degrees about the hinge on the base's top edge: a point 80 mm out and lt up in the lid frame goes to x = lt, z = bt - 80
+    # opened 90 degrees about the hinge on the base's top edge: the lid stands up, so a point 80 mm out and lt up in the lid frame goes to x = -lt, z = bt + 80
     q = D.measure({**job, "at": {"hinge": 90.0}}, {"bt": 12.0})["lid_top_front"]
-    assert q[0] == pytest.approx(4.0, abs=1e-6) and q[2] == pytest.approx(12.0 - 80.0, abs=1e-6)
+    assert q[0] == pytest.approx(-4.0, abs=1e-6) and q[2] == pytest.approx(12.0 + 80.0, abs=1e-6)
     with pytest.raises(D.DesignError):
         D.measure({**job, "joints": [{**job["joints"][0], "origin": [0, 0, "base.nonsense"]}]})

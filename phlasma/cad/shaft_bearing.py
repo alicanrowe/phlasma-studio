@@ -198,6 +198,16 @@ def shaft_bearing(job, out, log, **opts):
         raise BadJob("shaft_bearing: a stepped shaft (body_diameter_mm) needs fillet_radius_mm")
     if Db is not None and not xs < min(a, 1 - a) * L:
         raise BadJob(f"shaft_bearing: the shoulder, {xs:g} mm from the bearing centre, is past the load; the load must sit on the body")
+    def no_fillet(dd):
+        """why a fillet of this radius cannot be turned at the shoulder of a shaft of bore dd, or None"""
+        B_ = next(b_["B"] for b_ in BEARINGS.values() if b_["d"] == dd)
+        if rf > (Db - dd) / 2 + 1e-9:
+            return f"{dd:g} mm seat: the step to the body is {(Db - dd) / 2:g} mm"
+        return f"{dd:g} mm seat: the fillet starts {xs - rf:g} mm from the bearing's middle and the bearing reaches {B_ / 2:g} mm" if xs - rf < B_ / 2 - 1e-9 else None
+    if Db is not None:
+        why = [no_fillet(b_["d"]) for b_ in BEARINGS.values() if float(req.get("min_bore_mm", 10)) <= b_["d"] < Db]
+        if why and all(why):
+            raise BadJob(f"shaft_bearing: a {rf:g} mm fillet does not fit this shoulder on any listed bore ({'; '.join(why)})")
     Rmax_ = max(R1, R2)
     cycles = rpm * 60.0 * life
 
@@ -228,7 +238,7 @@ def shaft_bearing(job, out, log, **opts):
         return beam_deflection(F, a, L, Emod, secs)
 
     def shaft_ok(dd, room=1.0):
-        if Db is not None and not Db > dd:
+        if Db is not None and (not Db > dd or no_fillet(dd)):
             return False
         s1, s2, y = deflection(dd)
         if max(s1, s2) * room > max_slope or (max_defl is not None and y * room > max_defl):

@@ -145,6 +145,9 @@ class MPart:
         return self._man
 
 
+KINDS = ("fixed", "revolute", "continuous", "prismatic")
+
+
 class Joint:
     def __init__(self, name, kind, parent, child, origin, axis, limits, home, mimic):
         self.name, self.kind, self.parent, self.child = name, kind, parent, child
@@ -286,6 +289,8 @@ class Mech:
     def joint(self, name, kind, parent, child, origin=None, axis=(0, 0, 1), limits=None, home=0.0, mimic=None):
         if parent not in self.parts or child not in self.parts:
             raise ValueError(f"joint {name}: unknown part")
+        if kind not in KINDS:
+            raise ValueError(f"joint {name}: kind {kind!r} is none of {', '.join(KINDS)}")
         if kind != "fixed" and not (np.isfinite(np.asarray(axis, float)).all() and np.linalg.norm(axis) > 1e-9):
             raise ValueError(f"joint {name}: axis {tuple(axis)} has no direction")
         if any(j.child == child for j in self.joints.values()):
@@ -562,12 +567,12 @@ class Mech:
             used_all += used
         return open_
 
-    def sweep(self, runs=None, n=72, log=lambda *a, **k: None):
+    def sweep(self, runs=None, n=72, log=lambda *a, **k: None, only=None):
         """walk the runs, measure every pair that can move relative to each other. Returns per-pair worst numbers.
         The default runs are also refined between their poses (_refine). Runs given by the caller are not: two of their poses in a row
-        need not be one movement."""
+        need not be one movement. only: names of the joints to move (default: every driven one)."""
         given = runs is not None
-        runs = runs or self.sweep_values(n)
+        runs = runs or [r for r in self.sweep_values(n) if only is None or r[0] in only]
         grp = self.groups()
         res = {}      # pair -> {"max_vol", "min_gap", "at"}
         n_eval, unresolved = 0, []
@@ -759,35 +764,57 @@ class Mech:
             ok &= bool(g)
         return {"pass": bool(ok), "fits": out, **({"not_checked": part} if part else {}), **({} if out else {"skipped": "no fit was declared with fit(), so none was measured"})}
 
-    def check_assembly(self, steps=24):
-        """can each fitted shaft get into its bore at all? The shaft part is moved out in a straight line, both ways along the fit's axis and eight ways across it, against the bore part
-        alone; if every way is blocked by more than the seated overlap, two one-piece parts are locked together (a collar on each side of a closed bore). A part that is meant to be
-        captive (printed in place, a split housing drawn as one) says so with add(..., captive=True). Other parts in the way and bends are not considered."""
-        W, bad = self.pose(), {}
+    def _way_out(self, a, b, W, dirs, steps=24):
+        """the first of these directions in which part a can be drawn out of part b in a straight line, every other part left out of account, or None"""
+        ma, mb = self.parts[a].manifold().transform(W[a][:3, :4]), self.parts[b].manifold().transform(W[b][:3, :4])
+        seated = float((ma ^ mb).volume())
+        ba, bb = self._world_mesh(a, W).bounds, self._world_mesh(b, W).bounds
+        for d in dirs:
+            # travel until the two boxes part along d's largest component
+            far = min(((bb[1][k] - ba[0][k]) if d[k] > 0 else (ba[1][k] - bb[0][k])) / abs(d[k]) for k in range(3) if abs(d[k]) > 1e-9)
+            if all(float((ma.translate(tuple(d * far * n / steps)) ^ mb).volume()) <= seated + self._tol(a, b) for n in range(1, steps + 1)):
+                return d
+        return None
+
+    def check_assembly(self, steps=24, most=400):
+        """can the parts be put together at all? Each fitted shaft is moved out of its bore part in a straight line, both ways along the fit's axis and eight ways across it; if every way is
+        blocked by more than the seated overlap, two one-piece parts are locked together (a collar on each side of a closed bore) and the check fails. Every other pair whose convex hulls
+        overlap (two whose hulls do not can always be parted) gets the same test along x, y, z, the diagonals between them and the joint's axis. A way out is a way in. Where none is
+        found a turn or a tilt might still do it, so that pair is listed under not_checked; so is a part that sits wholly inside another when there are more parts that may be in the way.
+        A part that is meant to be captive (printed in place, a split housing drawn as one) says so with add(..., captive=True)."""
+        W, bad, seen = self.pose(), {}, set()
+        skip = {n for n, p in self.parts.items() if p.meta.get("captive") or p.problem()}
         for f in self.fits:
             a, b = f["shaft"], f["bore"]
-            pa, pb = self.parts[a], self.parts[b]
-            if pa.meta.get("captive") or pb.meta.get("captive") or pa.problem() or pb.problem():
+            if a in skip or b in skip:
                 continue
-            ma, mb = pa.manifold().transform(W[a][:3, :4]), pb.manifold().transform(W[b][:3, :4])
-            seated = float((ma ^ mb).volume())
-            ba, bb = self._world_mesh(a, W).bounds, self._world_mesh(b, W).bounds
-            ax = f.get("axis", 2)
-            o = [i for i in range(3) if i != ax]
-            dirs = [(ax, s, None) for s in (1, -1)] + [(None, 0, math.radians(45 * k)) for k in range(8)]
-            for i, s, th in dirs:
-                d = np.zeros(3)
-                if th is None:
-                    d[i] = s
-                else:
-                    d[o[0]], d[o[1]] = math.cos(th), math.sin(th)
-                # travel until the two boxes part along d's largest component
-                far = min(((bb[1][k] - ba[0][k]) if d[k] > 0 else (ba[1][k] - bb[0][k])) / abs(d[k]) for k in range(3) if abs(d[k]) > 1e-9)
-                if all(float((ma.translate(tuple(d * far * n / steps)) ^ mb).volume()) <= seated + self._tol(a, b) for n in range(1, steps + 1)):
-                    break
-            else:
+            seen.add(frozenset((a, b)))
+            e = np.eye(3)[[f.get("axis", 2)] + [i for i in range(3) if i != f.get("axis", 2)]]
+            if self._way_out(a, b, W, [e[0], -e[0]] + [math.cos(math.radians(45 * k)) * e[1] + math.sin(math.radians(45 * k)) * e[2] for k in range(8)], steps) is None:
                 bad[f"{a}/{b}"] = f"{a} cannot be put into {b} or taken out of it in a straight line: split one of them, or make a collar a separate part"
-        return {"pass": not bad, "locked": bad}
+        ways = [np.array(v, float) / np.linalg.norm(v) for n in (1, 2) for v in np.ndindex(3, 3, 3) for v in [np.array(v) - 1] if np.count_nonzero(v) == n]
+        hull, notes, todo = {}, [], [(a, b) for a, b in self._pairs(W, 0.0) if a not in skip and b not in skip and frozenset((a, b)) not in seen]
+        tested = 0
+        for a, b in todo:
+            for n in (a, b):
+                if n not in hull:
+                    hull[n] = self.parts[n].manifold().transform(W[n][:3, :4]).hull()
+            va, vb, both = float(hull[a].volume()), float(hull[b].volume()), float((hull[a] ^ hull[b]).volume())
+            if both <= 1e-3 * min(va, vb):
+                continue
+            if tested >= most:
+                notes.append(f"stopped after {most} pairs of parts that reach into each other")
+                break
+            tested += 1
+            if va > vb:
+                a, b, va = b, a, vb
+            ax = [s * W[j.child][:3, :3] @ (j.axis / np.linalg.norm(j.axis)) for j in self.joints.values() if {j.parent, j.child} == {a, b} and np.linalg.norm(j.axis) > 1e-9 for s in (1, -1)]
+            d = self._way_out(a, b, W, ax + ways, steps)
+            if d is None:
+                notes.append(f"insertion: {a} cannot be put into {b} in a straight line from any of {len(ax + ways)} directions; nothing here shows that it can be assembled")
+            elif both > 0.99 * va and len(self.parts) > 2:
+                notes.append(f"assembly order: {a} sits inside {b}; alone it comes out along {[round(float(x), 2) + 0.0 for x in d]}, other parts in the way were not looked at")
+        return {"pass": not bad, "locked": bad, "pairs_tried": len(seen) + tested, **({"not_checked": notes[:20] + ([f"and {len(notes) - 20} more"] if len(notes) > 20 else [])} if notes else {})}
 
     def check_walls(self):
         """each made part against its process' floor: the 2D web of a plate cut part, and for every process the 3D wall, as checks.walls() judges it (5th
