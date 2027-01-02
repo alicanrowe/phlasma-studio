@@ -42,6 +42,7 @@ class _Judged(Exception):
     pass
 
 
+UNASKED = 2.5       # how many times a number that nobody gave (FAR is for one that was asked) may get larger or smaller: it was this program's guess, so moving it takes nothing from the request. MY CHOICE
 ROOM = 1.1          # a number that is moved to cure a part is moved until each strength has this much over what it needs, when it can be: a choice made here, as in the generators
 SHAPE = (r"wall beside the screw|arm wide enough|screw reaches|full opening|outside diameter|working force|contact ratio|do not overlap|play between the teeth|tooth thickness|at least 17 teeth|face width|tooth ratio|enough metal under|"
          r"bolt count|not longer than the hub|step resolution|self-lock|speed against the grease")          # rows about size and fit, where more than enough means nothing
@@ -213,20 +214,20 @@ def candidates(verb, job, q, stated=None):
     numbers = [(k, spec[k]["label"], spec[k]["unit"], float(job[k]), spec[k]["min"], spec[k]["max"], spec[k]["step"], ways, lambda v: v) for k, ways in HELPS.get(verb, {}).items() if isinstance(job.get(k), (int, float))]
     numbers += [(k, names[k], "mm", float(job[k][0]), 0.5, 4 * float(job[k][0]), 0.5, BOTH, lambda v: [v, v]) for k in held]
     for k, label, unit, now, lo, hi, step, ways, wrap in numbers:
-        moves = []
+        moves, most = [], FAR if k in asked else UNASKED
         for room in (True, False):          # a cure that only just passes is offered only when none near the request has room to spare
             def ok(x):
                 return q.works(merged(job, {k: wrap(x)}), room)  # noqa: B023 - used before the loop moves on
             got = stock_move(ok, now, hi) if k == "t_mm" else smallest_move(ok, now, lo, hi, step, ways)
             moves = got or moves
-            if any(k in held or 1 / FAR <= v / now <= FAR for v in got if now):
+            if any(k in held or 1 / most <= v / now <= most for v in got if now):
                 break
         if not moves:
             q.none.append(k)
         for v in moves:
             size = round(abs(v - now) / abs(now), 4) if now else 1.0
-            far = k not in held and bool(now) and not 1 / FAR <= v / now <= FAR
-            yield {"text": _text(label, unit, now, v), "set": {k: wrap(v)}, "change": size if k in asked and k not in held else round(size / 2, 4), "far": far}
+            far = k not in held and bool(now) and not 1 / most <= v / now <= most
+            yield {"text": _text(label, unit, now, v), "set": {k: wrap(v)}, "change": size if k in asked and k not in held else round(size / 2, 4), "far": far, **({} if room else {"tight": True})}
 
 
 def _label(key):
@@ -246,7 +247,7 @@ def read(root):
     for f in got["fixes"]:
         f["text"] = units.say(re.sub(r"from ([\d.]+) to ([\d.]+) (N m|N|MPa|mm/s|mm|kg)$", r"from \1 \3 to \2 \3", f["text"]) if unit else f["text"], unit)
         f["key"] = next(iter(f["set"]), None)
-        f["says"] = f.get("says") or "Run in full: it passes every check." if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
+        f["says"] = f.get("says") or ("Run in full: it passes every check, with little to spare." if f.get("tight") else "Run in full: it passes every check.") if f["result"] == "verified" else "Worked out quickly, not in full. Its checks run when you use it."
     n, sure = len(got["fixes"]), all(f["result"] == "verified" for f in got["fixes"])
     got["title"] = (("This fixes it" if sure else "This should fix it") if n == 1 else "Any one of these fixes it" if sure else "These should fix it") if n else "No small change fixes it" if got["state"] == "done" else "Looking for a change that fixes it"
     return got
@@ -333,8 +334,8 @@ def search(root):
     if app["verb"] == "make":          # the run itself tried changes that cure it, each through the full check
         from . import make_view
         got, note = make_view.cures(root, app["job"])
-        found += [{**f, "result": "buildable", "run": None} for f in got]
-        note = note if found or note else "This kind of part has no search for fixes yet."
+        found += [{"result": "buildable", "run": None, **f} for f in got]
+        note = note if found or note else "No single change that was tried cures this."
         save("done")
         return 0
     if app["verb"] not in HELPS:
@@ -351,7 +352,7 @@ def search(root):
                     if c["far"]:
                         far.append(c)
                         continue
-                    found.append({"text": c["text"], "set": c["set"], "result": "buildable", "run": None, "change": c["change"]})
+                    found.append({"text": c["text"], "set": c["set"], "result": "buildable", "run": None, "change": c["change"], **({"tight": True} if c.get("tight") else {})})
                     tried = q.tried
                     save("searching")
         except TimeoutError:

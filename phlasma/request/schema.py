@@ -40,7 +40,7 @@ HOLES, LAYOUTS, FITS = ("clearance", "tapped", "plain"), ("single", "line", "rec
 FEATURES = ("fillet", "chamfer", "rib", "cutout", "corner_radius")
 LIMITS = ("max_deflection_mm", "min_safety_factor", "max_mass_g", "min_wall_mm")
 TOP = ("schema", "name", "text", "material", "process", "interfaces", "loads", "size_mm", "features", "limits", "stated_dims", "keepouts", "assumed", "missing", "unsupported", "derived",
-       "dims", "solid", "notes", "material_name", "exprs", "read_by")
+       "dims", "solid", "notes", "material_name", "exprs", "read_by", "grid")
 AXES = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}          # face axes (u, v) by normal axis
 
 
@@ -831,6 +831,10 @@ def validate(spec, problems=None):
             ex[p] = e
     if ex:
         s["exprs"] = ex
+    if spec.get("grid") is not None:          # the tape the searched sizes are read on: "in" for sixteenths of an inch, else whole millimetres (run.variables)
+        if spec["grid"] != "in":
+            raise BadJob('grid is "in" or left out')
+        s["grid"] = "in"
     if spec.get("read_by"):
         s["read_by"] = str(spec["read_by"])
     return s

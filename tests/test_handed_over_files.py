@@ -239,6 +239,28 @@ def test_a_pair_of_gears_has_the_play_its_sheet_states(m, a, b):
     assert all(width(str(v), 3.0) < 29 for v in said.values())          # the table's second column on the sheet
 
 
+def test_a_gears_cutting_file_has_true_arcs_for_the_bore(tmp_path):
+    """a polygon for a bore has flats the shop must ream out; the bulge arcs must lie on the circle itself and close on the key seat"""
+    ezdxf = pytest.importorskip("ezdxf")
+    import math
+    from ezdxf.math import bulge_to_arc
+    from phlasma.cad import buildable as B, deliver as DL, spur_gear as SG
+    for d, k in ((10.0, {"b": 3, "t2": 1.4}), (40.0, {"b": 12, "t2": 3.3})):
+        w = {"shaft_mm": d, "key": k}
+        path = DL.cut_file(str(tmp_path / f"{d:g}" / "profile.dxf"), [([(-60, -60), (60, -60), (60, 60), (-60, 60)], "CUT_OUTER"), (SG.bore_cut(w), "CUT_INNER")])
+        e = ezdxf.readfile(path).modelspace().query('LWPOLYLINE[layer=="CUT_INNER"]')[0]
+        v = list(e.get_points("xyb"))
+        arcs = [bulge_to_arc(v[i][:2], v[(i + 1) % len(v)][:2], v[i][2]) for i in range(len(v)) if v[i][2]]
+        assert len(v) <= 8 and len(arcs) == 4
+        for c, a0, a1, r in arcs:
+            assert r == pytest.approx(d / 2, abs=1e-6) and tuple(c) == pytest.approx((0, 0), abs=1e-6)
+        seat = k["b"]
+        below = d / 2 - math.sqrt(d * d / 4 - seat * seat / 4)
+        half = math.asin(seat / d)
+        want = math.pi * d * d / 4 + seat * (k["t2"] + below) - (d * d / 4) * (half - math.sin(half) * math.cos(half))
+        assert B.dxf_outline(path).interiors and 14400 - B.dxf_outline(path).area == pytest.approx(want, rel=2e-3)
+
+
 def test_folders_in_the_export_are_numbered_without_a_gap():
     from phlasma.app import handover as H
     assert list(H.folders(g for g in ["more", "buy", "send", "proof", "send"]).values()) == ["1 Send to a shop", "2 Buy", "3 Keep with it", "More formats"]
@@ -258,3 +280,49 @@ def test_plate_stock_has_room_to_cut_and_its_cutting_file_shows_the_holes(tmp_pa
     c = m.query('CIRCLE[layer=="DRILL"]')
     assert len(c) == 1 and c[0].dxf.radius == pytest.approx(2.5) and tuple(c[0].dxf.center)[:2] == pytest.approx((20, 10)) and len(m.query('LINE[layer=="CENTRE"]')) == 3
     assert len(m.query('*[layer=="CUT_OUTER"]')) == 1
+
+
+def test_the_reports_picture_stands_up_with_its_bought_parts_and_hides_what_is_behind():
+    """the clamp lay on its side without its knobs: everything the window shows solid is drawn, seen from the window's own side"""
+    bd = pytest.importorskip("build123d")
+    import numpy as np
+    from phlasma.app import handover as H
+    d, up = H.eye("clamp", (100, 150, 16))
+    assert up == (0, 1, 0) and d[0] < 0 < d[1] and d[2] > 0.5
+    box = bd.Box(20, 20, 20)
+    v, f = box.tessellate(0.1, 0.1)
+    mesh = (np.array([[p.X, p.Y, p.Z] for p in v]), np.array(f), None)
+    at = lambda x, y, z: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1]
+    strokes = lambda *parts: H.lines([{"id": str(i), "solid": s, "pose": p, **kw} for i, (s, p, kw) in enumerate(parts)], "clamp").count("M")
+    one = strokes((box, at(0, 0, 0), {}))
+    assert one == 9          # a cube from a corner: nine edges, three behind
+    assert strokes((box, at(0, 0, 0), {}), (mesh, at(0, 60, 0), {"shown": "context"})) == 18
+    assert strokes((box, at(0, 0, 0), {}), (mesh, at(0, 60, 0), {"context": True})) == 9
+    big = bd.Box(80, 80, 4)
+    assert strokes((big, at(0, 0, 40), {}), (box, at(0, 0, 0), {})) == 9          # the cube stands behind the plate
+
+
+def test_brackets_round_a_fraction_are_as_tall_as_it():
+    from phlasma.assure import typeset as T
+    h, s, *_ = T.formula("F * (T + a / 2)")
+    assert '<span class="brk"><b>(</b>' in h and s == "F (T + a / 2)"
+    assert "brk" not in T.formula("F * (T + a)")[0]
+
+
+def test_the_folder_is_named_after_the_part():
+    from phlasma.app import handover as H
+    mm = {"summary": "width 80 mm, depth 120 mm, hole diameter 6 mm", "version": 1}
+    assert H.zip_name({"title": "Angle bracket", "verb": "make"}, mm) == "Angle bracket, 120 x 80 mm.zip"
+    assert H.zip_name({"title": "Screw jack", "verb": "screw_jack"}, {"summary": "speed 5 mm/s, stroke 150 mm, load 5 N", "version": 3}) == "Screw jack, speed 5 mm-s, stroke 150 mm, version 3.zip"
+    assert H.zip_name({"verb": "spur_gear"}, {}) == "Spur gear.zip"
+
+
+def test_a_cutting_file_can_be_looked_at(tmp_path):
+    pytest.importorskip("ezdxf")
+    from phlasma.app import handover as H
+    from phlasma.cad import deliver as DL
+    path = DL.cut_file(str(tmp_path / "cut" / "p.dxf"), [([(0, 0), (100, 0), (100, 50), (0, 50)], "CUT_OUTER")])
+    svg = H.seen(path)
+    assert svg.startswith("<svg") and 'viewBox="0 0 112.000 62.000"' in svg
+    (tmp_path / "bad.dxf").write_text("nothing")
+    assert H.seen(str(tmp_path / "bad.dxf")) is None and H.seen(str(tmp_path / "x.step")) is None

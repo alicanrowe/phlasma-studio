@@ -34,6 +34,9 @@ def limits(size_mm, zone):
     if letter in _HOLE_EI:
         ei = _HOLE_EI[letter][c]
         lo, hi = ei, ei + it
+    elif letter == "P" and grade <= 7:          # a hole for a press fit: ES = -ei of shaft p, plus IT(n) - IT(n-1) above 3 mm (ISO 286-1, the special rule for K to ZC)
+        hi = -_SHAFT_EI["p"][c] + (it - _IT[grade - 1][c] if c and grade > 5 else 0)
+        lo = hi - it
     elif letter in _SHAFT_ES:
         es = _SHAFT_ES[letter][c]
         lo, hi = es - it, es
@@ -43,7 +46,7 @@ def limits(size_mm, zone):
         ei = _SHAFT_EI[letter][c]
         lo, hi = ei, ei + it
     else:
-        raise ValueError(f"fits: zone letter {letter!r} is not tabulated (H G F; h g f e k m n p)")
+        raise ValueError(f"fits: zone letter {letter!r} is not tabulated (H G F P; h g f e k m n p)")
     return size_mm + lo / 1000.0, size_mm + hi / 1000.0
 
 
@@ -83,3 +86,14 @@ def thread(d, pitch, cls="g"):
     es = _es_um(P, cls) / 1000.0
     return {"d": d, "P": P, "H": 0.866025 * P, "d2": d - 0.6495 * P, "D1": d - 1.0825 * P, "d3": d - 1.2269 * P, "A_t_mm2": math.pi / 4 * (d - 0.9382 * P) ** 2,
             "es_mm": es, "major_max_mm": d + es, "engagement_ring_per_mm_mm2": math.pi / 4 * (d * d - (d - 1.0825 * P) ** 2)}
+
+
+BORE = {"clearance": "H11", "H7": "H7", "press": "P7"}          # the class a hole gets for the fit asked for. MY CHOICE: H11 for one that slides with room (the hole of ISO 286's loose running fit H11/c11), P7 to press an h6 pin or a bearing into
+
+
+def bore(fit, drawn_mm):
+    """(class, smallest, largest hole in mm) for a bore drawn at this size, or None: no fit asked for, or a size past the tables"""
+    try:
+        return (BORE[fit], *limits(drawn_mm, BORE[fit]))
+    except (KeyError, ValueError):
+        return None

@@ -47,6 +47,7 @@ def work(root):
             from .words import length_unit
             garment_view.cloth(root, a["job"])
             job["_unit"] = length_unit(a["verb"], a.get("request"))          # the words on the pattern and the lists are in what the person measures in
+        os.environ["PHLASMA_DRAWING"] = runs.drawing(os.path.basename(root))          # cad/sheet.py SERIES: the number on its sheets
         fn = verbs(a["module"])[a["verb"]]
         if a["verb"] == "make":
             from . import make_view

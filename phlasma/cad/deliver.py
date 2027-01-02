@@ -191,13 +191,14 @@ def _write_step(shape, path, name):
 
 
 def cut_file(path, loops):
-    """closed outlines at full size, in mm, as one DXF. loops: [(points, layer)]; holes on CUT_INNER, so a machine can cut them first"""
+    """closed outlines at full size, in mm, as one DXF. loops: [(points, layer)]; holes on CUT_INNER, so a machine can cut them first.
+    A point of three numbers carries the bulge of the edge after it, for a true arc"""
     import ezdxf
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
     doc.layers.add("CUT_INNER", color=5), doc.layers.add("CUT_OUTER", color=1)
     for pts, layer in sorted(loops, key=lambda q: q[1]):
-        doc.modelspace().add_lwpolyline([tuple(map(float, p)) for p in pts], close=True, dxfattribs={"layer": layer})
+        doc.modelspace().add_lwpolyline([(*map(float, p), 0.0)[:3] for p in pts], format="xyb", close=True, dxfattribs={"layer": layer})
     os.makedirs(os.path.dirname(path), exist_ok=True)
     doc.saveas(path)
     return path
@@ -258,7 +259,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
     files = {f"{name}_step": step(solid, os.path.join(out, name + ".step"), title)}
     svg, dxf = (os.path.join(out, name + x) for x in (".svg", ".dxf"))
     shape, mat, qty = draw if draw is not None else solid, kw.get("material"), int(kw.get("quantity") or 1)
-    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}}
+    meta = {"part": title, "note": info, **{k: kw[k] for k in ("material", "thickness", "quantity") if kw.get(k) is not None}, "finish": "cut" if mat in MATERIALS or mat in DENSITY else None}
     got = None
     try:
         got = None if bought or not mat else stock(shape, mat, kw.get("thickness"))
@@ -272,6 +273,7 @@ def part(out, name, solid, title, driving=(), info=None, gdt=None, draw=None, lo
             with open(path, encoding="utf-8") as f:
                 made = json.load(f)
         made[name] = {"title": title, "material": mat, "quantity": qty, "kg": round(float(solid.volume) * 1e-9 * MATERIALS[mat]["rho"], 4) if mat in MATERIALS else None, "stock": got}
+        meta["place"] = list(made).index(name) + 1          # its place in the set, for the drawing number
         with open(path, "w", encoding="utf-8") as f:
             json.dump(made, f, indent=1)
     except Exception as e:  # noqa: BLE001 - a shopping row is not worth a part

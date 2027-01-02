@@ -9,6 +9,24 @@ const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 function kindOf(f) { const m = /^([A-Z0-9]{2,5}): (.*)$/s.exec(f.about || ''); const ext = m?.[1] || (/\.([a-z0-9]+)$/i.exec(f.path)?.[1] || '').toUpperCase().replace(/^STP$/, 'STEP'), name = f.label.replace(new RegExp(`^${ext} `), ''); return { ext, name: cap(name), use: cap(m ? m[2] : f.about || '') }; }
 const isBuy = (f) => /(^|\/)buy\.(json|csv)$/.test(f.path);
 
+/** one drawing or cutting file, as large as the window, with Save on it. list: [{f, src, url}], every one of this part that can be looked at */
+class Sheet {
+  constructor() {
+    const go = (n) => () => this.show(this.n + n), key = (e) => { const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (n && !this.big && this.list.length > 1) { e.preventDefault(); this.show(this.n + n); } };
+    this.h1 = h('h1', { id: 'sheet-t' }); this.sub = h('p', { class: 'f-say' }); this.save = h('a', { class: 'solid', text: 'Save' }); this.img = h('img', { alt: '', draggable: 'false' }); this.no = h('p', { class: 'sheet-no', hidden: true, text: 'This one can’t be shown here. Save it and open it in its own program.' });
+    this.turn = h('div', { class: 'sheet-turn' }, h('button', { type: 'button', class: 'line', onclick: go(-1), text: 'Previous' }), this.at = h('span', { role: 'status' }), h('button', { type: 'button', class: 'line', onclick: go(1), text: 'Next' }));
+    this.paper = h('button', { type: 'button', class: 'sheet-paper', onclick: (e) => this.zoom(!this.big, e) }, this.img);
+    this.d = h('dialog', { id: 'sheet', class: 'dlg sheet', 'aria-labelledby': 'sheet-t', onkeydown: key }, h('div', { class: 'dlg-head' }, h('div', {}, this.h1, this.sub), h('div', { class: 'sheet-acts' }, this.turn, this.save, h('form', { method: 'dialog' }, h('button', { class: 'quiet', text: 'Back to the files' })))), this.paper, this.no);
+    this.img.addEventListener('error', () => { this.paper.hidden = true; this.no.hidden = false; }); document.body.append(this.d);
+  }
+  zoom(on, e) { const b = this.paper, r = this.img.getBoundingClientRect(), u = e?.clientX ? (e.clientX - r.left) / r.width : 0.5, v = e?.clientY ? (e.clientY - r.top) / r.height : 0.5; this.big = on; b.classList.toggle('big', on); b.setAttribute('aria-label', on ? 'Show the whole sheet' : 'Look closer'); if (on) { b.scrollLeft = u * b.scrollWidth - b.clientWidth / 2; b.scrollTop = v * b.scrollHeight - b.clientHeight / 2; } }
+  show(n) {
+    const l = this.list, { f, src, url } = l[this.n = (n + l.length) % l.length], k = kindOf(f); this.h1.textContent = f.part && !['Proof', 'To buy'].includes(f.part) ? f.part : k.name; this.sub.textContent = `${k.ext} ${low(k.name)}, ${bytes(f.size)}. ${/pattern/i.test(k.name) && k.ext === 'PDF' ? 'The pieces as they lie in the file, before it is split over its sheets.' : k.use}`;
+    Object.assign(this.save, { href: url, download: f.save_as || f.name }); this.save.textContent = `Save the ${k.ext}`; this.paper.hidden = false; this.no.hidden = true; this.img.src = src; this.img.alt = `${this.h1.textContent}, ${k.name}`; this.turn.hidden = l.length < 2; this.at.textContent = `${this.n + 1} of ${l.length}`; this.zoom(false);
+  }
+  open(list, f) { this.list = list; this.show(list.findIndex((x) => x.f === f)); this.d.showModal(); this.save.focus(); }
+}
+
 export class Files {
   constructor() {
     this.body = h('div', { class: 'dlg-body', onscroll: () => this.edge() }); this.top = h('h1', { id: 'files-t', text: 'Files for this part' });
@@ -19,7 +37,10 @@ export class Files {
   edge() { this.body.classList.toggle('more', this.body.scrollHeight - this.body.clientHeight - this.body.scrollTop > 6); }
   open(view, saved = false) {
     const G = (k) => view.files.filter((f) => f.group === k), buy = G('buy').concat(view.files.filter((f) => isBuy(f) && f.group !== 'buy')), take = (k) => G(k).filter((f) => !isBuy(f)), bad = view.status === 'failed', cloth = view.module === 'garment';
-    const url = (f) => `${api.file(view.id, f.path)}?download`, link = (f, kids, c) => h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids);
+    const url = (f) => `${api.file(view.id, f.path)}?download`, have = new Set(view.files.map((f) => f.path)),
+      /** the picture of a file: a drawing's or a pattern's own SVG, or a cutting file drawn by the server */
+      src = (f) => { const twin = f.path.replace(/\.(pdf|dxf)$/, '.svg').replace('pattern-large.svg', 'pattern.svg'); return /\.svg$/.test(f.path) || (twin !== f.path && have.has(twin)) ? api.file(view.id, twin) : /\.dxf$/.test(f.path) ? `${api.file(view.id, f.path)}?sheet` : ''; }, look = (f) => { const list = view.files.filter((x) => x.group === f.group && src(x)).map((x) => ({ f: x, src: src(x), url: url(x) })); (this.sheet ||= new Sheet()).open(list, f); },
+      link = (f, kids, c) => (src(f) ? h('button', { type: 'button', class: c, onclick: () => look(f) }, kids) : h('a', { class: c, href: url(f), download: f.save_as || f.name }, kids));
     /** one file on a line of its own: what it is, then how big */
     const row = (f) => { const k = kindOf(f); return h('li', {}, link(f, [h('span', { class: 'f-ext', text: k.ext }), h('span', { class: 'f-name', text: k.name }), h('span', { class: 'f-use', text: [k.use, f.lacks].filter(Boolean).join(' ') }), h('span', { class: 'f-size', text: bytes(f.size) })])); };
     /** one part on a line, with its files side by side */
@@ -90,7 +111,7 @@ export class Wall {
     const same = new Map(); for (const x of all) { const k = this.title(x.top).toLowerCase(); same.set(k, [...(same.get(k) || []), x]); }
     this.ul.replaceChildren(...hit.map(({ l, top }) => this.card(l, top, same.get(this.title(top).toLowerCase()).length > 1)));
   }
-  title(top) { return regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', ')); }
+  title(top) { return cap(regroup(top.request && !(top.parent && top.summary && !/^an? /i.test(top.request)) ? top.request : [top.title, top.summary].filter(Boolean).join(', '))); }
   /** what sets this one apart: its last change, or when it was made if the same thing was asked for more than once */
   apart(l, top, twin) { const n = l.length, w = when(top.created), own = top.fixed ? cap(top.fixed) : ''; if (n === 1 && own) return own; return n > 1 ? `Version ${n}${versionFrom(l, top) ? `, ${versionFrom(l, top)}` : ''}: ${low(versionName(top))}` : twin ? `Asked for again ${w.day === 'Today' ? 'today' : w.day === 'Yesterday' ? 'yesterday' : `on ${w.day}`} at ${w.time}` : ''; }
   card(l, top, twin) {
@@ -98,7 +119,7 @@ export class Wall {
     const pic = h('span', { class: 'pic', data: { run: show?.id || '', saved: show?.thumb ? '1' : '' } }, show ? null : h('span', { class: 'no-pic', text: top.status === 'refused' ? 'Not built' : WORD[top.status] })); if (show && top.verb !== 'make') pic.style.setProperty('--ph', `url(/img/${top.verb}.webp)`); if (show) this.see.observe(pic);
     const li = h('li', {}, h('button', { type: 'button', class: 'card', onclick: () => this.onOpen(top.id) }, pic, h('span', { class: 'card-say', text: this.title(top) }), this.apart(l, top, twin) ? h('span', { class: 'card-apart', text: this.apart(l, top, twin) }) : null,
       h('span', { class: `card-state ${top.status}` }, mark(SHAPE[top.status] || 'dash'), WORD[top.status] || top.status, h('span', { text: `${w.day === 'Today' || w.day === 'Yesterday' ? `${w.day}, ${w.time}` : w.day}${top.origin === 'agent' ? ', by an AI agent' : ''}` }))));
-    if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: `All ${count(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `${l.indexOf(r) + 1}` }), ` ${versionName(r)}${versionFrom(l, r) ? `, ${versionFrom(l, r)}` : ''}`)))))); li.append(d); }
+    if (l.length > 1) { const d = h('details', { open: this.opened.has(l[0].id), ontoggle: () => (d.open ? this.opened.add(l[0].id) : this.opened.delete(l[0].id)) }, h('summary', { text: l.length === 2 ? 'Both versions' : `All ${count(l.length)} versions` }), h('ol', {}, [...l].reverse().map((r) => h('li', {}, h('button', { type: 'button', onclick: () => this.onOpen(r.id) }, mark(SHAPE[r.status] || 'dash'), h('span', {}, h('b', { text: `${l.indexOf(r) + 1}` }), ` ${versionName(r)}${versionFrom(l, r) ? `, ${versionFrom(l, r)}` : ''}`)))))); li.append(d); }
     return li;
   }
 }

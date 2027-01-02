@@ -122,9 +122,9 @@ def holes(shape, min_d=0.5):
 def sheet(shape, title, out_svg, out_dxf=None, size=None, info=None, bom=None, fast=False, gdt=None, driving=None, meta=None, main=None, data=None, out_pdf=None, tapped=None, threads=None, rings=None, picture=None):
     """One sheet for one shape (A4 when it fits there at full size, else A3; `size` says which): out_svg, the same page as a PDF beside it, and out_dxf when asked. -> {size_mm, scale, holes, views, sizes, driving, clear, pdf, gdt?}
 
-    gdt: {"datums": {"A": "-z", ...}, "holes": [{d_min, d_max, size_tol, modifier, position, datums, tapped: "M6"}], "faces": [{face, flatness} | {face, parallelism, datum}]}
+    gdt: {"datums": {"A": "-z", ...}, "holes": [{d_min, d_max, size_tol, class: "H7", modifier, position, datums, tapped: "M6"}], "faces": [{face, flatness} | {face, parallelism, datum}]}
     driving: the generator's own sizes, drawn first: [{label, value, from, to, side?, text?, dia?}], points in the part's frame; side is left, right, top or bottom
-    meta: {part, material, thickness, quantity, date, note} in plain words for the title block; main: "x", "y" or "z" to force the axis the main view looks along
+    meta: {part, material, thickness, quantity, date, note, number, revision, place, finish: "cut" for the surface symbol with its Ra} in plain words for the title block; main: "x", "y" or "z" to force the axis the main view looks along
     tapped: {drawn diameter: "M3"}, for holes that get a thread; a thread is never guessed from a diameter
     threads: {outside diameter: "M6"}, for a shaft that is threaded; rings: [(diameter, "c" or "d")] circles a gear's sheet shows, its pitch and root; picture: the shape for the small picture, when the views show a simpler one
     data: [(name, value)] rows for a small table, such as a gear's tooth data. `clear` is False when something had no free place at any scale."""

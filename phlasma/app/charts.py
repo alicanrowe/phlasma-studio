@@ -18,9 +18,9 @@ def _r(v):
     return None if v is None else float(f"{v:.5g}")
 
 
-PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
+PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "heat": "Motor heat", "heat-x": "X motor heat", "heat-y": "Y motor heat", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
-DRAWN = 2             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
+DRAWN = 3             # goes up when what a chart shows changes, so that runs saved before are drawn again (words.dress)
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
 
@@ -170,10 +170,31 @@ def _motor(id_, title, name, xs, have, need, here, label, what, margin, amps):
                  f"At that speed it gives {here[1]:.3g} N m. {what[:1].upper() + what[1:]} takes {need / margin:.2g} N m, or {need:.2g} N m with the {margin:g}× margin. From the maker's chart, at {amps:.3g} A.")
 
 
+def _heat(id_, title, r, row, spare_):
+    """how hot a motor gets against the current through it, by the formula its check uses (cad/lifecycle.py), with the room as warm as the record has it"""
+    from ..cad.lifecycle import thermal_check
+    amps, room = r["run_current_a"], float(re.search(r" K on ([\d.]+) C", row["what"])[1])
+
+    def at(i):
+        return thermal_check({"name": "", "kind": "motor_winding", "motor": r["motor"], "current_a": i, "ambient_c": room})["value"] if i else room
+    _same(at(amps), row["value"], 1e-6)
+    xs = _xs(0, 1.1 * amps * max(1.0, math.sqrt(max(0.0, row["limit"] - room) / (row["value"] - room))))
+    return chart(id_, title, ("Current through the motor", "A", xs), [("Inside the motor", [at(i) for i in xs])], ("Temperature", "\u00b0C"), ("Most its insulation is made for", row["limit"], "below"), (amps, row["value"], f"At its {amps:.3g} A, {row['value']:.0f} \u00b0C"),
+                 f"Held on without a break, in still air at {room:g} \u00b0C. Turning force is not what limits it: there is {spare_:.0f}\u00d7 what's needed.")
+
+
 def stage(job, out, s):
     from ..cad import vendor as V
-    res = []
-    for r in _read(os.path.join(out, "verify", "work", "drives.json"), []):
+    res, drives = [], _read(os.path.join(out, "verify", "work", "drives.json"), [])
+    hot = {r["name"][:1]: r for r in _read(os.path.join(out, "verify", "work", "thermal.json"), []) if "motor winding" in r["name"]}
+    close = [(r, hot[r["name"][:1]]) for r in drives if r["name"][:1] in hot and hot[r["name"][:1]]["limit"] / hot[r["name"][:1]]["value"] < r["margin"] / r["required_margin"]]          # heat is nearer its limit than torque: that is the one to draw
+    if len(close) == 2 and len({(r["motor"], r["run_current_a"], h["value"]) for r, h in close}) == 1:
+        return [_heat("heat", "How hot the motors get", *close[0], min(r["margin"] / r["required_margin"] for r, _ in close))]          # two alike motors at the same current: one chart
+    for r in drives:
+        if any(r is q for q, _ in close):
+            n = r["name"][:1]
+            res.append(_heat(f"heat-{n.lower()}", f"How hot the {n.upper()} motor gets", r, hot[n], r["margin"] / r["required_margin"]))
+            continue
         pts = V.PULLOUT[r["motor"]]["points_rpm_ncm"]
         xs, top, need = [p[0] for p in pts], r["motor_rpm_max"], max(r["required_nm_max"].values())
         if top not in xs and top < xs[-1]:
@@ -197,7 +218,7 @@ def jack_best(job):
             g = J.geometry(d, P)
             T = FR.power_screw_torque(F, P, g["d2"], mu_hi)
             vm = math.hypot(4 * F / (math.pi * g["d3"] ** 2), math.sqrt(3) * 16000 * T / (math.pi * g["d3"] ** 3))
-            if m["sy"] / vm < nf or math.pi ** 2 * m["E"] * 1000 * math.pi * g["d3"] ** 4 / 64 / (K * float(job["stroke_mm"])) ** 2 / F < nf or math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P:
+            if m["sy"] / vm < nf or math.pi ** 2 * m["E"] * 1000 * math.pi * g["d3"] ** 4 / 64 / (K * float(job["stroke_mm"])) ** 2 / F < nf or math.pi * mu_lo / math.cos(math.radians(15)) * g["d2"] < P or J.thrust(d, F, v / P * 60) is None:
                 continue
             for name, mt in V.PULLOUT.items():
                 if not mt.get("output_is_gearbox"):
@@ -332,7 +353,7 @@ def pressure_vessel(job, out, s):
     nf = float(job.get("yield_factor", 2.0))
     lo = max(1, int(t / 2))
     xs = [lo + i for i in range(int(2 * t) + 2 - lo)]
-    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}× margin"),
+    return [_through_zero("pressure", "Stress as the pressure rises", "Pressure", "MPa", p, [*([("Wall beside the flange", s["wall_bend_mpa"])] if s.get("wall_bend_mpa") else []), ("Cap", s["cap_stress_mpa"]), ("Tube", s["stresses_mpa"]["von_mises"])], allow, f"Most allowed, with the {nf:g}× margin"),
             chart("cap", "Stress in the cap against its thickness", ("Cap thickness", "mm", xs), [("Cap", [s["cap_stress_mpa"] * (t / x) ** 2 for x in xs])], ("Stress", "MPa"), (f"Most allowed, with the {nf:g}× margin", allow, "below"), (t, s["cap_stress_mpa"], f"This cap: {t:g} mm, {s['cap_stress_mpa']:.0f} MPa"))]
 
 

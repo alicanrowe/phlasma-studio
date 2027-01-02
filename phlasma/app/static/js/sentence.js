@@ -9,6 +9,12 @@ const snap = (v, st) => Number((Math.round(v / st) * st).toPrecision(12));
 /** a quantity as it stands in the sentence */
 const said = (i, v) => (typeof v === 'number' && scaleOf(i) === 25.4 ? inches(shown(i, v)) : exact(shown(i, v)));
 let uid = 0;
+/** a choice the person named only in part, as [text, asked for] pieces: "oak" of white oak, "leather" but not its 0.8 mm. null when it is all one or the other */
+const inPart = (i, text) => {
+  if (i.type !== 'choice') return null;
+  const word = i.source === 'stated' ? /^[^,]+(?=, [\d.]+ mm)/.exec(text)?.[0] : i.source === 'assumed' ? /you said [“"]([^”"]+)[”"]/.exec(i.why || '')?.[1] : null, at = word ? text.toLowerCase().indexOf(word.toLowerCase()) : -1;
+  return at < 0 || word.length === text.length ? null : [[text.slice(0, at), false], [text.slice(at, at + word.length), true], [text.slice(at + word.length), false]].filter(([t]) => t);
+};
 /** "four" typed for a count */
 const fromWords = (t) => { const n = inWords.indexOf(String(t).trim().toLowerCase()); return n > 0 ? String(n) : t; };
 
@@ -45,7 +51,7 @@ export class Sentence {
     if (sig !== this.sig) { this.sig = sig; this.close(); this.build(); }
     for (const [k, b] of this.boxes) this.paint(k, b);
     for (const el of this.el.querySelectorAll('.feel')) el.textContent = feel(el.dataset.feel, this.drafts[el.dataset.feel] ?? this.by.get(el.dataset.feel)?.value, this.by.get(el.dataset.feel)?.show_unit);
-    const assumed = model.inputs.some((i) => ['assumed', 'default'].includes(i.source) && !(i.key in this.drafts)), held = model.held || [];
+    const assumed = model.inputs.some((i) => (['assumed', 'default'].includes(i.source) || i.type === 'choice' && inPart(i, choiceLabel(i, i.value))) && !(i.key in this.drafts)), held = model.held || [];
     const join = (n) => (n === 0 ? '' : n === held.length - 1 ? ' and ' : ', ');
     this.note.replaceChildren(
       ...(held.length ? [h('span', { class: 'held' }, 'You fixed ', ...held.flatMap((x, n) => [join(n), `the ${x.label.toLowerCase()} at `, h('button', { type: 'button', class: `link held-v${model.blameHeld?.includes(x.key) ? ' blame' : ''}`, onclick: (e) => this.onHeld?.(x, e.currentTarget), 'aria-label': `Change the fixed ${x.label.toLowerCase()}`, text: sized(x) }), ' (', h('button', { type: 'button', class: 'link', onclick: () => this.onRelease(x.key), 'aria-label': `Unfix the ${x.label.toLowerCase()}`, text: 'unfix' }), ')']), '.')] : []),
@@ -80,7 +86,7 @@ export class Sentence {
     b.input.addEventListener('focus', show); b.input.addEventListener('click', show);
     b.input.addEventListener('blur', (e) => { this.maybeClose(e); setTimeout(() => this.boxes.get(i.key) === b && this.paint(i.key, b), 0); });
     b.input.addEventListener('focus', () => this.paint(i.key, b));
-    b.fit = h('span', { class: 'fit' }, b.input);
+    b.part = h('span', { class: 'in-part', 'aria-hidden': 'true' }); b.fit = h('span', { class: 'fit' }, b.input, i.type === 'choice' ? b.part : null);
     b.unit = h('span', { class: 'unit', text: unitText(i) });
     b.el = h('label', { class: `q ${i.type}`, data: { key: i.key }, for: b.input.id }, label, b.old, b.fit, unitText(i) ? ' ' : '', b.unit); b.el.dataset.hint = means(i, i.value);
     b.el.addEventListener('click', (e) => { if (performance.now() - (this.dragged || 0) < 80) { e.preventDefault(); return; } if (i.type !== 'choice' && e.target !== b.input && !b.typing) setTimeout(() => document.activeElement === b.input && b.input.select(), 0); }); // letting go of a drag isn't a click
@@ -97,7 +103,8 @@ export class Sentence {
     if (!editing) { b.input.value = i.type === 'choice' ? v ?? '' : text; b.fit.dataset.v = text || '?'; }
     if (i.type !== 'choice') { b.input.setAttribute('aria-valuenow', v ?? ''); b.input.setAttribute('aria-valuetext', `${text} ${unitText(i)}`); b.input.setAttribute('aria-valuemin', shown(i, i.min)); b.input.setAttribute('aria-valuemax', shown(i, i.max)); }
     const soft = d === undefined && ['assumed', 'default'].includes(i.source);
-    b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft); b.el.classList.toggle('draft', d !== undefined);
+    b.el.classList.toggle('blank', v == null && i.type !== 'choice'); b.el.classList.toggle('soft', soft);
+    const some = d === undefined && inPart(i, text); b.el.classList.toggle('partly', !!some); b.part.replaceChildren(...(some || []).map(([t, own]) => h('span', { class: own ? 'own' : null, text: t }))); b.el.classList.toggle('draft', d !== undefined);
     b.el.classList.toggle('lit', !!this.model.lit?.has(k)); b.el.classList.toggle('blame', !!this.model.blame && !!this.model.lit?.has(k));
     const show = was !== undefined && was !== v;
     b.old.hidden = !show; b.old.textContent = show ? (i.type === 'choice' ? choiceLabel(i, was) : before(i, was)) : '';
