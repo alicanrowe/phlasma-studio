@@ -320,7 +320,7 @@ export function stressSurface(mat, top, limit, pale = false) {
       { vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
         float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield), t = vS / uSpan, lum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        ${pale ? 'gl_FragColor.rgb = mix(vec3(lum), gl_FragColor.rgb, 0.62) * 0.66; lum *= 0.9; // wood is nearly the colour of the scale: quieter here, so that gold means stress' : ''}
+        ${pale ? 'gl_FragColor.rgb = mix(vec3(lum), gl_FragColor.rgb, 0.90) * 0.86; // its own colour, a shade deeper, so that gold still means stress' : ''}
         vec3 paint = mix(ramp(max(t, 0.34)), lin(${glsl(PAST)}), hot); float much = max(hot, smoothstep(0.10, 0.52, t)) * 0.93, shade = clamp(0.24 + 1.05 * lum / (0.16 + lum), 0.0, 1.12);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, paint * shade, much); }`);
   });

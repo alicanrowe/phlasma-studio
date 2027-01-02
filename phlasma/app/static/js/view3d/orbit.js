@@ -85,5 +85,5 @@ export class Orbit {
     };
     requestAnimationFrame(step);
   }
-  reset() { if (this.home) this.set(this.home, true); }
+  reset() { if (this.home) { this.set(this.home, true); this.fresh = true; } } // the marks are placed again once it stands
 }
