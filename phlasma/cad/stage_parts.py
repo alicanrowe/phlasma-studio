@@ -106,14 +106,14 @@ def _blocks(g, reach):
     return [(sx * reach + i * C / 2, sy * g["side"] + k * B / 2) for sx in (-1, 1) for sy in (-1, 1) for i in (-1, 1) for k in (-1, 1)]
 
 
-def layout(tx, ty, motors, rails, bt):
-    """{"x": axis, "y": axis, "plates": {...}}. The middle plate is 140 mm deep, or as much deeper as its guide blocks need to clear the X motor's bracket under it."""
+def layout(tx, ty, motors, rails, bt, yt=YT, xt=XT):
+    """{"x": axis, "y": axis, "plates": {...}}. `yt`, `xt`: how thick the middle and the top plate are. The middle plate is 140 mm deep, or as much deeper as its guide blocks need to clear the X motor's bracket under it."""
     yw = tx + XW + 20
-    x = _axis("x", yw, XW, XW, YT, XT, motors["x"], rails["x"])
+    x = _axis("x", yw, XW, XW, yt, xt, motors["x"], rails["x"])
     x["blocks"] = _blocks(x, x["reach"])
     for yd in range(140, 300, 10):
         bd = ty + yd + 20
-        y = _axis("y", bd, yw, float(yd), bt, YT, motors["y"], rails["y"])
+        y = _axis("y", bd, yw, float(yd), bt, yt, motors["y"], rails["y"])
         half = GUIDES[y["size"]][2] / 2
         keep = BRACKET[x["frame"]]["wide"] / 2 + 1.0
         others = [*x["rail"], *[(u, s * PILLOW["holes"] / 2) for u in (x["near"], x["far"]) for s in (-1, 1)], *x["foot"]]
@@ -125,7 +125,7 @@ def layout(tx, ty, motors, rails, bt):
     else:
         raise BadJob("stage: the Y guide blocks and the X motor's bracket don't fit under the middle plate")
     y["blocks"] = _blocks(y, y["reach"])
-    return {"x": x, "y": y, "plates": {"bw": yw + 40, "bd": bd, "bt": bt, "yw": yw, "yd": float(yd), "yt": YT, "xw": XW, "xd": XW, "xt": XT}}
+    return {"x": x, "y": y, "plates": {"bw": yw + 40, "bd": bd, "bt": bt, "yw": yw, "yd": float(yd), "yt": yt, "xw": XW, "xd": XW, "xt": xt}}
 
 
 # ---- the plates' holes
@@ -523,6 +523,8 @@ def todo(lay):
         out.append(f"In the base, the rails' and screw supports' threads stop inside the plate. Drill {' and '.join(deep)}, and use a form C tap, the kind for blind holes.")
     if p["bt"] > SEAT:
         out.append(f"Mill the seat for the Y motor bracket in the underside of the base, {p['bt'] - SEAT:g} mm deep.")
+    if p["yt"] > SEAT:
+        out.append(f"Mill the seat for the X motor bracket in the underside of the middle plate, {p['yt'] - SEAT:g} mm deep.")
     return [*out, "Screw each motor to its bracket first, then the bracket to the plate from below.", "Fix the Y spacers and blocks to the middle plate before its X rails: the rails cover some of the screws.",
             f"Slide the motor brackets until the screw turns freely, then tighten. The screws sit {y['axis']:g} mm above the base and {x['axis']:g} mm above the middle plate.", "Set each pair of rails parallel before you tighten them fully.",
             "Clamp one collar on each side of the far screw support, with no end play."]
