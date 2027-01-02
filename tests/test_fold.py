@@ -44,7 +44,8 @@ def test_one_bend_lands_where_trigonometry_puts_it(tmp_path, where, before, way,
 def test_outline_arc_and_holes_inside_the_bend(tmp_path):
     """a half-round R2 notch on the bend line's end and a dia 1 hole in the middle of the bend: both stretch with it, by the middle radius over the neutral one"""
     notch = [[0, 0], [100, 0], [100, 40], [62, 40, {"c": [60, 40], "ccw": False}], [58, 40], [0, 40]]
-    r = run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}])
+    assert run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}])["failed_checks"] == ["openings_clear_of_bends"]           # a hole in a bend has to be asked for by name
+    r = run(tmp_path, outline=notch, holes=[{"d": 1, "at": [60, 20]}], allow_near_bend=["hole 1"])
     assert r["status"] == "ok", r.get("failed_checks") or r.get("error")
     w = (3 + K * 2) * math.pi / 2
     want = 2 * (40 * (100 - w) + (40 * w - math.pi * 2 - math.pi / 4) * (math.pi / 2 * 4) / w)
@@ -72,3 +73,11 @@ def test_a_part_folded_into_itself_is_not_ok(tmp_path):
     """90 degree bends 20 apart with a long last leg, all the same way, come back through the first leg"""
     r = run(tmp_path, outline=[[0, 0], [160, 0], [160, 40], [0, 40]], bends=[bend(x, r=2) for x in (40, 60, 80, 100)])
     assert r["status"] == "check_failed" and r["failed_checks"], r
+
+
+def test_a_lug_standing_in_a_notch_unfolds(tmp_path):
+    """most of the plate lies beyond the bend line, on the lug's own side: unfold once laid such a lug back over the plate and called a good part unmakeable"""
+    from phlasma.cad.fold import verb
+    out = [[0, 0], [100, 0], [100, 100], [62, 100], [62, 18], [60, 18], [60, 70], [40, 70], [40, 18], [38, 18], [38, 100], [0, 100]]
+    r = verb({"name": "lug", "t": 2, "k": 0.4, "outline": out, "fixed": [10, 50], "bends": [{"id": "b", "line": [[40, 22], [60, 22]], "angle": 90, "r": 2, "dir": "up"}]}, str(tmp_path), lambda *a, **k: None)
+    assert all(c["pass"] for c in r["checks"].values()), r["checks"]

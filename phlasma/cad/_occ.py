@@ -35,6 +35,11 @@ def write_stl(solid, stl):
         if not w.Write(solid.wrapped, str(stl)):
             raise RuntimeError("the STL file could not be written")
         m = trimesh.load_mesh(stl)
+        f = m.faces
+        flat = (f[:, 0] == f[:, 1]) | (f[:, 1] == f[:, 2]) | (f[:, 2] == f[:, 0])          # where a face runs to a point (the corner ball of three fillets, a dome) OpenCascade writes a
+        if flat.any():                                                                       # triangle with the same corner twice: no area, but it counts as two more uses of its one real edge
+            m.update_faces(~flat)          # taking it out changes that count by two, so a mesh with a hole stays one with a hole
+            m.export(stl, file_type="stl")
         if m.is_watertight:
             break
     return m

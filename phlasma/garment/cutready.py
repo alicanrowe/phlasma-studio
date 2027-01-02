@@ -13,7 +13,8 @@ Options (job["cut"], all optional):
   hardware      [piece glob], bought parts (zips): listed, not cut
   zips          {"window_mm", "tape_mm", "bag_depth_mm", "in": {zip: piece to cut}, "bag": {zip: {"depth", "to": [x, y]}}} over cut_openings.ZIPS; false = no windows
   welts         {"pieces": [glob], "slot_mm", "bag_depth_mm", "bag": {welt: {"depth", "to"}}} over cut_openings.WELTS: strips that become pockets; left out = none
-  stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, E]], "sewn": [[glob, E]]}; E = the edges not, or the only ones, sewn down: [names], "top", "bottom" or a direction [x, y]
+  stitch        {"pitch_mm", "hole_mm", "edge_mm", "open": [[applied piece glob, E]], "sewn": [[glob, E]]}; E = the edges not, or the only ones, sewn down: [names], "top", "bottom" or a direction [x, y];
+                "caught": [[applied piece glob, seam kind]] = its edges along a seam of that kind are sewn into that seam, the rest stays loose
   turn_of_cloth false = leave the turned layers as large as the ones below
   lining        {"pleat": {piece: [edge, edge]}, "pleat_mm", "raise_mm", "hem_ease_mm"} or true; left out = no lining. The pleat runs from the end of one edge to the end of the other
   move_seam     [{"from": [pieces], "edge": name, "max_mm": {next edge: mm, other next edge: mm}, "why": text}]: a seam that may be moved into `from`, by no
@@ -193,7 +194,7 @@ def facings(g, types, opts, fits):
             q = copy.deepcopy(p)
             q.name, q.spec = n + "_under", {"kind": "facing", "of": n, "what": "second layer"}
             if p.spec["kind"] == "trim":                     # two raw layers sewn together at the edge: nothing to turn
-                q.spec["finish"] = {e: "raw" for e in q.edges}
+                q.spec["finish"] = {e: p.spec.get("finish", {}).get(e, "raw") for e in q.edges}
             new.append(q)
             continue
         enc, hem = [e for e, t in types[n].items() if t == "enclosed"], [e for e, t in types[n].items() if t == "faced hem"]
@@ -571,6 +572,14 @@ def cut_pieces(job, out=None, log=print, thick=None, **over):
     zparts = {n: g.parts[n] for n in (h["name"] for h in hardware) if fnmatch.fnmatch(n, "zip*")}
     for h in hardware:
         del g.parts[h["name"]]
+    charts = {}
+    for n, p in g.parts.items():
+        kind = next((k for a, k in opts.get("stitch", {}).get("caught", []) if fnmatch.fnmatch(n, a)), None)
+        E = extras.caught_edges(g, job, n, kind, charts) if kind and p.spec["kind"] == "trim" else []
+        if E:
+            p.spec["caught"] = {"edges": E, "seam": kind}
+            p.spec["finish"] = {**p.spec.get("finish", {}), **{e: seam_type(kind) for e in E}}
+    types = grow(g)
     shell = types
     made = facings(g, types, opts, fits)
     types, lined = grow(g), None
@@ -687,10 +696,11 @@ def checks(r):
             tear += [f"{p['name']}: a hole {d:.2f} mm from the cut edge"] if d < min(need, o["edge_mm"]) - .05 else []
     empty = [f"{s.get('a', s.get('applied'))}: {s['holes']} of {s['holes'] + s['skipped']} holes" for s in r["stitches"] if s["holes"] < .8 * (s["holes"] + s["skipped"]) - 1]
     thin = [f"{t['piece']}: {t['measured_mm']} mm of {t['asked_mm']}" for t in r["turn_of_cloth"] if t["measured_mm"] is None or abs(t["measured_mm"] - t["asked_mm"]) > .6]
+    loose = [f"{s['applied']}: {s['holes_below'] + s['caught']} holes hold it" for s in r["stitches"] if s.get("caught") is not None and "holes_below" in s and s["holes_below"] + s["caught"] < 4]
     lost = {s["applied"]: s["no_room_below"] for s in r["stitches"] if s.get("no_room_below")}
     tight = [f"{z['name']}: {lost[z['name']]} of its holes have no room in {z['on']}" for z in r["openings"] if z["kind"] == "welt" and lost.get(z["name"], 0) > 2]
     gaps = [f"{e}: {mm} mm open" for e, mm in (r["lining"] or {}).get("vent_gaps", []) if mm > 12]
-    return {"pocket_openings": C([f"{z['name']}: {z['problem']}" for z in r["openings"] if z.get("problem")] + tight, cut=sum(bool(z["on"]) for z in r["openings"])), "lining_closes_the_vent": C(gaps), "holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
+    return {"pocket_openings": C([f"{z['name']}: {z['problem']}" for z in r["openings"] if z.get("problem")] + tight, cut=sum(bool(z["on"]) for z in r["openings"])), "lining_closes_the_vent": C(gaps), "sewn_on_pieces_are_held": C(loose), "holes_clear_of_edges": C(tear, holes=sum(len(p["holes"]) for p in r["pieces"])), "seams_have_their_holes": C(empty), "outer_layers_larger": C(thin), "no_mirrored_pieces": C(wrong_hand(g)), "seam_lengths": C(off, seams=len(r["seams"])), "same_allowance_on_both_sides": C(uneven), "notches_on_every_seam": C(miss, notches=sum(m["n"] for s in r["seams"] for m in s["marks"]),
             without=[f"{s['no']}: {s['none']}" for s in r["seams"] if s.get("none")]), "fits_the_bed": C(long_), "turned_edges_are_straight": C(bent),
             "every_piece_numbered": C([p["name"] for p in r["pieces"] if not p["number_scored"] and p.get("material") != "lining" and max(a for _, a in p["allowance"].values()) > 0])}
 
@@ -828,9 +838,14 @@ def read_back(out, r, tol=.05):
     return {"pass": not bad, "problems": bad, "notch_pairs_measured": n, "holes_measured": int(sum(len(x) for x in mine.values()))}
 
 
+def _flipped(n):
+    return not n.endswith("_bag_back")                       # every other made piece is mirrored
+
+
 def _marks(r):
     """Every notch and hole by seam, in the coordinates of the DXF, for a check by someone else: pair k on side a is sewn to pair k on side b"""
     g, off = r["garment"], {p["name"]: (np.asarray(p["sheet_offset"]), p["material"]) for p in r["pieces"]}
+    box = {p["name"]: p["outline"] for p in r["pieces"]}
     held, out = {t["seam"]: t["at"] for t in r["stitches"] if "seam" in t}, []
     for i, (s, q) in enumerate(zip(g.seams, r["seams"]), 1):
         side = {}
@@ -840,12 +855,16 @@ def _marks(r):
                            holes=[(np.asarray(h[k == "b"]) + o).round(3).tolist() for h in held.get(i, [])])
         out.append(dict(seam=i, kind=s.kind, **side))
     return {"note": r["note"] + " Notch positions are on the sewing line; each V is cut in the outline square to it.", "seams": out,
-            **{key: [dict(name=z["name"], piece=z["on"], outline=(z["window"] + off[z["on"]][0]).round(3).tolist(), holes=(np.array(z["holes"]).reshape(-1, 2) + off[z["on"]][0]).round(3).tolist()) for z in r["openings"] if z["on"] and z["kind"] == kind] for key, kind in (("zip_windows", "zip"), ("welt_slots", "welt"))}}
+            **{key: [dict(name=z["name"], piece=z["on"], outline=(z["window"] + off[z["on"]][0]).round(3).tolist(), holes=(np.array(z["holes"]).reshape(-1, 2) + off[z["on"]][0]).round(3).tolist()) for z in r["openings"] if z["on"] and z["kind"] == kind] for key, kind in (("zip_windows", "zip"), ("welt_slots", "welt"))},
+            "applied": [dict(piece=t["applied"], holes=[dict(at=(np.asarray(x) + off[t["applied"]][0]).round(3).tolist(), edge=e, below=b, at_below=(np.asarray(y) + off[b][0]).round(3).tolist() if b else None, state=w)
+                                                        for x, e, b, y, w in t["pairs"]]) for t in r["stitches"] if "pairs" in t],
+            "placement_rule": "point on the piece `on` = (x * sx, y) + move, for a point x, y of this piece, all in DXF coordinates; layers made larger for turn of cloth don't lie flat on it",
+            "placement": {n: dict(file="lining_pieces.dxf" if off[n][1] == "lining" else "cut_pieces.dxf", cut_line_box=(np.vstack([box[n].min(0), box[n].max(0)]) + off[n][0]).round(3).tolist(), on=p.spec["of"], sx=s, move=(off[p.spec["of"]][0] - off[n][0] * [s, 1]).round(3).tolist()) for n, p in g.parts.items() if p.spec.get("of") in off for s in [-1 if _flipped(n) else 1]}}
 
 
 def _report(r, out):
     clean = {"note": r["note"], "checks": r["checks"], "too_long": r["too_long"], "pieces": [{k: v for k, v in p.items() if k not in ("outline", "sew", "score", "sheet_offset", "holes", "placed", "windows")} for p in r["pieces"]], "seams": r["seams"],
-             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "openings": [{k: v for k, v in z.items() if k not in ("window", "ring", "tape", "holes")} for z in r["openings"]], "stitches": [{k: v for k, v in t.items() if k != "at"} for t in r["stitches"]]}
+             **{k: r[k] for k in ("hardware", "lining", "turn_of_cloth")}, "openings": [{k: v for k, v in z.items() if k not in ("window", "ring", "tape", "holes")} for z in r["openings"]], "stitches": [{k: v for k, v in t.items() if k not in ("at", "pairs")} for t in r["stitches"]]}
     with open(os.path.join(out, "cut_pieces.json"), "w") as f:
         json.dump(clean, f, indent=1, default=float)
     with open(os.path.join(out, "marks.json"), "w") as f:

@@ -5,7 +5,7 @@ A hole `select` is {"d_mm", "at": [x, y, z] (a point anywhere on its axis), "axi
   {"op": "resize_hole", "select", "d_mm"}                          open up or close down; its mouth and floor must be flat
   {"op": "move_hole", "select", "by": [dx, dy, dz]}                same hole, axis moved
   {"op": "remove_hole", "select"}                                  filled, with its chamfer and drill point
-  {"op": "add_hole", "at": mouth, "axis": "-z" (into the part), "d_mm", "depth_mm" | "through": true}
+  {"op": "add_hole", "at": mouth, "axis": "-z" (into the part), "d_mm", "depth_mm" | "through": true}   a counterbore may sit over an existing hole
   {"op": "add" | "cut", "tree": {...}}                             a brep.py tree (box, cylinder, cone, extrude, revolve ...) fused on or cut away
   {"op": "move_face", "select": {"normal", "offset_mm", "at"}, "by_mm"}   a flat face moved along its normal (+ adds, - removes); every face it matches must be wanted: "count".
       Only that face moves. Where a neighbour does not run straight on (a fillet, chamfer or drafted wall) a step is left, and the check fails unless "allow_step": true says it is wanted
@@ -220,7 +220,10 @@ def apply(shape, op, tag):
         if ("depth_mm" in op) == bool(op.get("through")) or not d > 0:
             raise BadJob(f"{tag}: give a positive d_mm and either depth_mm or through: true")
         inside = PC.Inside(shape)
-        if inside(at - ax * 0.01) or not inside(at + ax * 0.01):
+        u, w = PC._ring(ax)
+        rim = [at + 0.485 * d * (np.cos(a) * u + np.sin(a) * w) for a in np.arange(12) * np.pi / 6]
+        over = all(inside(p + ax * 0.01) and not inside(p - ax * 0.01) for p in rim)            # a counterbore over a hole that is there: nothing on the axis, metal all round the rim
+        if inside(at - ax * 0.01) or not (inside(at + ax * 0.01) or over):
             raise BadJob(f"{tag}: {op['at']} is not on the surface with material ahead of it along the axis (at is the mouth, axis points into the part)")
         lo, hi = _box(shape)
         depth = float(op["depth_mm"]) if "depth_mm" in op else float(np.linalg.norm(hi - lo))

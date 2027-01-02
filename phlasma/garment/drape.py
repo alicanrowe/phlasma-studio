@@ -408,6 +408,7 @@ def _dressed(job, o, G, X, tris, pid, bVp, bF, n_body, dev, out, log):
 
 def drape(job, out, log, **opts):
     """Sew and drape a 2D pattern job on the mannequin; outputs garment.obj, stills and seam/penetration/stretch checks."""
+    job = pattern.with_starts(job)
     o = {**DEFAULTS, **(job.get("sim") or {}), **opts}
     import warp as wp
     wp.init()

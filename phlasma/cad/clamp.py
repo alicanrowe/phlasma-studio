@@ -329,7 +329,7 @@ def clamp(job, out, log, **opts):
     for k in ("opening_mm", "throat_mm", "force_n", "hand_torque_nm"):
         if k not in req:
             raise BadJob(f"clamp: requirements need {k!r}")
-    GC.check_requirements("clamp", req, positive=("opening_mm", "throat_mm", "force_n", "hand_torque_nm", "hand_force_n", "max_handle_mm", "tighten_cycles"), factors=("n_frame",), known=("frame_material", "a_mm", "t_mm", "seed", "max_evaluations",))
+    GC.check_requirements("clamp", req, positive=("opening_mm", "throat_mm", "force_n", "hand_torque_nm", "hand_force_n", "max_handle_mm", "tighten_cycles"), factors=("n_frame",), known=("frame_material", "seed", "max_evaluations",), ranges=("a_mm", "t_mm"))
     screw = screw_for(req)
     log("screw", **screw)
     design, man, study, s1, L = build_jobs(req, screw)
