@@ -9,6 +9,7 @@ import pytest
 bd = pytest.importorskip("build123d")
 from phlasma.cad import constraints as K
 from phlasma.cad import features as F
+from phlasma.cad import ball_ext as BE
 from phlasma.cad import kernel_ext as KX
 from phlasma.cad import rounds_ext as R
 
@@ -138,7 +139,7 @@ def test_rounds_that_cannot_be_are_refused_with_a_place():
 
 @needs_fork
 def test_a_dying_fillet_is_reported_and_the_rest_is_done(monkeypatch):
-    """the kernel is made to die whenever the edge at (20, 0, 0) is asked for: the other eleven are rounded, and that one is left with its place"""
+    """the kernel is made to die whenever the edge at (20, 0, 0) is asked for: the ball does that one; with the ball refused too, the other eleven are rounded, and that one is left with its place"""
     real = bd.fillet
 
     def fatal(edges, r):
@@ -146,6 +147,14 @@ def test_a_dying_fillet_is_reported_and_the_rest_is_done(monkeypatch):
             os.kill(os.getpid(), signal.SIGSEGV)
         return real(edges, r)
     monkeypatch.setattr(bd, "fillet", fatal)
+    r = build(BOX, {"id": "f", "type": "fillet_rest", "r": 1, "allow_left": True})
+    row = r["history"][-1]
+    assert r["ok"] and row["edges"] == 12 and "left" not in row and row["by_ball"] >= 1 and row["kernel_died"][0]["how"] == "the kernel crashed"
+    assert r["solid"].volume == pytest.approx(real(bd.Box(40, 30, 20).edges(), 1).volume, rel=1e-6)
+
+    def refuse(*a):
+        raise BE.NoRoll("refused for this test")
+    monkeypatch.setattr(BE, "roll", refuse)
     r = build(BOX, {"id": "f", "type": "fillet_rest", "r": 1, "allow_left": True})
     row = r["history"][-1]
     assert r["ok"] and row["edges"] == 11 and [q["at"] for q in row["left"]] == [[20.0, 0.0, 0.0]] and row["kernel_died"][0]["how"] == "the kernel crashed"

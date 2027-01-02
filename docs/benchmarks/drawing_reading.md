@@ -126,3 +126,109 @@ Planted cases (`tests/breakit/cases_draw4.py`, sheets and parts made by the test
 | held out | 11 / 7 | 0 | 6 -> **1** |
 
 The one left: a 15 mm piece of a centre line between dashed hidden lines is called a drawn line without an edge. Before, two of the three things tested did not exist and everything was refused.
+
+## Rounds and chamfers that were left off (lane round5)
+
+Practice on used sheets, nothing here is blind. The callouts were read by the agent that wrote the check.
+
+**Why they were missing.** Sheets 121, 124, 131, 101 and 149 print 37 radius and chamfer callouts (4, 8, 11, 9, 5; the countersink on 101 not counted).
+
+| | Callouts | Which |
+|---|---|---|
+| never written down | 0 | |
+| written down, placed in some places only, without a refusal | 1 | 131 R2.71: built in one pocket, 2.5 in the other, which the builder scaled |
+| tried, and the kernel refused or there was no operation for it | 2 | 124 R0.5 on all exterior edges; 101 4X R2.5 (first attempt) |
+| built to the drawn size because the sheet contradicts itself | 2 | 124 R5 on the pocket floors, printed twice, drawn 2.5, built 2.4 (2.5 was refused) |
+
+Four more groups were missing that **no callout asks for**: 121 R1 round the bore and at the rib sides, 131 R0.5 on two edges. They are only drawn, as double lines. All four were tried and refused.
+The builders had listed nearly all of this in their notes. So forgetting was not the cause: the kernel was. A check cannot make those parts complete; it stops them from being called done, and says what is left.
+
+**On the delivered parts** (only the edge check, with callouts written by hand):
+
+| Part | Verdict | What it names | Exemptions |
+|---|---|---|---|
+| 124 | refused | 86 sharp outside edges, 1255 mm (the examiner: 84, 1251 mm); R2.4 and R2.5 on pocket floors where R5 is printed | 0 |
+| 121 | refused | the bore edge, its eight pockets, both sides of the eight ribs: 121 edges, 823 mm. Only because the double lines were taken down as `drawn`; its four printed callouts are all met | 2: dia 12.5 and dia 10 holes, drawn sharp |
+| 131 | refused | the two edges, named as `drawn` places taken from the examiner's remark. Its printed callouts are all met | 0 |
+| 101, first attempt | refused | 4X R2.5: none on the part | 0 |
+| 101, later version | passes | | 0 |
+| 103 | passes | | 1: R4, the far side of the beads (radius 2 and the sheet of 2), 116 faces |
+| 119 | passes | R2.75, R7.4 and R10 told as not called out | 0 |
+| 149 | passes | **misses** that the chamfer on four lobes is 1.0 where 0.5 is drawn; shown only as 16 places for 6 arrows | 0 |
+
+122 and 126 were not tried. R59.50 on 131 and R24.5 on 103 belong to drawn lines, no face has them; they are measured on the edge line and the verdict says so.
+
+**The weak part is the reading.** The tracer finds about 9 of the 44 leaders that carry such a callout on six of these sheets (a found arrow within 12 px of a tip read off the crop, so roughly; none of 8 on 124), and 6 to 25 other arrows a sheet then have to be explained. An agent that overlooks
+a callout is caught only when its arrow is among those found, when it copied the note into `general_notes`, or when it listed the radius as a dimension.
+
+Planted cases (`tests/breakit/cases_round5.py`, sheets and parts made by the test, frozen first):
+
+| Split | Bad / good | Wrong passed, before -> after | Right failed, before -> after |
+|---|---|---|---|
+| dev | 8 / 5 | 1 -> 0 | 5 -> 0 |
+| held out | 11 / 7 | 0 -> 0 | 7 -> **1** |
+
+Before, the new keys did not exist, so nearly everything was refused. One good dev case measured a thickness through its own hole and was corrected after the freeze. The held-out one left is a mistake in the case: the rounds cut
+the stated 80.0 over corners to 79.7.
+
+## Why sizes come out 0.05 to 0.16 mm off
+
+Practice, not blind: sheets 121, 122, 124, 126, 131 and 149 were used for finding the causes and for trying the fix. 33 sizes: 21 the examiner marked not met by less than about 0.3 mm, and 12 met but more than 0.02 mm off.
+
+| Cause | Sizes | Where |
+|---|---|---|
+| Position scaled though a printed number fixes it | 12 | 124: 3, 131: 7, 121: 2 |
+| More numbers than unknowns, settled by dropping one | 9 | 122: corner heights worked out from a width and a radius taken as exact |
+| A modelling workaround, or the surface a length ends on | 6 | 124: 4 (a 0.08 gap so that a round builds), 122: 2 |
+| Rounded numbers in a chain taken as exact | 4 | 122 |
+| Not clear which end the sheet or the examiner means | 2 | 149, 126 |
+| Misread digit, kernel or mesh, sheet proven to contradict itself | 0 | |
+
+Nobody had put the printed numbers together before modelling. That explains 13 of the 33 directly. The 12 scaled ones are numbers left out of the job, which a solver sees only if they are entered.
+
+**Is there a shape that meets every number?** For the sizes entered: 122 yes (41 numbers, without the recess at 120.3 degrees), 124 yes (28), 131 yes (window and tongues only). 149 yes for 2 of the 25 combinations of end points
+tried. 121 only estimated by hand, 126 not computed.
+
+**With `cad reconcile`**, measured with a copy of the examiner's code on rebuilt parts:
+
+| | Near misses not met | All sizes met |
+|---|---|---|
+| 122 | 10 -> 0 | 109 -> 119 of 120 |
+| 124 | 5 -> 0 | 31 -> 35 of 39 (36 with one size measured separately, because two faces merged) |
+| 131 | 4 -> 0 | 59 -> 60 of 63 |
+
+- 124 is **not a usable part yet**: a blend takes no mesh, and the benchmark's validity check fails, as it did for the original.
+- 131: three thickness rows read 50.38 instead of 50. It is the bounding box of one free-form face; the planes are at 0 and 50. It was built with the older version the builders used, because the current one refuses the 2.71 round, also in
+  the original job.
+
+Planted sheets (`tests/breakit/cases_fit5.py`, frozen first; the verb did not exist, so everything was refused):
+
+| Split | Bad / good | Wrong passed | Right failed, before -> after |
+|---|---|---|---|
+| dev | 5 / 6 | 0 | 6 -> 0 |
+| held out | 4 / 4 | 0 | 4 -> 0 |
+
+One generator was corrected after the freeze: it had printed a height as "-0.2", which no sheet does. Besides these, 840 random sheets were all met, and in 280 with one number changed the changed one was always among those named.
+Part of the first half had been used to find a fault in the solver; the second half was fresh.
+
+Limits: it searches near the drawn positions. It does not read the picture, so a number you leave out stays scaled.
+
+## Small rounds (lane kern5)
+
+Practice on the third sample: the same parts the examiner had already judged, so nothing here is blind. Jobs were the builders' own, rewritten only where the table says so.
+
+| Part | Place | Delivered | Same job, code before this lane | Now |
+|---|---|---|---|---|
+| 121 | R1, pocket floors into the dia 60 hole, 8 places | 24 edges, 173 mm left | 24 left | 0 left |
+| 121 | R1, upright corners between rib and boss, 8 ribs | left off | not tried | 0 left (97 inside edges), with one `fillet_rest` in place of a hand-made cove |
+| 124 | R0.5, outside edges | 84 edges, 1251 mm left | no mesh on one face | 12 edges, 32.9 mm left, all where a hand-cut R2.5 stops at (108.3, -6.7) and (108.3, 18.5). Job with exact tangents and the 0.5 at the end |
+| 131 | R0.5, top edge of R186.59 | left off | refused in the delivered order | done, before the other top edges |
+| 131 | R0.5, step from z 15 to 23 | noted as missing | in the delivered file already | same |
+| 131 | R2.71 in the lower pocket | accepted | refused | refused, and rightly: the wall there is R2.0. Rerun with 1.9 in that corner, so one of the two readings is still wrong |
+| 149 | 16 slits of 0.5 x 1 where the floor round passes the pocket walls | there | there | gone: floor rim first, then the walls |
+| 122 | upper end of the recess | plain run-out | same | **not done**: an S-step of two R2 over 2 mm has no wall between the rounds, so it is a swept profile and not a round on an edge |
+
+All four rewritten jobs pass the benchmark's own gate (OCP 7.9), 124 for the first time.
+
+What changed: `ball_ext.py` rolls the ball itself when the kernel refuses and puts the faces together from its path; `rounds_ext` does the refused edges first and the rest after. The old refusal on 121 was our own check, which took the
+walls for flat. Cost: nothing where the kernel works at once; 0.2 to 2 s for each run of edges the ball does; 124's last feature takes about 6 minutes, 2 of them one kernel call that never comes back.
