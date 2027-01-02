@@ -572,6 +572,8 @@ def conflicts(sheet, sizes, views):
     nearer than the sheet can draw"""
     out, read = [], sheet["readings"]
     for w in sheet.get("disagree") or []:
+        if "id" in w and read.get(w["id"], {}).get("kind") in ("radius", "diameter"):          # its arrow may end at another circle beside the one meant: that is a reading to look at, not two numbers
+            continue
         out.append({"ids": w.get("ids") or [w["id"]], "say": w["say"]})
     by = {}
     for i, Q in sizes.items():

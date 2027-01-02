@@ -77,6 +77,7 @@ def line(s, v, a, b, w=None, chain=False):
             t += d
 
 
+@A.once
 def plate_sheet(pen=(1.6, 1.6), boxes=(), bores=(), dims=(), ink=None):
     """pen: widths of the part's lines and of everything else"""
     s = Sheet(w=1850, h=1150)
@@ -98,6 +99,7 @@ def plate_sheet(pen=(1.6, 1.6), boxes=(), bores=(), dims=(), ink=None):
     return s
 
 
+@A.once
 def bracket_sheet(pen=(1.6, 1.6), boxes=(), bores=(), dims=(), ink=None):
     s = Sheet(w=1800, h=1150)
     s.w = pen[0]

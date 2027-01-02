@@ -16,6 +16,10 @@ lines that melt into one on the sheet melt in the comparison too. Then
   not_drawn   edges of the part with no ink within 3 px
   beside      edges whose line stands off by more than 0.8 px over their length: `off_mm` says which way and how far. This is how a rib 1 mm too narrow shows
   no_edge     drawn lines and arcs inside or joined to the view that no edge of the part explains, after dimensions, extension lines, hatching (in sections), dashed lines and text are taken out
+Dimension ink is known by the arrows read_sheet found or was told of ("sheet"): the line between two arrows, the line an arrow stands on and that ends a little past it, a leader that ends at its arrow. Chain and dashed
+lines are known by their gaps, and the pen of the outline is measured on each view (`line_mm`).
+A row with "open" proves nothing, and says why: less than a line's width off, a smooth edge, a number standing over it, a stroke that may be an extension line or an edge. The others add up to `plain_mm`.
+A part with more than 150 free-form faces (a cut thread) is broken into flat pieces a tenth of a pixel fine before its hidden lines are found.
 Each row has a place in mm (the coordinate along the view direction is null), a place in px, and a length. `compare.png` shows them: part green, not_drawn and beside red, no_edge blue.
 The report is what part_check wants as "overlay": it holds the STEP's sha256, every view's placing, and which faces of the part this drawing vouches for (sheet_evidence.py).
 What this does not say: nothing about hidden (dashed) lines, sizes smaller than about half a pixel, or depth along the view. A view the sheet has and the job does not is not looked at."""
@@ -330,7 +334,7 @@ def meets(ink, p, back):
     if not np.hypot(*back) > 0:
         return False
     a = math.atan2(*back[::-1]) + np.radians(np.r_[np.arange(40, 161, 8), np.arange(200, 321, 8)])
-    v = [map_coordinates(ink, [p[1] + r * np.sin(a), p[0] + r * np.cos(a)], order=1, mode="constant") for r in (3.5, 5.0, 6.5)]
+    v = [map_coordinates(ink, [p[1] + r * np.sin(a), p[0] + r * np.cos(a)], order=1, mode="constant") for r in (2.0, 3.5, 5.0, 6.5)]
     top = float(map_coordinates(ink, [[p[1] + back[1] / 2], [p[0] + back[0] / 2]], order=1)[0])
     return bool((np.min([np.maximum(np.maximum(x, np.roll(x, 1)), np.roll(x, -1)) for x in v], 0)[1:-1] > 0.4 * max(top, 0.1)).any())
 
@@ -363,7 +367,8 @@ def strokes(ink, move):
         on = v[:, 2:-2].max(1) > 0.35 * max(1e-6, np.percentile(v.max(1), 80))
         s["solid"] = float(on.mean())
         s["gaps"] = len([1 for a, b in runs(~on, 0) if b - a >= 1])
-        s["go_on"] = [meets(ink, s["q"][e], s["q"][e] - s["q"][i]) for e, i in ((0, min(6, len(s["q"]) - 1)), (-1, -min(7, len(s["q"]))))]
+        head = lambda p: any(np.hypot(*(h["tip"] - at - p)) < 1.3 * h["len"] for h in t["heads"])          # the barbs of an arrowhead lead away too
+        s["go_on"] = [s["kind"] == "line" and s["L"] > 20 and not head(s["q"][e]) and meets(ink, s["q"][e], s["q"][e] - s["q"][i]) for e, i in ((0, min(6, len(s["q"]) - 1)), (-1, -min(7, len(s["q"]))))]
         s["q"] = s["q"] + at
     return out, t
 

@@ -71,6 +71,8 @@ Sizes the sheet shows but doesn't state go in `measure`. They come back labelled
 **Openings.** A hole marked THRU, or a window a picture looks through, goes into `"openings": [{"id": "window", "at": [2200, 640], "drawn": "the far wall is seen through it in the lower picture"}]` (or `"text": "THRU"`).
 `at` is a point inside the opening where nothing but air is in the way. part_check then looks along that line on the part. A thin skin left over a window shows in no dimension, and not always in the overlay.
 
+**Counts.** "4X Ø5" is a reading with `"count": 4`. part_check then counts the holes of that size on the part. Counts of radii and chamfers go into `edges`, below.
+
 **Views.** If you give your own `views`, give all of them, pictures too. Drawn areas you leave out come back as `views_not_named` and keep the verdict from being ok. A title block or table goes into `ignore` under that name.
 
 ### Radii and chamfers: write down how far each one reaches
@@ -197,19 +199,22 @@ The features you can name are listed in `phlasma/cad/stated_dims.py`. A radius o
 | Status | Means |
 |---|---|
 | `ok` | every printed size met, every view laid over, every face explained by a number or by a drawn line |
-| `check_failed` | something is wrong, and the row names the place |
-| `not_fully_checked` | nothing was found wrong, and the rows in `must_state` list what nobody looked at. Do it, or put the list in your report. It is not ok |
+| `check_failed` | a printed size, callout, count or opening is contradicted, or a drawn line is plainly missing or elsewhere. The row names the place |
+| `not_fully_checked` | nothing is contradicted, and something is undecided. Go through `undecided` in part_check.json from the top, the largest first, or put it in your report. It is not ok |
 
 | Row | Do |
 |---|---|
 | `views_laid_over`: nobody laid the part over ... | place that view too. For a picture that is a true isometric, try direction [-1, -1, -1] and its mirror images |
+| `unprinted_shape` | no number states it, and your line stands beside the drawn one by so many mm. It fails above the width of a drawn line. Move the edge to where the sheet draws it |
+| `sheet_conflict` | the sheet contradicts itself. Say which number you followed and why, by id. Don't build a notch that satisfies both |
+| `counts_met` | a hole is missing, or has another size |
 | `coverage`: face at ..., 1.00 mm of metal behind it | go to that place. A thin skin, a pocket too shallow, a boss the sheet doesn't have |
 | `coverage`: no view shows | it may be anything. Find the number or the view that fixes it |
 | `edge_callouts_placed`: under its arrow stands R2.000 | the right number of rounds, in the wrong places |
 | `arrows_followed` | give the exact tip of that arrow in `at`. Places read by eye were up to 20 px off |
 | `sizes_put_aside`: left out because ... | write a row for it. Only what a STEP doesn't carry may stay out: `{"kind": "thread", "why": ...}`, or `{"same_as": "d3", "why": ...}` for a size printed twice |
 | `edges_let_off` | the sheet asks for a round there and you exempted it. Say so in the report |
-| `as_drawn_in_every_place` | small differences. If it is a dimension line or text: `"explained": [{"view": "front", "at_px": [821, 1701], "is": "extension line"}]` |
+| `as_drawn_in_every_place` | a stroke that may be an edge or dimension ink. Look. If it is a dimension line or text: `"explained": [{"view": "front", "at_px": [821, 1701], "is": "extension line"}]` |
 | `openings_are_open`: closed by 1.85 mm of metal | cut it through |
 
 Also:

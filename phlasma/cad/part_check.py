@@ -23,17 +23,24 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
 "left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too. And every radius and chamfer callout of
 the sheet must be on the part in all its places, "all outside edges" over the whole part: `edge_callouts_placed`, with "edge_places" and "edge_exempt". Formats: edge_rounds.py.
 "overlay": "overlay_sheet.json", or a list of them (needs "sheet"; made with the same STEP and "sheet"): then the drawn views say what the unprinted faces should be, and nobody has to state a volume.
-  coverage                  every face no requirement explains must be seen on the sheet: its lines drawn where the part has them, in a view where moving the face would move the line. One drawn elsewhere
-                            fails, one seen in no view is not_checked. A volume settles this only with "printed": true, for a sheet that prints it
-  views_laid_over           every overlay passes, belongs to this STEP, and every view of the sheet is among them
-  as_drawn_in_every_place   differences too short to fail an overlay. "explained": [{"view", "at_px", "is": "dimension line"|"extension line"|"centre line"|"hidden line"|"hatching"|"text"|"symbol"}] for a
+  coverage                  every face no requirement explains must be seen on the sheet: its lines drawn where the part has them, in a view where moving the face would move the line. One that is not stays
+                            open. A volume settles this only with "printed": true, for a sheet that prints it
+  views_laid_over           every overlay belongs to this STEP, its view is found at the printed scale, and every view of the sheet is among them
+  unprinted_shape           where the part's lines and the drawn ones differ, with the mm. It fails where lines are plainly absent or plainly elsewhere and add up, in one view, to more than overlay_sheet's limit
+                            (1.5 % of that view's lines, at least 3 mm). Plainly elsewhere means by more than the width of a drawn line on this sheet (`a_line_is_mm`): nearer than that the two strokes would still
+                            touch. Everything less is listed, with its mm, and stays open
+  as_drawn_in_every_place   drawn strokes that may be dimension ink or an edge. "explained": [{"view", "at_px", "is": "dimension line"|"extension line"|"centre line"|"hidden line"|"hatching"|"text"|"symbol"}] for a
                             drawn stroke that is no edge; an edge of the part that is not drawn can't be explained away
   arrows_followed           each counted radius or chamfer stands under its own arrow; on another size it fails `edge_callouts_placed`
+  counts_met                "count" of a diameter in read_sheet ("4X dia 6") against the bores and shafts of that size. Fewer fail, unless the sheet itself draws that many; more stay open
+  sheet_conflict            printed numbers that can't all be true, by id: against the drawing, in a chain, between the same lines of the part (the smallest set comes from `cad reconcile`), or a hair off centre
+                            about a printed axis. A size the part misses for that reason, while it has the others or is as drawn, does not fail the part; the run ends as not_fully_checked
   edges_let_off             edges that "edge_exempt" takes out of a scope the sheet prints
   openings_are_open         read_sheet's "openings": no metal in the line of sight
 "left_out" values: a reason in words; {"why", "kind": "thread"|"finish"|"tolerance"|"hardness"|"weight"}, what a STEP does not carry; {"same_as": id, "why"} for a size printed twice, whose twin is met. A reason in
 words that starts with "thread", "M8", "finish" ... counts as such a kind. Any other size left out is measured between its arrows where that is possible; if not, `sizes_put_aside` is not_checked.
-A run where nothing fails and one of these rows still has `not_checked` ends as "not_fully_checked", never "ok".
+check_failed is kept for what is contradicted: a printed size, callout, count or opening, or a drawn line plainly absent or elsewhere. Arrows on the sheet that nobody read are open too, with "overlay".
+`undecided` in the report lists everything open in order of size. A run where nothing fails and one of these rows still has `not_checked` ends as "not_fully_checked", never "ok".
 "reconciled": "reconciled.json": the printed list of `cad reconcile`, put to this part as `dimension` rows with the same bands. One that could not be turned into a row fails unless it is in left_out.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
 slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Without "overlay", faces no stated item explains FAIL the run unless a volume is stated,
@@ -41,6 +48,7 @@ which bounds what they can be (`coverage`): don't work one out from your own mod
 import json
 import math
 import os
+import re
 
 import numpy as np
 
@@ -644,7 +652,14 @@ def check(shape, requirements, known=None, sheet=None, left_out=None, edge_place
         checks["coverage"] = EV.cover(S, m, [i for i in range(m["faces"]) if i not in claimed], views, rays, groups)
         must.append("coverage")
     lo, hi = m["bbox"]
-    return {"checks": checks, "must_check": must, "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
+    todo = []
+    for k in must if views else []:
+        for t in checks.get(k, {}).get("not_checked") or []:
+            a = re.search(r"([\d.]+) mm2", t) if k == "coverage" else None
+            if not (k == "coverage" and a is None):
+                todo.append({"row": k, "mm": D["sizes"].get(t) if a is None else round(math.sqrt(float(a.group(1))), 1), "say": t})
+    todo.sort(key=lambda q: -(math.inf if q["mm"] is None else q["mm"]))
+    return {"checks": checks, "must_check": must, **({"undecided": todo} if views else {}), "measured": {"bbox_mm": (hi - lo).round(4).tolist(), "volume_mm3": round(m["volume_mm3"], 4), "bodies": m["bodies"], "faces": m["faces"],
                                            **{k: [_say(f) for f in m[k]] for k in ("holes", "bosses", "slots")},
                                            "radii_mm": sorted({(round(f["r_mm"], 4), f["kind"]) for f in m["radii"]})}}
 
