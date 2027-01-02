@@ -101,6 +101,11 @@ writes `make.json`: `{"status": "verified"|"refused"|"failed", "reason", "label"
 "refused" = the request was not accepted (missing, unsupported, contradictory, no family). "failed" = nothing in the search met every row; `reason` names
 the blocking row, the best value reached and the limit.
 
+Sizes are searched in whole mm (half where a range is short), so what is judged is what is drawn: nothing is rounded afterwards. A candidate may also have `lean` `{free name: where it stays}` (the other free sizes then move
+together, up a ladder, until the design holds) and `effort` (how much dearer than a plain shape it is to machine; designs are compared by mass x effort). With `opts["start"]` the first listed candidate is searched alone,
+from its own sizes, and the others only when it does not hold or its mass moves by more than `NEAR`; `candidates` says so. `make.json` also has `stock` (`{"form": "plate"|"block", "size_mm", "text"}`, null for a printed or bent
+part) and, with `opts["watch"]`, `roomier` (`{"params", "set", "mass_g", "room"}` or null): the lightest design of the winning shape with about `ROOM` times what the load needs, by the quick mesh. It is an offer, not a verdict.
+
 ## 6. Round 2: two outside readings, and parts described by their shape
 
 The first blind run (60 unseen requests, built-in parser only) made 0 of 45 parts: every one was refused at the parse. No fixed grammar covers how people write, so an

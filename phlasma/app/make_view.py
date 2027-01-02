@@ -262,7 +262,7 @@ def checks(m, N, spots):
     good = sorted(((c, s) for c, s in sizes if c["status"] == "pass"), key=lambda q: q[1][0].startswith("Inside"))          # the outside first
     if len(good) > 1:          # one line for every size that came out right; one that did not keeps its own
         c, what = good[0][0], [f"{w} {_mm(v)}" for _, (w, v) in good]
-        c.update(name="All sizes as asked", question="Did every size come out as you asked?", inputs=list(dict.fromkeys(k for q, _ in good for k in q["inputs"])),
+        c.update(name="All sizes as asked" if len(good) == len(sizes) else "The other sizes are as asked", question="Did every size come out as you asked?", inputs=list(dict.fromkeys(k for q, _ in good for k in q["inputs"])),
                  said={"actual": f"{len(good)} of {len(good)}", "asked": ", ".join([what[0], *(w[:1].lower() + w[1:] for w in what[1:])])})
         c["value"], c["limit"], c["margin"] = max(((q["value"], q["limit"], q["margin"]) for q, _ in good), key=lambda v: v[0] / v[1] if v[1] else 0)
         c["told"]["method"] = f"Each is measured on the finished model. The furthest off is {_mm(max(c['value'], 0.01)) if c['value'] >= 0.005 else 'less than 0.01 mm'}, where {_mm(c['limit'])} is allowed."

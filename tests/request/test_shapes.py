@@ -86,7 +86,7 @@ def _cand(cid, effort=1.0, lo=3.0, hi=33.0):
     return {"id": cid, "family": "x", "design": {"params": {"t": lo}, "features": []}, "free": {"t": [lo, hi], "e_w": [0.0, 20.0]}, "lean": {"e_w": 0.0}, "effort": effort, "interfaces": {}, "walls": [], "flat": None, "assumed": []}
 
 
-def search(cands, need, grams):
+def search(cands, need, grams, start=()):
     calls = []
 
     def judge(spec, cand, params, level="coarse"):
@@ -94,7 +94,7 @@ def search(cands, need, grams):
         return {"rows": _rows(params["t"], need[cand["id"]], level), "mass_g": grams[cand["id"]] * params["t"] * (1 + params["e_w"] / 20), "detail": {}}
     say = lambda *a, **k: None
     J = R.Judge(judge, say, isolate=False, mass=lambda s, c, p: grams[c["id"]] * p["t"] * (1 + p["e_w"] / 20))
-    tops = R.search_all({"process": "cnc"}, cands, J, say, 54, 0)
+    tops = R.search_all({"process": "cnc"}, cands, J, say, 54, 0, start=start)
     return (*R.finalists(tops, J, say), calls, tops)
 
 
@@ -112,6 +112,24 @@ def test_a_carved_shape_wins_only_when_it_saves_enough():
     assert search([a, b], {"plain": 10, "ribbed": 4}, {"plain": 30.0, "ribbed": 30.0})[0].cand["id"] == "ribbed"
     won, *_, tops = search([a, b], {"plain": 10, "ribbed": 4}, {"plain": 5.0, "ribbed": 5.0})          # 50 g against 20 g: not worth a set-up
     assert won.cand["id"] == "plain" and "isn't worth" in next(t for t in tops if t.cand["id"] == "ribbed").why
+
+
+def test_a_small_change_asks_the_same_shape_again_and_a_large_one_asks_them_all():
+    a, b, was = _cand("plain"), _cand("other"), [{"candidate": "plain", "params": {"t": 10.0, "e_w": 0.0}}]
+    grams = {"plain": 20.0, "other": 20.0}
+    won, rec, fin, calls, tops = search([a, b], {"plain": 11.3, "other": 11.5}, grams, was)
+    assert rec["params"]["t"] == 12 and fin["rows"][0]["ok"] and {c[0] for c in calls} == {"plain"} and len(calls) <= 7
+    assert next(t for t in tops if t.cand["id"] == "other").why.startswith("not tried again")
+    won, *_, calls, _ = search([a, b], {"plain": 25, "other": 12}, grams, was)
+    assert won.cand["id"] == "other"
+
+
+def test_more_room_is_a_design_that_was_judged_and_holds_a_quarter_more():
+    won, rec, fin, _, _ = search([_cand("a")], {"a": 10.0}, {"a": 20.0})
+    got = R.roomier(won, rec, fin, won.judge)
+    final = _rows(got["params"]["t"], 10.0, "final")[0]["margin"]
+    assert 1.25 <= final < 1.6 and got["set"] == {"t": got["params"]["t"]} and got["mass_g"] > rec["mass_g"]
+    assert R.roomier(won, rec, {"rows": _rows(20.0, 10.0, "final")}, won.judge) is None          # there is room already
 
 
 def test_the_stock_it_starts_from():
