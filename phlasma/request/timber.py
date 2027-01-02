@@ -112,6 +112,12 @@ def _back(spec, wide):
     return 1.5 * math.sqrt(6 * F * _reach(spec) / (wide * m["grain"]["tension_across"] / ((spec.get("limits") or {}).get("min_safety_factor") or m["sf"])))
 
 
+def _bored(spec, wide, inch):
+    """the same back where it is thicker than the longest screw passes: the counterbore takes the width of its rim out of the board as well"""
+    b, name = _back(spec, wide), (INCH if inch else METRIC)[-1]
+    return b if b <= under_head(name) else _back(spec, wide - (pocket(spec, name)[0] - SCREWS[name]))
+
+
 def screw(spec, f, inch):
     """the smallest usual wood screw whose head presses the wood no harder than it may"""
     from .grain import at_angle
@@ -299,7 +305,7 @@ def settle(spec, text=None, word=None):
             assume("context.board", t["value"], WHY["said"])
         elif not t and ("y" not in size or "size_mm.y" in why):
             lst = board_list(spec)
-            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0 and _back(spec, b) <= STOCKY * _reach(spec)), lst[-1])
+            v = next((b for b in lst if b >= _reach(spec) / SLIM and b >= 19.0 and _bored(spec, b, inch) <= STOCKY * _reach(spec)), lst[-1])
             size["y"] = {"eq": v}
             assume("size_mm.y", v, WHY["board"])
             assume("context.board", v, WHY["board"])
