@@ -30,7 +30,7 @@ SAYS = {  # the name the window shows -> what goes wrong
     "Strips between cuts are wide enough": "A strip between cuts is too narrow", "Sheet is thin enough to cut": "The sheet is too thick to cut", "One thickness throughout": "It isn't one thickness throughout", "Bends without cracking": "It cracks where it is bent", "Holes are clear of the bends": "A hole is too near a bend",
     "Strength figure is good enough to go by": "The strength figure isn't good enough to go by", "Bending figure is good enough to go by": "The bending figure isn't good enough to go by"}
 RULES = [  # families of names -> the same
-    (r"Holds the load(, .*)?", "It doesn't hold the load{0}"), (r"Doesn't bend too much(, .*)?", "It bends too much{0}"),
+    (r"Holds the load(, .*)?", "It doesn't hold the load{0}"), (r"Doesn't bend too much(, .*)?", "It bends too much{0}"), (r"Doesn't buckle(, .*)?", "It buckles{0}"),
     (r"(Back of the frame|Top arm|Frame) (holds the load|survives over-tightening)", lambda m: f"The {_low(m[1])} bends for good " + ("under the load" if m[2].startswith("holds") else "when over-tightened")),
     (r"(Inside corners|Screw) survives? over-tightening", lambda m: f"The {_low(m[1])} {'bends' if m[1] == 'Screw' else 'bend'} for good when over-tightened"),
     (r"([XY]) motor is strong enough", "The {0} motor is too weak"), (r"([XY]) motor stays cool enough", "The {0} motor gets too hot"), (r"([XY]) steps are fine enough", "The {0} steps are too coarse"), (r"([XY]) carriage stays flat", "The {0} carriage sags too much"),

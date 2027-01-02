@@ -29,6 +29,8 @@ export const api = {
   view: (id) => ask(`${run(id)}/view`),
   job: (id) => ask(`${run(id)}/job.json`),
   start: (body) => ask('/api/runs', body),
+  /** the same part read in inches or in millimetres: nothing is worked out again */
+  units: (id, system) => ask(`${run(id)}/units`, { system }),
   cancel: (id) => ask(`${run(id)}/cancel`, {}),
   fixes: (id) => ask(`${run(id)}/fixes`),
   howto: (id) => ask(`${run(id)}/howto`),

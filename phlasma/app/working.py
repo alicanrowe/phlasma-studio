@@ -13,7 +13,7 @@ def _n(s):
     return f"{v:,.0f}" if abs(v) >= 10000 else f"{v:.0f}" if abs(v) >= 100 else f"{float(f'{v:.3g}'):g}"
 
 
-SPINE = (rf"A {N} mm2, I {N} mm4, c {N} mm", "The back of the frame is squeezed and bent at the same time. The stress is the force over the metal's area ({0} mm²) plus the bending moment over the section's stiffness, taken at the edge, {2} mm from the middle. The figure is the stress at which the metal stays bent, over that.")
+SPINE = (rf"A {N} mm2(?:, bent about \w+)?, I {N} mm4, c {N} mm", "The back of the frame is squeezed and bent at the same time. The stress is the force over the metal's area ({0} mm²) plus the bending moment over the section's stiffness, taken at the edge, {2} mm from the middle. The figure is the stress at which the metal stays bent, over that.")
 ARM = (r"cantilever", "The arm is worked out as a beam held at the back of the frame and pushed at the screw. The figure is the stress at which the metal stays bent, over the stress in the arm where it meets the back.")
 BEAM = (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The plate is worked out as a beam held at its two edges, {1} mm apart, {2} mm wide and {3} mm thick, with everything it carries, {0} N, in the middle.")
 SHAPES = (r"Worked out on the solid shapes", "Worked out on the 3D model, moved through its whole travel.")
@@ -27,7 +27,7 @@ FACE = (r"", "The usual rule for gears is a width of 3 to 5 times the distance f
 SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH) -> (pattern in its text, sentence)
     **dict.fromkeys(("Parts are connected", "Moves only where it should", "Every part is a whole solid", "Nothing collides through the travel", "Reaches both ends of travel", "Does its job at both ends", "Fits have the right clearance"), SHAPES),
     "Frame spine holds the load": SPINE, "Frame spine holds a hard twist": SPINE, "Top arm holds the load": ARM, "Top arm holds a hard twist": ARM,
-    "Hand torque makes the force": (r"", "Force is the torque over 0.2 times the screw's diameter. The 0.2 is the usual figure for a plain steel screw."),
+    "Hand torque makes the force": (r"", "Force is the torque over 0.2 times the screw's diameter. The 0.2 is the usual figure for a plain steel screw that turns freely. Oil the thread: a dry or dirty one needs more hand torque for the same squeeze."),
     "Screw survives a hard twist": (rf"= {N} mm: pull.*?yield {N} MPa", "At the bottom of its thread the screw is {0} mm thick. A hand that gives all it has pulls on it and twists it at once. The figure is the stress at which the steel stays bent, {1} MPa, over the two together."),
     "Screw stays straight": (rf"length {N} mm.*?root diameter {N} mm(?:.*?free to slide sideways \(C = 1/4\) it would be {N} times)?", "Wound right down, {0} mm of screw stands free, {1} mm thick at the bottom of its thread. The figure is the force at which a rod like that bows sideways, over the most a hand can make. Both its ends are taken as held from moving sideways, by the thread and by the grip of the pad, and free to tilt, though the thread and the pad also help to keep them in line.{2}"),
     "Frame threads don't strip": (r"shear area", "The force a full twist makes, spread over half the thread's surface in the frame, against the stress at which that metal shears."),
@@ -37,13 +37,13 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Screw survives repeated use": TIRED, "Shaft survives turning under load": (r"", "As the shaft turns, its surface is pulled and pushed once a turn. That swing is compared with what the metal can take for ever, allowing for its surface and its size."),
     "Handle is short enough": (rf"\({N} N", "The hand torque over the pull of your hand, {0} N, gives the length the handle needs."), "Handle doesn't bend": (r"", "The handle is worked out as a round bar bent by the full hand torque."),
     "X motor is strong enough": DRIVE, "Y motor is strong enough": DRIVE, "X steps are fine enough": STEP, "Y steps are fine enough": STEP, "X carriage stays flat": BEAM, "Y carriage stays flat": BEAM,
-    "Base plate stays flat": (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The base is worked out as a beam held at its two long edges, {1} mm apart, {2} mm wide and {3} mm thick. In the middle it carries {0} N: both carriages, the payload and the process force."),
+    "Base plate stays flat": [(rf"centre load {N} N.*?5/8 of the plate's own {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The base is worked out as a beam held at its two long edges, {2} mm apart, {3} mm wide and {4} mm thick. In the middle it carries {0} N: both carriages, the payload, the process force and five eighths of its own {1} N. A weight spread over a beam bends it as much as five eighths of that weight in the middle."), (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The base is worked out as a beam held at its two long edges, {1} mm apart, {2} mm wide and {3} mm thick. In the middle it carries {0} N: both carriages, the payload and the process force. Its own weight isn't counted in this older run.")],
     "X guide blocks carry the load": GUIDE, "Y guide blocks carry the load": GUIDE, "X motor stays cool enough": HEAT, "Y motor stays cool enough": HEAT,
     "Survives being squeezed shut": (rf"d {N}, D {N}, C {N}; Sut {N} MPa.*?solid {N} N", "With the coils touching, the {0} mm wire carries {4} N. The figure is the stress at which this wire stays bent, over the stress in it then."),
     "Doesn't buckle": (r"", "A spring bows sideways when it is long for its diameter. The longest that stays straight, held this way, over this one's length."),
     "Fits the hole": (rf"OD {N} mm", "The hole's diameter over the spring's outside diameter, {0} mm."),
     "Pushes hard enough with the softest wire": WIRE, "Not too strong with the stiffest wire": (r"", "The same stiffness, worked out with the stiffest published value for the wire's steel."),
-    "Bearings last long enough": (r"", "The bearing maker's load rating over the load on it, cubed, gives a life in turns. At this speed that is the hours shown."),
+    "Bearings last long enough": [(rf"rated for {N} N and carries {N} N", "By {2}, this bearing is rated for {0} N. It carries {1} N. The one over the other, cubed, gives a life in millions of turns. At this speed that is the hours shown."), (r"", "The bearing maker's load rating over the load on it, cubed, gives a life in turns. At this speed that is the hours shown.")],
     "Bearings don't dent under the load": (r"", "The load the bearing is rated for standing still, over the load on it."),
     "Shaft is strong enough": (rf"bore {N} mm.*?= {N} N mm", "Bending and twist together in a plain {0} mm rod, under a bending moment of {1} N mm. The figure is the stress at which the steel stays bent, over the stress in the shaft."),
     "Shaft stays straight in the bearings": (rf"limit {N} rad", "The bend of the shaft is added up along its length, which gives its tilt inside each bearing. The most allowed is {0} of a radian."),
@@ -53,7 +53,7 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Screw doesn't buckle": (rf"L {N} mm", "The load at which a thin rod {0} mm long, held this way, suddenly bows sideways, over your load with the margin."),
     "Screw turns without whipping": (r"", "A long screw bows out like a skipping rope at one speed, worked out from its root thickness and how its ends are held. The figure is that speed over this one's."),
     "Teeth aren't too fast": (rf"V {N} m/s", "The teeth pass each other at {0} m/s. The figure is the fastest recommended for teeth cut this way, over that."),
-    "Shaft holds the twist": (rf"= {N} MPa on the full {N} mm", "The torque twists the whole {1} mm shaft with {0} MPa. The groove for the key weakens it further, and that isn't counted here."),
+    "Shaft holds the twist": [(rf"= {N} MPa on the full {N} mm section, against 0.577 Sy x 0.75", "The torque twists the {1} mm shaft with {0} MPa. The groove for the key weakens it, so a quarter is taken off what the steel may carry. The figure is what is left, with the margin, over that."), (rf"= {N} MPa on the full {N} mm", "The torque twists the whole {1} mm shaft with {0} MPa. The groove for the key weakens it further, and that isn't counted in this older run.")],
     "Motor is strong enough": (rf"(\S+) chart at {N} rpm.*?raising torque {N} N m at friction {N}", "Raising the load takes {2} N m at {1} rpm, with friction at the worse end of the published range ({3}). The figure is what the {0} motor gives at that speed, run at 70% of its rated current, over that."),
     "Holds the load with the power off": (rf"mu {N}", "A screw stays put when friction holds more than the slope of its thread gives back. This is worked out with the most slippery published value, {0}."),
     "Pinion teeth are strong enough": (rf"Wt {N} N, F {N} mm, m {N} mm, Y {N} \({N} teeth.*?V {N} m/s, Kv {N}.*?Sy {N} MPa over {N}", "Each tooth is worked out as a short beam, {1} mm wide, pushed with {0} N near its tip and {6} times harder because it meets the next tooth at speed. The figure is the stress the margin of {8} allows, over the stress at the tooth's root."),
@@ -160,10 +160,17 @@ def _bare(text):
 
 
 def _method(name, text):
-    rx, say = SAY.get(name, (None, None))
-    m = re.search(rx, text, re.S) if rx is not None else None
+    ways = SAY.get(name) or (None, None)
+    rx, say, m = None, None, None
+    for rx, say in ways if isinstance(ways, list) else [ways]:          # newest first; the others read runs saved before
+        m = re.search(rx, text, re.S) if rx is not None else None
+        if m:
+            break
     if not m:
         return _bare(text)
+    if name == "Bearings last long enough" and say.count("{") == 3:          # cad/shaft_bearing.py takes the lower figure where it has both makers'
+        nsk = float(m[1]) in (5050, 5600, 6150, 6600, 10300)
+        return say.format(_n(m[1]), _n(m[2]), "its maker NSK" if nsk else "SKF, whose figure is lower than NSK's")
     if name == "Screw stays straight":          # the same rod with its pad slipping, for whoever wonders; runs saved before have no such figure
         loose = float(m[3]) if m[3] else None
         return say.format(_n(m[1]), _n(m[2]), "" if loose is None else f" If the pad could slide freely the figure would be {loose:.2f}: " + ("it would still stay straight, with less to spare." if loose >= 1 else "it would bow, so keep the pad from slipping."))

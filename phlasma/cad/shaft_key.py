@@ -3,9 +3,9 @@ Requirements (JSON): shaft_diameter_mm (6 to 58), torque_nm (steady; peak if kno
 1018_cold_drawn, 1018_cold_drawn; names from materials.py), safety_factor (default 2.0, chosen; use more for shock), name.
 Steps: (1) the key width b and height h from the DIN 6885-1 table for the shaft diameter (values read on 13 Dec 2026 from the withdrawn 1968 edition reproduced at fasten.it, not from ISO 773 and not from the 2021 edition: confirm
 before ordering); (2) the shortest key length in the preferred series that passes both rows below, not longer than the hub; (3) shear in the key, tau = 2 T / (d b L), against 0.577 Sy / n (distortion energy, Shigley ch. 7);
-crushing on half the key height, sigma = 4 T / (d h L), against Sy / n of the WEAKEST of key, shaft and hub; the plain shaft's torsion, 16 T / (pi d^3), against 0.577 Sy / n; (4) a verify record and a STEP of the key.
+crushing on half the key height, sigma = 4 T / (d h L), against Sy / n of the WEAKEST of key, shaft and hub; the shaft's torsion, 16 T / (pi d^3), against 0.577 Sy x 0.75 / n (a quarter off for the key seat, the ASME transmission-shaft rule); (4) a verify record and a STEP of the key.
 The strength rows alone can pick a very short key (8 mm on a 25 mm shaft in the example); a minimum length is common practice but I found no sourced rule, so `min_key_length_mm` (default 0) is the user's input.
-Limits: steady torque only (no fatigue, no stress concentration at the keyway end, which is the usual shaft failure, the shaft row uses the full section, not the one the keyway leaves), load assumed uniform along the key (it is not: the torque side is
+Limits: steady torque only (no fatigue, no stress concentration at the keyway end, which is the usual shaft failure: the quarter taken off the shaft's strength is for steady twist), load assumed uniform along the key (it is not: the torque side is
 loaded unevenly, so a longer key does not help in proportion), no fit tolerance, no keyway depth drawn or checked, no set screw or retention; the length series is the common one as I know it, not read from the standard;
 nothing built or tested."""
 import json
@@ -14,6 +14,8 @@ import os
 
 from ..core.jobs import BadJob
 from . import generator_contract as GC
+
+KEYWAY = 0.75          # what a shaft keeps of its strength in twist beside a key seat: the ASME transmission-shaft rule, as the gear pair uses it (spur_gear.py)
 
 # (shaft diameter above, up to and including, key width b, key height h) mm: DIN 6885-1 (1968) as reproduced at fasten.it, 13 Dec 2026
 KEYS = [(6, 8, 2, 2), (8, 10, 3, 3), (10, 12, 4, 4), (12, 17, 5, 5), (17, 22, 6, 6), (22, 30, 8, 7), (30, 38, 10, 8), (38, 44, 12, 8), (44, 50, 14, 9), (50, 58, 16, 10)]
@@ -46,9 +48,9 @@ def shaft_key(job, out, log, **opts):
     sy_parts = {"key": mk["sy"], "shaft": MAT.MATERIALS[req.get("shaft_material", "1018_cold_drawn")]["sy"], "hub": MAT.MATERIALS[req.get("hub_material", "1018_cold_drawn")]["sy"]}
     weak = min(sy_parts, key=sy_parts.get)
     b, h = key_for(d)
-    tau_s = 16000.0 * T / (math.pi * d ** 3)          # the plain shaft; the keyway only makes it worse
-    if 0.577 * sy_parts["shaft"] / tau_s < n:
-        raise BadJob(f"shaft_key: {T:g} N m twists a {d:g} mm shaft to {tau_s:.0f} MPa even without its keyway, over 0.577 Sy / {n:g} = {0.577 * sy_parts['shaft'] / n:.0f} MPa; use a thicker shaft or a stronger material")
+    tau_s = 16000.0 * T / (math.pi * d ** 3)          # on the full section; the key seat takes a quarter off what it may carry
+    if KEYWAY * 0.577 * sy_parts["shaft"] / tau_s < n:
+        raise BadJob(f"shaft_key: {T:g} N m twists a {d:g} mm shaft to {tau_s:.0f} MPa, over 0.577 Sy x {KEYWAY:g} for the key seat / {n:g} = {KEYWAY * 0.577 * sy_parts['shaft'] / n:.0f} MPa; use a thicker shaft or a stronger material")
     chosen = None
     for room, L in [(r, x) for r in (1.1, 1.0) for x in LENGTHS]:          # 1.1 times what is needed first (a choice made here), then a plain pass
         if L < float(req.get("min_key_length_mm", 0)):
@@ -70,8 +72,8 @@ def shaft_key(job, out, log, **opts):
                 "source": f"tau = 2 T / (d b L) = {tau:.1f} MPa, key {b} x {h} x {L} mm, Sy {mk['sy']:g} MPa ({req.get('key_material', '1018_cold_drawn')}, materials.py), 0.577 Sy, factor {n:g} chosen; uniform load along the key assumed"},
                {"name": f"crushing stress on half the key height against yield of the weakest part ({weak}) over the factor", "expr": f"{sy_parts[weak] / n} / {sig}", "limit": 1.0, "op": ">=", "unit": "x",
                 "source": f"sigma = 4 T / (d h L) = {sig:.1f} MPa, Sy of key {sy_parts['key']:g}, shaft {sy_parts['shaft']:g}, hub {sy_parts['hub']:g} MPa; the lowest governs"},
-               {"name": "shaft torsion against distortion-energy shear yield over the factor", "expr": f"{0.577 * sy_parts['shaft'] / n} / {tau_s}", "limit": 1.0, "op": ">=", "unit": "x",
-                "source": f"tau = 16 T / (pi d^3) = {tau_s:.1f} MPa on the full {d:g} mm section; the keyway's depth and stress concentration are not in this number"},
+               {"name": "shaft torsion against distortion-energy shear yield over the factor", "expr": f"{KEYWAY * 0.577 * sy_parts['shaft'] / n} / {tau_s}", "limit": 1.0, "op": ">=", "unit": "x",
+                "source": f"tau = 16 T / (pi d^3) = {tau_s:.1f} MPa on the full {d:g} mm section, against 0.577 Sy x {KEYWAY:g}: a quarter off for the key seat (the ASME transmission-shaft rule, as in spur_gear.py)"},
                {"name": "key not longer than the hub", "expr": f"{hub} / {L}", "limit": 1.0, "op": ">=", "unit": "x", "source": f"hub {hub:g} mm"}]}}
     json.dump(man, open(os.path.join(out, man["name"] + ".verify.json"), "w"), indent=1)
     ver = VF.verify(man, os.path.join(out, "verify"), log)

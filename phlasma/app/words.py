@@ -50,6 +50,7 @@ def exact(v):
 
 
 def with_unit(text, unit):
+    unit = units.SAID.get(unit, unit)
     return text + ("" if not unit else "\u00d7" if unit == "x" else " to 1" if unit == ": 1" else unit if unit[0] in "%\u00b0" else f" {unit}")
 
 
@@ -237,7 +238,7 @@ def _check(c, job, unit, verb=None, asked=None):
     if c["yes_no"] or c["value"] is None:
         c["value_text"], c["limit_text"] = c["short"], ""
     else:
-        fine = max(abs(c["value"]), abs(c["limit"])) < 30          # a tolerance of a few millimetres reads as millimetres, whatever the garment is measured in
+        fine = unit != "in" and max(abs(c["value"]), abs(c["limit"])) < 30          # a tolerance of a few millimetres reads as millimetres, whatever the garment is measured in
         (v, u), (lim, _) = (shown(c[k], c["unit"], None if fine and (not isinstance(unit, units.Units) or c["unit"] == "mm" and max(abs(c["value"]), abs(c["limit"])) < 1) else unit) for k in ("value", "limit"))
         a, b = pair(v, lim) if u != "in" else pair(round(v, 2), round(lim, 2))
         if u[:1] == "%" and v < 10 and num(v, 2) != b:
@@ -246,6 +247,8 @@ def _check(c, job, unit, verb=None, asked=None):
             a = num(v, 2)
         if u == "in":          # one way to write a size on a page: a fraction wherever it falls on one
             a, b = units.inches(v) or a, units.inches(lim) or b
+        if u == "h" and v >= 1000:          # a life worked out to the hour says more than anyone knows
+            a = f"about {float(f'{v:.2g}'):,.0f}" if float(f"{v:.2g}") >= lim or v < lim else a
         most = c["op"][0] == "<"
         c["value_text"], c["limit_text"] = with_unit(a, u), f"{'at most' if most else 'at least'} {with_unit(b, u.split(' ')[0] if u.startswith('%') else u)}"
         if c["kind"] == "match" and c["name"] in MATCH:
@@ -344,10 +347,11 @@ def closest(checks, verb=None, job=None):
     if r >= 2:
         every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
+    aside = ", rules of thumb aside" if any(q.get("rule") and q["status"] == "pass" and (room(q) or 9) < r for q in checks) else ""          # one of those stands below with less to spare
     err = figure_error(checks) if c["name"].startswith("Holds the load") else 0.0
     if r < 1 + err:
         return {"id": c["id"], "text": f"Too close to call: {about_(c['name'])}, {c['short']}, and that figure is only good to about {max(100 * err, 1):.0f}%.", "tight": True, "unsure": True, "more": more(verb, job or {}, c)}
-    return {"id": c["id"], "text": f"{c['name']}, but with almost nothing to spare: {c['short']}." if r < TIGHT else f"Closest to its limit: {about_(c['name'])}, {c['short']}.", "tight": r < TIGHT, "more": more(verb, job or {}, c) if r < MORE else None}
+    return {"id": c["id"], "text": f"{c['name']}, but with almost nothing to spare: {c['short']}." if r < TIGHT else f"Closest to its limit{aside}: {about_(c['name'])}, {c['short']}.", "tight": r < TIGHT, "more": more(verb, job or {}, c) if r < MORE else None}
 
 
 def about_(name):
@@ -476,8 +480,8 @@ def refusal(verb, job, error, inputs, unit=None):
 
 
 # ---------------------------------------------------------------- versions
-def changes(verb, old, new, unit=None):
-    """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included"""
+def changes(verb, old, new, unit=None, was=None):
+    """what differs between two jobs: [{key, label, from, to, text}], values in words, held sizes included. `was`: the units of the old one, for a number that is now given in another unit"""
     spec = {**{i["key"]: i for i in catalog.inputs(verb, old)}, **{i["key"]: i for i in catalog.inputs(verb, new)}}
     out = []
     live = [{i["key"]: i.get("value") for i in catalog.inputs(verb, j)} for j in (old, new)] if verb == "make" else [{}, {}]          # what follows from a change moves too: screws that come closer together in a shorter back
@@ -497,11 +501,12 @@ def changes(verb, old, new, unit=None):
             x = value_of(i, b if a is None else a, unit)
             out.append({"key": k, "label": i["label"], "from": "" if a is None else x, "to": "" if b is None else x, **({"gone": "set"} if b is None else {}), "text": f"{i['label']} {x}" if a is None else f"{i['label']} no longer set"})
         elif a != b and (verb == "make" or a is not None and b is not None):
-            x, y = value_of(i, a, unit), value_of(i, b, unit)
+            ua = was if was is not None and i["type"] == "number" and units.pick(was, i["unit"], k) != units.pick(unit, i["unit"], k) and units.system_of(was) == units.system_of(unit) else unit
+            x, y = value_of(i, a, ua), value_of(i, b, unit)
             if i["type"] == "number" and a is not None:          # "80 to 100 mm": the unit once
                 u = with_unit("", units.shown(1, i["unit"], units.pick(unit, i["unit"], k))[1])
                 x = x[:-len(u)] if u and x.endswith(u) and y.endswith(u) else x
-            out.append({"key": k, "label": i["label"], "from": value_of(i, a, unit), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
+            out.append({"key": k, "label": i["label"], "from": value_of(i, a, ua), "to": value_of(i, b, unit), "text": f"{i['label']} {x} \u2192 {y}" if a is not None else f"{i['label']} {y}"})
     was, now = ({h["key"]: h["value"] for h in held_sizes(j)} for j in (old, new))
     names = {h["key"]: h["label"] for j in (old, new) for h in held_sizes(j)}
     mm = lambda v: size(v, unit)
@@ -540,8 +545,12 @@ def summary(verb, job, unit=None):
     return ", ".join(f"{i['label'].lower().split(',')[0]} {value_of(i, job.get(i['key'], i['default']), unit)}" for i in spec)
 
 
+RESISTS = {"Screw stays straight": "the screw\u2019s resistance to bowing", "Screw doesn't buckle": "the screw\u2019s resistance to buckling", "Doesn't buckle": "the resistance to buckling", "Holds the load": "the strength under the load", "Inside corners hold the load": "the strength of the inside corners", "Back of the frame holds the load": "the strength of the frame\u2019s back", "Top arm holds the load": "the strength of the top arm", "Frame survives repeated use": "the frame\u2019s resistance to cracking",
+           "Screw survives repeated use": "the screw\u2019s resistance to cracking", "Shaft is strong enough": "the strength of the shaft", "Screw is strong enough": "the strength of the screw", "Base plate stays flat": "the stiffness of the base plate", "End caps hold the pressure": "the strength of the end caps", "Bolts hold the caps": "the strength of the bolts"}          # what a check measures, where its name can't stand in a sentence about less and more
+
+
 def _biggest_drop(checks, was, rows):
-    """the check that lost the largest share of its margin, of those with less than ten times to spare now: "the biggest drop in margin is ..., 2.6\u00d7 \u2192 1.98\u00d7." Under a twentieth is not told"""
+    """the check that lost the largest share of its margin, of those with less than ten times to spare now: "the screw's resistance to bowing fell most, from 2.6\u00d7 to 1.98\u00d7 what's needed." Under a twentieth is not told"""
     moved, got = {r["id"] for r in rows}, []
     for c in checks:
         r0, r1 = room(was[c["name"]]) if c["id"] in moved else None, room(c)
@@ -551,7 +560,15 @@ def _biggest_drop(checks, was, rows):
         return ""
     _, name, r0, r1 = min(got)
     before = "over 10\u00d7" if r0 > 10 else times(r0)
-    return f"the biggest drop in margin is {low(name)}, from {before} to {times(r1)} what\u2019s needed."
+    what = RESISTS.get(name.replace("\u2019", "'")) or f"the margin of \u201c{low(name)}\u201d"
+    return f"{what} fell most, from {before} to {times(r1)} what\u2019s needed."
+
+
+def result(r, unit=None):
+    """a result with its unit, as the person reads it"""
+    if r.get("unit") in ("g", "kg") and isinstance(r.get("value"), (int, float)):
+        return units.weighed(r["value"] * (1000 if r["unit"] == "kg" else 1), unit)
+    return units.say(with_unit(num(r["value"]), r.get("unit") or ""), unit)
 
 
 def compare(new, old, unit=None):
@@ -569,7 +586,7 @@ def compare(new, old, unit=None):
             r0, r1 = room(b), room(c)
             rows.append({"id": c["id"], "name": c["name"], "was": b["value_text"], "now": c["value_text"], "was_short": b["short"], "short": c["short"], "better": None if r0 is None or r1 is None or r0 == r1 else r1 > r0, "crossed": crossed})
     before = {r["label"]: r for r in old.get("results", [])}
-    results = [{"label": r["label"], "was": with_unit(num(b["value"]), b.get("unit") or ""), "now": with_unit(num(r["value"]), r.get("unit") or "")} for r in new.get("results", []) for b in [before.get(r["label"])] if b and b["value"] != r["value"]]
+    results = [{"label": r["label"], "was": result(b, unit), "now": result(r, unit)} for r in new.get("results", []) for b in [before.get(r["label"])] if b and b["value"] != r["value"]]
     fails, fixed = [r for r in rows if r["crossed"] == "now fails"], [r for r in rows if r["crossed"] == "now passes"]
     bad = [c for c in new.get("checks", []) if c["status"] == "fail"]
     if not new.get("checks") or not old.get("checks"):
@@ -641,7 +658,7 @@ def trust(c):
 WEIGHED = {"clamp": ("Frame weighs", ("frame",)), "spur_gear": ("Both gears together weigh", ("pinion", "gear"))}          # where the weight said is not that of everything on the screen
 
 
-def weighs(v):
+def weighs(v, unit=None):
     """{say, text}: what the finished part weighs, and which part of it that is; None when it isn't known"""
     say, ids = WEIGHED.get(v.get("verb"), ("Weighs", ()))
     got = next((r for r in v.get("results") or [] if r.get("label") in ("Frame weight", "Weight") and isinstance(r.get("value"), (int, float))), None)
@@ -651,7 +668,7 @@ def weighs(v):
         kinds = {p["id"]: (p.get("volume_mm3"), MATERIALS.get((p.get("material") or {}).get("id"))) for p in v.get("parts") or [] if p["id"] in ids}
         if len(kinds) == len(ids) and all(a and b for a, b in kinds.values()):
             g = sum(a * 1e-6 * b["rho"] for a, b in kinds.values())
-    return {"say": say, "text": f"{g / 1000:.2f} kg" if g >= 1000 else f"{num(g)} g"} if g else None
+    return {"say": say, "text": units.weighed(g, unit)} if g else None
 
 
 def about(seconds):
@@ -704,10 +721,20 @@ CAVEAT = {  # the one thing about a kind of part that its checks leave out and t
 def caveat(v):
     """what the proof does not cover, when it is important: the generator's own words first"""
     rx, say = CAVEAT.get(v.get("verb"), ("", ""))
+    if v.get("verb") == "screw_jack" and v.get("status") == "verified":
+        return "The nut must be kept from turning. The plate and posts that carry it all aren\u2019t designed here." + ("" if any(re.search(rx, c["name"], re.I) for c in v.get("checks") or []) else " " + say)
     return v.get("caveat") or ("" if not say or v.get("status") != "verified" or any(re.search(rx, c["name"], re.I) for c in v.get("checks") or []) else say)
 
 
-PULL = re.compile(r"(pulled out with about |taller it is about |Pull on the wall screws: up to )([\d.,]+) N\b")
+MORE_SAID = {"screw_jack": "The screw turns and the nut climbs it. Nothing in this design stops the nut from turning along with the screw, so what it lifts has to run in a guide. The plate, the posts and the coupling are drawn so that you can see how it goes together. Their sizes are a suggestion, and nobody has worked out whether they hold the load."}
+
+
+def caveat_more(v):
+    """the rest of what the caveat says, for behind a link"""
+    return v.get("caveat_more") or (MORE_SAID.get(v.get("verb"), "") if v.get("status") == "verified" and v.get("caveat") else "")
+
+
+PULL = re.compile(r"(pulled out with (?:up to )?about |taller it is (?:at most )?about |must hold about |pulls on it with about |the pull is nearer |Pull on the wall screws: up to )([\d.,]+) N\b")
 
 
 def plugs(text, unit, inputs=()):
@@ -789,10 +816,7 @@ def _say_checks(v, job, unit):
     have = {i["key"] for i in v.get("inputs") or []}
     if have and now:          # and so does an input that was added since: at what the generator used
         v["inputs"] = [next((i for i in v["inputs"] if i["key"] == k), None) or {**x, "value": job.get(k, x["default"]), "source": "default", "why": ""} for k, x in now.items()] + [i for i in v["inputs"] if i["key"] not in now]
-    for i in [*(v.get("inputs") or []), *(v.get("dims") or [])]:
-        u = units.pick(unit, i.get("unit"), i.get("input") or i.get("key")) if unit else None
-        if u:
-            i["show_unit"] = u
+    units.put([*(v.get("inputs") or []), *(v.get("dims") or [])], unit)
 
 
 def _cause(v, job, fixes, unit=None):
@@ -826,9 +850,10 @@ def dress(v, root):
     if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
         v["closest"]["more"] = v["roomier"]
     v["caveat"] = plugs(caveat(v), unit, v.get("inputs") or [])
+    v["caveat_more"] = plugs(caveat_more(v), unit, v.get("inputs") or [])
     if (v.get("taller") or {}).get("text"):
         v["taller"]["text"] = plugs(v["taller"]["text"], unit, v.get("inputs") or [])
-    v["weighs"] = weighs(v)
+    v["weighs"] = weighs(v, unit)
     if v["weighs"] and isinstance(v.get("sag_mm"), (int, float)) and v["sag_mm"] > 0:
         x, u = shown(v["sag_mm"], "mm", unit)
         v["weighs"]["sag"] = f"It gives by about {with_unit(num(x, 2 if x >= 1 else 1), u)} under the load." if x >= (0.001 if u == "in" else 0.02) else "It hardly moves under the load."
@@ -870,6 +895,10 @@ def dress(v, root):
             s["note"] = once(s["note"], s.get("compare"))
     if v.get("files"):
         v["files"] = files(v)
+        if a.get("units_was"):          # read in other units than it was drawn in
+            for q in v["files"]:
+                if "drawing" in q["label"]:
+                    q["about"] += f" Its sizes are in {'millimetres' if units.system_of(unit) == 'in' else 'inches'}, as it was asked for."
         v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
     f = v.get("failure")
     if f and verb == "make" and "mesh convergence" in str(f.get("reason")):          # a run saved before this was said plainly
@@ -892,7 +921,7 @@ def dress(v, root):
             have = {s["id"] for s in v.get("sims") or []}
             f["chart"] = f["chart"] if f["chart"] in have else None
     if isinstance(unit, units.Units):
-        for o, k in [(v, "nearest"), (v, "caveat"), (v.get("taller") or {}, "text"), (v.get("roomier") or {}, "text"), (v, "context_note"), *((i, k) for i in v.get("inputs") or [] for k in ("why", "hint")), *((c, k) for c in v.get("checks") or [] for k in ("method", "assumes") if "=" not in str(c.get(k))), *((c, "reason") for c in v.get("checks") or [])]:
+        for o, k in [(v, "nearest"), (v, "caveat"), (v, "caveat_more"), (v.get("taller") or {}, "text"), (v.get("roomier") or {}, "text"), (v.get("lighter") or {}, "text"), (v, "context_note"), *((i, k) for i in v.get("inputs") or [] for k in ("why", "hint")), *((c, k) for c in v.get("checks") or [] for k in ("method", "assumes") if "=" not in str(c.get(k))), *((c, "reason") for c in v.get("checks") or [])]:
             if o.get(k):
                 o[k] = units.say(o[k], unit)
         for d in v.get("dims") or []:
@@ -908,7 +937,7 @@ def dress(v, root):
     rank(v.get("checks") or [])
     i = runs.info(v["id"]) if v.get("id") else None
     if i:
-        v.update({k: i[k] for k in ("root", "label", "changes", "version", "from_version") if k in i})
+        v.update({k: i[k] for k in ("root", "label", "changes", "version", "from_version", "system") if k in i})
     p = runs.root_of(v.get("parent"))
     old = _obj(os.path.join(p, "view", "view.json")) if p else {}
     if old.get("verb") == verb and old.get("checks") and v.get("checks"):

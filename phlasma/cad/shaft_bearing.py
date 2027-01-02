@@ -17,7 +17,7 @@ import os
 from ..core.jobs import BadJob
 from . import deliver as DL, generator_contract as GC, sheet as SH
 
-# NSK single-row deep groove ball bearings, read from the NSK engineering pages https://www.nsk.com/engineering/<designation>-dgbb-sr.html on 13 Dec 2026.
+# NSK single-row deep groove ball bearings, read from the NSK engineering pages https://www.nsk.com/engineering/<designation>-dgbb-sr.html on 13 Dec 2026 (6003 read again on 2 Jan 2027: 6600 N and 3250 N).
 # d, D, B in mm; Cr, C0r in N; limiting speed with grease in 1/min. SKF lists a different dynamic rating for the same size (6000: 4.75 kN), so ratings are the maker's own, not interchangeable.
 BEARINGS = {
     "6000": {"d": 10, "D": 26, "B": 8, "Cr": 5050.0, "C0r": 1970.0, "n_grease": 30000},

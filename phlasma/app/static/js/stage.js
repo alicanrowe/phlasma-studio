@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { chart, pattern } from './charts.js';
 import { calm, h } from './dom.js';
-import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, sized, withUnit } from './format.js';
+import { inches, num, plural, regroup, scaleOf, shown, shownUnit, inWriting, lengthIn, sized, own as withUnit } from './format.js';
 import { outline } from './outline.js';
 import { partName, ratio } from './plain.js';
 import { Dims, crosses, cuts, isFor } from './view3d/dims.js';
@@ -404,7 +404,8 @@ export class Stage {
   async preview(p) {
     if (!this.gl || !this.view) return;
     const base = this.view, parts = p.parts.map((q) => ({ ...q, material: q.material || base.parts.find((b) => b.id === q.id)?.material }));
-    const own = lengthIn(base), dims = (p.dims || []).map((d) => (d.show_unit || d.unit !== 'mm' ? d : { ...d, show_unit: base.dims?.find((q) => q.id === d.id)?.show_unit || own })).concat((base.dims || []).flatMap((d) => { // a size that was just fixed is no longer one the drawing lists: it keeps its label, with the new number
+    const thread = (d) => { const b = d.text ? null : base.dims?.find((q) => q.id === d.id && q.text); return b?.value === d.value ? { ...d, text: b.text } : /^M\d/.test(b?.text || '') ? { ...d, text: `M${d.value}` } : d; }; // a screw is called by its thread
+    const own = lengthIn(base), dims = (p.dims || []).map(thread).map((d) => (d.show_unit || d.unit !== 'mm' ? d : { ...d, show_unit: base.dims?.find((q) => q.id === d.id)?.show_unit || own })).concat((base.dims || []).flatMap((d) => { // a size that was just fixed is no longer one the drawing lists: it keeps its label, with the new number
       const hit = Object.entries(this.typed_ || {}).find(([k]) => isFor(d, k)), v = hit && (Array.isArray(hit[1]) ? hit[1][0] : hit[1]); if (typeof v !== 'number' || d.path || (p.dims || []).some((q) => q.id === d.id || isFor(q, hit[0]))) return []; return [{ ...d, value: v, b: d.b.map((x, i) => d.a[i] + ((x - d.a[i]) * v) / d.value) }];
     })); // a shape drawn ahead has the sizes in the engine's unit
     if (this.tab !== 'part') { await this.pick('part'); if (this.view !== base) return; }

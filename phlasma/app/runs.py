@@ -179,7 +179,7 @@ def root_of(rid):
 @functools.lru_cache(4096)
 def _ask(path, mtime_ns, size):
     a = _obj(path)
-    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated", "units")}
+    return {k: a.get(k) for k in ("verb", "job", "parent", "request", "origin", "created", "engine", "stated", "units", "units_was")}
 
 
 def _asked(root):
@@ -190,6 +190,32 @@ def _asked(root):
     except OSError:
         return {}
     return _ask(p, st.st_mtime_ns, st.st_size)
+
+
+def _words(a):
+    """a request as the window compares two of them (family in dialogs.js)"""
+    return (a.get("verb"), re.sub(r"[^a-z0-9.,]+", " ", a["request"].lower()).strip()) if a.get("request") and a.get("origin") != "agent" else None
+
+
+@functools.lru_cache(2)
+def _first_asked(top, mtime_ns, answered):
+    """request -> the first run that was made from it and not from another run"""
+    got = {}
+    for d in sorted(os.listdir(top)):
+        a = _asked(root_of(d)) if root_of(d) else {}
+        if _words(a) and not a.get("parent") and a.get("origin") != "fix":
+            got.setdefault(_words(a), d)
+    return got
+
+
+def _again(rid, a, unit):
+    """what sets a run apart from the first one with the same request, in words; "" for that first one"""
+    from . import words
+    one = _first_asked(*_counted()).get(_words(a)) if _words(a) and not a.get("parent") else None
+    if not one or one == rid:
+        return ""
+    diff = words.changes(a["verb"], _asked(root_of(one)).get("job") or {}, a.get("job") or {}, unit)
+    return words.label(diff) if diff else "The same request, worked out again"
 
 
 def _family(rid, a):
@@ -205,12 +231,12 @@ def _family(rid, a):
         first, at = os.path.basename(up), b
     try:
         unit = units.of_run(a)
-        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit) if first != rid else []
+        diff = words.changes(verb, _asked(parent)["job"] or {}, a.get("job") or {}, unit, units.of_run(_asked(parent))) if first != rid else []
         got = _count(*_counted())
         first_ = got["same"].get(first, first)
-        return {"root": got["asked"].get(first_, first_), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit)}
+        return {"root": got["asked"].get(first_, first_), "fixed": words.fixed(a.get("job"), unit), "label": words.label(diff) if first != rid else "First version", "changes": diff, "summary": words.summary(verb, a.get("job") or {}, unit), "system": units.system_of(unit), "again": _again(rid, a, unit)}
     except Exception:  # noqa: BLE001 - a job with odd values in it still has a place in the list
-        return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": ""}
+        return {"root": first, "fixed": "", "label": "Another version" if first != rid else "First version", "changes": [], "summary": "", "system": "mm"}
 
 
 def _counted():
@@ -357,6 +383,7 @@ def drawn(rid):
 
 
 def info(rid):
+    from . import units
     root = root_of(rid)
     if not root:
         return None
@@ -367,10 +394,13 @@ def info(rid):
         status = FINISHED.get(_obj(os.path.join(root, "out", "run.json")).get("status"))
         if not status:
             status, error = ("cancelled", STOPPED) if a else ("error", "This run's file can't be read.")
-    v, parent = v or {}, a.get("parent")
+    v, parent = dict(v or {}), a.get("parent")
     n, m = version(rid), version(parent) if root_of(parent) and _asked(root_of(parent)).get("verb") == a.get("verb") else None
+    w, kin = v.get("weight"), _family(rid, a)
+    if w and kin["system"] == "in":
+        v["weight"] = units.weight(w["value"] * (1000 if w["unit"] == "kg" else 1), units.Units(system_="in"))
     return {"id": rid, "version": n, "from_version": m, "thumb": bool(thumb(root)), "module": a.get("module"), "verb": a.get("verb"), "title": v.get("title") or a.get("title") or a.get("verb") or "Unreadable run", "request": a.get("request"),
-            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), "unchecked": v.get("unchecked"), "started": a.get("started"), "after": ahead(rid, a.get("created")) if status == "queued" else None, **_family(rid, a)}
+            "origin": a.get("origin"), "created": a.get("created"), "parent": a.get("parent"), "status": status, "seconds": v.get("seconds"), "headline": v.get("headline") or "", "error": error, "weight": v.get("weight"), "unchecked": v.get("unchecked"), "started": a.get("started"), "after": ahead(rid, a.get("created")) if status == "queued" else None, **kin}
 
 
 THUMB = {"png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff", "webp": b"RIFF"}          # the picture a list shows, kept with the run: kind -> how such a file starts

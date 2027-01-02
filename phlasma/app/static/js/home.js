@@ -15,7 +15,7 @@ export function inputsFrom(spec, parsed, text) {
   const why = new Map((parsed.assumed || []).map((a) => [a.key, a]));
   const unit = lengthUnit(spec, text);
   return spec.inputs.map((q) => {
-    const i = { ...q, show_unit: unit || parsed.units?.[q.key] };
+    const i = { ...q, ...parsed.show?.[q.key], ...(unit ? { show_unit: unit } : {}) };
     if (parsed.job && i.key in parsed.job && !why.has(i.key)) return { ...i, value: parsed.job[i.key], source: 'stated', why: '' };
     const a = why.get(i.key);
     return { ...i, value: a ? a.value : i.default, source: a ? 'assumed' : 'default', why: a?.why || '' };
@@ -40,7 +40,7 @@ export class Home {
     this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.form.requestSubmit(); } });
     new ResizeObserver(() => this.size()).observe(this.form);
   }
-  hint() { return h('p', { class: 'hint', text: 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.' }); }
+  hint() { return h('p', { class: 'hint' }, 'Say what it has to do, and how big. Anything you leave out is assumed, and easy to change.', h('span', { class: 'can', text: 'It makes brackets, plates, boxes and the kinds of parts below, but not furniture.' })); }
   /** a number never parts from its unit at the end of a line: the space between them is swapped for one that holds, as it is typed. insertText keeps the browser's own undo */
   join(e) {
     if (this.joining || e?.isComposing || /^history/.test(e?.inputType || '')) return; const ta = this.ta, was = ta.value, now = glue(was); if (now === was) return;
@@ -139,6 +139,6 @@ export class Home {
     const odd = Object.keys(this.sentence.wrong)[0]; if (odd) { this.err.textContent = this.sentence.wrong[odd].msg; this.sentence.focus(odd); return; }
     const stated = p.inputs ? [] : Object.keys(job).filter((k) => !(k in why));
     this.go.disabled = true;
-    try { await this.onStart({ verb: p.verb, job, request: text, stated, why, units }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
+    try { await this.onStart({ verb: p.verb, job, request: text, stated, why, units, show: p.show }, p.inputs && p.inputs.map((i) => (i.key in drafts ? { ...i, value: drafts[i.key], source: 'stated' } : i))); this.sentence.drafts = {}; } catch (e) { this.err.textContent = e.message; } finally { this.go.disabled = false; }
   }
 }

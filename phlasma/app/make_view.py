@@ -147,7 +147,7 @@ def told(r, N):
             t = re.search(r"radius ([\d.]+) mm, ([\d.]+) mm deep, needs ([\d.]+) mm", r.get("method") or "")
             how += " No corner on this part is so closed in that only an upright cutter reaches it." if free else f" The tightest is {_mm(float(t[1]))} round and {_mm(float(t[2]))} deep, and a cutter needs {_mm(float(t[3]))} there: a twelfth of the depth." if t else ""
         return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": how, "rule": True, "yes_no": free or m[1] in ("one flat profile", "one thickness")}
-    m = re.match(r"(strength|deflection) \((.*)\)$", name)
+    m = re.match(r"(strength|deflection|buckling) \((.*)\)$", name)
     if m:
         many = len({w.get("case", "main") for w in N.spec.get("loads") or []}) > 1
         of = f", {make_spec._nice(m[2]).lower()}" if many else ""
@@ -156,6 +156,10 @@ def told(r, N):
             basis = " Close around the screws the figure is left out, because the washers there carry the load into the part, and that is checked by itself."
             return {"name": "Holds the load" + of, "question": "Is it strong enough for the load?", "inputs": N.strong(),
                     "say": (f"The part is cut into small blocks on the computer, stiff along the grain and soft across it, and loaded as you asked. Where it is worked hardest, the wood has as much to take as from a pull of {float(s[1]):.3g} MPa across the grain, and {material(N.spec.get('material'))} splits at {float(s[2]):.3g} MPa." if s and timber.solid(N.spec) else f"The part is cut into small blocks on the computer and loaded as you asked. The highest stress found is {float(s[1]):.3g} MPa, and {material(N.spec.get('material'))} gives way at {float(s[2]):.3g} MPa." if s else "The part is cut into small blocks on the computer and loaded as you asked.") + basis}
+        if m[1] == "buckling":
+            far = r.get("ok") and isinstance(r.get("value"), (int, float)) and r["value"] >= 20          # judge.SLENDER: from there on it isn't worked out, and the record holds a bound or a stand-in
+            say = "It would take more than 20 times this load to make it buckle, so strength decides." if far else f"The load at which the part would suddenly bow sideways, worked out in the same calculation as the strength for a perfectly straight part. At least {float(r.get('limit') or 2):g} times your load is asked, because a real part is never quite straight."
+            return {"name": "Doesn\u2019t buckle" + of, "question": "Does it stay straight under the load, without bowing sideways?", "inputs": N.strong(), "yes_no": bool(far), "say": say}
         return {"name": "Doesn\u2019t bend too much" + of, "question": "Does it move less than you allow under the load?", "inputs": ["limit_max_deflection_mm", *N.strong()], "say": "The furthest any point moves, in the same calculation as the strength."}
     m = re.match(r"mesh convergence \((.*)\)$", name)
     if m:
@@ -319,7 +323,7 @@ def checks(m, N, spots):
 
 def _sources(r):
     text = f"{r.get('method') or ''} {r.get('assumes') or ''}"
-    if re.match(r"strength|deflection", r["name"]) or "strength at" in r["name"]:
+    if re.match(r"strength|deflection|buckling", r["name"]) or "strength at" in r["name"]:
         from ..request.matdb import MATERIALS
         y = re.search(r"against (?:0\.577 x )?([\d.]+) MPa|against ([\d.]+);", text)
         return [{"title": "Finite elements on the finished model, as in this run\u2019s record", "url": None}] if y or MATERIALS else []
@@ -702,7 +706,7 @@ def build(root, a, run):
                 spec = settle(spec, solid)
                 N.spec = spec
                 mat = spec.get("material") or "6061_T6"
-                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "304_annealed", "316_annealed") else None
+                finish = "plate" if _process(m)[0] in ("laser", "sheet") and mat in ("6061_T6", "5052_H32", "7075_T6", "6082_T6", "6063_T6", "304_annealed", "316_annealed") else None
                 if not finish and not m.get("flat") and _process(m)[0] == "cnc" and mat in make_spec.METAL and mat not in ("cfrp_plate", "acrylic_cast", "delrin"):
                     finish = "milled"                          # cut from a block: the 3D view shows the cutter's passes, not the grain of a sheet
                 specs = [assembly.part("part", name, solid, mat, step=step, **({"finish": finish, "grain": [1, 0, 0]} if finish else _run_of(spec)))]
@@ -728,7 +732,7 @@ def build(root, a, run):
     n = len(cs)
     v = {"id": a["id"], "title": name, "module": a["module"], "verb": "make", "status": status, "seconds": run.get("seconds"), "created": a["created"], "parent": a.get("parent"), "origin": a["origin"], "request": a.get("request") or job.get("text"),
          "inputs": ins, "parts": parts, "joints": [], "dims": ds, "results": results, "checks": cs, "failure": failure(m, run, failed, status, N), "sims": sims, "files": files(root, out, m), "pattern": None, "record": record(out), "view_error": error, "low": low,
-         "way": (m.get("way") or {}).get("way"), "caveat": caveat(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
+         "way": (m.get("way") or {}).get("way"), "caveat": caveat(m, spec) if status == "verified" else "", "caveat_more": caveat_more(m, spec) if status == "verified" else "", "notes": notes(m, job), "reader": a.get("reader"), "note": "Simulation only. Nothing has been built.",
          "headline": {"verified": f"All {n} checks pass", "failed": words.headline(len(failed), n) if failed else "No shape passes", "refused": "Can\u2019t be built as asked", "error": "Something broke"}[status]}
     if status == "verified" and not spec.get("loads"):
         v["unchecked"] = "strength"
@@ -875,7 +879,13 @@ def caveat(m, spec):
         return "Your request gives no load, so its strength isn\u2019t checked. Say what it holds, like \u201cholds 200 N\u201d, to have that worked out."
     if spec.get("process") == "fdm":
         return "A print is weakest between its layers, and that is what the strength here counts on. Your printer and its settings can still give less." + (" " + to if to else "")
-    return to if into else " ".join(x for x in (to, _pull(m)) if x)
+    if into:
+        return to
+    each = _hardest(m)
+    if not each:
+        return to
+    must = f"{'it' if m['pull']['screws'] == 1 else 'each'} must hold about {_two(each)} N."
+    return f"Wall plugs aren\u2019t checked: {must}" if "wall" in to else f"What it is screwed to isn\u2019t checked: {must.replace('must hold', 'screw pulls on it with') if m['pull']['screws'] > 1 else must.replace('it must hold', 'the screw pulls on it with')}"
 
 
 def _into(m, kind):
@@ -887,17 +897,19 @@ def _into(m, kind):
     return f"Use {n[1]} screws at least {_mm(float(n[2]))} long, and drive every one into the middle of the {'stud' if kind == 'stud' else 'timber'}." + (" That counts on plasterboard 12.7 mm thick in front of it." if kind == "stud" else "")
 
 
-def _pull(m):
-    """how hard the screws are pulled out of what they sit in, and what a taller back leg would make of it: nothing here can check a plug, so the number is what someone needs to choose one"""
+def _hardest(m):
+    return (m.get("pull") or {}).get("each_n")
+
+
+def caveat_more(m, spec):
+    """what stands behind a link beside that line: where the pull on the screws comes from, why it may be less, and what a taller back leg would make of it"""
     p = m.get("pull") or {}
-    if not p.get("each_n"):
+    if not _hardest(m) or spec.get("process") == "fdm" or m.get("unmeasured") or not spec.get("loads"):
         return ""
     who = "The screw" if p["screws"] == 1 else "Each screw" if p["hardest"] >= p["screws"] else "The screw that works hardest"
-    t = p.get("taller")
-    low = p.get("lever_n") or p["each_n"]
-    if p["each_n"] >= 1.5 * low:          # the two ends of what the wall may do: only the washer carries the bending, or the whole back leg leans on the wall
-        return f"{who} is pulled out with up to about {_two(p['each_n'])} N, so choose plugs for that. Where the back leg bears on the wall right down to its lower edge it is nearer {_two(low)} N." + (f" With a back leg {t['by_mm']:g} mm taller it is at most about {_two(t['each_n'])} N." if t else "")
-    return f"{who} is pulled out with about {_two(p['each_n'])} N, so choose plugs for that." + (f" With a back leg {t['by_mm']:g} mm taller it is about {_two(t['each_n'])} N." if t else "")
+    t, low = p.get("taller"), p.get("lever_n") or p["each_n"]
+    wide = p["each_n"] >= 1.5 * low          # the two ends of what the wall may do: only the washer carries the bending, or the whole back leg leans on the wall
+    return f"The load tips the bracket away from what it is screwed to, and the screws hold it back. {who} is pulled out with {'up to ' if wide else ''}about {_two(p['each_n'])} N." + (f" That counts on the wall giving no support below the screws. Where the back leg bears on it right down to its lower edge, the pull is nearer {_two(low)} N. Nobody can promise that of a real wall, so go by the higher figure." if wide else "") + (f" With a back leg {t['by_mm']:g} mm taller it is {'at most ' if wide else ''}about {_two(t['each_n'])} N." if t else "")
 
 
 def _two(x):

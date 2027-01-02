@@ -396,7 +396,7 @@ def _base_plate(job, out, s, k=1.0):
     P = _read(os.path.join(out, d))["params"]
     bw, bd_, t = 180.0 + float(job["x_travel_mm"]), float(P["yd"]) + 20.0 + float(job["y_travel_mm"]), float(P["bt"])
     E, nu, sy = _material("aluminium")
-    F = sum(float(v) for v in s["masses_kg"].values()) * 9.81 + float(job.get("process_force_n", 0.0))
+    F = sum(float(v) for v in s["masses_kg"].values()) * 9.81 + float(job.get("process_force_n", 0.0)) + 0.625 * float(s.get("base_own_weight_n", 0.0))          # as the check counts the plate's own weight (cad/stage.py)
     ax = 0 if bw >= bd_ else 1                                       # the manifest spans the longer side
     span, width = max(bw, bd_), min(bw, bd_)
     c = (Align.MIN, Align.MIN, Align.MIN)
@@ -417,7 +417,7 @@ def _base_plate(job, out, s, k=1.0):
     note = (f"The middle of the plate sags {fea * 1000:.1f} thousandths of a mm in the simulation and {hand * 1000:.1f} by the beam formula: {_agree(fea / hand)}. "
             "The plate rests on its two far edges only, which is the worst case. Halfway through its thickness a bent plate is neither squeezed nor stretched, so its edge is grey there. Stress is tiny here; how far the plate bends is what sets its thickness. Rails are not modelled.")
     edge = [span / 2, 0, 0] if ax == 0 else [0, span / 2, 0]
-    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
+    return _done(M, vm, u, [(0, 0.0), (1, 0.0)], vm.max(), sy, [{"at": [0, 0, t], "vec": [0, 0, -F], "label": f"Everything it carries{' and its own weight' if s.get('base_own_weight_n') else ''}, {F:.0f} N"}], [{"at": edge, "label": "Resting edge"}, {"at": [-v for v in edge], "label": "Resting edge"}],
                  {"label": "Sag at the middle", "unit": "mm", "simulated": fea, "formula": hand}, note, disp_limit_mm=lim, solid=Box(bw, bd_, t, align=(Align.CENTER, Align.CENTER, Align.MIN)))
 
 
