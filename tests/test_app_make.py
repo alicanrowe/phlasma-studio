@@ -332,11 +332,11 @@ def test_reach_is_the_depth_and_an_assumed_load_goes_with_it():
     from phlasma.app import make_spec, parse
     at = lambda j: {i["key"]: i["value"] for i in make_spec.inputs(j)}          # noqa: E731
     job = parse.parse("A shelf bracket that sticks out 150 mm and holds 20 kg")["job"]
-    assert (at(job)["size_x"], at(job)["i1_reach"]) == (150, 138)
+    assert (at(job)["size_x"], at(job)["i1_reach"]) == (150, 150)          # at the end is at the full depth
     for words, x in (("reach 180 mm", 180), ("160 mm deep", 160)):
         r = parse.edit(words, "make", job, None)
-        assert r["set"] == {"size_x": x} and at(r["job"])["i1_reach"] == x - 12
-        assert make_spec.resolve(r["job"])["spec"]["interfaces"][1]["at"][0] == x - 12          # what the judge gets, not only what is shown
+        assert r["set"] == {"size_x": x} and at(r["job"])["i1_reach"] == x
+        assert make_spec.resolve(r["job"])["spec"]["interfaces"][1]["at"][0] == x          # what the judge gets, not only what is shown
     assert parse.edit("load 100 mm from the wall", "make", job, None)["set"] == {"i1_reach": 100}
     said = parse.parse("A shelf bracket 150 mm deep that holds 20 kg at 100 mm from the wall")["job"]
     k = next(k for k in at(said) if k.endswith("_reach"))

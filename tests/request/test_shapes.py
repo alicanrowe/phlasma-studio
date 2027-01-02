@@ -188,3 +188,10 @@ def test_a_hook_is_not_bent_into_a_bracket(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "_hunt", lambda spec, cands, *a, **k: (_ for _ in ()).throw(R.Refused(",".join(sorted({c["family"] for c in cands})))))
     with pytest.raises(R.Refused, match="peg"):
         R._make(_spec("A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws"), {}, str(tmp_path), lambda *a, **k: None, R.default_stages(), type("J", (), {})(), {})
+
+
+def test_a_milled_pair_of_gussets_leaves_corners_a_cutter_can_make():
+    from phlasma.request import measure
+    s, cands = read(SHELF)
+    got = measure.Measured(built(next(c for c in cands if c["id"] == "angle_gussets"), s, 0.0)["solid"]).pocket_corners()
+    assert len(got) == 2 and all(c["r"] >= c["depth"] / 12 for c in got), got

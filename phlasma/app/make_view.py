@@ -134,7 +134,12 @@ def told(r, N):
     m = re.match(r"make \((.*)\)$", name)
     if m and m[1] in CUT:
         n, ask = CUT[m[1]]
-        return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": "A rule of thumb for this way of making it, measured on the finished model.", "rule": True, "yes_no": m[1] in ("one flat profile", "one thickness")}
+        how, free = "A rule of thumb for this way of making it, measured on the finished model.", False
+        if m[1] == "inside corners":
+            free = (r.get("method") or "").startswith("0 corners")
+            t = re.search(r"radius ([\d.]+) mm, ([\d.]+) mm deep, needs ([\d.]+) mm", r.get("method") or "")
+            how += " No corner on this part is so closed in that only an upright cutter reaches it." if free else f" The tightest is {_mm(float(t[1]))} round and {_mm(float(t[2]))} deep, and a cutter needs {_mm(float(t[3]))} there: a twelfth of the depth." if t else ""
+        return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": how, "rule": True, "yes_no": free or m[1] in ("one flat profile", "one thickness")}
     m = re.match(r"(strength|deflection) \((.*)\)$", name)
     if m:
         many = len({w.get("case", "main") for w in N.spec.get("loads") or []}) > 1
@@ -226,6 +231,9 @@ def _face(r, N, iid, rest, yes):
             "head pull-through": ("Screw heads don\u2019t pull through", "Is it thick enough under the screw heads?", "The pull on the worst screw, over the ring its head would have to punch out."), "screw strength": ("Screws are strong enough", "Do the screws themselves hold?", "The pull and the side push on the worst screw, against the yield of a class 8.8 steel screw. Use that class or better.")}
     if rest in hand:
         n, ask, how = hand[rest]
+        pull = re.search(r"([\d.]+) N (?:pull\b|on a)", r.get("method") or "") if rest in ("screw strength", "head pull-through") else None
+        if pull:          # the same figure as the line above the checks and the report give, to the same two figures
+            how += f" That pull is {_two(float(pull[1]))} N."
         return {"name": n, "question": ask, "inputs": N.strong() + N.mine(iid, "screw", "count"), "say": how + " Worked out by hand, with the forces from the same calculation as the strength."}
     w = THING.get(f["kind"], "face")
     m = re.match(rf"{f['kind']} (\w+) error$", rest)
@@ -842,7 +850,7 @@ def notes(m, job):
         warn.append("A bracket bent from sheet would be cheaper to make, but no sheet a shop bends is strong enough here, so this one is milled.")
     p = m.get("pull") or {}
     if p.get("each_n"):
-        how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
+        how = f"the load\u2019s turning moment, {_two(p['moment_nmm'] / 1000)} N m, shared over the screws by their distance from the edge the bracket tips about, {p['arm_mm']:.0f} mm at most" if p.get("by") == "leverage" else "the force on that screw in the strength simulation, and what the bracket adds by prising over the edge of its washer. The screws are checked for the same pull" if p.get("by") == "washer" else "the force on that screw in the strength simulation, which is more than leverage alone gives because the back leg bends"
         warn.append(f"Pull on the wall screws: up to {_two(p['each_n'])} N each. That is {how}. Tightening isn\u2019t counted.")
     if warn:
         out.append({"id": "warnings", "title": "Worth knowing", "items": list(dict.fromkeys(warn))})

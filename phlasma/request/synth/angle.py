@@ -22,6 +22,7 @@ STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness,
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
 DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
 DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
+CUTTER = 10.5          # a milled inside corner is its depth over this in radius: the judge asks for a twelfth (judge.py, "inside corners"), and the round edge runs on a little past the rib's tip
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
 
 
@@ -193,7 +194,8 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
             p.params[tg] = v
         p.used_feats |= {i for i, f in enumerate(spec.get("features") or []) if f["kind"] == "rib"}
     # common width; side gussets need their thickness outside the screw heads
-    room = {2: S(tg, CLR) if tg else 0}.get(ribs, 0)
+    cut = ribs == 2 and milled and not wood          # the channel between them is milled, so its corners are round
+    room = {2: S(tg, MAX(CLR, p.let("r_rib", 3.0)) if cut else CLR) if tg else 0}.get(ribs, 0)
     lo, hiw = [], []
     if ribs == 1 and any(f.head and abs(now(f.coord(w)) + q[f.uv.index(w)] - mid) < (f.head + least) / 2 for mid in [_middle(now, A + B, w)] for f in A + B for q in f.pts):
         raise No("its screws stand in the middle of the width, where the rib would go")
@@ -265,6 +267,8 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     free = [S(K(qa, S(f.coord(b), N(pb))), N(_headroom(f, b)), N(tB) if qa == -sb else 0) for f in A if f.kind != "pad"]
     free += [S(K(qb, S(f.coord(a), N(pa))), N(_headroom(f, a)), N(tA) if qb == -sa else 0) for f in B if f.kind != "pad"]
     rr = r if not free or not soft else p.let("r_in", MAX(0, MIN(r, *free)))
+    if ribs == 1 and milled and not wood and soft:          # beside one rib the cutter comes from the side, half the width deep
+        rr = p.let("r_in", MAX(0, MIN(MAX(r, UP(K(0.5 / CUTTER, S(whi, N(wlo))))), *free)))
     if not sheet and not soft and free:
         p.never("the stated fillet under a screw head", S(r, N(MIN(*free)), -1e-3))
     if sheet:
@@ -290,9 +294,14 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
         elif milled and own:          # the height of the triangle over its long side
             x, y = S(lb_, N(tA)), S(la_, N(tB))
             p.let(tg, MAX(least, UP(f"({x} * {y} / sqrt({x} * {x} + {y} * {y}) / {RIB_TALL})")))
+        if cut:          # between two gussets the cutter comes from the front or from above, whichever is less deep
+            p.let("r_rib", MAX(3.0, UP(K(1 / CUTTER, MIN(S(lb_, N(tA)), S(la_, N(tB)))))))
         if ribs == 2:
             p.poly("gusset_1", w, tri, (wlo, S(wlo, tg)))
             p.poly("gusset_2", w, tri, (S(whi, N(tg)), whi))
+            for n in (1, 2) if cut else ():
+                p.fillet(f"gusset_{n}", "leg_load", "r_rib")
+                p.fillet(f"gusset_{n}", "leg_fixed", "r_rib")
         else:
             p.poly("rib", w, tri, (S(c, K(-0.5, tg)), S(c, K(0.5, tg))))
     for f in A:

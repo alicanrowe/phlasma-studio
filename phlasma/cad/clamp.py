@@ -99,6 +99,15 @@ def frame_repeats(mat, cycles, de=None):
                                   f"machined surface, size of the largest section allowed), Sut {m['sut']:g} MPa; factor 1.5, as for the screw")
 
 
+def winds_to(d, pitch, torque_nm, opening_mm=None):
+    """the force a hand's torque makes with this screw; None when that would overload it or, over this opening, bow it"""
+    from .materials import MATERIALS
+    f, m = torque_nm * 1000.0 / (K_TORQUE * d), MATERIALS["8.8_steel"]
+    if f > hand_limit_n(d, pitch) or (opening_mm and f > 0 and column_load(root_d(d, pitch), free_length(opening_mm, d, torque_nm), m["sy"], m["E"] * 1000.0)[0] < N_BOW * f):
+        return None
+    return f
+
+
 def pick_screw(force_n, torque_nm, proof_factor=N_TWIST, fatigue_force_n=None, fatigue_factor=1.5, opening_mm=None):
     """smallest coarse thread that (a) can make `force_n` from `torque_nm`, T = K F d, (b) holds the pull and the twist of that whole torque with `proof_factor` on yield, (c) lasts at `fatigue_force_n`
     when given, and (d) does not bow at the hand's force when `opening_mm` is given. A screw with ROOM to spare is preferred to a smaller one that only just passes."""

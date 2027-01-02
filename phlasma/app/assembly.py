@@ -179,7 +179,7 @@ def _dress_stage(parts, joints, n, s, get):
     P, J = _by(parts), _by(joints)
     for k, cuts in (s.get("drill") or {}).items():          # a preview leaves the holes to here
         P[k]["solid"] = SP.drill(P[k]["solid"], cuts)
-    lay = layout({"x_travel_mm": n["tx"], "y_travel_mm": n["ty"]}, s["rail_blocks"], {a: s["chosen"][a]["motor"] for a in "xy"}, n["bt"])
+    lay = layout({"x_travel_mm": n["tx"], "y_travel_mm": n["ty"], "_yt_mm": n["yt"], "_xt_mm": n["xt"]}, s["rail_blocks"], {a: s["chosen"][a]["motor"] for a in "xy"}, n["bt"])
     n.update(rise_x=lay["x"]["gap"], rise_y=lay["y"]["gap"], screw_x=lay["x"]["axis"], screw_y=lay["y"]["axis"])
     for k, (w, d) in (("base", ("bw", "bd")), ("ycar", ("yw", "yd")), ("xcar", ("xw", "xd"))):
         P[k].update(finish="plate", mesh=(0.05, 0.3), grain=[1, 0, 0] if n[w] >= n[d] else [0, 1, 0])

@@ -348,7 +348,7 @@ function watchFixes(id) {
   clearTimeout(ft);
   const look = async () => {
     if (get().view?.id !== id || get().live) return;
-    try { const f = await api.fixes(id); if (get().view?.id !== id) return; set({ fixes: f }); if (f.state !== 'done') ft = setTimeout(look, 1500); } catch { if (get().view?.failure?.fixes?.length) set({ fixes: { state: 'done', fixes: get().view.failure.fixes } }); }
+    try { const f = await api.fixes(id); if (get().view?.id !== id) return; set({ fixes: f }); if (f.state !== 'done') ft = setTimeout(look, 1500); else if (f.fixes?.some((x) => x.set?.hand_torque_nm) && get().view.sims?.some((s) => s.id === 'hand-force' && !s.fix)) { const s = (await api.view(id)).sims.find((x) => x.id === 'hand-force'); if (s?.fix && get().view?.id === id) stage.arrived(s); } } catch { if (get().view?.failure?.fixes?.length) set({ fixes: { state: 'done', fixes: get().view.failure.fixes } }); }
   };
   look();
 }

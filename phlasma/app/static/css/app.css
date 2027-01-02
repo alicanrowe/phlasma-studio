@@ -174,7 +174,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .chart .grid{stroke:#242424;fill:none}.chart .series{fill:none;stroke:#fff;stroke-width:2.5;stroke-linejoin:round}
 .chart .s1{stroke:#a2a2a2;stroke-width:2}.chart .s2{stroke:#6e6e6e;stroke-width:2}.chart .s3{stroke:#4f4f4f;stroke-width:2}.chart .tie{stroke:#6e6e6e;fill:none}
 .chart text.name{fill:#fff;stroke:#000;stroke-width:5px}.chart text.n1{fill:#c4c4c4}.chart text.n2,.chart text.n3{fill:#a9a9a9}.chart text.lim,.chart text.point-name{fill:#fff}.chart .limit{stroke:#fff;stroke-width:1;fill:none}
-.chart.miss .limit{stroke:var(--fail)}.chart.miss text.lim,.chart.miss text.point-name{fill:var(--fail)}.chart.miss .point{stroke:var(--fail)}
+.chart.miss .limit{stroke:var(--fail)}.chart.miss text.lim,.chart.miss text.point-name{fill:var(--fail)}.chart.miss .point{stroke:var(--fail)}.chart.miss text.point-name.ok{fill:#fff}.chart.miss .point.ok{stroke:#fff}
 .chart .point{fill:#000;stroke:#fff;stroke-width:2.5}.chart .point-name{font-weight:600}
 .chart .rule{stroke:#777}.chart .rule,.chart .read{opacity:0}.chart.reading .rule,.chart.reading .read{opacity:1}.chart .read{fill:#fff}
 .pattern .piece{fill:#1b1b1b;stroke:#fff;stroke-width:1.4}.pattern .seam{fill:none;stroke:#9a9a9a;stroke-dasharray:5 4}.pattern .grain{stroke:#9a9a9a}

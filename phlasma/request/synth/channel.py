@@ -1,5 +1,9 @@
 """Plates joined by upright walls: clevises and U brackets (a base with two facing ears), Z and C offset brackets (two parallel faces at different heights) and hat saddles (a raised face
 between two feet)."""
+import math
+
+from ..matdb import MATERIALS
+from .angle import CUTTER
 from ._build import AX, bend, CLR, MILL_R, hole_to_bend, K, MAX, MIN, N, No, Part, S, THICK, UV, family, faces, process_ok, sheet_r, stated_feature, thick, through, UP
 
 GAP = {"gap", "ear_gap", "clevis_gap", "fork_gap", "slot_width", "inside_width", "jaw_width", "opening", "inner_width", "ears_gap"}
@@ -351,17 +355,19 @@ def _z(p, spec, gussets):
         fix = stated_feature(p, "fillet", r, [f.id for f in F])
     rr = r
     ew, ef = p.var("e_width", 0.0, max(8.0, 0.4 * width)), p.var("e_end", 0.0, 8.0)
-    tg = None
+    tg, side = None, 0.0
     if gussets:
         tg = p.var("t_rib", p.tmin, max(3 * p.tmin, 0.2 * width), {"rib_thickness", "gusset_thickness"}, idA + idB, wall=True)
         stated_feature(p, "rib", tg, [f.id for f in F], keep_if_null=True)
         g = p.var("g", 0.35, 0.95)
+        if p.proc in ("cnc", None) and (MATERIALS.get(spec.get("material")) or {}).get("family") != "wood":          # milled between the gussets, so those corners are round: see CUTTER in angle.py
+            side = float(max(3, math.ceil(0.95 * off / CUTTER)))
     def wide(e):
         v = []
         for f in F:
             i = f.uv.index(w)
             edge = (f.span(w)[e], (1 if e else -1) * (max(abs(x[i]) for x in f.pts) + f.head / 2))
-            v.append(S(f.coord(w), (MAX if e else MIN)(edge[0], S(edge[1], tg if e else N(tg)) if gussets and f.head else edge[0])))
+            v.append(S(f.coord(w), (MAX if e else MIN)(edge[0], S(edge[1], *((tg, side) if e else (N(tg), -side))) if gussets and f.head else edge[0])))
         return S((MAX if e else MIN)(*v), ew if e else N(ew))
     w0, w1 = p.let("w_lo", wide(0)), p.let("w_hi", wide(1))
     inA, inB = S(pa, K(-sa, tA)), S(pb, K(-sb, tB))
@@ -441,6 +447,9 @@ def _z(p, spec, gussets):
                 t = t if m < k else [[y, x] for x, y in t]
                 p.poly(f"gusset_{n}{'ab'[j]}1", w, t, (w0, S(w0, tg)))
                 p.poly(f"gusset_{n}{'ab'[j]}2", w, t, (S(w1, N(tg)), w1))
+                for i in (1, 2) if side else ():
+                    p.fillet(f"gusset_{n}{'ab'[j]}{i}", ("foot_%d" % n, "top")[j], side)
+                    p.fillet(f"gusset_{n}{'ab'[j]}{i}", f"wall_{n}", side)
     for f in A:
         f.make(tA, others=F)
     for f in B:

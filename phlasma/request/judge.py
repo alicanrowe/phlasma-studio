@@ -612,6 +612,8 @@ def _process(M, mat, process, spec, cand):
         bar = [c for c in ic if re.search(_STOCK, str(spec.get("text") or "") + " " + " ".join(str(f.get("quote") or "") for f in (spec.get("solid") or [])), re.I) and c["depth"] > 0.98 * M.extent(np.asarray(c["dir"], float))]
         ic = [c for c in ic if not any(c is b for b in bar)]          # the corners inside a tube came with the tube
         need = lambda c: max(c["depth"] / 12.0, 0.5)
+        if mat["family"] != "wood":                               # a wooden gusset is sawn and glued in, not cut out of a block
+            ic += M.pocket_corners()
         tight = min(ic, key=lambda c: c["r"] / need(c), default=None)
         where = f"; the tightest is at {_xyz(tight['at'])}: radius {tight['r']:.2f} mm, {tight['depth']:.1f} mm deep, needs {need(tight):.2f} mm" if tight else ""
         hob = f"; the {len(roots)} corners at the roots of {teeth} gear teeth are left out, they are hobbed or wire cut" if roots else ""
@@ -620,7 +622,7 @@ def _process(M, mat, process, spec, cand):
         if ways:
             hob += f"; {len(ways)} corners of a {min(k['w'] for k in ways):.3g} mm groove along the whole {ways[0]['d']:.3g} mm bore are left out, a keyway is broached or wire cut"
         M.process_notes = [x for x in ("cut from stock tube or profile, whose inside corners are as it is sold" if bar else "", f"the {teeth} gear teeth are hobbed or wire cut" if roots else "", f"the {min(k['w'] for k in ways):.3g} mm keyway in the {ways[0]['d']:.3g} mm bore is broached or wire cut" if ways else "") if x]
-        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
+        out.append(_rule("inside corners", tight["r"] / need(tight) if tight else 10.0, 1.0, ">=", "x need", f"{len(ic)} corners only an upright cutter can reach, each from the kindest side it can come from{where}{hob}; radius needed = depth / 12 (cutter 1/6 of the depth across, where {HUBS} begins to call a cavity deep), and 0.5 mm at least (MY CHOICE)",
                          "Can a round cutter make the inside corners?"))
     elif process == "fdm":
         out.append(_rule("hole size", dmin, 2.0, ">=", "mm", "smallest round hole; ultimaker.com and Univ. Zurich FDM guides, 2 mm (extract)", "Will the holes print open?", asked))
@@ -1129,7 +1131,14 @@ def _joint_loads(W, found, fixed, cases, res):
     return out
 
 
-def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
+def _prised(w, d, N, Mo):
+    """the pull on one screw, N: the force along it, and the moment under its washer taken as a pull with the washer's radius as lever arm (MY CHOICE, cautious: in reality the part also leans on the wall)"""
+    n = w["n"]
+    return abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (washer_d(w, d) / 2)
+
+
+def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res, least=None):
+    """`least` {interface: N}: the pull leverage alone gives its hardest-pulled screw; no screw there is checked for less"""
     worst = {}
 
     def put(name, factor, method, plain, assumes=""):
@@ -1162,7 +1171,7 @@ def _hand(M, W, found, mat, joints, sf, sf_src, secs, cases, res):
         if w["kind"] != "bolt_pattern":
             continue
         D = washer_d(w, d)
-        T = abs(N) + float(np.linalg.norm(Mo - n * (Mo @ n))) / (D / 2)
+        T = max(_prised(w, d, N, Mo), (least or {}).get(iid, 0.0))
         tau = T / (math.pi * D * t)
         if g:                                                # either the plug under the head shears out, or the head sinks into the wood
             tt, sc, press = (g["shear"] if abs(n @ np.array(run)) > 0.5 else g["shear_across"]), GR.at_angle(g["crush"], g["crush_across"], run, n), T / (math.pi / 4 * (D * D - d * d))
@@ -1369,6 +1378,12 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
         N = [abs(float(F @ W[iid]["n"])) for rc in (r["reactions"], *r["also"]) for (iid, i), F, _, _ in rc if iid == (detail.get("pull") or {}).get("on") and i != WALL]
         if N and max(N) > detail["pull"]["each_n"]:
             detail["pull"].update(each_n=round(max(N), 1), case=c, by="simulation", hardest=sum(x > 0.98 * max(N) for x in N[:detail["pull"]["screws"]]))
+    joints, p = _joint_loads(W, found, fixed, cases, res), detail.get("pull")
+    if p:                                                         # the same pull everywhere: what the screws are checked for is what the plugs are chosen for
+        T = [(_prised(W[iid], found[iid][i]["d"], float(F @ W[iid]["n"]), Mo), c) for iid, i, c, F, Mo in joints if iid == p["on"] and i < len(found[iid])]
+        if T and max(T)[0] > p["each_n"]:
+            top, c = max(T)
+            p.update(each_n=round(top, 1), case=c, by="washer", hardest=sum(x > 0.98 * top for x, k in T if k == c))
     rows = []
     for c, r in res.items():
         s, held = r["von_mises_mpa"], base + _behind(W, fixed, r)
@@ -1380,7 +1395,7 @@ def _strength(src, M, W, found, mat, cases, fixed, lim, sf, sf_src, base, level,
             detail["warnings"].append(f"{c}: this load presses the part onto what it is bolted to. The request does not say that the whole face lies flat on something solid, so no ground was counted on; say so if it does, and a lighter part may do")
         if r["balance_error"] > 1e-3:
             raise ValueError(f"forces and reactions differ by {r['balance_error']:.1e}")
-    rows += _hand(M, W, found, mat, _joint_loads(W, found, fixed, cases, res), sf, sf_src, sec, cases, res)
+    rows += _hand(M, W, found, mat, joints, sf, sf_src, sec, cases, res, {p["on"]: p["each_n"]} if p else None)
     for iid in dict.fromkeys([*fixed, *(l["on"] for ls in cases.values() for l in ls)]):
         if W[iid]["kind"] == "bolt_pattern":
             k, why, n = math.inf, "", W[iid]["n"]
