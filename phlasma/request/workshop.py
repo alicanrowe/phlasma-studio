@@ -184,7 +184,8 @@ def steps(spec, cand, q, got, sc):
         L.append(f"Cut the flat shape from {_mm(q['t'])} mm sheet. Work its length out for your own bending tools, or ask the shop that bends it.")
         L.append("Drill or cut the holes before bending, and bend to the inside radius on the drawing.")
     elif got.get("shape") == "board":
-        L.append(f"Plane the board to {_mm(sorted(e for k, e in enumerate(ext) if "xyz"[k] != spec.get("grain"))[0])} mm and draw the outline on it from the drawing, with the grain running {timber.grain_words(spec)}.")
+        thin = min(e for k, e in zip("xyz", ext) if k != spec.get("grain"))
+        L.append(f"Plane the board to {_mm(thin)} mm and draw the outline on it from the drawing, with the grain running {timber.grain_words(spec)}.")
         L.append("Saw it out a little outside the line, with a bandsaw or a jigsaw, then plane or sand down to the line.")
     elif q["flat"]:
         sold = DL._sold(q["t"], spec.get("material"))
