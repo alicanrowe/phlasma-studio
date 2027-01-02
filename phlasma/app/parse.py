@@ -510,7 +510,7 @@ def edit(text, verb, job, units=None):
     t = _clean(text)
     if verb == "make":
         from . import make_spec
-        return make_spec.edit(text, job)
+        return make_spec.edit(text, job, units)
     if not t.strip() or verb not in CATALOG or _new_request(t, verb):
         return None
     spec = {i["key"]: i for i in CATALOG[verb]["inputs"]}
@@ -613,7 +613,7 @@ def edit(text, verb, job, units=None):
     new = {k: v for k, v in {**job, **put}.items() if v is not None}
     diff = words.changes(verb, job, new, unit)
     same = [words.low(spec[k]["label"]) for k in put if k in spec and now[k] == put[k]]
-    said = (words.label(diff) + "." if len(diff) < 3 else words.joined([diff[0]["text"], *(words.low(d["text"]) for d in diff[1:])]) + ".") if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
+    said = words.joined(words.texts(diff)) + "." if diff else f"The {words.joined(same)} {'is' if len(same) == 1 else 'are'} already that." if same else ""
     if metal:
         unread = [u for u in unread if u not in metal]
     why = metal if metal and not said and not missing else kept if kept and not said and not missing else None if said or missing else "I don't see a change to this part in that. Name a size and its new value, like " + _like(verb, now) + "."

@@ -11,6 +11,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `calibrate` | `verbs.py` | a real-world result disagrees with the simulator: move the parameter, do not add a rule. |
 | `cam` | `verbs.py` | verb: {"part": "demo_bracket" / {"polygon", "holes"} / {"dxf"}, "pocket", "holes", "tools", "ops": [drill / adaptive / pocket_offset / profile], "material", "machine"} -> G-code, simulation report, height preview (simulation only) |
 | `cam3d` | `verbs.py` | mesh or STEP, stock, tools and ops (rough / finish / raster / waterline / rest / pencil / drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine) |
+| `cam3d_auto` | `verbs.py` | mesh or STEP alone -> setups, tools and ops chosen by reach, machine code, and the plan as a cam3d job; replayed, judged and repaired. Result: pass, impossible (each feature that no cutter of the crib gets at, with the size or reach it needs) or fail; only pass is ok (simulation only, nothing run on a machine) |
 | `check` | `verbs.py` | checks only (fast loop while designing): same job as build, no exports |
 | `check_mesh` | `verbs.py` | check existing files: {"files": ["a.stl", "b.glb"], "units": "mm", "kind": "jewelry", "checks": {...}, "material"} |
 | `clamp` | `clamp.py` | `phlasma cad clamp requirements.json`: plain requirements in, a verified C-clamp out, with no hand edits. |

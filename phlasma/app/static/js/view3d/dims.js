@@ -37,13 +37,13 @@ export class Dims {
     const full = (Math.hypot(d.a[0] - d.b[0], d.a[1] - d.b[1], d.a[2] - d.b[2]) * v.h) / 2 / Math.tan((v.cam.fov * Math.PI) / 360) / v.orbit.dist; return Math.hypot(g.a[0] - g.b[0], g.a[1] - g.b[1]) < 0.48 * full;
   }
   /** the four sides a measured line can stand on: where it was drawn for the first view, and a quarter turn each way round what it measures */
-  sides(d) { if (d.sides) return d.sides; const ax = new V3(...d.b).sub(new V3(...d.a)).normalize(), o = new V3(...d.off); return (d.sides = ax.lengthSq() ? [0, 1, 3, 2].map((k) => o.clone().applyAxisAngle(ax, (k * Math.PI) / 2).toArray()) : [d.off]); }
+  sides(d) { if (d.sides) return d.sides; if (d.keep) return (d.sides = [d.off]); const ax = new V3(...d.b).sub(new V3(...d.a)).normalize(), o = new V3(...d.off); return (d.sides = ax.lengthSq() ? [0, 1, 3, 2].map((k) => o.clone().applyAxisAngle(ax, (k * Math.PI) / 2).toArray()) : [d.off]); }
   /** a size drawn across the part's own face gets a place outside it, on whichever side is nearest and clear of the part and of the other sizes. A hole nobody can see is named at one of its twins that can be seen */
   settle(v) {
     const all = v.outlines(), box = v.near3(), gap = 0.085 * v.size; this.stood = new Map(); this.seen = null;
     for (const it of this.items) { const { d } = it; if (d.kind !== 'diameter' || Math.hypot(...d.off) > 1e-6) continue; const c = d.a.map((x, i) => (x + d.b[i]) / 2); if (!v.hidden(c, 0.004)) continue;
       const twin = this.items.filter((o) => o.d.auto).flatMap((o) => (near3(o.d.a, c) < 0.05 ? [o.d.b] : near3(o.d.b, c) < 0.05 ? [o.d.a] : [])).find((p) => !v.hidden(p, 0.004)); if (twin) { d.a = d.a.map((x, i) => x + twin[i] - c[i]); d.b = d.b.map((x, i) => x + twin[i] - c[i]); } }
-    for (const it of this.items) { const { d } = it; if (d.auto || d.kind !== 'linear' || d.path) continue; const g = this.line(it, v, all); let on = 0; for (let q = 0; q <= 8; q++) if (all.some((c) => within(g.A[0] + ((g.B[0] - g.A[0]) * q) / 8, g.A[1] + ((g.B[1] - g.A[1]) * q) / 8, c))) on++; if (on > 1) d.auto = true; }
+    for (const it of this.items) { const { d } = it; if (d.auto || d.keep || d.kind !== 'linear' || d.path) continue; const g = this.line(it, v, all); let on = 0; for (let q = 0; q <= 8; q++) if (all.some((c) => within(g.A[0] + ((g.B[0] - g.A[0]) * q) / 8, g.A[1] + ((g.B[1] - g.A[1]) * q) / 8, c))) on++; if (on > 1) d.auto = true; }
     const lines = this.items.filter((it) => !it.d.auto && !(it.d.kind === 'diameter' && Math.hypot(...it.d.off) < 1e-6)).map((it) => { const g = this.line(it, v, all); return [g.A, g.B, it.d]; });
     for (const it of this.items) { const { d } = it; if (!d.auto) continue; const m = d.b.map((x, i) => x - d.a[i]), run = m.map(Math.abs).indexOf(Math.max(...m.map(Math.abs))), a = v.project(d.a), b = v.project(d.b), la = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let best = null;
       for (const k of [0, 1, 2]) if (k !== run) for (const s of [-1, 1]) for (const t of [1, 2, 3, 4.2]) {
@@ -74,8 +74,8 @@ export class Dims {
 
   /** how far labels would spill past the stage if each sat in its first place */
   spill(v) {
-    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12; this.size(); const all = v.outlines();
-    for (const it of this.items) { const g = this.line(it, v, all), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
+    const o = { l: 0, r: 0, t: 0, b: 0 }, m = 12; this.size(); const all = v.outlines(), geo = new Map(this.items.map((it) => [it, this.line(it, v, all)])); this.tiers([...geo.values()]);
+    for (const it of this.items) { const g = geo.get(it), p = this.spots(it, v, g)[0]; if (!p) continue; const q = boxAt(p[0], p[1], it); const Z = v.area; if (g.off && !g.pin) for (const u of [g.A, g.B]) { o.l = Math.max(o.l, Z.x0 + m - u[0]); o.r = Math.max(o.r, u[0] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 6 - u[1]); o.b = Math.max(o.b, u[1] + 8 - Z.y1); } // the measured line itself stays in, as well as its words
       o.l = Math.max(o.l, Math.max(Z.x0 + m, v.w > 900 ? 40 : m) - q[0]); o.r = Math.max(o.r, q[2] + m - Z.x1); o.t = Math.max(o.t, Z.y0 + 4 - q[1]); o.b = Math.max(o.b, q[3] + (this.floor || 70) - v.h); }
     return o;
   }

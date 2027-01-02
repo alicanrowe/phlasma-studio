@@ -325,6 +325,8 @@ def make(spec):
             if q_side != "floor":
                 raise No(f"{iid}: a slot in the open side cuts nothing")
             w, l, al = i.get("w_mm"), i.get("l_mm") or 3 * i["w_mm"], i.get("along") or "u"
+            if al not in ("u", "v"):
+                raise No(f"{iid}: a slot at {al:g} degrees in a box is not made here")
             if not i.get("l_mm"):
                 ask.assume(f"{iid}.l_mm", l, "MY CHOICE: slot length not stated, three widths")
             r.update(l_mm=l)
@@ -473,6 +475,8 @@ def _side(i, P, p, val, holes, posts, faces, obst):
             holes.append(G.hole(f"{iid}_{n}", S.add(u, q[0]), S.add(v, q[1]), d, name, -1, name, head))
     elif i["kind"] == "slot":
         w, l, al = i["w_mm"], i.get("l_mm") or 3 * i["w_mm"], i.get("along") or "u"
+        if al not in ("u", "v"):
+            raise No(f"{iid}: a slot at {al:g} degrees in a box is not made here")
         if not i.get("l_mm"):
             ask.assume(f"{iid}.l_mm", l, "MY CHOICE: slot length not stated, three widths")
         r.update(l_mm=l)

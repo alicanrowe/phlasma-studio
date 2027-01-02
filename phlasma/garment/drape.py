@@ -196,6 +196,12 @@ def glue_pairs(G, X, pid, log, every=3, reach=0.07):
             continue
         tree = cKDTree(X[other])
         idx = own[::every] if lay != 0 else own  # outside patches (pockets) are stitched flat all over
+        within = M["piece"].spec.get("glue_in")  # optional: outlines on the piece, mm; held only inside them and free in between (a strap: its sewn end and its button end)
+        if within:
+            at = np.asarray(M["uv"], float) * 1000.0
+            idx = own[np.any([_in_poly(at, np.asarray(q, float)) for q in within], 0)]
+            if not len(idx):
+                raise ValueError(f"{M['name']}: no vertex lies inside glue_in")
         d, j = tree.query(X[idx])
         ok = d < reach
         out += list(zip(idx[ok], other[j[ok]]))
@@ -711,6 +717,12 @@ def drape(job, out, log, **opts):
         rule = SettleRule(o["settle_tol"], dt, pid, window=float(o.get("settle_window_s", 0.1)),
                           min_s=float(o.get("settle_min_s", 0.2)))
     gf = float(o.get("gravity_from", 0.9 if len(pins) else 0.5))  # share of the sew phase before gravity ramps in
+    ease = None
+    if o.get("body_ease_s") and not warm and not grow and n_sew:  # opt-in: the body grows into a garment that starts in its worn place (body_ease.py)
+        from .body_ease import Ease, sleeves_of
+        ease = Ease(cl, bV, W, mq.joints(o["pose_from"]), sleeves_of([M["name"] for M in G["meshes"]], pid, cl.positions(), o.get("body_ease_sleeves")),
+                    min(max(1, int(float(o["body_ease_s"]) / dt)), n_sew), float(mk.get("thick", 0.004)))
+        log("body_ease", steps=ease.steps, deepest_mm=round(ease.sunk * 1000, 1))
     # Optional checkpoint file (`checkpoint=path`, `checkpoint_every=N` steps): a long drape survives a restart. The file holds
     # the loop position and the cloth's x, xp, v and inverse masses (pins); on start it is loaded and the loops resume.
     ck, ck_every = o.get("checkpoint"), int(o.get("checkpoint_every", 400))
@@ -747,8 +759,9 @@ def drape(job, out, log, **opts):
             log("pin", particles=int(len(pins)))
         if grow and i % 8 == 0 and i <= 0.7 * n_sew:
             cl.set_body(grow(0.05 + 0.95 * min(1.0, i / (0.6 * n_sew))))
+        skin = ease.step(i) if ease else None
         cl.step(dt, o["iters"], seam_scale=f, g=-9.81 * min(1.0, max(0.0, (i - gf * n_sew) / ((1 - gf) * n_sew))), damp=0.95,
-                self_r=0.0 if i < n_sew // 3 else self_r, **mk)
+                self_r=0.0 if i < n_sew // 3 else self_r, **(mk if skin is None else {**mk, "thick": skin}))
         step += 1
         if i % 60 == 0:
             log("sew", step=i, of=n_sew)

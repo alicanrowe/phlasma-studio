@@ -3,7 +3,7 @@ its drawing. Everything is read from the finished solid, the judged interfaces a
 import math
 import re
 
-from ..cad import deliver as DL
+from ..cad import deliver as DL, fits
 
 LENGTHS = (4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200)          # mm, lengths a socket head cap screw is sold in: ISO 4762, as tabulated at fasten.it (the page synth/_shared.py reads its heads from)
 EDGE = 0.5            # mm taken off sharp edges, as on every other sheet here (ours)
@@ -217,13 +217,23 @@ def callouts(spec, solid, q):
             tapped[t["d"]] = t["thread"]
     tol = []
     for i in spec.get("interfaces") or []:
-        if i.get("kind") == "bore" and i.get("fit") == "H7" and i.get("d_mm"):
-            from ..cad.fits import limits
-            d = float(i["d_mm"])
-            try:
-                lo, hi = limits(d, "H7")
-            except ValueError:          # past the table: the note says H7 and the shop looks it up
-                continue
-            if any(abs(h["d"] - d) < 0.01 for h in q["stacks"]):
-                tol.append({"d_min": d - 0.01, "d_max": d + 0.01, "size_tol": [round(lo - d, 3), round(hi - d, 3)]})
+        if i.get("kind") != "bore" or not i.get("d_mm"):
+            continue
+        d = float(i["d_mm"])
+        at = {h["d"] for h in q["stacks"] if (-0.01 < h["d"] - d <= 0.03 * d + 0.31 if i.get("fit") == "clearance" else abs(h["d"] - d) < 0.01)}          # a sliding hole may be drawn with its room already in it (judge._bore)
+        got = fits.bore(i.get("fit"), min(at, key=lambda x: abs(x - d))) if at else None
+        if got:          # past the table: the note says the fit and the shop looks it up
+            drawn = min(at, key=lambda x: abs(x - d))
+            tol.append({"d_min": drawn - 0.01, "d_max": drawn + 0.01, "size_tol": [round(got[1] - drawn, 3), round(got[2] - drawn, 3)], "class": got[0]})
     return tapped, tol
+
+
+def view(solid, spec, q):
+    """the axis the main view looks along: a part that hangs on a wall is drawn as it hangs, seen from beside it. None: the sheet chooses"""
+    if q["flat"] or q["round"]:
+        return None
+    for i in spec.get("interfaces") or []:
+        n = str(i.get("normal") or "")[-1:]
+        if i.get("role") == "fixed" and n in ("x", "y"):
+            return "y" if n == "x" else "x"
+    return None

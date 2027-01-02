@@ -55,7 +55,7 @@ def dumps(o):
 
 
 def attach(name):
-    return 'attachment; filename="' + re.sub(r'[^\w .()+-]', "_", name, flags=re.ASCII) + '"'
+    return 'attachment; filename="' + re.sub(r'[^\w .,()+-]', "_", name, flags=re.ASCII) + '"'
 
 
 def inside(top, *parts):
@@ -245,6 +245,11 @@ class Handler(BaseHTTPRequestHandler):
                     f = inside(root, *seg[3:])
                     if not f:
                         raise Problem(404, "no such file")
+                    if "sheet" in q:          # a cutting file as a picture, to look at before it goes to a shop
+                        seen = handover.seen(f)
+                        if not seen:
+                            raise Problem(404, "no picture of this file")
+                        return self._send(200, seen.encode(), "image/svg+xml", csp=CSP_RUN)
                     give = {"Content_Disposition": attach(os.path.basename(f))} if "download" in q else {}
                     page = handover.report(root) if f.endswith("report.html") else None          # made when it is asked for: in today's words, with the picture the window has taken since
                     return self._send(200, page.encode(), "text/html; charset=utf-8", csp=CSP_RUN, **give) if page else self._file(f, csp=CSP_RUN, **give)
@@ -269,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not reader.there():
                     raise Problem(400, "No language model is set up here.")
                 return self._send(200, reader.read(text))
-            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a) if a["verb"] != "make" else None) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
+            return self._send(200, (parse.edit(text, a["verb"], a.get("job") or {}, units.of_run(a)) if a.get("verb") in catalog.CATALOG else None) or {**parse.parse(text), "can_read": reader.there()})
         if p == "/api/runs":
             verb = b.get("verb")
             if not isinstance(verb, str) or verb not in catalog.CATALOG:
@@ -404,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                     used.add(name)
                     page = handover.report(root) if name.endswith("report.html") else None
                     z.writestr(name, page) if page else z.write(src, name)
-        self._send(200, buf.getvalue(), "application/zip", Content_Disposition=attach(f"{v.get('verb')}-{rid}.zip"))
+        self._send(200, buf.getvalue(), "application/zip", Content_Disposition=attach(handover.zip_name(v, runs.info(rid))))
 
 
 class Server(ThreadingHTTPServer):
