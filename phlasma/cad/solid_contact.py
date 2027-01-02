@@ -1419,6 +1419,8 @@ class ContactModel:
         held = b.basis.doflocs[:, 3 * np.nonzero(np.bincount(b.D // 3) > 1)[0]].T
         for v in (int(vm.argmax()), int(b.mesh.t[c, e])):
             h = (6 * math.sqrt(2) * vol[(b.mesh.t == v).any(axis=0)].max()) ** (1 / 3)
+            if any(_off_line(b.mesh.p[:, [v]].T, np.array(z["at"]), np.array(z["along"]), z["half"])[0] <= 1.5 * z["zone"] for z in (getattr(p, "hz", None) for p in self.pairs if b in (p.S, p.M)) if z):
+                continue  # the flank of a Hertz contact, which hertz_split adds to the closed form
             for p in self.pairs:
                 on = p.q_p > 0
                 if b in (p.S, p.M) and on.any():

@@ -1095,7 +1095,7 @@ def _everyday(name, *more):
     return make(*args, *more), margin
 
 
-@pytest.mark.parametrize("name,size", [("lug", ()), ("foot", ()), ("stack", ()), ("press", ()), ("clamp", ()), ("roller", (0.13,)), ("dome", (0.45,))])
+@pytest.mark.parametrize("name,size", [("lug", ()), ("foot", ()), ("stack", ()), ("press", ()), ("clamp", ()), ("roller", (0.2,)), ("dome", (0.45,))])
 def test_everyday_sound_contact_passes(name, size):
     """not one of these passed before: support points and flush ends were taken for pressed edges, and a narrow line contact was read off three facets"""
     job, margin = _everyday(name, *size)
@@ -1106,7 +1106,7 @@ def test_everyday_sound_contact_passes(name, size):
         assert abs(h["pressure"] / {"roller": 1400.9, "dome": 469.3}[name] - 1) < 0.05
 
 
-@pytest.mark.parametrize("name,size", [("lug_x", ()), ("clamp_x", ()), ("roller_x", (0.13,)), ("dome_x", (0.45,))])
+@pytest.mark.parametrize("name,size", [("lug_x", ()), ("clamp_x", ()), ("roller_x", (0.2,)), ("dome_x", (0.45,))])
 def test_everyday_wrong_contact_is_refused(name, size):
     job, margin = _everyday(name, *size)
     res = SC.contact_check(job)
