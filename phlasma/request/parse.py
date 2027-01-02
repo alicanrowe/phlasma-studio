@@ -234,9 +234,9 @@ def grammar(p):
     R(rf"(?:a |an )?(?P<w>{LEN}) wide slot(?: ,)? (?P<l>{LEN}) long|(?:a |an )?slot (?P<w2>{LEN}) wide(?: and| ,)? (?P<l2>{LEN}) long", lambda m: Fact("slot", n=1, w=ln(m["w"] or m["w2"]), l=ln(m["l"] or m["l2"])))
     R(rf"(?:C\d+ |a |an )?(?:rectangular |square )?(?:window|cutout|cut-out|opening)(?: (?:of|,|is|measuring|that is))* (?P<a>{LEN}) (?:x|by) (?P<b>{LEN})|(?:a |an )?(?P<c>{LEN}) (?:x|by) (?P<d>{LEN}) (?:rectangular |square )?(?:window|cutout|cut-out|opening)", lambda m: Fact("window", a=ln(m["a"] or m["c"]), b=ln(m["b"] or m["d"])))
     CR = r"(?:corner radius|corner-radius|radiused corner|round corner|corner round|radius corner|corner radiused|radius on (?:the |all |each )?(?:C\d+ |outside |outer )*corner|round(?:ed)? the corner)"
-    R(rf"(?:(?:with|and|a|an|the|all|C\d+) )*(?:(?P<a>{LEN})(?: radius)? {CR}|{CR}(?: (?:of|to|at|=|:|with|a|is|r|radius|,))* (?P<b>{LEN})(?: radius)?|r (?P<c>{LEN}) corner|corner r (?P<d>{LEN}))", lambda m: Fact("feature", kind="corner_radius", v=ln(m["a"] or m["b"] or m["c"] or m["d"])))
+    R(rf"(?:(?:with|and|a|an|the|all|C\d+) )*(?:(?P<a>{LEN})(?: radius)? {CR}|{CR}(?: (?:of|to|at|=|:|with|a|is|r|radius|,))* (?P<b>{LEN})(?: radius)?(?! (?:x|by) [LC]\d)|r (?P<c>{LEN}) corner|corner r (?P<d>{LEN}))", lambda m: Fact("feature", kind="corner_radius", v=ln(m["a"] or m["b"] or m["c"] or m["d"])))
     INS = r"(?: (?:in|on|at|to|along|around|for) (?:the |all |each |every |its )?(?:inside |inner |internal |outside |outer |top |sharp |exposed )*(?:corner|edge|bend))"
-    R(rf"(?:(?:with|and|a|an|the|all|add|put) )*(?:(?P<a>{LEN})(?: radius| inside| internal)* (?P<k>fillet|chamfer)|(?P<k2>fillet|chamfer)(?: (?:of|to|at|with|a|all|:|=|the|edge|inside|corner|radius))* (?P<b>{LEN}))(?: radius)?{INS}?", lambda m: Fact("feature", kind=m["k"] or m["k2"], v=ln(m["a"] or m["b"])))
+    R(rf"(?:(?:with|and|a|an|the|all|add|put) )*(?:(?P<a>{LEN})(?: radius| inside| internal)* (?P<k>fillet|chamfer)|(?P<k2>fillet|chamfer)(?: (?:of|to|at|with|a|all|:|=|the|edge|inside|corner|radius))* (?P<b>{LEN})(?! (?:x|by) [LC]\d))(?: radius)?{INS}?", lambda m: Fact("feature", kind=m["k"] or m["k2"], v=ln(m["a"] or m["b"])))
     R(rf"(?:(?:with|and|a|an|the|all|outside|inside) )*(?:fillet|chamfer|round corner|round|break|ease)(?: (?:the|all|sharp|outside|inside|inner|outer))* (?:corner|edge)|(?:with|and|has) (?:fillet|round corner)", lambda m: Fact("feature", kind="corner_radius" if "corner" in m[0] and "fillet" not in m[0] else "chamfer" if re.search("chamfer|break", m[0]) else "fillet", v=None))
     R(rf"(?:(?:with|and|a|an|the|C\d+|add|diagonal|triangular|stiffening|side|has) )*(?:gusset(?! plate)|rib|stiffener|web)(?= |$)(?! (?:plate|bracket))(?: (?P<t>{LEN}) thick)?", lambda m: Fact("feature", kind="rib", v=ln(m["t"]) if m["t"] else None))
     # ---- outer size
@@ -803,9 +803,13 @@ def reword(text):
     """the same words in an order the grammar knows: "one hole at each end for M8 screws" is one M8 hole at each end, and a flat strip with stated sizes is a plate. No number is added, left out or changed"""
     t = re.sub(rf"\b(holes?)((?:,| and)? (?:one )?{_END}),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?\b", r"\3 \1\2", text, flags=re.I)
     t = re.sub(rf"\b(holes?),? (?:for|to take|to fit|sized for) (?:an? )?(M\d+(?:\.\d+)?)(?: (?:screws?|bolts?))?,? ((?:one )?{_END})", r"\2 \1 \3", t, flags=re.I)
+    t = re.sub(rf"\b((?:one |an? )?)(holes? {_END}),? ({_NUM})(?= ?(?:$|[,.;]|dia))(?: dia(?:meter)?)?", r"\1\3 \2", t, flags=re.I)
+    t = re.sub(r"\bhole (cent(?:er|re)|middle)(?=\s*(?:$|[,.;]))", r"hole in the \1", t, flags=re.I)
     if re.search(r"\bholes\b", t, re.I):          # both distances at a corner are the one number; holes along the middle stand in a row
         t = re.sub(r"(?<=\d)(\s*(?:mm|cm|in(?:ch(?:es)?)?|\")?)\s+(?:in(?:wards?)?\s+)?from\s+(?:(?:the|each|every|all|its)\s+)*(?:(?:four|4)\s+)?corners?\b", r"\1 from the edges, at the corners", t, flags=re.I)
         t = re.sub(r"\b(?:along|down) the (?:middle|cent(?:er|re)(?:\s?line)?)\b", "in a row", t, flags=re.I)
+    if re.search(r"\b(?:box|case|enclosure|tray)\b", t, re.I):
+        t = re.sub(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(mm|cm|in(?:ch)?)\s+cubed?\b", r"\1 x \1 x \1 \2", t, flags=re.I)
     if _ROUND_PART.search(t):
         t = re.sub(rf"(?<![\d.])(?<!\d )(?<!mm )(?<!in )\b(OD|ID)\b[\s:=]*({_NUM})(?![\d.])(?!\s*(?:OD|ID)\b(?!\s*[:=]?\s*\d))", r"\2 \1,", t, flags=re.I)
         t = re.sub(r",(\s*,)+", ",", t)

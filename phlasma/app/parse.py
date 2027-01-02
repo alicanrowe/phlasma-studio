@@ -102,19 +102,24 @@ def parse(text):
     if g:
         return g
     mine, real = adapter(text), None
+    from . import understand
+    plain = understand.bar(str(text)) if mine.get("verb") == "shaft_bearing" else None
+    if plain:          # a round bar with no load, speed or bearing: nothing about a pair of bearings is made up for it
+        return {**_refuse(plain[0]), "can": [], "unclear": [list(p) for p in plain[1]], "rest": plain[2]}
     if mine.get("verb") and not aside(text):
         return mine
     try:
         from ..request.parse import parse as read
         from . import make_spec
-        r = read(text)
-        if r.get("verb") == "make" and "make" in CATALOG and isinstance(r.get("job"), dict):
-            if not r.get("refused"):
-                return make_spec.reading(r, text)
-            real = make_spec.unread(r, text)
+        r = understand.request(text, read) if "make" in CATALOG else None
+        if r and not r.get("refused"):
+            return r
+        real = r or make_spec.unread(read(text), text)
     except Exception:  # noqa: BLE001 - it failed: the adapter's answer stands
         pass
-    out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real["say"] or mine["refused"], "make")
+    if real and real.get("part") and real.get("refused") and not (mine.get("verb") or OTHER_KIND.search(mine.get("refused") or "")):          # the part is known and one thing about it isn't
+        return {**_refuse(real["refused"], "make"), "can": [], "unclear": real.get("unclear") or [], "rest": real.get("rest"), "near": [] if real.get("rest") else make_spec.near(text)}
+    out = mine if mine.get("verb") or not real or OTHER_KIND.search(mine.get("refused") or "") and not real["part"] else _refuse(real.get("say") or real.get("refused") or mine["refused"], "make")
     if out.get("refused"):
         from . import make_spec
         out["near"] = make_spec.near(text)

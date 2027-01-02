@@ -186,6 +186,7 @@ def _fields(spec):
     if od is not None and not described:
         v0 = spec["stated_dims"][od]["value"]
         skip = {a for a, s in size.items() if s.get("eq") == v0}
+        skip = skip & {"x", "y"} if len(skip) == 3 else skip          # as long as it is wide: its length is still its own
 
         def put_od(s, v, axes=tuple(skip)):
             s["stated_dims"][od]["value"] = v
@@ -335,7 +336,7 @@ def _fields(spec):
     return out
 
 
-def _settle(s, base):
+def _settle(s, base, ch=()):
     """what follows from the values that were changed: a box's inside from its outside and walls, as the request module worked it out"""
     wall = next((d["value"] for d in s.get("stated_dims") or [] if d["what"] == "wall_thickness" and d.get("op", "eq") == "eq"), None)
     for d in base.get("derived") or []:
@@ -348,6 +349,16 @@ def _settle(s, base):
             if v <= 0:
                 raise BadJob(f"walls {wall:g} mm thick leave no room inside {out:g} mm")
             f[m[2]] = round(v, 6)
+    for a in base.get("assumed") or []:          # the same for walls nobody gave a thickness: the inside follows the outside
+        m = re.fullmatch(r"interfaces\.(\w+)\.(w_mm|l_mm|depth_mm)", str(a.get("key")))
+        t = m and re.match(r"outside size less the ([\d.]+) mm walls", str(a.get("why")))
+        n = next((n for n, f in enumerate(s.get("interfaces") or []) if t and f["id"] == m[1]), None)
+        out = n is not None and (s.get("size_mm") or {}).get({"w_mm": "x", "l_mm": "y", "depth_mm": "z"}[m[2]], {}).get("eq")
+        if out and f"i{n}_{m[2][:-3]}" not in ch:
+            v = out - (1 if m[2] == "depth_mm" else 2) * float(wall or t[1])
+            if v <= 0:
+                raise BadJob(f"walls {float(wall or t[1]):g} mm thick leave no room inside {out:g} mm")
+            s["interfaces"][n][m[2]] = round(v, 6)
     if s.get("dims"):          # every number that was worked out from a dim is worked out again
         for p, e in (base.get("exprs") or {}).items():
             q, keys = s, str(p).split(".")
@@ -374,6 +385,9 @@ def resolve(job):
     if not isinstance(base, dict):
         raise BadJob("this part has no spec to work from")
     ch = edits(job)
+    left = [i["label"] for i, _ in _fields(base) if i["type"] == "number" and i["key"] in job and job[i["key"]] is None]
+    if left:          # understand.gaps: the request didn't say it, and nothing here makes one up
+        raise BadJob(f"{left[0].lower()} isn\u2019t given yet")
     s = copy.deepcopy(base)
     gone = set()
     for i, put in _fields(base):
@@ -381,7 +395,7 @@ def resolve(job):
             put(s, _check(i, ch[i["key"]]))
             gone |= set(i["paths"])
     if ch:
-        _settle(s, base)
+        _settle(s, base, ch)
         s["assumed"] = [a for a in s.get("assumed") or [] if str(a.get("key")) not in gone]
         if "material" in ch:
             s.pop("material_name", None)
@@ -667,15 +681,19 @@ def _unlike(spec, text):
 
 NEAR = [(r"hook|hang", ["A wall hook that holds 10 kg at 40 mm from the wall, two M5 screws", "An L bracket in 6061 that holds 100 N at 40 mm from the wall, two M5 screws"]),
         (r"\b[TZ][- ]?(?:shaped? )?(?:bracket|plate)|shel(?:f|ves)|bracket|brace|angle", ["An L bracket in 6061 that holds 200 N at 80 mm from the wall, two M6 bolts", "A steel T bracket that holds 200 N at 60 mm from the wall, two M6 screws"]),
-        (r"pipe|tube|rod|rail|pole|bar\b|cable|broom|handle", ["A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N", "A PLA holder for a 32 mm tube, two M4 screws"]),
-        (r"box|case|tray|enclosure|bin|drawer|planter|pot\b", ["A PLA box 100 by 60 by 40 mm with 2 mm walls"]),
+        (r"pipe|tube|rod|rail|pole|bar\b|cable|broom", ["A wall bracket for a 25 mm pipe, two M6 screws, holds 150 N", "A PLA holder for a 32 mm tube, two M4 screws"]),
+        (r"box|case|tray|enclosure|bin|planter|pot\b", ["A PLA box 100 by 60 by 40 mm with 2 mm walls"]),
         (r"plate|strip|cover|lid|panel|sign|washer|strap", ["A steel plate 200 by 60 mm, 6 mm thick, with one M8 hole at each end", "A steel plate 120 by 80 mm, 8 mm thick, with four M6 holes 100 by 60 mm apart"]),
         (r"motor|stepper|nema", ["A NEMA 17 motor mounting plate in aluminium, 5 mm thick"]), (r"spacer|standoff|bush|sleeve|ring|collar", ["An aluminium spacer 20 mm outside, 8 mm bore, 30 mm long"])]
 
 
 def near(text):
-    """up to three requests that do work and are close to this one, for the window to offer as links; [] when nothing is close"""
-    return list(dict.fromkeys(x for pat, xs in NEAR if re.search(pat, str(text or ""), re.I) for x in xs))[:3]
+    """up to three requests that do work and are close to this one, for the window to offer as links; [] when nothing is close. Only the part itself counts, never what it is for: a hinge for a cabinet is not near a box"""
+    t = str(text or "")
+    head = re.split(r"\b(?:for|to|that|which|with|from|in|on|of|holding|carrying)\b|[,.;:\d]", t, maxsplit=1)[0]
+    if re.fullmatch(r"(?:\s*(?:i|we|need|want|a|an|some|make|me|something|anything|thing|part|piece|metal|plastic|steel)\b)*\s*", head, re.I):          # "something for a 25 mm pipe": what it is for is all there is
+        head = t
+    return list(dict.fromkeys(x for pat, xs in NEAR if re.search(rf"\b(?:{pat})", head, re.I) for x in xs))[:3]
 
 
 def unread(r, text):
@@ -689,7 +707,7 @@ def unread(r, text):
     ask = [q["question"] for q in r.get("missing") or [] if q.get("key") != "part"]
     named = _asked_for(_clean(text))
     if not part:
-        if named and no:
+        if named and (no or not re.search(r"\b(?:part|thing|piece|design|object|component|model)$", named)):
             return {"part": False, "say": f"I can\u2019t make {named} yet" + (f": it is {why}." if "more than one" in why else ". I can make brackets, plates, spacers, boxes and holders out of one piece of material.")}
         return {"part": False, "say": "Name the part, its main sizes and what it has to hold."}
     say = f"I don\u2019t know what to do with {_said(no)}{': ' + plain(why) if why else ''}. Say it another way, or leave it out." if no else ""
