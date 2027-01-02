@@ -484,8 +484,9 @@ MAX_TURN = 35.0                # degrees of a hollow surface (hole, fillet) that
 SETTLED = 0.10
 CORNER_RAISE, CORNER_RAISE_COARSE = 1.8, 2.4  # measured 2 Jan 2027, turns of 15 to 120 degrees, r 0.4 and 1: mean stress of the corner elements x (size / radius)^corner_power was 0.59 to 1.14 of
 #                                the true peak with elements under half the wall thickness, from 0.42 with bigger ones (docs/benchmarks/solid_fea.md)
-ZONE, ZONE_FAR = 0.4, 1.0      # x wall thickness. Elastic stress is endless at the rim of a clamp and in a sharp corner. What the section there carries is read at 1 and 2 (and 2 and 4, if that gives less; corners and short stubs: 0.4 and 1) thicknesses away
+ZONE, ZONE_FAR = 0.4, 1.0      # x wall thickness. Elastic stress is endless at the rim of a clamp and in a sharp corner. What the section there carries is read at 1 and 2 (and 2 and 4, if that gives less and the stress is level there, else the parabola through 1, 2 and 4; corners and short stubs: 0.4 and 1) thicknesses away
 #                                and led back to the edge in a straight line, as the hot-spot stress of a weld toe is (IIW); nothing closer than that (on a fillet or hole: 0.4 of its radius, if less) is read by itself
+LEVEL = 0.2                    # MY CHOICE: change of the stress from 2 to 4 wall thicknesses from a clamp, above which 2 and 4 do not replace 1 and 2. Without this rule a beam held at both ends read 53 % of its root stress, a square plate 74 % (2 Jan 2027)
 SLIVER = 2e-4                  # MY CHOICE: an STL facet lower than this x the part size is called a sliver in a message
 
 
@@ -1064,7 +1065,10 @@ class CurvedModel(SF.Model):
             N = self._node_mean(u)
             a, b, c, d = (np.einsum("ijnk,nk->ijn", N[:, :, n10[z["cell"][q, g]]], z["W"][q, g]) for q in range(4))
             led, far = a + (a - b) * z["lead"][g], 2 * c - d
-            less = z["more"][g] & (self.von_mises(far) < self.von_mises(led))
+            level = (self.von_mises(c - d) <= LEVEL * self.von_mises(c)) & (self.von_mises(a - b) <= self.von_mises(b) / 2)  # the second: 2 and 4 thicknesses can lie on both sides of the middle of a short beam. a ripple is over at 2 thicknesses and what the section carries is level there; the moment of a plate or a beam held at both ends is not
+            bow = 8 / 3 * a - 2 * b + d / 3  # the parabola through 1, 2 and 4 thicknesses, at the edge
+            led = np.where(z["more"][g] & ~level & (self.von_mises(bow) > self.von_mises(led)), bow, led)
+            less = z["more"][g] & level & (self.von_mises(far) < self.von_mises(led))
             led = np.where(less, far, led)
             led = np.where(less & (self.von_mises(a) > self.von_mises(led)), a, led)
             S = np.concatenate([S[:, :, keep], led], axis=2)

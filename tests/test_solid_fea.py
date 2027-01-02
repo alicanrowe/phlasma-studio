@@ -463,3 +463,16 @@ def test_brittle_tension_and_compression_have_their_own_strength(tmp_path):
     assert got == pytest.approx([100, 100, 50 + 200 / 4])
     with pytest.raises(BadJob, match="crushing strength"):
         judge(tmp_path, short, fixes=free, loads=push, **{**iron, "compressive_mpa": 100})
+
+
+@pytest.mark.parametrize("x, y, t, sides, theory", [
+    (100, 100, 5, "xy", 0.308 * 400 * 0.889),  # Timoshenko, clamped square plate: 0.308 p b^2 / t^2 (Roark) at the middle of an edge, von Mises with nothing moving along the edge at nu 0.3: 0.889 of it
+    (100, 10, 10, "x", 50.0),                  # beam built in at both ends: p L^2 / 12 per width, 6 M / t^2
+    (60, 10, 10, "x", 18.0)])                  # the same, short: 2 and 4 thicknesses from one end carry the same moment
+def test_check_root_moment_of_a_part_held_at_several_edges(tmp_path, x, y, t, sides, theory):
+    """blind case b12_plate_clamped, a false pass: the moment falls steeply beside the clamp and was read 26 to 47 % low. Pressure 1 MPa"""
+    sel = [at(a, s * {"x": x, "y": y}[a] / 2) for a in sides for s in (-1, 1)]
+    f = 1.7 * theory / 250  # the load that leaves 1.7 of it: too close to 1.5 to be judged with the wide band
+    r, rows = judge(tmp_path, bd.Box(x, y, t), maxh_mm=t if x == y else t / 2, fixes=[{"select": i} for i in sel], loads=[{"select": at("z", t / 2), "pressure": 1 / f}], min_factor_of_safety=1.5)
+    got = rows["factor_of_safety"]["value"]
+    assert 1.7 / 1.1 / 1.15 < got < 1.7 / 0.97
