@@ -650,7 +650,7 @@ def _spaced(spec):
         m = re.fullmatch(r"M(\d+(?:\.\d+)?)", str(f.get("screw") or "")) if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
         d = float(m[1]) if m else f.get("d_mm") if isinstance(f, dict) and f.get("kind") == "bolt_pattern" else None
         lay, k = (f.get("layout"), f.get("count")) if isinstance(f, dict) else (None, None)
-        if isinstance(d, (int, float)) and d > 0 and isinstance(k, int) and k > 1 and not any(f.get(x) for x in ("dx", "dy", "bcd_mm", "points")):
+        if isinstance(d, (int, float)) and d > 0 and isinstance(k, int) and k > 1 and all(f.get(x) is None for x in ("dx", "dy", "bcd_mm", "points")):
             new = {"line": {"dx": 6 * d}, "rect": {"dx": 6 * d, "dy": 6 * d} if k == 4 else {}, "circle": {"bcd_mm": max(6 * d, math.ceil(3 * d / math.sin(math.pi / k)))}}.get(lay) or {}
             f = {**f, **new}
             told += [{"key": f"interfaces.{f.get('id') or 'i%d' % n}.{x}", "value": v, "why": "the request does not say how far apart the screws are; MY CHOICE: six screw diameters"} for x, v in new.items()]
