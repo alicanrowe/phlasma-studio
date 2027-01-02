@@ -444,5 +444,5 @@ def test_a_load_under_a_bench_hangs_from_it():
     r = parse.parse("a steel bracket for the underside of a workbench, 100 mm deep, holds 60 kg, two M8 bolts")
     by = {i["key"]: i for i in r["inputs"]}
     d = by["load0_dir"]
-    assert dict(d["options"] if isinstance(d["options"][0], (list, tuple)) else [(o["value"], o["label"]) for o in d["options"]])[d["value"]] == "hanging straight down"
+    assert next(c["label"] for c in d["choices"] if c["value"] == d["value"]) == "hanging straight down"
     assert by["i1_reach"]["label"] == "Distance from the top"
