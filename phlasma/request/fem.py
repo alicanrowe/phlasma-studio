@@ -27,7 +27,7 @@ from .chol import Chol
 DIRECT_MAX = 110000          # unknowns up to which the direct solve is simply taken. MY CHOICE from timings, 2 Jan 2027: a plain L bracket of 79 k, one element through its thickness in places, took the block Cholesky of chol.py 11 s and 1.4 GB, and CG 84 s (375 steps) on the same machine; 47 k in a bulky pillow block 7 s against 11 s, 29 k 4 s against 9 s
 THIN = 0.54                  # share of the nodes on the surface from which the direct solve goes first. MY CHOICE from 14 meshes of brackets and plates: from 0.547 up it was 1 to 11 x faster, at 0.53 and below CG mostly was
 DIRECT_LAST = 110000         # the largest system the direct solve takes over when CG stalls. MY CHOICE: 55 k took 0.4 GB on a plate and 1 GB on a bracket
-DIRECT_THIN = 300000         # the same for a part with THIN or more of its nodes on the surface, where CG is at its worst and the factor stays small. MY CHOICE: a folded tray of 1.5 mm sheet, 156 k, took 3.3 s and 2.2 GB in all, and CG never got there
+DIRECT_THIN = 200000         # the same for a part with THIN or more of its nodes on the surface, where CG is at its worst and the factor stays small. MY CHOICE: a folded tray of 1.5 mm sheet, 156 k, took 3.3 s and 2.2 GB in all, and CG never got there
 CG_MAX, CG_MORE = 300, 3000  # iterations one right-hand side may be heading for before CG counts as stalled; and the limit where no direct solve can take over. MY CHOICE
 # Seconds, 1 thread, shared machine: CG | SuperLU MMD_AT_PLUS_A | COLAMD. Neither always wins: the bulkier the part, the more a factorisation fills in; the thinner it is, the worse CG converges
 #   dev01 L bracket, no ribs   26 k    2.1 |  2.8 |  6.7        51 k   4.3 | 51 | 27
