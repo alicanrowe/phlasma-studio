@@ -1,5 +1,6 @@
 // The photographer's studio: softboxes for metal to reflect, a dark floor with a contact shadow, and the surfaces themselves. All neutral.
 import {
+  AlwaysStencilFunc, EqualStencilFunc, IncrementStencilOp, ReplaceStencilOp,
   BackSide, Color, DirectionalLight, DoubleSide, FrontSide, Group, HalfFloatType, LinearFilter, Mesh, MeshBasicMaterial, MeshDepthMaterial, MeshPhysicalMaterial, OrthographicCamera, PMREMGenerator, PlaneGeometry,
   Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget,
 } from '/vendor/three.module.js';
@@ -346,5 +347,11 @@ export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({
   fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))); gl_FragColor = vec4(vec3(0.92), uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f); }' });
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
 export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
-/** straight edges of the old shape, a hair behind, so that where old and new share a face only the new one shows */
-export const outline = () => new ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); gl_Position.z += 0.00046 * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(vec3(1.0), 0.92); }' });
+/** one line round the outside of several meshes taken together. Their filled shape is marked first, then drawn again eight times a little to each side, and only what falls outside it is kept.
+ *  A thin dark line outside the white one keeps it readable where it crosses bright metal. Each entry: [order, material, copies] */
+export const outline = (renderer) => {
+  const px = { value: new Vector2() }, size = new Vector2(), make = (far, tone) => { const m = new ShaderMaterial({ transparent: true, depthWrite: false, depthTest: false, side: DoubleSide, colorWrite: !!far, toneMapped: false, uniforms: { px },
+    vertexShader: `uniform vec2 px; void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);${far ? ` float a = float(gl_InstanceID) * 0.7853982; gl_Position.xy += vec2(cos(a), sin(a)) * ${far.toFixed(2)} * px * gl_Position.w;` : ''} }`,
+    fragmentShader: `void main(){ gl_FragColor = vec4(${tone}); }` }); Object.assign(m, { stencilWrite: true, stencilRef: far ? 0 : 1, stencilFunc: far ? EqualStencilFunc : AlwaysStencilFunc, stencilZPass: far ? IncrementStencilOp : ReplaceStencilOp }); m.onBeforeRender = () => { renderer.getSize(size); px.value.set(2 / size.x, 2 / size.y); m.uniformsNeedUpdate = true; }; return m; };
+  return [[0, make(0, 'vec3(0.0), 0.0'), 1], [1, make(1.15, 'vec3(1.0), 0.95'), 8], [2, make(2.3, 'vec3(0.0), 0.6'), 8]];
+};

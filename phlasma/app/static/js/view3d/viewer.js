@@ -1,5 +1,6 @@
 // The photograph of the part. Draws only when something changed; text and dimensions are HTML laid over it (dims.js).
 import {
+  InstancedMesh,
   ACESFilmicToneMapping, LatheGeometry, Vector2, ConeGeometry, CylinderGeometry, MeshBasicMaterial, RepeatWrapping, ShapeGeometry, SphereGeometry, TextureLoader, TorusGeometry, Box3, BufferAttribute, BufferGeometry, ExtrudeGeometry, Group, LineSegments, LineBasicMaterial, Matrix4, Mesh, PCFShadowMap, PerspectiveCamera, Raycaster, SRGBColorSpace, Scene, Shape, Vector3, WebGLRenderer,
 } from '/vendor/three.module.js';
 import { loadGLB } from './glb.js';
@@ -16,7 +17,7 @@ const AZ = -Math.PI / 2; // the lights are drawn for a camera standing at -Y
 export class Viewer {
   constructor(canvas, { onFrame, onFit, onRest } = {}) {
     this.canvas = canvas; this.onFrame = onFrame; this.onFit = onFit; this.onRest = onRest; this.subs = new Set(); this.loads = []; this.scale = 'part';
-    const r = this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    const r = this.r = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     r.setClearColor(0x000000, 1); r.toneMapping = ACESFilmicToneMapping; r.toneMappingExposure = 1.0; r.outputColorSpace = SRGBColorSpace;
     r.shadowMap.enabled = true; r.shadowMap.type = PCFShadowMap; r.shadowMap.autoUpdate = false;
     this.scene = new Scene(); this.scene.environment = studioLight(r);
@@ -162,16 +163,12 @@ export class Viewer {
   async setSection(on) { const l = this.last; if (!l || !!on === l.section) return false; return this.showParts(l.parts, l.joints, l.url, { section: !!on }); }
   /** the new shape while a number is being changed, over an outline of the last finished one. The camera stays. */
   preview(parts, { joints, url, ghost = true } = {}) { return this.showParts(parts, joints || this.joints, url, { ghost }); }
-  /** the last finished shape (not the last guess) as one clean outline, and only of the parts that are different now */
+  /** the last finished shape (not the last guess), all of it, as one thin line round the outside: never a second solid part */
   keepGhost(now) {
-    if (this.solid) { this.old = new Map(); for (const [id, p] of this.parts) if (!p.userData.context && !p.userData.body) this.old.set(id, { M: p.matrix.clone(), B: p.userData.base.clone(), geos: p.children.filter(solid).map((m) => m.geometry), edges: p.children.filter((c) => c.geometry?.userData.edge || c.userData.edge?.isBufferGeometry).map((c) => c.userData.edge) }); this.oldSize = this.size; }
+    if (this.solid) { this.old = new Map(); for (const [id, p] of this.parts) if (!p.userData.context && !p.userData.body) this.old.set(id, { M: p.matrix.clone(), B: p.userData.base.clone(), geos: p.children.filter(solid).map((m) => m.geometry) }); this.oldSize = this.size; }
     this.wipe('ghost'); const g = new Group(); g.name = 'ghost'; this.ghosted = true;
-    for (const [id, o] of this.old || []) {
-      const n = now?.get(id); if (n && same3(o, n)) continue;
-      const put = (x, k) => { x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = k; g.add(x); };
-      for (const q of o.geos) { put(new Mesh(q, mask(0.0005)), 5); put(new Mesh(q, veil(0.030, 0.85, 0.00048)), 6); }
-      for (const e of o.edges) { const P = e.getAttribute('position').array, out = [], far = this.oldSize * 0.05; for (let i = 0; i < P.length; i += 6) if (Math.hypot(P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]) > far) out.push(...P.subarray(i, i + 6)); if (!out.length) continue; const q = new BufferGeometry(); q.setAttribute('position', new BufferAttribute(new Float32Array(out), 3)); put(new LineSegments(q, outline()), 7); }
-    }
+    const all = [...(this.old || [])], differs = all.some(([id, o]) => { const n = now?.get(id); return !n || !same3(o, n); }) || (now && this.old && now.size !== this.old.size); // the same shape again needs no line
+    if (differs) for (const [k, mat, times] of outline(this.r)) for (const [, o] of all) for (const q of o.geos) { const x = times > 1 ? new InstancedMesh(q, mat, times) : new Mesh(q, mat); x.frustumCulled = false; x.matrixAutoUpdate = false; x.matrix.copy(o.M); x.renderOrder = 20 + k; x.userData.noShadow = true; g.add(x); }
     this.extra.add(g);
   }
   clearGhost() { this.ghosted = false; this.old = null; this.wipe('ghost'); this.draw(); }
