@@ -178,7 +178,7 @@ def _face(r, N, iid, rest, yes):
     if rest == "hole diameter error":
         want = f.get("d_mm")
         got = _measured(r)
-        ask = f"{'tapping size' if f.get('hole') == 'tapped' else 'clearance'} for {f['screw']}" if f.get("screw") else f"asked {_mm(want)}" if want else "as asked"
+        ask = f"{'the size to drill before threading' if f.get('hole') == 'tapped' else 'lets'} {f['screw']}{'' if f.get('hole') == 'tapped' else ' slide through'}" if f.get("screw") else f"asked {_mm(want)}" if want else "as asked"
         return {"name": f"{Hs} are the right size", "question": "Are the holes the right size for the screw?" if f.get("screw") else "Are the holes the size you asked for?", "inputs": N.mine(iid, "screw", "d", "hole"), "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"{ask}, within {_mm(r['limit'])}"}, "say": say}
     if rest == "hole position error":
         return {"name": f"{Hs} are in the right places", "question": "Is every hole where it was asked?", "inputs": N.mine(iid, "dx", "dy", "bcd", "count"), "said": _off(r, "as asked"), "say": "The largest distance of any hole from the place it was asked for, on the finished model."}

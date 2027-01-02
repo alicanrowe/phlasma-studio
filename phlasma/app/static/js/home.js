@@ -20,7 +20,7 @@ export class Home {
   constructor({ onStart, onOpen }) {
     this.onStart = onStart; this.onOpen = onOpen; this.runs = []; this.parsed = null;
     this.ta = h('textarea', { id: 'ask', name: 'request', rows: 2, spellcheck: 'true', enterkeyhint: 'go', placeholder: 'A C-clamp that opens 80 mm, reaches 60 mm in and squeezes with 2,000 N' });
-    this.sentence = new Sentence({ small: true, auto: false, onDraft: () => {}, onCommit: () => this.go.focus(), onRelease: () => {} });
+    this.sentence = new Sentence({ small: true, auto: false, onDraft: () => this.gap(), onCommit: () => this.go.focus(), onRelease: () => {} });
     this.go = h('button', { class: 'solid', type: 'submit', text: 'Solve' });
     this.got = h('div', { class: 'got', 'aria-live': 'polite' });
     this.err = h('p', { class: 'form-err', role: 'alert' });
@@ -84,11 +84,19 @@ export class Home {
     this.inputs = inputsFrom(spec, p, text); this.spec = spec;
     for (const m of p.missing || []) { const i = this.inputs.find((x) => x.key === m.key); if (i) { i.value = null; i.source = 'assumed'; i.why = m.question; } }
     this.sentence.render({ verb: spec.verb, title: spec.title, inputs: this.inputs });
-    this.got.replaceChildren(h('p', { class: 'got-lead', text: p.reader ? 'This is how a language model read it. Check it before you solve:' : 'This is how it reads:' }), this.sentence.el, ...(p.missing || []).slice(0, 1).map((m) => h('p', { class: 'asks' }, `${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) }))));
+    this.got.replaceChildren(h('p', { class: 'got-lead', text: p.reader ? 'This is how a language model read it. Check it before you solve:' : 'This is how it reads:' }), this.sentence.el, this.asks = h('p', { class: 'asks' })); this.gap();
     for (const x of p.unused || []) this.got.append(h('p', { class: 'asks aside', text: regroup(x) }));
     if (p.unread?.length) this.got.append(h('p', { class: 'asks' }, `I didn’t understand ${p.unread.map((x) => `“${x}”`).join(' or ')}. If that matters, put it into one of the values above.`));
     this.form.classList.add('ready');
     return p;
+  }
+
+  /** the first size still missing, asked for under the sentence until it has a value */
+  gap() {
+    const m = (this.parsed?.missing || []).find((x) => this.sentence.drafts[x.key] == null);
+    if (!this.asks) return m;
+    this.asks.hidden = !m; if (this.asks.dataset.key !== (m?.key || '')) { this.asks.dataset.key = m?.key || ''; this.asks.replaceChildren(...(m ? [`${m.question} `, h('button', { type: 'button', class: 'link', text: 'Fill it in', onclick: () => this.sentence.focus(m.key) })] : [])); }
+    return m;
   }
 
   async submit() {
@@ -101,8 +109,8 @@ export class Home {
     if (!p) return;
     if ((!p.verb || p.refused) && p.can_read) return this.readOut();
     if (!p.verb || p.refused) { this.err.textContent = ''; this.ta.focus(); return; }
-    const gap = (p.missing || []).find((m) => drafts[m.key] == null);
-    if (gap) { this.err.textContent = gap.question; this.sentence.focus(gap.key); return; }
+    const gap = this.gap();
+    if (gap) { this.err.textContent = ''; this.sentence.focus(gap.key); return; }
     const job = { ...p.job }, why = {}, units = { ...p.units, ...this.sentence.units };
     if (!p.inputs) for (const a of p.assumed || []) if (!(a.key in drafts)) { job[a.key] = a.value; why[a.key] = a.why; }
     Object.assign(job, drafts);

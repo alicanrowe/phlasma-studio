@@ -183,7 +183,7 @@ export class Sentence {
     if (this.peekAt === k) return;
     this.close(); this.peekAt = k;
     const i = this.by.get(k), b = this.boxes.get(k);
-    const why = { assumed: i.why ? `Assumed: ${i.why.charAt(0).toLowerCase()}${i.why.slice(1).replace(/[.]$/, '')}.` : 'Assumed, because it wasn’t in the request.', default: 'Assumed, because it wasn’t in the request. This is a common starting value.', stated: 'From your request.', set: 'Set when this was started.' }[i.source] || '';
+    const why = i.value == null && i.type !== 'choice' ? 'Not given yet.' : { assumed: i.why ? `Assumed: ${i.why.charAt(0).toLowerCase()}${i.why.slice(1).replace(/[.]$/, '')}.` : 'Assumed, because it wasn’t in the request.', default: 'Assumed, because it wasn’t in the request. This is a common starting value.', stated: 'From your request.', set: 'Set when this was started.' }[i.source] || '';
     this.err = h('p', { class: 'peek-err' }); this.read_ = h('p', { class: 'peek-reads', hidden: true }); const what = means(i, this.drafts[k] ?? i.value);
     const kids = [h('p', { class: 'peek-name', text: i.label }), what ? h('p', { class: 'peek-what', text: what }) : null, h('p', { class: 'peek-why', text: why }), this.read_].filter(Boolean);
     this.slide = null;

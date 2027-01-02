@@ -104,9 +104,9 @@ def spur_gear(job, s, n, parts):
     (d1, d2), C, F, m = s["pitch_diameters_mm"], float(s["centre_distance_mm"]), float(s["face_width_mm"]), float(s["module_mm"])
     r1, r2 = d1 / 2 + m, d2 / 2 + m
     g = span(C + r1 + r2)
-    dims = [dim("centres", "Centre distance", C, (0, 0, F), (C, 0, F), (0, -max(r1, r2) - g, 0)), dim("pinion", "Small gear, where the teeth meet", d1, (0, -d1 / 2, F), (0, d1 / 2, F), (-r1 - g, 0, 0), kind="diameter"), dim("gear", "Large gear, where the teeth meet", d2, (C, -d2 / 2, F), (C, d2 / 2, F), (r2 + g, 0, 0), kind="diameter"),
+    dims = [dim("centres", "Centre distance", C, (0, 0, F), (C, 0, F), (0, -max(r1, r2) - g, 0)), dim("pinion", "Small gear, mid-tooth", d1, (0, -d1 / 2, F), (0, d1 / 2, F), (-r1 - g, 0, 0), kind="diameter"), dim("gear", "Large gear, mid-tooth", d2, (C, -d2 / 2, F), (C, d2 / 2, F), (r2 + g, 0, 0), kind="diameter"),
             dim("face", "Face width", F, (C, r2, 0), (C, r2, F), (0, g, 0))]
-    return dims, [res("Teeth", f"{s['pinion_teeth']} and {s['gear_teeth']}"), res("Module", m, "mm"), res("Ratio", s["ratio"], "to 1"), res("Gear torque, no losses", float(job["torque_nm"]) * s["ratio"], "N m"), res("Gear speed", float(job["pinion_rpm"]) / s["ratio"], "rpm"), res("Force between teeth", s["tangential_load_n"], "N")]
+    return dims, [res("Teeth", f"{s['pinion_teeth']} and {s['gear_teeth']}"), res("Module", m, "mm"), res("Ratio", s["ratio"], "to 1"), res("Large gear torque, no losses", float(job["torque_nm"]) * s["ratio"], "N m"), res("Large gear speed", float(job["pinion_rpm"]) / s["ratio"], "rpm"), res("Force between teeth", s["tangential_load_n"], "N")]
 
 
 def pressure_vessel(job, s, n, parts):

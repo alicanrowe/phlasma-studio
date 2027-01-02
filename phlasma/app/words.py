@@ -14,7 +14,7 @@ from .runs import _obj, _read
 
 NEW = {  # the record's table of checks (checks.ROWS, which the drawing code also goes by) -> what the window says
     "Frame spine holds the load": "Back of the frame holds the load", "Frame spine holds a hard twist": "Back of the frame survives over-tightening", "Inside corners hold a hard twist": "Inside corners survive over-tightening", "Top arm holds a hard twist": "Top arm survives over-tightening", "Screw survives a hard twist": "Screw survives over-tightening",
-    "Gears are not too wide": "Gear width suits the tooth size",
+    "Fits have the right clearance": "Fits have the right gap", "Gears are not too wide": "Gear width suits the tooth size",
     **{f"{a} {x}": f"{b} {x}" for a, b in (("Pinion", "Small gear"), ("Gear", "Large gear")) for x in ("shaft is strong enough", "key holds", "has enough metal under its teeth", "has enough teeth")},
     "Pinion teeth are strong enough": "Small gear\u2019s teeth are strong enough", "Gear teeth are strong enough": "Large gear\u2019s teeth are strong enough"}
 OLD = {v: k for k, v in NEW.items()}

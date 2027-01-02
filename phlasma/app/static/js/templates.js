@@ -92,7 +92,7 @@ export function plainSentence(verb, title, inputs, only = 'main') {
 /** what a word or a unit means, said where it is used: on hover, and in the note under a value */
 const MEANS = {
   throat_mm: 'How far in from the edge of the work the clamp can reach.', opening_mm: 'The widest thing that fits between the jaws.', force_n: '', span_mm: 'The distance between the two bearings.',
-  hand_torque_nm: 'How hard you turn the handle.', pinion_rpm: 'The pinion is the smaller of the two gears, the one that’s driven.', torque_nm: 'How hard it’s turned.', ratio: 'How many turns of the small gear make one turn of the large one.',
+  hand_torque_nm: 'How hard you turn the handle.', pinion_rpm: 'The small gear is the one that’s driven.', torque_nm: 'How hard it’s turned.', ratio: 'How many turns of the small gear make one turn of the large one.',
   process_force_n: 'Any push against the moving plate, like a cutter or a pen.', resolution_mm: 'The smallest move it has to be able to make.', min_id_mm: 'Room left up the middle of the spring.', load_position: 'Where the load sits between the two bearings: 0.5 is halfway.',
   form: 'The shape of the tailor\u2019s form it is cut for and hung on: straight, or curved at the bust and hips. Every size stays as given.',
   ease_mm: 'How much bigger the piece is than the body inside it.', waist_ease_mm: 'How much bigger the waist is than the body inside it.', allowance_mm: 'The strip outside the stitch line on every edge.', flare_mm: 'Extra width added at the hem.', neck_drop_mm: 'How far down the front the neckline goes.',
