@@ -3,18 +3,21 @@
 @font-face{font-family:"IBM Plex Mono";src:url(/fonts/IBMPlexMono-400-latin.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:"IBM Plex Mono";src:url(/fonts/IBMPlexMono-500-latin.woff2) format("woff2");font-weight:500;font-display:swap}
 
+/* one shape of numeral everywhere: the display face borrows the text face's figures */
+@font-face{font-family:"Figures";src:url(/fonts/DMSans-var-latin.woff2) format("woff2");font-weight:100 1000;font-display:swap;unicode-range:U+30-39}
+
 :root{
   color-scheme:dark;
   --ink:#f5f5f5; --mid:#c2c2c2; --low:#adadad; --rule:#2b2b2b; --raise:#121212;
   --fail:#ff6a45;
-  --display:"Space Grotesk",system-ui,sans-serif; --text:"DM Sans",system-ui,sans-serif; --fig:"IBM Plex Mono",ui-monospace,monospace;
+  --display:"Figures","Space Grotesk",system-ui,sans-serif; --text:"DM Sans",system-ui,sans-serif; --fig:"IBM Plex Mono",ui-monospace,monospace;
   --edge:clamp(20px,2.8vw,64px);
   --big:clamp(28px,3.25vw,60px); --say:clamp(23px,2.05vw,54px); --num:var(--text);
   font-size:clamp(14.5px,min(.74vw + 4.4px,1.9vh + 1px),23px);
 }
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;background:#000;color:var(--ink)}
-body{font:400 1rem/1.5 var(--text);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body{font:400 1rem/1.5 var(--text);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;text-rendering:optimizeLegibility}
 h1,h2,h3,p,ul,ol{margin:0;padding:0;font-weight:inherit;font-size:inherit}
 ul,ol{list-style:none}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
@@ -31,6 +34,8 @@ a{color:inherit;text-decoration:none}
 .top{display:flex;justify-content:space-between;align-items:center;height:60px;padding:0 var(--edge);flex:none}
 .brand{font:500 1.15rem/1 var(--display);letter-spacing:-.01em;padding:8px 0}
 .top nav{display:flex;gap:28px}
+/* only what is read or typed can be selected, never the labels */
+input,textarea,.check-body,.working :is(p,li),.about p,.beside p,.caption p,.caveat,.peek-what,.tell-say,.cant,.yours,.msg-main,.msg-why,.f-say,.f-use,.buy li,.todo li{-webkit-user-select:text;user-select:text}
 .quiet{color:var(--mid);padding:8px 0;transition:color .15s}
 .quiet:hover{color:var(--ink)}
 .skip{position:absolute;left:var(--edge);top:-60px;background:#fff;color:#000;padding:8px 14px;z-index:9}
@@ -72,7 +77,9 @@ a{color:inherit;text-decoration:none}
 .q.bad{background:var(--fail)!important;color:#000}
 .fit{display:inline-grid}
 .q.bad .was{color:#000}
-.fit::after{content:attr(data-v);visibility:hidden;white-space:pre;grid-area:1/1;min-width:.5em}
+.fit::after{content:attr(data-v);visibility:hidden;white-space:pre;grid-area:1/1;min-width:.3em}
+.fit select,::placeholder{-webkit-user-select:none;user-select:none}
+.stage .shade.side{box-shadow:none;background:linear-gradient(90deg,#000 calc(100% - 78px),#000d calc(100% - 62px),#0007 calc(100% - 34px),#0002 calc(100% - 12px),#0000)}
 .fit{position:relative}
 .fit>*{position:absolute;inset:0;width:100%;height:100%;min-width:0;background:none;border:0;padding:0;margin:0;outline:none;appearance:none;cursor:inherit;border-radius:0;font-variant-numeric:tabular-nums}
 .fit::after{font-variant-numeric:tabular-nums}
@@ -175,7 +182,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 /* ---- the proof */
 .proof{display:flex;flex-direction:column;min-height:0;padding:9px 0 0 14px}
 .panel{flex:none;padding-right:var(--edge)}
-.roll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a4a4a #0000;scrollbar-gutter:stable;padding:0 calc(var(--edge) - 10px) 28px 0;margin-top:20px;--fb:0px;--ft:0px;mask-image:linear-gradient(#0000,#000 var(--ft),#000 calc(100% - var(--fb)),#0000)}
+.roll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a4a4a #0000;scrollbar-gutter:stable;padding:0 calc(var(--edge) - 10px) 16px 0;margin-top:18px;--fb:0px;--ft:0px;mask-image:linear-gradient(#0000,#000 var(--ft),#000 calc(100% - var(--fb)),#0000)}
 .roll.more-below{--fb:22px}.roll.more-above{--ft:16px}
 .verdict{font:500 1.62rem/1.25 var(--display);letter-spacing:-.015em;display:flex;gap:.45em;align-items:baseline}
 .verdict .mark{width:.8em;height:.8em;flex:none}
@@ -189,7 +196,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .acts{display:flex;align-items:center;gap:12px 14px;margin-top:16px;flex-wrap:wrap}
 .acts.after{margin:0 0 26px;gap:12px}.acts.after .line{padding-left:14px;padding-right:14px}.acts .solid,.acts .line{padding-top:9px;padding-bottom:9px}
 .vers-open::after{content:"";display:inline-block;width:.42em;height:.42em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 0 .18em .7em}
-.fixes,.changes{margin-bottom:24px}
+.fixes,.changes{margin-bottom:24px}.changed{margin:-6px 0 12px}
 .fixes h3,.changes h3{font-weight:600}
 .fixes ul{margin-top:8px;border-top:1px solid #2c2c2c}.fixes li{border-bottom:1px solid #2c2c2c}
 .fix{width:100%;display:grid;grid-template-columns:1fr auto;gap:2px 16px;padding:8px 0;transition:background .15s}
@@ -219,6 +226,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .bars{position:relative}
 .track::before{content:"";position:absolute;z-index:1;left:var(--limit);top:-4px;bottom:-4px;width:1px;background:#fff}
 .check-head{display:grid;grid-template-columns:1fr auto;gap:0 12px;align-items:baseline;width:100%;padding:6px 0 9px;position:relative}
+.check-name>span,.check-ask,.fig-note,.dim-text{text-wrap:balance}
 .check-name{display:inline-flex;gap:8px;align-items:center;transition:color .15s;line-height:1.35}
 .check-name .mark{flex:none}
 .check-fig{color:#b5b5b5;white-space:nowrap}
@@ -250,7 +258,7 @@ summary:hover{color:#fff}
 .working code{font:400 .84rem var(--fig)}
 .beside{margin:0 0 22px;padding-left:14px;border-left:2px solid #6a6a6a;color:var(--mid);font-size:.95rem}.beside h3{font-weight:600;color:#fff}.beside p{margin-top:6px;text-wrap:pretty}.beside .link{margin-top:10px}
 .about p{margin-top:4px}.about h3{color:#e4e4e4;font-weight:550;margin:12px 0 4px;font-size:.93rem}.about .made{color:#a9a9a9}
-.about{margin-top:20px;color:#b8b8b8;font-size:.93rem}
+.about{margin-top:12px;color:#b8b8b8;font-size:.93rem}
 .about q{color:#d0d0d0}
 .vers{position:fixed;inset:auto;margin:0;background:#171717;color:var(--ink);border:0;border-radius:4px;box-shadow:0 0 0 1px #3a3a3a,0 18px 50px #000;padding:8px 18px;width:min(420px,calc(100vw - 24px));max-height:60vh;overflow:auto}
 .vers li{display:flex;gap:16px;align-items:center;border-top:1px solid #2a2a2a}.vers li:first-child{border:0}
@@ -281,7 +289,8 @@ summary:hover{color:#fff}
 .ask-box{position:relative}.ask-box:has(textarea:placeholder-shown:focus)::before{content:"";position:absolute;left:-.06em;top:.12em;width:max(2px,.045em);height:.94em;background:#fff;font-size:clamp(32px,4.3vw,84px);animation:caret 1.1s steps(1) infinite}
 .ask textarea:placeholder-shown{caret-color:transparent}
 @keyframes caret{50%{opacity:0}}
-.examples .say{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.examples .say{display:-webkit-box!important;-webkit-line-clamp:7;-webkit-box-orient:vertical;overflow:hidden}
+@media (min-width:1100px){.home.pair .rows{display:grid;grid-template-columns:1fr 1fr;gap:clamp(28px,3.4vw,68px)}.home.pair .examples{grid-template-columns:repeat(3,1fr)}}
 .row-head{display:flex;gap:24px;align-items:baseline}
 .under{display:flex;align-items:flex-end;gap:40px;border-top:2px solid #fff;padding-top:20px;min-height:72px;justify-content:space-between;margin-top:14px}
 .ask:not(:focus-within) .under{border-color:#777}
@@ -380,7 +389,7 @@ input[type=search]{width:100%;background:#000;border:1px solid #6e6e6e;border-ra
 .q.none .fit{width:0;overflow:clip}
 .q.none .unit:not(:empty){margin-left:0}
 .dragging .peek{opacity:0;pointer-events:none}
-::selection{background:#fff;color:#000}.sentence input::selection{background:#000;color:#fff}
+::selection{background:#4a4a4a;color:#fff}.sentence input::selection{background:#000;color:#fff}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation:none!important}.run-bar::after{display:none}}
 @media (forced-colors:active){.bar{background:CanvasText}.q{outline:1px solid}}
 .stage .dim-labels .dim.lit b,.stage .dim-labels .dim.live:hover b,.stage .dim-labels .dim.live:focus-visible b{box-shadow:none;border-bottom-width:2px;padding-bottom:0}

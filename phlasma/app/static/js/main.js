@@ -466,7 +466,7 @@ function finished(s) {
   const thin = v.status === 'verified' && top && !top.c.yes_no && top.c.kind !== 'match' && top.r < 1.1, easy = v.closest?.more, pinned = v.dims?.find((x) => x.pin && (top?.c.inputs || []).includes(x.pin) && !v.held?.length), more = easy?.run ? () => run(easy.set) : thin && (pinned ? () => pin(pinned.pin, Math.ceil(pinned.value * 1.1 * 2) / 2) : easy?.set ? () => { for (const [k, x] of Object.entries(easy.set)) { if (v.inputs.some((i) => i.key === k)) sentence.draft(k, x); else pin(k, Array.isArray(x) ? x[0] : x); } } : roomier(v, top.c));
   const sub = v.status === 'verified' || v.status === 'failed' ? summary(v) : v.status === 'refused' ? 'Nothing was made, so there’s nothing to check yet.' : v.status === 'done' ? 'This kind of part has no checks yet, so nothing here is checked.' : '';
   if (sub) kids.push(top && v.status === 'verified' ? h('p', { class: 'sub' }, h('button', { type: 'button', class: 'tight', onclick: () => { const id = leading(v).id; set({ sel: id }); requestAnimationFrame(() => roll.querySelector(`[data-check="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })); }, text: sub }), ...(more ? [' ', h('button', { type: 'button', class: 'link', onclick: more, text: easy?.run ? regroup(easy.text) : 'Give it more room' })] : [])) : h('p', { class: 'sub', text: sub }));
-  const kg = v.status === 'verified' && weighs(v); if (kg) kids.push(h('p', { class: 'weighs' }, 'Weighs ', h('b', { text: kg }), '.'));
+  const kg = v.status === 'verified' && weighs(v), kg0 = kg && prev?.verb === v.verb && weighs(prev); if (kg) kids.push(h('p', { class: 'weighs' }, 'Weighs ', h('b', { text: kg }), kg0 && kg0 !== kg ? `, was ${kg0}.` : '.'));
   for (const x of v.asides || []) kids.push(h('p', { class: 'caveat aside', text: regroup(x) }));
   if (v.caveat) kids.push(h('p', { class: 'caveat' }, regroup(v.caveat), ...(v.sims || []).filter((q) => q.look && q.state === 'done').slice(0, 1).flatMap((q) => [' ', h('button', { type: 'button', class: 'link', onclick: () => stage.see(q), text: q.look.label })])));
   if (note) kids.push(h('p', { class: 'flag', role: 'status', text: note }));
@@ -525,11 +525,14 @@ function fixList(v, f) {
   return box;
 }
 
+let changesOpen = false;
 function changes(prev, v) {
   if (!prev || prev.verb !== v.verb) return null;
   const d = differences(prev, v), rows = [...d.inputs, ...d.sizes]; if (!rows.length) return null;
   const fam = familyOf(get().runs, v.id), at_ = fam.findIndex((r) => r.id === prev.id), told_ = v.changed?.from === prev.id ? regroup(v.changed.sentence).split(/(?<=\.) /)[0] : ''; // the rest says again what the line about the limit says
-  return h('section', { class: 'changes' }, h('h3', { text: v.parent === prev.id || at_ < 0 ? 'What changed' : `Compared with version ${at_ + 1}` }), h('ul', { class: 'pairs' }, rows.slice(0, 5)), rows.length > 5 ? h('details', { class: 'working' }, h('summary', { text: `${rows.length - 5} more` }), h('ul', { class: 'pairs' }, rows.slice(5))) : null, told_ ? h('p', { class: 'dim-text', text: told_ }) : null);
+  // the new values stand in the sentence, on the part and beside each check with the old ones, so the whole list is one line until it's asked for
+  const d_ = h('details', { class: 'working changed', open: changesOpen, ontoggle: () => { changesOpen = d_.open; } }, h('summary', { text: v.parent === prev.id || at_ < 0 ? 'What changed' : `Compared with version ${at_ + 1}` }), h('ul', { class: 'pairs' }, rows), told_ ? h('p', { class: 'dim-text', text: told_ }) : null);
+  return d_;
 }
 
 // ---- begin
