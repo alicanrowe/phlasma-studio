@@ -150,6 +150,7 @@ MAX_BODY_DOFS = 300000   # MY CHOICE: above this refuse before the matrix is mad
 MAX_FACTOR_GB = 2.5      # MY CHOICE: refuse when the factors of all bodies together need more memory than this
 FLOP_RATE = 1e10         # rough, one core
 MAX_FACTOR_FLOPS = 50 * FLOP_RATE  # MY CHOICE: or one of them more time than this
+DOFS_PER_CELL = 20.0     # unknowns per maxh_mm^3 of part, from below: 24.6 to 25.6 in a 60 x 60 x 15 plate at 0.9 to 2 mm (2 Jan 2027)
 BIG_FIRST = 35000        # MY CHOICE: when the mesh asked for has more unknowns than this, the mesh it is compared with is a coarser one, not a finer one
 
 
@@ -2099,6 +2100,22 @@ def _normalise(spec):
     return spec
 
 
+def _volume(geo):
+    """volume of a part in mm3 where it is quick to know, else None"""
+    if isinstance(geo, dict):
+        return float(abs(np.prod(np.subtract(*geo["box"])))) if "box" in geo else None
+    if isinstance(geo, str):
+        if not geo.lower().endswith((".step", ".stp")):
+            return None
+        from build123d import import_step
+        try:
+            geo = import_step(geo)
+        except Exception:  # a broken file: the mesher says what is wrong with it
+            return None
+    v = getattr(geo, "volume", None)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
 def _build(spec, base, scale=1.0, hot=None, most=math.inf):
     """scale < 1 refines every size in the spec; hot = {body: (points, sizes, first body)} asks for
     elements of scale x those sizes there, and for MIN_DOF_RATIO times the dofs and 1.2 x the contact facets of the first mesh."""
@@ -2132,6 +2149,9 @@ def _build(spec, base, scale=1.0, hot=None, most=math.inf):
                 src.append(f"{bn}: the spec states that its {solids} solids are one part, welded where they touch")
             CM.require_bonded(solids, d.get("bonded", False), f"body {bn!r}")
             loc = [{**r, "maxh_mm": float(r["maxh_mm"])} for r in d.get("refine_at") or ()]
+            much = DOFS_PER_CELL * (_volume(geo) or 0.0) / (float(d["maxh_mm"]) * scale) ** 3
+            if much > MAX_BODY_DOFS:  # before the mesher is asked for a mesh that fills the memory
+                raise TooLarge(f"body {bn!r} would have about {much:.2g} unknowns with maxh_mm {float(d['maxh_mm']):g}, more than {MAX_BODY_DOFS}: use a coarser maxh_mm with refine_at near the contact")
             points, sizes, b1 = hot[bn] if hot else ((), (), None)
             faces = [c[f"select_{x}"] for c in spec["contacts"] if isinstance(c, dict) for x in "ab" if c.get(x) == bn and f"select_{x}" in c]
             for k in range(7):  # a maxh above the size of the part, or of its features, says nothing: go on until the mesh really is finer
