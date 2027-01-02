@@ -123,7 +123,7 @@ def _done(M, vm, u, mirror, max_mpa, sy, loads, fixed, compare, note, solid=None
     """`solid`: the shape that was solved, unfolded like the results, so the picture's curves and edges are its own and not the mesh's"""
     import numpy as np
     if max_mpa > sy:
-        note += f" The {max_mpa:.0f} MPa found here is over the {sy:g} MPa this metal takes before it bends for good, so the real part would stay bent."
+        note += f" The {max_mpa:.0f} MPa found here is over the {sy:g} MPa this metal takes before it stays bent, so the real part would not spring back."
     return {"surface": surface(M, vm, u, mirror, narrow), "solid": solid, "max_mpa": round(float(max_mpa), 2), "yield_mpa": sy, "max_disp_mm": round(float(np.linalg.norm(u, axis=1).max()), 5),
             "loads": loads, "fixed": fixed, "compare": {**compare, "ratio": round(compare["simulated"] / compare["formula"], 4)}, "note": note, "elements": int(M.mesh.nelements), **kw}
 
@@ -219,7 +219,7 @@ def _tube(job, out, s, k=1.0):
     vm, u = _even_round(M, vm, u, 0.25 * (ro - ri))
     note = note.replace("{most}", f"{vm.max():.0f} MPa there (single points of the mesh read up to {rough:.0f})")
     return _done(M, vm, u, [(0, 0.0), (2, 0.0)], vm.max(), sy, [{"at": [ri, 0, 0], "vec": [1, 0, 0], "label": f"Pressure inside, {p:g} MPa", "kind": "pressure"}, {"at": [-ri, 0, 0], "vec": [-1, 0, 0], "label": "", "kind": "pressure"}, {"at": [rb, 0, L / 2 - tf], "vec": [0, 0, F], "label": f"Bolts pull, {F:.0f} N"},
-                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the bore", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
+                 {"at": [rb, 0, tf - L / 2], "vec": [0, 0, -F], "label": f"Bolts pull, {F:.0f} N"}], [], {"label": "Stress at the inside of the wall", "unit": "MPa", "simulated": fea, "formula": hand}, note, cut=True, look={"at": [ro, 0.0, L / 2 - tf - root], "label": "See where it bends"}, solid=_behind(part, 2))
 
 
 def _behind(quarter, folds):

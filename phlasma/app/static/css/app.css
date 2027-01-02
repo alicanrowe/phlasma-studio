@@ -284,6 +284,7 @@ summary:hover{color:#fff}
 .sentence.small .say-note{margin-top:.9em}
 .hint{color:var(--mid);font-size:1.08rem;max-width:42em;text-wrap:pretty}.hint b{font-weight:500;color:#fff}
 .cant{font-size:1.15rem;color:#fff;max-width:46em}.can{color:var(--mid);margin-top:6px}.can .link{color:#e0e0e0}
+.yours{color:var(--mid);margin:6px 0}.yours mark{background:none;color:#fff;text-decoration:underline wavy 1px;text-underline-offset:4px}
 .asks{margin-top:10px}
 .form-err{color:var(--fail);min-height:1.5em;margin-top:10px}
 .home section{margin-top:clamp(20px,4vh,54px)}

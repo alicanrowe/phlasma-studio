@@ -63,7 +63,7 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Pinion has enough teeth": (rf"{N} teeth", "With fewer than {0} teeth of this shape, the cutter eats into the tooth's root."),
     "Gears are wide enough": FACE, "Gears are not too wide": FACE, "Ratio is what you asked for": (rf"{N}/{N} =", "{0} teeth on the large gear over {1} on the small one."),
     "Tooth faces don't pit": (rf"= {N} MPa.*?Sc {N} MPa", "The two curved tooth faces press on each other with {0} MPa. The surface can take {1} MPa."),
-    "Bolts hold the caps": (r"", "Each bolt is tightened to a set torque. The pressure then adds its share of the load. The figure is the most the bolt can take without stretching for good, over the two together."),
+    "Bolts hold the caps": (r"", "Each bolt is tightened to a set torque. The pressure then adds its share of the load. The figure is the most the bolt can take before it stays stretched, over the two together."),
     "Caps stay shut": (r"", "The force that presses the cap down when the bolts are tight, over the force the pressure lifts it with."), "Caps don't slide": (r"", "The grip under the tightened bolts, over the sideways force."),
     "Tube wall holds the pressure": (rf"ri {N}, ro {N} mm: hoop {N}, axial {N}", "The wall runs from {0} to {1} mm from the middle. The pressure pulls it round with {2} MPa and lengthwise with {3} MPa. The figure is the stress the margin allows, over those together."),
     "End caps hold the pressure": (rf"bolt circle {N} mm, pressure inside the bore radius {N} mm.*?t {N} mm", "The cap is worked out as a flat disc {2} mm thick, held only at its circle of bolts, {0} mm from the middle, with the pressure pushing on the {1} mm inside them. The holes aren't counted."),

@@ -79,7 +79,7 @@ class Progress:
             n = len(e.get("ids") or [])
             return say("Trying shapes", f"{n} shape{'s' if n != 1 else ''} can do this" if n else "")
         if ev == "finals":
-            return say("Checking the lightest on a finer mesh", f"{_weight(e['mass_g'])}. This is the slow part", 62)
+            return say("Checking the lightest again, in more detail", f"{_weight(e['mass_g'])}. This is the slow part", 62)
         if ev == "judged":
             self.tried = e.get("n") or self.tried + 1
             self.shapes.add(e.get("candidate"))
@@ -88,7 +88,7 @@ class Progress:
             at = min(60, 5 + int(55 * self.tried / e["of"])) if e.get("of") and not self.relaxing else None
             if e.get("level") == "final":
                 self.finals += 1
-                return say("Checking the lightest on a finer mesh", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried, **trial)
+                return say("Checking the lightest again, in more detail", f"{_weight(m)}. " + ("It passes" if not e.get("failed") and not e.get("error") else "Not enough, so a stouter one goes next") if m else "", 90 if not e.get("failed") and not e.get("error") else min(88, 60 + 10 * self.finals), tried=self.tried, **trial)
             if m and not e.get("failed") and not e.get("error") and not self.relaxing:
                 self.best = min(m, self.best or m)
             if self.relaxing:
