@@ -8720,6 +8720,213 @@
   "detail": "['history']the history ends with 2 separate bodies",
   "commit": "f91a69d"
  },
+ "kern5/ball-bigger-than-a-notch": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 3: 1 of 2 edges cannot take it, in the middle at [20.0, 17.0, 9.0] (leave them out by name, or say allow_left: true and they are listed in the history)",
+  "commit": "d03cd53"
+ },
+ "kern5/ball-bigger-than-the-corner": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 4: no edge of 8 can take it, in the middle at [10.879, 10.879, 8.0], [30.0, 10.0, 8.0], [10.0, 20.0, 8.0], [49.121, 10.879, 8.0], [10.879, 29.121, 8.0], [50.0, 20.0, 8",
+  "commit": "d03cd53"
+ },
+ "kern5/good-bar-as-wide-as-its-boss": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "2 edges left sharp: [[30.0, -15.0, 10.0], [30.0, 15.0, 10.0]]",
+  "commit": "d03cd53"
+ },
+ "kern5/good-bar-at-10-degrees-to-its-boss": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-bar-through-a-dome": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-eight-webs-deep": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']ExtError: fillet_rest 0.8: 32 of 56 edges cannot take it, in the middle at [28.799, -10.398, 5.0], [38.626, -13.835, 5.0], [37.095, -17.53, 5.0], [27.716, -13.011, 5.0], [38.626, 13.835, 5.",
+  "commit": "d03cd53"
+ },
+ "kern5/good-floor-rim-between-two-walls": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']ExtError: edge {'at': [50, 0, 10]}: unknown keys ['at']",
+  "commit": "d03cd53"
+ },
+ "kern5/good-floor-rim-on-a-drum": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']ExtError: edge {'at': [45, 0, 9]}: unknown keys ['at']",
+  "commit": "d03cd53"
+ },
+ "kern5/good-foot-round-of-a-tangent-rib": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "2 edges left sharp: [[10.607, -10.607, 10.0], [10.607, 10.607, 10.0]]",
+  "commit": "d03cd53"
+ },
+ "kern5/good-link-between-two-bosses": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-rim-that-ends-at-a-step": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "2 edges left sharp: [[55.0, 15.0, 9.0], [55.0, 35.0, 9.0]]",
+  "commit": "d03cd53"
+ },
+ "kern5/good-steep-rib": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-step-across-a-straight-rim": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-straight-edge-volume": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']FeatureError: feature f: fillet r=0.5 failed (fillet 0.5 failed: 2 of 4 edges cannot take it, in the middle at [30.0, -15.0, 10.0], [30.0, 15.0, 10.0])",
+  "commit": "d03cd53"
+ },
+ "kern5/good-two-equal-bosses": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-upright-corner-rib-and-boss": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "pass",
+  "result": "correct",
+  "detail": "",
+  "commit": "d03cd53"
+ },
+ "kern5/good-webs-flush-with-a-bore": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "['history']ExtError: fillet_rest 1: 24 of 42 edges cannot take it, in the middle at [19.142, -8.602, 8.0], [30.902, -14.377, 8.0], [27.902, -19.573, 8.0], [17.021, -12.276, 8.0], [30.902, 14.377, 8.0]",
+  "commit": "d03cd53"
+ },
+ "kern5/good-webs-flush-with-a-bore-no-floor-round": {
+  "area": "fillet_rest",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "false_alarm",
+  "detail": "7 edges left sharp: [[10.0, 17.321, 8.0], [-10.0, 17.321, 8.0], [-20.0, 0.0, 8.0], [-10.0, -17.321, 8.0]]",
+  "commit": "d03cd53"
+ },
+ "kern5/left-in-a-notch-is-named": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "left edges are named",
+  "commit": "d03cd53"
+ },
+ "kern5/left-rounds-are-named": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "left edges are named",
+  "commit": "d03cd53"
+ },
+ "kern5/point-on-no-edge": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: edge {'at': [50, 0, 10.5]}: unknown keys ['at']",
+  "commit": "d03cd53"
+ },
+ "kern5/round-higher-than-the-step": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 3: 2 of 38 edges cannot take it, in the middle at [40.0, 42.5, 10.0], [40.0, 7.5, 10.0] (leave them out by name, or say allow_left: true and they are listed in the his",
+  "commit": "d03cd53"
+ },
+ "kern5/rounds-wider-than-the-bar": {
+  "area": "fillet_rest",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "fail",
+  "result": "correct",
+  "detail": "['history']ExtError: fillet_rest 2.5: 3 of 10 edges cannot take it, in the middle at [37.433, 2.0, 0.0], [60.0, -2.0, 5.0], [37.433, -2.0, 10.0] (leave them out by name, or say allow_left: true and th",
+  "commit": "d03cd53"
+ },
  "model3/draft-closes-up": {
   "area": "feature_tree",
   "truth": "bad",

@@ -212,3 +212,23 @@ One generator was corrected after the freeze: it had printed a height as "-0.2",
 Part of the first half had been used to find a fault in the solver; the second half was fresh.
 
 Limits: it searches near the drawn positions. It does not read the picture, so a number you leave out stays scaled.
+
+## Small rounds (lane kern5)
+
+Practice on the third sample: the same parts the examiner had already judged, so nothing here is blind. Jobs were the builders' own, rewritten only where the table says so.
+
+| Part | Place | Delivered | Same job, code before this lane | Now |
+|---|---|---|---|---|
+| 121 | R1, pocket floors into the dia 60 hole, 8 places | 24 edges, 173 mm left | 24 left | 0 left |
+| 121 | R1, upright corners between rib and boss, 8 ribs | left off | not tried | 0 left (97 inside edges), with one `fillet_rest` in place of a hand-made cove |
+| 124 | R0.5, outside edges | 84 edges, 1251 mm left | no mesh on one face | 12 edges, 32.9 mm left, all where a hand-cut R2.5 stops at (108.3, -6.7) and (108.3, 18.5). Job with exact tangents and the 0.5 at the end |
+| 131 | R0.5, top edge of R186.59 | left off | refused in the delivered order | done, before the other top edges |
+| 131 | R0.5, step from z 15 to 23 | noted as missing | in the delivered file already | same |
+| 131 | R2.71 in the lower pocket | accepted | refused | refused, and rightly: the wall there is R2.0. Rerun with 1.9 in that corner, so one of the two readings is still wrong |
+| 149 | 16 slits of 0.5 x 1 where the floor round passes the pocket walls | there | there | gone: floor rim first, then the walls |
+| 122 | upper end of the recess | plain run-out | same | **not done**: an S-step of two R2 over 2 mm has no wall between the rounds, so it is a swept profile and not a round on an edge |
+
+All four rewritten jobs pass the benchmark's own gate (OCP 7.9), 124 for the first time.
+
+What changed: `ball_ext.py` rolls the ball itself when the kernel refuses and puts the faces together from its path; `rounds_ext` does the refused edges first and the rest after. The old refusal on 121 was our own check, which took the
+walls for flat. Cost: nothing where the kernel works at once; 0.2 to 2 s for each run of edges the ball does; 124's last feature takes about 6 minutes, 2 of them one kernel call that never comes back.
