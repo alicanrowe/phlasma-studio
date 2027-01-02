@@ -128,15 +128,16 @@ export function surface(m, cloth = false, fin = null) {
   if (fin.metalness != null) mat.metalness = fin.metalness;
   if (fin.coat) { mat.clearcoat = fin.coat; mat.clearcoatRoughness = 0.28; }
   mat.roughness = fin.flat;
-  const lay = fin.lay > 0;
+  const lay = fin.lay > 0, dark = Math.max(mat.color.r, mat.color.g, mat.color.b) < 0.09;
   if (lay) { mat.anisotropy = fin.lay; mat.defines.USE_UV = ''; }
-  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) } };
+  const u = { uGrain: { value: 1 }, uAxis: { value: new Vector3(...fin.axis) }, uLay: { value: new Vector3(...fin.grain) }, uMid: { value: new Vector3(...fin.mid) }, uRough: { value: new Vector3(fin.flat, fin.side, fin.mark) }, uCut: { value: fin.cut ?? 0 }, uOwn: { value: 0.32 / (fin.size || 1e9) }, uSeatA: { value: new Vector3(1, 1, 1) }, uSeatB: { value: new Vector3(-1, -1, -1) } };
+  mat.userData.seat = (key) => { u.uSeatA.value.set(...key.bbox[0]).addScalar(-0.5); u.uSeatB.value.set(...key.bbox[1]).addScalar(0.5); };
   mat.userData.grain = u.uGrain; mat.userData.fine = steel ? 1.9 : 1.25;
-  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${lay}-${fin.cut != null}`;
+  mat.customProgramCacheKey = () => `phlasma-metal-${fin.mode}-${dark}-${lay}-${fin.cut != null}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMid; uniform float uOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPhW = (modelMatrix * vec4(position, 1.0)).xyz; vPhO = (vPhW - (modelMatrix * vec4(uMid, 1.0)).xyz) * uOwn; vObj = position; vObjN = normal; vUp = normalize((modelMatrix * vec4(normal, 0.0)).xyz).z;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj; varying vec3 vObjN; varying float vUp; varying vec3 vPhW, vPhO; uniform vec3 uMidW; uniform float uInv; uniform float uGrain; uniform vec3 uAxis, uLay, uMid, uRough, uSeatA, uSeatB; uniform mat3 normalMatrix; vec3 phDir;${GRAIN}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV)
       .replace('#include <shadowmap_pars_fragment>', `${SOFT}\n#include <shadowmask_pars_fragment>`)
       .replace('#include <roughnessmap_fragment>', `vec3 oN = normalize(vObjN), q = vObj - uMid; float end = smoothstep(0.55, 0.8, abs(dot(oN, uAxis))); float ax = dot(q, uAxis); vec3 rad = q - uAxis * ax; float rr = length(rad); rad /= max(rr, 1e-4); vec2 sp; float fine = 1.0;
@@ -173,11 +174,17 @@ export function surface(m, cloth = false, fin = null) {
  float cutF = step(0.995, -oN.y) * step(vObj.y, uCut + 0.02);
 #endif
 float lidded = smoothstep(0.35, 0.8, vUp), lit = lidded > 0.0 ? getShadowMask() : 1.0, shut = mix(1.0, 0.66 + 0.34 * lit, lidded); reflectedLight.directDiffuse *= mix(1.0, lit, lidded); reflectedLight.indirectSpecular *= shut * max(0.0, 1.0 + mark * uRough.z * PH_LINES); { reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, material.specularColor * getIBLIrradiance(normal) * RECIPROCAL_PI * (0.25 + 2.3 * pow(saturate(dot(normal, geometryViewDir)), 1.8)) * (1.0 + 0.5 * mark * uRough.z), 0.85 * bore); } // soft, with no bright stripe down it
+ { vec3 inA = step(uSeatA, vObj) * step(vObj, uSeatB); float walls = inA.x * inA.y * step(uSeatA.z, vObj.z) * (1.0 - end); reflectedLight.indirectSpecular *= 1.0 - 0.9 * walls; }
+ #if PH_DARK
+ { float turned = 1.0 - saturate(dot(normal, geometryViewDir)); reflectedLight.indirectSpecular += vec3(0.012 + 0.16 * turned * turned * turned) * (0.45 + 0.55 * smoothstep(-0.5, 0.6, vUp)); } // black things on black: a little light round their outline, or they are lost
+ #endif
  reflectedLight.indirectDiffuse *= shut; reflectedLight.directSpecular *= 0.3 * (1.0 - bore); reflectedLight.indirectSpecular /= 1.0 + PH_ROLL * max(reflectedLight.indirectSpecular.r, max(reflectedLight.indirectSpecular.g, reflectedLight.indirectSpecular.b)); // bright reflections roll off as they do on film, so a face turned to a lamp keeps its grain. The lamps are for shadows; the softboxes make the shine
 #ifdef PH_CUT
- reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, diffuseColor.rgb * 0.34, cutF); reflectedLight.directSpecular *= 1.0 - cutF; // where the saw went: one flat, even tone with no shine or grain, unlike any face that is really there
+ if (cutF > 0.5) { // where the saw went: milled flat, fine lines at 45 degrees, the light falling off across it and the shade of what stands in front of it. Duller and more even than any face that is really there
+   vec2 hp = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q.xz * uGrain; vec3 to = (vPhW - uMidW) * uInv; float fall = clamp(0.60 - 0.42 * to.x + 0.34 * to.z, 0.16, 1.15), shade = mix(0.42, 1.0, getShadowMask()), lines = ph_streak(vec2(hp.x * 0.10, hp.y * 0.8), 1.0);
+   reflectedLight.indirectSpecular = diffuseColor.rgb * 0.36 * fall * shade * (1.0 + 0.30 * lines); reflectedLight.directSpecular = vec3(0.0); }
 #endif`);
-    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
+    sh.fragmentShader = `#define PH_MODE ${fin.mode}\n#define PH_DARK ${dark ? 1 : 0}\n#define PH_LINES ${fin.mode === 1 ? '4.5' : '3.0'}\n#define PH_ROLL ${fin.mode === 1 ? '1.30' : '0.55'}\n${fin.cut != null ? '#define PH_CUT\nuniform float uCut;\n' : ''}` + sh.fragmentShader;
   };
   return mat;
 }
@@ -319,9 +326,9 @@ export class Floor {
     this.mat = new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { t: { value: this.a.texture }, k: { value: 1 }, view: { value: new Vector2(1, 1) }, mid: { value: new Vector2() } },
       vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform sampler2D t; uniform float k; uniform vec2 view, mid; varying vec2 u; float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-        void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.6), 2.0) * 0.055 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
+        void main(){ vec2 c = (u - 0.5) * 2.0; float r = length(c); float pool = pow(max(0.0, 1.0 - r * 1.5), 2.0) * 0.065 * k; float sh = clamp(texture2D(t, vec2(1.0 - u.x, u.y)).r * 1.9, 0.0, 1.0);
           vec2 e = (gl_FragCoord.xy - mid) / view * 2.0; pool *= smoothstep(0.92, 0.35, length(e)); // round, and gone well before the edge of the picture: no frame ever shows
-          float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * step(0.003, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
+          float v = pool * (1.0 - sh); v += (h(gl_FragCoord.xy) - 0.5) / 255.0 * smoothstep(0.0, 0.002, v); gl_FragColor = vec4(vec3(max(v, 0.0)), 1.0); }` });
     this.plane = new Mesh(new PlaneGeometry(1, 1), this.mat); this.plane.renderOrder = -5;
     this.group.add(this.plane);
   }
