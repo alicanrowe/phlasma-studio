@@ -22,6 +22,8 @@ const WHERE = {
   'tube-stress': ['The wall beside the flange', 'The bolts pull the flange out as the pressure pushes on the caps, and that bends the wall.'], 'shaft-stress': ['The shaft', 'The load bends it while it turns.'],
   'base-stress': ['The base plate', 'It rests on two edges and sags between them under everything it carries.'], stress: ['The hardest-worked spot', 'This is where the load works the part hardest.'],
 };
+/** the views that show the same thing from a side of one's own choosing */
+const SOLID = ['part', 'motion', 'stress'];
 /** how much of a limit is used, without rounding a pass up to the limit or a failure down to it */
 const share = (r) => { const p = 100 / r; return p >= 200 ? `${num(p / 100)} times` : `${r >= 1 ? Math.min(Math.round(p), r > 1 ? 99 : 100) : Math.max(101, Math.round(p))}% of`; };
 /** a picture about how far something sags rather than how hard it is worked: the colours are the sag itself, in mm */
@@ -94,6 +96,8 @@ export class Stage {
   renderTabs() {
     this.tabs.replaceChildren(...(this.list.length > 1 ? this.list.map((t) => { const wait = t.sims?.every((s) => s.state === 'running'); return h('button', { type: 'button', 'aria-pressed': String(t.id === this.tab), onclick: () => this.pick(t.id), text: t.label, class: wait ? 'waiting' : null, title: wait ? 'Still being worked out' : null }); }) : []));
   }
+  /** the stress picture about the check that is closest to its limit, which is the one to open on */
+  tightest(sims) { const r = (s) => Math.min(Infinity, ...(this.view.checks || []).filter((q) => ABOUT[s.id.replace(/\d+$/, '')]?.test(q.name)).map((q) => ratio(q) ?? Infinity)); return [...sims].sort((a, b) => (r(a) === r(b) ? 0 : r(a) - r(b)))[0]; }
   /** the choice between several of the same kind */
   picker(t) { return t.sims?.length > 1 ? h('div', { class: 'picker', role: 'group', 'aria-label': t.label }, t.sims.map((s) => h('button', { type: 'button', 'aria-pressed': String(s.id === this.item), onclick: () => this.pick(t.id, s.id), text: s.short || s.title.split(/[:,]/)[0] }))) : null; }
   /** a simulation landed after the verdict */
@@ -106,7 +110,7 @@ export class Stage {
   async pick(id, item = null, keep = false) {
     const t = this.list.find((x) => x.id === id), view = this.view;
     if (!t || this.sketching) return;
-    const was = this.tab, sim = t.sims?.find((s) => s.id === (item || this.item)) || t.sims?.[0];
+    const was = this.tab, sim = t.sims?.find((s) => s.id === (item || this.item)) || (id === 'stress' ? this.tightest(t.sims) : t.sims?.[0]), o = this.gl && this.v.orbit, turned = !!was && !!o && o.moved && SOLID.includes(was) && SOLID.includes(id) ? { az: o.az, elev: o.elev } : null; // the side a person turned it to is kept from one picture of it to the next
     this.pause(); this.message(); this.tab = this.mode = id; this.el.dataset.tab = id; this.item = sim?.id; this.blank(); this.renderTabs(); this.old.hidden = true; this.cut.hidden = true;
     if (id === 'pattern' && this.gl) return this.cloth(view);
     if (id === 'chart' || id === 'pattern') {
@@ -118,7 +122,7 @@ export class Stage {
       this.message(h('p', { class: 'msg-main', text: on ? 'Working out where the stress goes' : 'This simulation didn’t finish' }), h('p', { class: 'msg-why', text: on ? 'The checks are already done. This is a second, slower look at the same part, and it appears here when it’s ready.' : sim.note || 'The checks don’t depend on it.' }), on ? h('div', { class: 'run-bar', 'aria-hidden': 'true' }) : null); this.onFrame?.(); return;
     }
     this.canvas.style.visibility = '';
-    if (id === 'stress') return this.stress(bending(sim), t);
+    if (id === 'stress') return this.stress(bending(sim), t, turned);
     if (id === 'drape') return this.drape(sim);
     const solid = was === 'part' || was === 'motion';
     if (!solid || !keep || this.shown !== view.id) {
@@ -129,8 +133,8 @@ export class Stage {
     }
     this.v.setting(this.wall(view)); this.glass(); this.setDims(view, this.prev); this.canvas.setAttribute('aria-label', `${view.title}: ${view.parts.filter((p) => !p.context).map((p) => `${partName(p.name)} in ${p.material.label}`).join(', ')}. Arrow keys turn it, plus and minus zoom.`);
     const motion = id === 'motion'; this.dims.hide(motion);
-    if (motion) this.motion(view); else for (const j of view.joints || []) this.v.setJoint(j.id, j.value);
-    const turned = keep && solid && this.v.orbit.moved; this.frame(turned || keep || (solid && was !== id), turned);
+    if (motion) this.motion(view); else if (view.joints?.length) { for (const j of view.joints) this.v.setJoint(j.id, j.value); this.v.measure(); } // measured again where it now stands: framed as Motion left it, a handle would be cut off
+    if (turned && !solid) { this.v.orbit.zoom_ = 1; this.v.orbit.slid = [0, 0]; } const same = solid && (keep || was !== id); this.frame(same, !!turned);
     this.v.draw();
     this.cut.hidden = !view.section; if (view.section) { this.cut.textContent = view.section.label; this.cut.setAttribute('aria-checked', String(!!this.sliced)); }
     if (!motion) {
@@ -235,7 +239,7 @@ export class Stage {
   pause() { this.v?.pause(); if (this.playing) cancelAnimationFrame(this.playing); this.playing = 0; this.stopPlay?.(); this.stopPlay = null; }
 
   // ---- stress
-  async stress(sim, t) {
+  async stress(sim, t, turned = null) {
     const view = this.view, part = view.parts.find((p) => p.id === sim.part), ok = await this.v.showStress(sim, this.url, part?.pose, { parts: view.parts });
     if (ok === false || this.view !== view || this.item !== sim.id || this.tab !== 'stress') return;
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
@@ -255,7 +259,7 @@ export class Stage {
       const moves = sim.sag ? '' : sh?.value != null ? `${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? `It bends ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(Number(move.toPrecision(2)), 'mm')}${bend}.` : '';
       const most = `${withUnit(top, U)} at the most${sharp && Y && top > 0.6 * Y ? ', away from sharp corners' : ''}`, tie = !q ? '.' : apart ? `. The check uses ${own > top ? 'the harsher ' : ''}${withUnit(own, U)}, and ${withUnit(may, U)} is allowed.` : `, and ${withUnit(may, U)} is allowed.`;
       const [where, why] = WHERE[sim.id.replace(/\d+$/, '')] || WHERE.stress, title = q && r > 0 && isFinite(r) ? `${where} ${sim.sag ? 'sags' : 'reaches'} ${share(r)} what’s allowed` : may && top ? `${where} reaches ${share(may / top)} what ${sim.design_mpa ? 'is allowed' : sim.breaks ? 'would break it' : 'would bend it for good'}` : `${withUnit(top, U)} at the most`;
-      this.caption(title, `${why}${q ? '' : ' No check covers that place.'}${apart && q ? ` The picture shows ${withUnit(top, U)} there. The check counts ${withUnit(own, U)}, and the title goes by that.` : ''}${bend ? ` The bending is drawn ${num(this.v.bend)}\u00a0times larger.` : ''}`,
+      this.caption(title, `${why}${q ? '' : ' No check covers that place.'}${bend ? ` The bending is drawn ${num(this.v.bend)}\u00a0times larger.` : ''}`,
         h('button', { type: 'button', class: 'link', 'aria-expanded': String(!this.beside.hidden), onclick: (e) => { const on = this.beside.hidden; this.beside.hidden = !on; e.currentTarget.setAttribute('aria-expanded', String(on)); if (on) this.beside.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); this.onFrame?.(); }, text: 'See the figures' }));
       this.beside.replaceChildren(...[h('h3', { text: 'The figures' }), h('p', { text: `${at ? `${regroup(at.label)}: ` : ''}${most}${tie}${Y && Y > (may || 0) * 1.01 ? ` ${STAYS[sim.breaks ? 1 : 0]} ${withUnit(Y, 'MPa')}${top > Y ? ', so this would' : ''}.` : ''} ${moves}` }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null,
         g ? h('p', { text: `The check counts a higher figure at the same place: ${withUnit(g.mpa * k, 'MPa')}. ${g.reason.replace(/^This is the check['’]s number, a little harsher than the picture: it/, 'It is the harsher of the two because it')}` }) : null, sim.note ? h('p', { text: regroup(sim.note) }) : null, h('button', { type: 'button', class: 'link', onclick: () => { this.say.querySelector('.link')?.click(); this.say.querySelector('.link')?.focus(); }, text: 'Close' })].filter(Boolean));
@@ -271,9 +275,9 @@ export class Stage {
     const set = (x) => this.v.load(x * k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Pause'], 0.4);
     const loads = () => { for (const l of this.labels) if (l === peak) l.says = sim.sag ? 'Sags most here' : 'The highest stress'; else if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa|lb|kg)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
     this.setCase = (q) => { if (this.item !== sim.id || this.mode !== 'stress') return; this.pause(); at = q; k = q?.scale ?? 1; pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === q))); scale(kind); loads(); set(1); this.onFrame?.(); };
-    this.facing_ = this.v.facing(sim.cut ? viewFor('cut', this.v.ext) : this.v.sideOf(view)); scale('allowed'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
+    const own = sim.cut ? viewFor('cut', this.v.ext) : this.v.sideOf(view), kept = turned && this.v.facing({ ...own, ...turned }), stays = kept && kept.az === turned.az && kept.elev === turned.elev; this.facing_ = this.v.facing(own); scale('allowed'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
     this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, key, bar, ends, spot), h('div', { class: 'ctl-row' }, this.v.limitAt ? sw : null, go)].filter(Boolean));
-    loads(); this.frame(false); set(1); this.v.spotPeak(); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
+    if (stays) { const o = this.v.orbit; Object.assign(o, { ...turned, zoom_: 1, slid: [0, 0], moved: true }); } loads(); this.frame(false, !!stays); if (kept && !stays) this.v.orbit.set(kept, false); set(1); this.v.spotPeak(); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
   /** open one stress picture and come close to a place on it */
   async see(sim) {

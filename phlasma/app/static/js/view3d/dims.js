@@ -171,6 +171,7 @@ export class Dims {
       if (best && best.k >= 0 && it.pr === 2 && cost > 140) best = null; // a size nobody can change is left out rather than tangled
       // nothing free: a size that can be changed is never lost, it waits at the nearest edge
       if (!best && ok && it.pr < 2) { const [p] = spots; let x = Math.min(x1 - it.w / 2 - 2, Math.max(x0 + it.w / 2 + 2, p[0])), y = Math.min(low - it.hh / 2 - 2, Math.max(y0 + it.hh / 2 + 2, p[1])); for (let k = 0; k < 12 && taken.some((z) => hit(boxAt(x, y, it), z)); k++) y = y > v.h / 2 ? y - it.hh - 6 : y + it.hh + 6; best = { p: [x, y, p[2], p[3], 99], q: boxAt(x, y, it), k: -1 }; }
+      if (best && !g.hole && !g.cloth && !g.pin && g.len > 1) { const q = best.q, c = [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], t = Math.min(1, Math.max(0, ((c[0] - g.A[0]) * (g.B[0] - g.A[0]) + (c[1] - g.A[1]) * (g.B[1] - g.A[1])) / (g.len * g.len))); best.p = [best.p[0], best.p[1], g.A[0] + (g.B[0] - g.A[0]) * t, g.A[1] + (g.B[1] - g.A[1]) * t, best.p[4]]; } // the words are tied to the nearest place on their own line, so the tie never runs along or across it
       it.g.classList.toggle('behind', cloth && !g.cloth && v.hidden(it.d.a) && v.hidden(it.d.b));
       it.lab.style.visibility = it.g.style.visibility = best ? '' : 'hidden'; if (!best) { it.spot = null; continue; }
       it.lab.classList.toggle('slid', !!it.set && it.spot != null && it.spot !== best.k); it.spot = best.k; it.set = true; taken.push(best.q);

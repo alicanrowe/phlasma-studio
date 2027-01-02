@@ -4,7 +4,7 @@ import {
   BackSide, Color, DirectionalLight, DoubleSide, FrontSide, Group, HalfFloatType, LinearFilter, Mesh, MeshBasicMaterial, MeshDepthMaterial, MeshPhysicalMaterial, OrthographicCamera, PMREMGenerator, PlaneGeometry,
   Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget,
 } from '/vendor/three.module.js';
-import { isWood, wood } from './wood.js';
+import { boards, isWood, wood } from './wood.js';
 
 /** softboxes painted on the inside of a sphere. Z is up; +Y points away from the camera, because the lights follow it round. */
 export function studioLight(renderer) {
@@ -115,7 +115,7 @@ export function finishOf(part, box, geos = []) {
   const f = { ...FINISH[id] }, axis = [0, 0, 0], grain = [0, 0, 0];
   if (f.mode === 2 && !round && (part?.grain || id === 'ground')) f.mode = 1; // a block is finished in straight lines, not rings
   if (f.mode === 1) { const g = part?.grain; if (g && Math.hypot(...g) > 0) { const n = Math.hypot(...g); g.forEach((x, k) => { grain[k] = x / n; }); } else grain[order[2]] = 1; const thin = order.find((k) => Math.abs(grain[k]) < 0.5); axis[thin] = 1; } else axis[pair >= 0 ? pair : order[2]] = 1;
-  return { id, ...f, round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null, quarter: !!part?.quarter };
+  return { id, ...f, name: part?.id || '', round, axis, grain, mid: c, ext: e, given: part?.grain || null, size: Math.max(...e), cut: part?.cut ?? null, quarter: !!part?.quarter };
 }
 
 /** sheet stock, whose cut edge is plainly another surface than its face */
@@ -289,18 +289,19 @@ export const EDGE_ROT = { value: 0 };
 
 /** stress painted on the part. The metal keeps its light and its shadow under the colour, so its shape reads; the surface is dull and has no tint of its own, so any colour means stress.
  *  uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn, uYield is where the colours turn red: the most this part is allowed */
-export function stressSurface(top, limit) {
+export function stressSurface(top, limit, board = null) {
   const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: limit || 1e9 }, uTop: { value: top } };
-  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.62, specularIntensity: 0.55 }); mat.toneMapped = false; mat.customProgramCacheKey = () => 'phlasma-stress';
+  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.62, specularIntensity: 0.55 }); mat.toneMapped = false; mat.customProgramCacheKey = () => `phlasma-stress-${board ? board.ply : ''}`;
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u); sh.vertexShader = bendIt(sh.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec3 _bary, _c0, _c1, _c2; attribute float _c3; varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3;`), 'vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vFlat = normalMatrix * normal;');
+    Object.assign(sh.uniforms, u, board?.u); sh.vertexShader = bendIt(sh.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec3 _bary, _c0, _c1, _c2; attribute float _c3; varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3;${board ? ' varying vec3 vObj, vObjN;' : ''}`), `${board ? 'vObj = position; vObjN = normal; ' : ''}vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vFlat = normalMatrix * normal;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;${RAMP_GLSL}`)
+      varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;${RAMP_GLSL}${board ? ` varying vec3 vObj, vObjN; ${board.head}` : ''}`)
       .replace('#include <color_fragment>', `
         vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield); vec3 paint = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), hot); diffuseColor.rgb = vec3(0.78);`)
+        float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield); vec3 paint = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), hot); diffuseColor.rgb = vec3(0.78);${board ? `
+        { ${board.body} paint *= clamp(0.12 + 0.88 * dot(wood, vec3(0.2126, 0.7152, 0.0722)) / ${board.ply ? '0.40' : '0.27'}, 0.35, 1.35); } // the grain shows through as light and dark only: the colour still means stress and nothing else` : ''}`)
       // the light is worked out on plain dull metal and then tinted, so a colour keeps its strength in the light and the shape still shows in the shade
       .replace('#include <opaque_fragment>', `float lum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)); vec3 fn = normalize(vFlat); float wide = 0.5 + 0.5 * dot(fn, normalize(vec3(-0.45, 0.75, 0.48)));
         float shade = clamp(0.10 + 0.30 * wide * wide + 1.25 * lum / (0.62 + lum), 0.0, 1.15); outgoingLight = paint * shade;
@@ -372,11 +373,14 @@ export class Floor {
   }
 }
 /** a part that is only there for company: a faint solid shape, brighter where it turns away, with no lines on it */
-export const veil = (face = 0.035, rim = 0.34, back = 0) => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { uFace: { value: face }, uRim: { value: rim } },
-  vertexShader: 'varying vec3 N, V; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); N = (modelMatrix * vec4(normal, 0.0)).xyz; V = cameraPosition - w.xyz; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }',
-  fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))); gl_FragColor = vec4(vec3(0.92), uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f); }' });
+/** bent: the load and bending of a stressed part (stressSurface) that this one stands on, and sinks with */
+const sunk = (bent) => (bent ? ['attribute vec3 _disp; uniform float uLoad, uBend; ', 'position + _disp * uLoad * uBend', { uLoad: bent.uLoad, uBend: bent.uBend }] : ['', 'position', {}]);
+/** body: how much it darkens what stands behind it, so that over a coloured part it is smoked glass and not a white haze */
+export const veil = (face = 0.035, rim = 0.34, back = 0, bent = null, body = 0) => new ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, uniforms: { uFace: { value: face }, uRim: { value: rim }, uBody: { value: body }, ...sunk(bent)[2] },
+  vertexShader: sunk(bent)[0] + 'varying vec3 N, V; void main(){ vec4 w = modelMatrix * vec4(' + sunk(bent)[1] + ', 1.0); N = (modelMatrix * vec4(normal, 0.0)).xyz; V = cameraPosition - w.xyz; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }',
+  fragmentShader: 'varying vec3 N, V; uniform float uFace, uRim, uBody; void main(){ vec3 n = normalize(N); float f = 1.0 - abs(dot(n, normalize(V))), a = uFace * (1.0 + 0.8 * n.z) + uRim * f * f * f, A = a + uBody * (1.0 - a); gl_FragColor = vec4(vec3(0.92 * a / max(A, 1e-4)), A); }' });
 /** drawn first so that a faint part shows only its nearest skin, never its insides */
-export const mask = (back = 0.00002) => new ShaderMaterial({ colorWrite: false, vertexShader: 'void main(){ vec4 w = modelMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
+export const mask = (back = 0.00002, bent = null) => new ShaderMaterial({ colorWrite: false, uniforms: sunk(bent)[2], vertexShader: sunk(bent)[0] + 'void main(){ vec4 w = modelMatrix * vec4(' + sunk(bent)[1] + ', 1.0); gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z += ' + back.toFixed(6) + ' * gl_Position.w; }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }' });
 /** one line round the outside of several meshes taken together. Their filled shape is marked first, then drawn again eight times a little to each side, and only what falls outside it is kept.
  *  A thin dark line outside the white one keeps it readable where it crosses bright metal.  The first two entries go over the new shape: where the old line would only run along the new outline it is left out, so what is drawn is what changed. Each entry: [order, material, copies, over the new shape] */
 export const outline = (renderer) => {

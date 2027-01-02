@@ -7,7 +7,7 @@ import { loadGLB } from './glb.js';
 import { bevels, creases, rims } from './edges.js';
 import { Orbit } from './orbit.js';
 import { bentCopy, paintOn, smoothAt, smoothStress } from './smooth.js';
-import { isWood } from './wood.js';
+import { boards, isWood } from './wood.js';
 import { bindTrim } from './trim.js';
 import { EDGE_PX, EDGE_ROT, Floor, NEAR, edgeLight, finishOf, lamps, linen, rimLamps, CALM, rampCSS, mask, outline, RAMP_CSS, TAPS, bentDepth, strainSurface, stressSurface, studioLight, surface, veil } from './studio.js';
 
@@ -182,11 +182,12 @@ export class Viewer {
   /** where something coming from outside along d first touches the part: a load is drawn on the face it pushes, whichever point of the part its sum is worked out at */
   touch(at, d, id = null) {
     const g = id ? [this.parts.get(id)].filter(Boolean) : [...this.parts.values()], ms = g.flatMap((q) => q.children.filter(solid)), L = new Vector3(...d); if (!ms.length || !L.lengthSq()) return at; L.normalize(); this.root.updateMatrixWorld(true);
-    const M = this.root.matrix, P = new Vector3(...at), to = L.clone().transformDirection(M), ray = new Raycaster(P.clone().addScaledVector(L, -4 * this.size).applyMatrix4(M), to), h = ray.intersectObjects(ms, false).map((q) => q.point.applyMatrix4(M.clone().invert())).sort((a, b) => a.distanceTo(P) - b.distanceTo(P))[0]; return h ? h.toArray() : at; // the far side of the metal faces away from the push, so the ray, which sees front faces only, never stops there
+    const M = this.root.matrix, P = new Vector3(...at), to = L.clone().transformDirection(M), I = M.clone().invert(), box = this.near3(), e = this.size * 2e-3, inside = new Vector3(...at.map((x, k) => Math.min(Math.max(box.min[k] + e, x), box.max[k] - e))), first = (p) => new Raycaster(p.clone().addScaledVector(L, -4 * this.size).applyMatrix4(M), to).intersectObjects(ms, false).map((q) => q.point.applyMatrix4(I)).sort((a, b) => a.distanceTo(P) - b.distanceTo(P))[0];
+    const h = first(P) || first(inside); return h ? h.toArray() : at; // a load at the very end of an arm runs along its end face and misses it: asked again a hair further in; // the far side of the metal faces away from the push, so the ray, which sees front faces only, never stops there
   }
   /** turn a part into a faint solid shape: its nearest skin only, no wire */
-  faint(g, face, rim) {
-    for (const m of g.children.filter(solid)) { const d = new Mesh(m.geometry, mask()); d.userData.edge = true; d.renderOrder = 2; d.userData.noShadow = true; g.add(d); m.material = veil(face, rim); m.renderOrder = 3; }
+  faint(g, face, rim, bent = null, body = 0) {
+    for (const m of g.children.filter(solid)) { const d = new Mesh(m.geometry, mask(0.00002, bent)); if (bent) m.frustumCulled = d.frustumCulled = false; d.userData.edge = true; d.renderOrder = 2; d.userData.noShadow = true; g.add(d); m.material = veil(face, rim, 0, bent, body); m.renderOrder = 3; }
     g.children.forEach((x) => { x.castShadow = x.receiveShadow = false; x.userData.noShadow = true; if (!x.renderOrder) x.renderOrder = 4; });
   }
   /** open or close the parts that can be cut open, without moving the camera or the joints */
@@ -283,7 +284,7 @@ export class Viewer {
     if (n !== this.seq) return false;
     if (!geos) return null;
     this.clearGhost(); this.clear(); this.solid = false; this.joints = []; this.sim = sim;
-    const mat = stressSurface(sim.max_mpa, sim.yield_mpa);
+    const mat = stressSurface(sim.max_mpa, sim.yield_mpa, isWood(self?.material?.id) ? boards(self.material.id, finishOf(self, boxOf(shape || geos), shape || geos)) : null);
     for (const g of geos) {
       const c = g.getAttribute('position').count;
       if (!g.getAttribute('_von_mises')) g.setAttribute('_von_mises', new BufferAttribute(new Float32Array(c), 1));
@@ -304,9 +305,9 @@ export class Viewer {
     this.bend = sim.max_disp_mm > 0 ? Math.min(2000, (this.size * (sim.cut ? 0.02 : 0.03)) / sim.max_disp_mm) : 0;
     this.bend = this.bend > 10 ? Math.round(this.bend / 5) * 5 : Math.max(1, Math.round(this.bend)); this.stress.uBend.value = sim.max_disp_mm > 0 ? this.bend : 0;
     this.most = Math.max(1, ...(sim.cases || []).map((c) => c.scale || 1)); this.allowed = null; this.stressScale(this.scale); this.arrows(sim, pose);
-    if (!sim.cut && !sim.sag && parts?.length > 1) { // the rest of the thing, faint, so the part under load is seen in its place
-      const rest = parts.filter((p) => p.id !== (sim.part || 'part')), gs = await Promise.all(rest.map((p) => loadGLB(url(p.glb)).catch(() => null))); if (n !== this.seq) return false; const own = this.size;
-      rest.forEach((p, i) => { if (!gs[i]) return; const g = this.add(p.id, gs[i], new MeshBasicMaterial(), p.pose, { edges: 0 }); g.userData.context = true; this.faint(g, 0.085, 0.50); }); this.move(); this.measure(); this.near_ = this.size; this.size = own; this.floor.group.visible = false;
+    if (parts?.length > 1) { // the rest of the thing, faint, so the part under load is seen in its place. A part that is cut open has its neighbours cut open with it; on one that sags, what stands on it sinks with it
+      const rest = parts.filter((p) => p.id !== (sim.part || 'part') && (!sim.cut || p.section_glb)), gs = await Promise.all(rest.map((p) => loadGLB(url(sim.cut ? p.section_glb : p.glb)).catch(() => null))), sinks = sim.sag ? sinking(grp) : null; if (n !== this.seq) return false; const own = this.size;
+      rest.forEach((p, i) => { if (!gs[i]) return; const g = this.add(p.id, sinks ? gs[i].map((q) => sinks(q, p.pose)) : gs[i], new MeshBasicMaterial(), p.pose, { edges: 0 }); if (sinks) g.children.forEach((x) => { x.userData.own = true; }); g.userData.context = true; this.faint(g, ...(sinks ? [0.07, 0.40, this.stress, 0.42] : [0.085, 0.50, null, 0.5])); }); this.move(); this.measure(); this.near_ = this.size; this.size = own; this.floor.group.visible = false;
     }
     return true;
   }
@@ -359,9 +360,9 @@ export class Viewer {
   worst(sim) {
     const grp = this.parts.get(sim.part || 'part'), list = [], eye = this.framed && this.w ? this.cam.position : null, n = new Vector3(), q = new Vector3(), k = this.stress ? this.stress.uBend.value * this.stress.uLoad.value : 0;
     for (const m of grp?.children.filter(solid) || []) { const g = m.geometry, c = ['_c0', '_bary', 'position', 'normal', '_disp'].map((a) => g.getAttribute(a).array); for (let i = 0; i < c[0].length; i += 3) { const j = [0, 1, 2].find((x) => c[1][i + x] > 0.999); if (j == null) continue; const v = c[0][i + j]; if (v > sim.max_mpa * 0.5 && v <= sim.max_mpa * 1.02) list.push([v, i, c, m]); } }
-    list.sort((a, b) => b[0] - a[0]); const at = ([, i, c]) => [c[2][i], c[2][i + 1], c[2][i + 2]]; if (!list.length) return sim.peak_at || null; if (!eye) return at(list[0]); let tries = 0; const tried = [];
-    for (const o of list) { const [, i, c, m] = o; q.set(c[2][i] + c[4][i] * k, c[2][i + 1] + c[4][i + 1] * k, c[2][i + 2] + c[4][i + 2] * k).applyMatrix4(m.matrixWorld); n.set(c[3][i], c[3][i + 1], c[3][i + 2]).transformDirection(m.matrixWorld); const to = eye.clone().sub(q).normalize(); if (to.dot(n) < 0.12 || tried.some((p) => p.distanceTo(q) < this.size * 0.012)) continue; if (o[0] < 0.9 * list[0][0] || ++tries > 60) break; if (!this.covered(q.clone().addScaledVector(n, this.size * 0.002), m, k)) { this.unseen = false; return at(o); } tried.push(q.clone()); }
-    this.unseen = true; return at(list[0]);
+    list.sort((a, b) => b[0] - a[0]); const at = ([, i, c]) => [c[2][i], c[2][i + 1], c[2][i + 2]]; if (!list.length) return sim.peak_at || null; if (!eye) return at(list[0]); let tries = 0, second = null; const tried = [], round_ = [...this.parts].filter(([id, g]) => g.userData.context && id !== (sim.part || 'part')).flatMap(([, g]) => g.children.filter(solid)), behind = (p) => { const d = p.clone().sub(eye), far = d.length(), ray = new Raycaster(eye, d.normalize(), 0, far); return round_.length > 0 && ray.intersectObjects(round_, false).length > 0; }; // of several alike, the one nothing else stands in front of
+    for (const o of list) { const [, i, c, m] = o; q.set(c[2][i] + c[4][i] * k, c[2][i + 1] + c[4][i + 1] * k, c[2][i + 2] + c[4][i + 2] * k).applyMatrix4(m.matrixWorld); n.set(c[3][i], c[3][i + 1], c[3][i + 2]).transformDirection(m.matrixWorld); const to = eye.clone().sub(q).normalize(); if (to.dot(n) < 0.12 || tried.some((p) => p.distanceTo(q) < this.size * 0.012)) continue; if (o[0] < 0.9 * list[0][0] || ++tries > 60) break; if (!this.covered(q.clone().addScaledVector(n, this.size * 0.002), m, k)) { if (!behind(q)) { this.unseen = false; return at(o); } second ||= o; } tried.push(q.clone()); }
+    this.unseen = !second; return at(second || list[0]);
   }
   /** the side to open a stress picture from: the part's own, unless its worst spot is turned away from there. Then the nearest side it can be seen from. view: the part's own side */
   facing(view) {
@@ -371,8 +372,8 @@ export class Viewer {
     const pts = []; for (const h of hot.filter((h) => h.v >= most * 0.97).sort((a, b) => b.v - a.v)) { if (!pts.some((q) => q.p.distanceTo(h.p) < this.size * 0.03 && q.n.dot(h.n) > 0.7)) pts.push(h); if (pts.length > 11) break; } if (!pts.length) return view;
     // the wall of a screw hole looks straight at its other side, and is no side to stand on: the face round it is (asked from the middle of the triangle, since a corner lies on the rim)
     const open = pts.filter((h) => !this.covered(h.c.clone().addScaledVector(h.n, this.size * 0.06), h.m, k, h.c.clone().addScaledVector(h.n, this.size * 0.002))); if (open.length) pts.splice(0, pts.length, ...open);
-    const seen = (az, elev) => { eye.set(Math.cos(elev) * Math.cos(az), Math.cos(elev) * Math.sin(az), Math.sin(elev)).multiplyScalar(this.size * 3.4).add(this.mid); let best = 0; for (const h of pts) { const d = eye.clone().sub(h.p).normalize().dot(h.n); if (d > Math.max(0.3, best) && !this.covered(h.p.clone().addScaledVector(h.n, this.size * 0.002), h.m, k, eye)) best = d; } return best; };
-    if (seen(view.az, view.elev) > 0.5) return view; let best = null;
+    const seen = (az, elev) => { eye.set(Math.cos(elev) * Math.cos(az), Math.cos(elev) * Math.sin(az), Math.sin(elev)).multiplyScalar(this.size * 3.4).add(this.mid); let best = 0; for (const h of pts) { const d = eye.clone().sub(h.p).normalize().dot(h.n); if (d > Math.max(0.16, best) && !this.covered(h.p.clone().addScaledVector(h.n, this.size * 0.002), h.m, k, eye)) best = d; } return best; };
+    if (seen(view.az, view.elev) > 0) return view; let best = null; // turned only when the worst spot can't be seen from where the person stands
     for (const elev of [view.elev, 0.12, 0.3, 0.55, -0.2, -0.5]) for (let t = 0; t < 24; t++) { const turn = (t / 12 - 1) * Math.PI, s = seen(view.az + turn, elev); if (!s) continue; const cost = Math.abs(turn) * 0.5 + Math.abs(elev - view.elev) * 0.8 + (elev < 0 ? 0.6 : 0) - Math.min(s, 0.7) * 2.6; if (!best || cost < best.cost) best = { cost, az: view.az + turn, elev }; }
     return best ? { ...view, az: best.az, elev: best.elev } : view;
   }
@@ -611,6 +612,18 @@ export class Viewer {
   }
 }
 
+/** how far a plate has sunk under each place on it: (geometry, pose) -> the same shape with that as its own _disp, so it can be drawn standing on the bent plate instead of cutting through it */
+function sinking(grp) {
+  const M = grp.matrix, v = new Vector3(), d = new Vector3(), b = new Box3(), all = []; for (const m of grp.children.filter(solid)) { const P = m.geometry.getAttribute('position').array, D = m.geometry.getAttribute('_disp').array; for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(M); b.expandByPoint(v); all.push(v.x, v.y, D[i], D[i + 1], D[i + 2]); } }
+  const n = 24, sum = new Float64Array(n * n * 4), cell = (x, lo, hi) => Math.min(n - 1, Math.max(0, ((x - lo) / (hi - lo || 1)) * n - 0.5)), X = (x) => cell(x, b.min.x, b.max.x), Y = (y) => cell(y, b.min.y, b.max.y);
+  for (let i = 0; i < all.length; i += 5) { const k = 4 * (Math.round(Y(all[i + 1])) * n + Math.round(X(all[i]))); sum[k]++; for (let j = 0; j < 3; j++) sum[k + 1 + j] += all[i + 2 + j]; }
+  const at = (x, y, j) => { const k = 4 * (y * n + x); return sum[k] ? sum[k + 1 + j] / sum[k] : 0; };
+  return (geo, pose) => {
+    const g = copy(geo), P = g.getAttribute('position').array, D = new Float32Array(P.length), N = new Matrix4().set(...pose), I = new Matrix4().copy(N).invert().multiply(M);
+    for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(N); const x = X(v.x), y = Y(v.y), x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(n - 1, x0 + 1), y1 = Math.min(n - 1, y0 + 1), s = x - x0, t = y - y0, q = [0, 1, 2].map((j) => (at(x0, y0, j) * (1 - s) + at(x1, y0, j) * s) * (1 - t) + (at(x0, y1, j) * (1 - s) + at(x1, y1, j) * s) * t); d.set(...q); const l = d.length(); if (l) d.transformDirection(I).multiplyScalar(l); D.set([d.x, d.y, d.z], i); }
+    g.setAttribute('_disp', new BufferAttribute(D, 3)); return g;
+  };
+}
 /** the same solid in the same place as before */
 function same3(o, n) { if (o.geos.length !== n.geos.length) return false; const A = boxOf(o.geos), B = boxOf(n.geos); return A.min.distanceTo(B.min) < 0.01 && A.max.distanceTo(B.max) < 0.01 && o.B.elements.every((x, i) => Math.abs(x - n.B.elements[i]) < 0.01) && o.geos.every((g, i) => g.getAttribute('position').count === n.geos[i].getAttribute('position').count); }
 const TRIM = ['thread', 'nickel']; // sewn on, so they follow the cloth

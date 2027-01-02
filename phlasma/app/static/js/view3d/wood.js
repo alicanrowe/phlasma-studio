@@ -15,7 +15,7 @@ vec3 wd_tilt(vec3 p, vec3 n, float h, float face){ vec3 sx = dFdx(p), sy = dFdy(
 const OAK = `
   // the heart of the tree lies outside the piece, behind its widest face, so that face is flat-sawn
   vec2 drift = vec2(wd_1(z * 0.0065 + 3.0) - 0.5, wd_1(z * 0.0055 + 41.0) - 0.5) * vec2(14.0, 9.0);
-  vec2 c = vec2(w.x + 0.11 * uDim.x, w.y + 0.5 * uDim.y + uHeart) + drift + vec2(0.010, 0.050) * z;
+  vec2 c = vec2(w.x + uSeed.y * uDim.x, w.y + 0.5 * uDim.y + uHeart) + drift + vec2(0.010, 0.050) * z;
   float R = length(c), th = atan(c.x, c.y);
   R += (wd_n(vec3(th * 4.0, z * 0.0055, 2.0)) - 0.5) * 6.0 + (wd_n(vec3(th * 26.0, z * 0.016, R * 0.02)) - 0.5) * 0.9;
   float year = R / 2.9 + 1.5 * wd_1(R * 0.10) + 0.6 * wd_1(R * 0.27 + 7.0), f = fract(year), yw = fwidth(year), px = length(fwidth(vec3(w, z)));
@@ -56,7 +56,8 @@ const PLY = `
   float glue = 1.0 - smoothstep(0.05, 0.05 + max(lw, 0.05), min(v, 1.0 - v)); edge = mix(edge, vec3(0.115, 0.062, 0.030), glue * 0.62 * min(1.0, 0.25 / max(lw, 0.05)));
   float gap = step(0.82, wd_h(vec3(floor(lay.y / 55.0), id, 6.0))) * smoothstep(1.3, 0.9, abs(fract(lay.y / 55.0) * 55.0 - 20.0 - 20.0 * turn)) * step(0.5, n) * step(n, uPly.y - 1.5); edge = mix(edge, vec3(0.05, 0.028, 0.014), gap * 0.75 * seen * (1.0 - cut)); // where two strips of an inner layer didn't quite meet
   edge = mix(vec3(0.405, 0.272, 0.150), edge, seen);
-  // the face: one peeled sheet. Its figure is the years unrolled: broad, soft, wandering
+  // the face: one peeled sheet. Its figure is the years unrolled: broad, soft, wandering. Every face was peeled somewhere else, so no two show the same piece of it
+  { float leaf = floor(w.y * 0.37 + 0.19) + 50.0 * step(0.0, oN.y); w.x += 190.0 * wd_h(vec3(leaf, 2.0, 7.0)); z += 700.0 * wd_h(vec3(leaf, 9.0, 4.0)); }
   float wave = w.x * 0.055 + 2.6 * wd_n(vec3(w.x * 0.012, z * 0.0045, 2.0)) + 0.5 * wd_n(vec3(w.x * 0.05, z * 0.014, 6.0)), year = smoothstep(0.55, 0.98, abs(fract(wave) * 2.0 - 1.0)), silk = wd_n(vec3(w.x * 1.5, 1.0, z * 0.030)) * 0.6 + wd_n(vec3(w.x * 4.0, 4.0, z * 0.06)) * 0.4 - 0.5, cloud = wd_n(vec3(w.x * 0.03, 8.0, z * 0.010)) - 0.5;
   float pin = smoothstep(0.78, 0.88, wd_n(vec3(w.x * 2.6, 7.0, z * 0.20))) * near; vec3 top = mix(vec3(0.640, 0.475, 0.300), vec3(0.520, 0.350, 0.195), 0.55 * year); top *= 1.0 + 0.20 * silk + 0.16 * cloud; top = mix(top, top * vec3(0.62, 0.52, 0.42), pin * 0.55);
   vec3 wood = mix(edge, top, faceK); float rough = mix(mix(0.56, 0.70, cut), 0.46, faceK), relief = mix(-0.05 * glue * seen - 0.03 * speck * near - 0.25 * gap * seen * (1.0 - cut), 0.01 * silk, faceK);`;
@@ -64,19 +65,27 @@ const PLY = `
 // The other woods are drawn from the same board, in their own colour, with the pores and rays each has: [colour over white oak's, how much of oak's pores and rays is left]. By eye, from photographs of planed boards
 const KIN = { white_oak: [1, 1, 1, 1], red_oak: [1.06, 0.92, 0.88, 1], ash: [1.32, 1.45, 1.75, 0.75], walnut: [0.36, 0.28, 0.27, 0.45], hard_maple: [1.42, 1.62, 2.05, 0.12], cherry: [0.92, 0.68, 0.58, 0.15], beech: [1.18, 1.14, 1.2, 0.3], yellow_pine: [1.42, 1.42, 1.3, 0.1], white_pine: [1.5, 1.7, 2.0, 0.08] };
 export const isWood = (id) => id in KIN || id === 'birch_ply';
-/** fin: finishOf's answer, for the size of the stock and, when the run gives one, the way its grain runs. Left to itself the grain follows the longest side of the block the part is cut from */
-export function wood(id, fin) {
+/** the piece a part is cut from, for a shader: where its grain runs, where the heart of the tree lay, and which piece of the tree it is. That last comes from its own name and size, so two parts in oak are two pieces of oak and never show one and the same patch.
+ *  head goes before main; body works out `wood` (the colour), `rough` and `relief` from vObj and vObjN, the place and the normal in the part's own frame */
+export function boards(id, fin) {
   const ply = id === 'birch_ply', e = fin.ext, unit = (k) => new Vector3().setComponent(k, 1), order = [0, 1, 2].sort((a, b) => e[b] - e[a]), g = fin.given ? [0, 1, 2].reduce((a, k) => (Math.abs(fin.given[k]) > Math.abs(fin.given[a]) ? k : a), 0) : order[0];
   const [wide, thin] = order.filter((k) => k !== g), T = e[thin], sheets = T > 26 ? Math.max(2, Math.round(T / 18)) : 1, each = T / sheets, plies = Math.max(3, 2 * Math.round((each / 1.4 - 1) / 2) + 1);
-  const mat = new MeshPhysicalMaterial({ color: new Color(1, 1, 1), metalness: 0, roughness: 0.5, specularIntensity: 0.42 });
-  const u = { uW: { value: unit(wide) }, uT: { value: unit(thin) }, uG: { value: unit(g) }, uMid: { value: new Vector3(...fin.mid) }, uDim: { value: new Vector3(e[wide], T, e[g]) }, uHeart: { value: Math.max(62, 0.6 * T) }, uPly: { value: new Vector3(each, plies, 0) }, uTint: { value: new Vector3(...(KIN[id] || KIN.white_oak)) }, uOpen: { value: (KIN[id] || KIN.white_oak)[3] } };
+  const key = `${id}|${fin.name || ''}|${[...e, ...fin.mid].map((x) => x.toFixed(1)).join()}`, hash = (n) => { let h = n; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0; return ((h ^ (h >>> 13)) % 9973) / 9973; };
+  const u = { uSeed: { value: new Vector3(420 * hash(2166136261), 0.34 * (hash(7919) - 0.5), 0) }, uW: { value: unit(wide) }, uT: { value: unit(thin) }, uG: { value: unit(g) }, uMid: { value: new Vector3(...fin.mid) }, uDim: { value: new Vector3(e[wide], T, e[g]) }, uHeart: { value: Math.max(62, 0.6 * T) }, uPly: { value: new Vector3(each, plies, 0) }, uTint: { value: new Vector3(...(KIN[id] || KIN.white_oak)) }, uOpen: { value: (KIN[id] || KIN.white_oak)[3] } };
+  const head = `uniform vec3 uW, uT, uG, uMid, uDim, uPly, uTint, uSeed; uniform float uHeart, uOpen;${NOISE}`, body = `vec3 q = vObj - uMid, o_ = normalize(vObjN), oN = vec3(dot(o_, uW), dot(o_, uT), dot(o_, uG)); vec2 w = vec2(dot(q, uW), dot(q, uT)); float z = dot(q, uG) + uSeed.x;${ply ? PLY : OAK}\n`;
+  return { u, head, body, ply };
+}
+/** fin: finishOf's answer, for the size of the stock and, when the run gives one, the way its grain runs. Left to itself the grain follows the longest side of the block the part is cut from */
+export function wood(id, fin) {
+  const ply = id === 'birch_ply';
+  const mat = new MeshPhysicalMaterial({ color: new Color(1, 1, 1), metalness: 0, roughness: 0.5, specularIntensity: 0.42 }), { u, head, body } = boards(id, fin);
   mat.userData.wood = true; mat.customProgramCacheKey = () => `phlasma-wood-${ply}`;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u, NEAR, { uTaps: TAPS }); soften(sh);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj, vObjN, vPhW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal; vPhW = (modelMatrix * vec4(position, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj, vObjN, vPhW; uniform vec3 uMidW, uW, uT, uG, uMid, uDim, uPly; uniform vec3 uTint; uniform float uInv, uHeart, uOpen; float wdRough, wdRelief;${NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vObj, vObjN, vPhW; uniform vec3 uMidW; uniform float uInv; float wdRough, wdRelief;${head}`)
       .replace('#include <envmap_physical_pars_fragment>', NEAR_ENV.replace(' + vPhO', ''))
-      .replace('#include <color_fragment>', `{ vec3 q = vObj - uMid, o_ = normalize(vObjN), oN = vec3(dot(o_, uW), dot(o_, uT), dot(o_, uG)); vec2 w = vec2(dot(q, uW), dot(q, uT)); float z = dot(q, uG);${ply ? PLY : OAK}
+      .replace('#include <color_fragment>', `{ ${body}
         diffuseColor.rgb = max(wood * uTint, 0.0); wdRough = rough; wdRelief = relief; }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(wdRough, 0.2, 1.0);')
       .replace('#include <normal_fragment_maps>', 'normal = wd_tilt(-vViewPosition, normal, wdRelief, faceDirection);');
