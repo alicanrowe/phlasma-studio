@@ -22,6 +22,8 @@ HOW INTERFACES BECOME SUPPORTS AND LOADS
                         movement (it holds, and lets the part tilt: no moment) and with the rings clamped as above, and every figure is the worse of the two. Bolts in one line cannot hold an
                         unbalanced load without a moment: then only the clamped rings are judged, and the row says so. A fixed pad is held all over; with backed false it is not judged.
                         Against a Ritz plate on four points and P L^3 / 48 E I the free way is within 2 % (tests); the clamped way alone gives half the sag.
+  wood screw, fixed     Its thread is in the wall, so the part is held along the screw under its head, on the far side, and sideways by its shank on the first SHANK diameters of the hole. Nothing is
+                        clamped to the wall round the hole: wood shrinks away from a clamp. `grain` turns the whole solve to wood with its grain (grain.py).
   bolt pattern, loaded  The force and its moment about the pattern's centre act on the same rings as one linear traction field with exactly that resultant.
   bore, boss            Sideways force: cosine pressure over the half of the wall that faces it, uniform along the length, resultant at mid length. Force along the axis, and moments: traction over the wall.
                         Fixed: the whole wall is held (a clamped or keyed shaft). A plain running fit would not hold a moment; the row says so.
