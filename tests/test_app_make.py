@@ -312,6 +312,7 @@ def test_cures_of_a_wooden_bracket_are_named_by_the_values_of_its_sentence(tmp_p
     got, _ = make_view.cures(str(tmp_path), job)
     sets = [f["set"] for f in got]
     reach = now(job)["i1_reach"]
+    assert "load0" in sets[-1] and not any("load0" in x for x in sets[:-1])          # less load is the last thing to give way
     assert {"i0_screw": "M10"} in sets and {"load0": 10.0} in sets and {"size_y": 39.0, "i0_screw": "M8"} in sets and {"size_x": 150.0, "i1_reach": reach - 50} in sets
     assert all(f["result"] == "verified" for f in got) and all(make_spec.resolve({**job, **f["set"]})["edited"] for f in got)
     why = make_view._weak(m)

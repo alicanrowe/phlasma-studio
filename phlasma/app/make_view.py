@@ -1020,11 +1020,16 @@ def cures(root, job):
         if 0.5 <= f < 1 and to >= i["min"]:
             out.append({"text": say(i, i["value"], to), "set": {i["key"]: round(to, 6)}, "change": round(1 - f, 4), "says": "Worked out from the closest design, which carries this much."})
     tried = {"thicker": "stated_dims", "deeper or shorter": "size_mm", "with larger screws": "interfaces"}
-    had = [w for w, k in tried.items() if any(str(t).startswith(k) for t in d.get("tried") or [])]
+    wood = bool(m["spec"].get("grain"))
+    if wood:          # the board and its screws, in a maker's words
+        tried = {"with wider spacing": r"interfaces\.\d+\.dy", "with one more screw": r"interfaces\.\d+\.count", "with larger screws": r"interfaces\.\d+\.(wood_)?screw", "from a thicker board": r"size_mm\.y|stated_dims", "with another reach or height": r"size_mm\.[xz]|interfaces\.\w+\.at"}
+    had = [w for w, k in tried.items() if any(re.match(k, str(t)) for t in d.get("tried") or [])]
     if had and out and all(f["set"].keys() <= {*loads, "material"} for f in out):
-        note = (note + f" Nothing {' or '.join(had)} that was tried in {material(m['spec']['material'])} passed every check.").strip()
+        note = (note + f" Nothing {', '.join(had[:-1]) + ' or ' * (len(had) > 1) + had[-1]} that was tried in {material(m['spec']['material'])} passed every check.").strip()
     if not out and not note and bad and d.get("tried") is not None:
         note = f"Nothing that was tried makes this work in {material(m['spec']['material'])}: no single change of a size, the screws or the load, within reason, holds it."
+    if wood:          # what nobody asked for gives way first, and the load last of all
+        return sorted(out, key=lambda f: (bool(f["set"].keys() & {*loads}), any(by[k]["source"] == "stated" for k in f["set"] if k in by), f["change"])), note
     return sorted(out, key=lambda f: f["change"]), note
 
 
