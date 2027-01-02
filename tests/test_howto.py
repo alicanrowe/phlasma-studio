@@ -104,6 +104,7 @@ def test_a_small_part_is_milled_and_the_program_is_there(tmp_path):
     d = ask(tmp_path, b.part, "6061_T6", process="cnc", crib=FEW)
     assert d["result"] == "cnc3" and d["machine"]["source"] == "assumed" and {t["source"] for t in d["tools"]} == {"given"}
     assert [f for f in d["files"] if f["group"] == "cut"] and any("Nothing holds the part" in a for a in d["assumes"])
+    assert d["block"]["size_mm"][0] >= 24 and d["block"]["size_mm"][2] >= 6 and d["block"]["text"] == d["assumes"][0] and "chips" not in d["assumes"][0]
 
 
 def test_a_refusal_names_the_spot_in_the_coordinates_of_the_step(tmp_path):
@@ -187,3 +188,64 @@ def test_the_examples_give_one_of_each_answer(tmp_path):
         assert r["result"] == name, r["why"]
         assert r["machine"]["source"] if name != "refused" else r["spots"]
         assert all(len(x) < 170 for x in [r["headline"], *r["why"], *r["assumes"], *r["suggest"], *(s["text"] for s in r["spots"])])
+
+
+def test_a_sheet_the_vendor_does_not_list_names_the_next_one_it_does():
+    assert H.thicker("6061_T6", 4.0) == 4.75 and H.thicker("A36", 12.0) == 12.7 and H.thicker("A36", 13.0) is None and H.thicker("7075_T6", 4.0) is None
+
+
+def test_thick_plate_is_not_sent_to_a_laser(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "by_mill", lambda *a, **k: {"ok": False, "because": "planner", "why": ["not tried"]})
+    d = ask(tmp_path, Box(60, 40, 30), "A36")
+    assert "12.7 mm" in next(t for t in d["tried"] if t["way"] == "laser")["why"][0]
+
+
+@pytest.mark.parametrize("gap", [39.7, 7.0])
+def test_a_u_with_equal_legs_unfolds(tmp_path, gap):
+    t, h, w = 3.0, 60.0, 40.0
+    with BuildPart() as b:
+        Box(gap + 2 * t, w, h)
+        with Locations((0, 0, t)):
+            Box(gap, w, h, mode=Mode.SUBTRACT)
+        lo = b.edges().filter_by(Axis.Y).filter_by(lambda e: e.center().Z < -h / 2 + t + 1e-3)
+        fillet(lo.filter_by(lambda e: e.center().Z > -h / 2 + 1e-3), t)
+        fillet(b.edges().filter_by(Axis.Y).filter_by(lambda e: abs(e.center().Z + h / 2) < 1e-3), 2 * t)
+    d = ask(tmp_path, b.part, "A36", process="sheet")
+    assert d["result"] == "bend" and "2 bends" in d["why"][1], d["why"]
+
+
+def test_a_round_part_is_told_from_one_with_a_hole_beside_the_middle():
+    from build123d import Cone
+    with BuildPart() as b:
+        Cylinder(20, 10)
+        with Locations((0, 0, 10)):
+            Cone(20, 8, 10)
+        Cylinder(4, 40, mode=Mode.SUBTRACT)
+    assert H.turned(b.part) and "lathe" in H.suggest({"material": "A36"}, {}, b.part)[0]
+    with BuildPart() as c:
+        Cylinder(20, 10)
+        with Locations((9, 0, 0)):
+            Cylinder(3, 40, mode=Mode.SUBTRACT)
+    assert not H.turned(c.part) and not H.turned(Box(5, 5, 5))
+
+
+def test_a_failed_program_names_the_metal_it_leaves(tmp_path, monkeypatch):
+    """not a proof, so it is said apart; the place is given on the part, not in the planner's own frame"""
+    with BuildPart() as b:
+        Box(20, 20, 30)
+    part = b.part.moved(__import__("build123d").Location((50, 60, 70)))           # its middle sits at 50, 60, 70
+    real = H._run_auto
+
+    def fails(job, out, minutes, log):
+        r, e = real(job, out, minutes, log)
+        rep = json.load(open(r["outputs"]["auto_report"]))
+        rep["left_by_the_planner"] = [[0.0, 0.0, 0.0]]
+        json.dump(rep, open(r["outputs"]["auto_report"], "w"))
+        r["checks"] = {**r["checks"], "leftover": False}
+        return r, e
+    monkeypatch.setattr(H, "_run_auto", fails)
+    d = ask(tmp_path, part, "6061_T6", process="cnc")
+    assert d["because"] == "planner" and d["files"] == [] and d["spots"][0]["kind"] == "place left uncut"
+    x, y, z = d["spots"][0]["at"]
+    assert 40 <= x <= 60 and 50 <= y <= 70 and 55 <= z <= 85, d["spots"]
+    assert d["spots"][0]["text"].startswith("The simulated cut leaves metal at x ")
