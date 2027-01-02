@@ -5,5 +5,6 @@
  "blind3/ve_bolt_ok": "good part, left rejected: factor against slip 1.26 after a 1.6 tightening scatter, and the default asks 1.3. The case should have stated the margin it wants; the default stays",
  "cadgen2/good-fold-relief-on-the-bend": "good part, rejected since the third blind round: a 6 mm hole in the middle of a bend, called a relief here, is the same shape that blind3/fo_hole_on_bend calls torn. Only the job can say which is meant: allow_near_bend: [\"hole 1\"] passes it. The case does not, and was not edited",
  "draw4/overlay-hidden": "overlay_sheet: where dashed hidden lines cross a centre line, a 15 mm piece of the centre line between them is reported as a drawn line without an edge. A false pointer, held out, not tuned to",
- "engineering/good-two-solids-glued": "solid_fea refuses a file with several solids until the job says bonded: true (2 Jan 2027). The case says nothing about the joint, and nothing in the file tells two glued halves from two loose strips, so the refusal is meant"
+ "engineering/good-two-solids-glued": "solid_fea refuses a file with several solids until the job says bonded: true (2 Jan 2027). The case says nothing about the joint, and nothing in the file tells two glued halves from two loose strips, so the refusal is meant",
+ "round5/blunt-edges-right": "the case is wrong, not the check: R1 on the 60 degree corners cuts the 80.0 over corners to 79.69, so the part misses its own stated length. Held out, so left as frozen; the callout itself is judged right in tests/test_edge_callouts.py"
 }

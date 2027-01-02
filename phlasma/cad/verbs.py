@@ -1138,12 +1138,14 @@ from .solid_fea import solid_fea as _solid_fea  # noqa: E402
 _cam3d = _lazy('cam3d', 'cam3d', 'mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
 _cam3d_auto = _lazy('cam3d_auto', 'cam3d_auto', 'mesh or STEP alone -> setups, tools and ops chosen by reach, machine code, and the plan as a cam3d job; replayed, judged and repaired. Result: pass, impossible (each feature that no cutter of the crib gets at, with the size or reach it needs) or fail; only pass is ok (simulation only, nothing run on a machine)')
 _howto = _lazy('howto', 'howto', 'a finished part (a `cad make` folder, or a STEP and its material) -> how to make it: laser files for a flat or bent sheet part, a 3-axis program that passed its own replay, a print file, or a refusal that names the spots no cutter reaches (simulation only, nothing made)')
+_turn = _lazy('turn', 'turn', 'verb: a round part (STEP, material, threads) -> lathe programs for both ends, judged by replaying their own text against the part, or a refusal that names the place no tool reaches (simulation only, nothing turned)')
 _laser_p3 = _lazy('laser_p3', 'laser_p3', 'parts -> true-scale SVG and DXF cut files for an xTool P3 (kerf, score and engrave layers, nesting, cut order, fit coupon), judged by re-reading the written files (simulation only, nothing cut)')
 
 from ..request.run import make as _make  # noqa: E402 - run.py imports the other stages and the CAD kernel only when it runs
 from .part_check import part_check as _part_check  # noqa: E402
 from .read_sheet import read_sheet as _read_sheet  # noqa: E402
 from .overlay_sheet import overlay_sheet as _overlay_sheet  # noqa: E402
+from .reconcile import reconcile as _reconcile  # noqa: E402
 from .step_edit import step_edit as _step_edit  # noqa: E402
 
 # One verb per line, in alphabetical order, so branches that add verbs merge without conflicts. Put yours in its alphabetical place, not at the end.
@@ -1168,6 +1170,7 @@ VERBS = {
     "fold": _fold,
     "honing_guide": _honing_guide,
     "howto": _howto,
+    "turn": _turn,
     "judge": judge,
     "laser_p3": _laser_p3,
     "linkage": linkage,
@@ -1190,6 +1193,7 @@ VERBS = {
     "pour_plan": _pour_plan,
     "pressure_vessel": _pressure_vessel,
     "read_sheet": _read_sheet,
+    "reconcile": _reconcile,
     "overlay_sheet": _overlay_sheet,
     "remesh": remesh,
     "render_mech": render_mech,

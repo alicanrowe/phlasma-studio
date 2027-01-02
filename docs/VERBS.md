@@ -48,6 +48,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `pour_plan` | `pour_plan.py` | phlasma cad pour_plan: does a written pour, vent and cure plan hold together? Simulation only, nothing poured. |
 | `pressure_vessel` | `pressure_vessel.py` | Requirements in, a verified pressure tube with two bolted flat end caps out. |
 | `read_sheet` | `read_sheet.py` | read a drawing (PNG, JPG, PDF page): large clean crops with pixel rulers, the dimension arrows, lines and circles found, and a check of your readings against them: one scale per view, |
+| `reconcile` | `reconcile.py` | put all printed numbers of a drawing together before modelling: each is a band of half its last digit, drawn relations (tangent, parallel, equal) are exact, scaled positions only a weak pull. |
 | `remesh` | `verbs.py` | clean any mesh (scan, AI model, old export) into one watertight solid at true size, then check it. |
 | `render_assembly` | `assemble.py` | render a `cad assemble` clip with PHLASMA's own path tracer in the K look on black (GPU: run on the tower, never the Mac) |
 | `render_mech` | `verbs.py` | render a mechanism's motion with PHLASMA's path tracer on black (GPU: tower only). |
@@ -70,6 +71,7 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `step_edit` | `step_edit.py` | edit an imported STEP by geometry-named operations (resize / move / add / remove hole, add, cut, move_face, remove_faces, fillet, chamfer): refuses an ambiguous selection, reports the volume change and checks that nothing else moved. |
 | `step_mates` | `step_mates.py` | verb step_mates: {"step": file.step, "ground": optional part name} -> inferred_mates.json and inferred_mates.txt (and the tree as a mech summary) |
 | `topopt` | `verbs.py` | density topology optimisation: min compliance under a volume limit, 2D quads / 3D hexes, filter + Heaviside projection, OC or MMA (phlasma.cad.topopt) |
+| `turn` | `verbs.py` | verb: a round part (STEP, material, threads) -> lathe programs for both ends, judged by replaying their own text against the part, or a refusal that names the place no tool reaches (simulation only, nothing turned) |
 | `vehicle` | `verbs.py` | one sentence in, one sealed evidence record out. The model turns the sentence into requirements, sizes and trims the |
 | `verify` | `verify.py` | `phlasma verify machine.verify.json`: every check PHLASMA has for a whole machine, in one run, ending in one sealed evidence record. |
 | `what_if` | `what_if.py` | Verb `what_if`: change one requirement, re-run everything that depends on it, and list what changed. Non-interactive. |
