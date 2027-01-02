@@ -1129,8 +1129,10 @@ _pour_fill = _lazy('pour_fill', 'pour_fill', 'phlasma cad pour_fill: shortest-pa
 _mold_fea = _lazy('mold_fea', 'mold_fea', 'phlasma cad mold_fea: voxel FEA of each mold piece on its real shape under the pour (stress, deflection), same limits as `mold`. Simulation only, nothing poured.')
 _pour_flow = _lazy('rheology', 'pour_flow', 'phlasma cad pour_flow: rheology from slump-cone tests, thin-gap filling and thixotropic form-pressure margin for a pour. Simulation only, nothing poured.')
 _solid_modal = _lazy('solid_modal', 'solid_modal', 'phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built.')
+_solid_bolted = _lazy('solid_bolted_fe', 'solid_bolted', 'phlasma cad solid_bolted: bolted joints with preload between solid parts (mortar contact, two meshes, smallest and largest preload). Simulation only, nothing built.')
 _solid_buckling = _lazy('solid_buckling', 'solid_buckling', 'phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built.')
 _solid_contact = _lazy('solid_contact', 'solid_contact', 'phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built.')
+_solid_plastic = _lazy('solid_plastic', 'solid_plastic', 'phlasma cad solid_plastic: collapse load, plastic strain and permanent set of a STEP/STL part (von Mises, quadratic tets, two meshes). Simulation only, nothing built.')
 
 from .solid_fea import solid_fea as _solid_fea  # noqa: E402
 _cam3d = _lazy('cam3d', 'cam3d', 'mesh or STEP, stock, tools and ops (rough | finish | raster | waterline | rest | pencil | drill), one or two setups -> machine code for one of 12 controllers, replayed by material removal; fails on gouges, collisions or stock left over the limit (simulation only, nothing run on a machine)')
@@ -1196,10 +1198,12 @@ VERBS = {
     "sheetmetal": sheetmetal,
     "sketch": sketch,
     "sketch_table": sketch_table,
+    "solid_bolted": _solid_bolted,
     "solid_buckling": _solid_buckling,
     "solid_contact": _solid_contact,
     "solid_fea": _solid_fea,
     "solid_modal": _solid_modal,
+    "solid_plastic": _solid_plastic,
     "spring": _spring,
     "spur_gear": _spur_gear,
     "stage": _stage,

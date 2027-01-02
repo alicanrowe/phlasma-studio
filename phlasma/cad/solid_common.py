@@ -3,6 +3,7 @@
 A straight-sided tet beside a hole leaves material inside the hole, so a thin web next to it comes out far too stiff (2.7 x in frequency on a
 0.4 mm web between two R8 holes, found in review 1 Jan 2027). Mid-edge nodes go onto the CAD surface here, and `curvature` scales Netgen's own
 curvature rule so a second mesh is finer at curved faces too."""
+import math
 import os
 
 import numpy as np
@@ -68,6 +69,44 @@ def flag(d, key, default=False, where="spec"):
     if not isinstance(v, bool):
         raise BadJob(f"{where}: {key} must be true or false, got {v!r}")
     return v
+
+
+def read_lists(spec, tool, fix_lists, load_keys):
+    """strict reading of fixes and loads: a misspelt or mistyped entry is refused, never dropped or guessed"""
+    from phlasma.core.jobs import BadJob
+
+    def numbers(v, n, what):
+        v = [v] if n == 1 else v
+        if not (isinstance(v, (list, tuple)) and len(v) == n and all(isinstance(q, (int, float)) and not isinstance(q, bool) and math.isfinite(q) for q in v)):
+            raise BadJob(f"{tool}: {what} must be {'a finite number' if n == 1 else f'{n} finite numbers'}, got {v!r}")
+
+    def selector(sel, where):
+        check_select(sel, where)
+        if isinstance(sel, dict) and isinstance(sel.get("plane"), dict):
+            known_keys(sel["plane"], {"point", "normal"}, where + " select plane")
+    for key in (*fix_lists, "loads"):
+        if not isinstance(spec.get(key) or [], (list, tuple)):
+            raise BadJob(f"{tool}: {key} must be a list")
+    for key in fix_lists:
+        for k, fx in enumerate(spec.get(key) or ()):
+            where = f"{tool}: {key}[{k}]"
+            known_keys(fx, {"select", "dofs", "on"}, where)
+            selector(fx.get("select"), where)
+            d = fx.get("dofs", "xyz")
+            if not (isinstance(d, str) and d and set(d) <= set("xyz")):
+                raise BadJob(f"{where}: dofs must be made of x, y and z, got {d!r}")
+            if fx.get("on", "faces") not in ("faces", "points"):
+                raise BadJob(f"{where}: on must be faces or points, got {fx['on']!r}")
+    for k, ld in enumerate(spec.get("loads") or ()):
+        where = f"{tool}: loads[{k}]"
+        known_keys(ld, load_keys, where)
+        for key, n in (("force", 3), ("pressure", 1), ("gravity", 3)):
+            if ld.get(key) is not None:
+                numbers(ld[key], n, f"loads[{k}] {key}")
+        if ld.get("gravity") is None:
+            selector(ld.get("select"), where)
+        flag(ld, "constant", False, where)
+        flag(ld, "follower", True, where)
 
 
 GUIDE_COS = float(np.cos(np.radians(10)))  # MY CHOICE: held direction within 10 degrees of the face normal counts as "along its normal"
@@ -238,3 +277,720 @@ def curve_mesh(mesh, mid):
         raise SolidError("curved elements still fold: use a smaller maxh_mm")
     X[:, dof] += (off * part[:, None]).T
     return _curved_mesh(X, m.t), int(touched.sum())
+
+
+# ---------------------------------------------------------------- what an STL file itself says
+def _on_segments(x, seg, tol):
+    """for points x (k, n, 3): True for each n whose k points all lie within tol of some segment in seg (m, 2, 3)"""
+    from scipy.spatial import cKDTree
+    if len(seg) == 0 or x.shape[1] == 0:
+        return np.zeros(x.shape[1], dtype=bool)
+    a, d = seg[:, 0], seg[:, 1] - seg[:, 0]
+    L = np.linalg.norm(d, axis=1)
+    step = max(float(np.median(L)), tol)
+    n = np.maximum(np.ceil(L / step).astype(int), 1)
+    own = np.repeat(np.arange(len(seg)), n)
+    t = (np.arange(len(own)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[own]
+    tree = cKDTree(a[own] + t[:, None] * d[own])
+    ok = np.ones(x.shape[1], dtype=bool)
+    for p in x:
+        for i, near in enumerate(tree.query_ball_point(p, 0.5 * step + tol)):
+            if ok[i]:
+                j = np.unique(own[near]) if near else []
+                ok[i] = bool(len(j)) and float(np.linalg.norm(p[i] - a[j] - np.clip(np.einsum("ij,ij->i", p[i] - a[j], d[j]) / L[j] ** 2, 0, 1)[:, None] * d[j], axis=1).min()) <= tol
+    return ok
+
+
+def stl_facts(path):
+    """{"corners": inside edges of the file that turn by more than CORNER_FACETS, (m, 2, 3); "slivers": facets lower than SLIVER x the part; "thinnest_mm"}"""
+    import trimesh
+    m = trimesh.load(str(path), file_type="stl", process=False)
+    t = m.triangles
+    high = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / np.maximum(np.linalg.norm(t - np.roll(t, 1, axis=1), axis=2).max(axis=1), 1e-300)
+    limit = SLIVER * float(np.ptp(t.reshape(-1, 3), axis=0).max())
+    m.merge_vertices()
+    twice = len(m.faces) - len(np.unique(np.sort(m.faces, axis=1), axis=0))  # two closed shells that touch share these facets
+    k = (m.face_adjacency_angles > math.radians(CORNER_FACETS)) & ~m.face_adjacency_convex
+    # radius of the round that the narrow facets on either side of an inside edge stand for, at points along that edge
+    q = (m.face_adjacency_angles > math.radians(1)) & (m.face_adjacency_angles <= math.radians(CORNER_FACETS)) & ~m.face_adjacency_convex
+    ends, turn = m.vertices[m.face_adjacency_edges[q]], m.face_adjacency_angles[q]
+    length = np.maximum(np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1), 1e-300)
+    rad = (2 * m.area_faces[m.face_adjacency[q]] / length[:, None]).min(axis=1) / (2 * np.tan(turn / 2))
+    n = np.clip(np.ceil(4 * length / np.maximum(rad, 1e-300)), 1, 40).astype(int)
+    own = np.repeat(np.arange(len(n)), n)
+    s = (np.arange(len(own)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[own]
+    return {"arcs": (ends[own, 0] + s[:, None] * (ends[own, 1] - ends[own, 0]), rad[own]), "corners": m.vertices[m.face_adjacency_edges[k]], "slivers": int((high < limit).sum()), "sliver_mm": limit, "thinnest_mm": float(high.min()), "pieces": 2 if twice else 1}
+
+
+# ---------------------------------------------------------------- a model on a curved mesh, and where its stress is judged
+CORNER_FLAT_CAD = 10.0         # degrees. MY CHOICE: two flat CAD faces that turn by more than this at an inside edge are a corner; its strength follows from the angle (corner_power)
+CORNER_CAD = 25.0              # degrees. MY CHOICE: a fillet facet that spans 90 degrees still reads tangent to within 6 (120 degrees: 11), so more than this is a corner
+CORNER_FACETS = 25.0           # degrees. MY CHOICE: facets of an STL or of a mesh that turn by more than this are a corner: a circle of fewer than 15 facets really has corners
+# Known error of the peak stress after it is moved by the change between the two meshes, measured 1 Jan 2027 on parts with a known answer at 8-14 starting sizes each,
+# the largest as big as the part (table in docs/benchmarks/solid_buckling.md). The peak is raised by it before it meets its limit; a spec may raise it, never lower it.
+STRESS_BAND = 0.40             # STEP/BREP: worst 25.3 % low, true / judged 1.34 (0.4 mm web, 7 mm elements); holes, notches and fillets at worst 11.1 % low, 1.13
+STRESS_BAND_FACETS = 0.50      # STL, whose flat facets leave out part of a fillet: worst 28.9 % low, true / judged 1.41 (hole d 8, elements as big as the part)
+# The same once the spot itself is SETTLED: two layers of elements through the wall there, hollow surfaces followed in steps of at most MAX_TURN, and the peak changed by at most SETTLED since the mesh before.
+STRESS_BAND_BLIND = 3.0        # and where the elements beside a hole or fillet are over BLIND x as long as the wall there is thick: an STL of a 0.4 mm web read 61 % low, true / judged 2.4
+BLIND = 4.0
+STRESS_BAND_SETTLED = 0.10
+STRESS_BAND_FACETS_SETTLED = 0.20
+FLAT = 2.0                     # see coarse()
+MAX_TURN = 35.0                # degrees of a hollow surface (hole, fillet) that one element may span there
+SETTLED = 0.10
+CORNER_RAISE, CORNER_RAISE_COARSE = 1.8, 2.4  # measured 2 Jan 2027, turns of 15 to 120 degrees, r 0.4 and 1: mean stress of the corner elements x (size / radius)^corner_power was 0.59 to 1.14 of
+#                                the true peak with elements under half the wall thickness, from 0.42 with bigger ones (docs/benchmarks/solid_fea.md)
+ZONE, ZONE_FAR = 0.4, 1.0      # x wall thickness. Elastic stress is endless at the rim of a clamp and in a sharp corner. What the section there carries is read at 1 and 2 (and 2 and 4, if that gives less; corners and short stubs: 0.4 and 1) thicknesses away
+#                                and led back to the edge in a straight line, as the hot-spot stress of a weld toe is (IIW); nothing closer than that (on a fillet or hole: 0.4 of its radius, if less) is read by itself
+SLIVER = 2e-4                  # MY CHOICE: an STL facet lower than this x the part size is called a sliver in a message
+
+
+def corner_power(turn):
+    """p of the stress ~ distance^-p at a sharp inside corner whose faces turn by `turn` degrees (array): the symmetric solution of Williams (1952), sin(l a) + l sin(a) = 0 with
+    a = 180 degrees + turn, p = 1 - l. 90 degrees: 0.4555; a crack (180): 0.5"""
+    a = np.radians(180.0 + np.clip(np.asarray(turn, float), 0.0, 180.0))
+    lo, hi = np.full(a.shape, 0.5), np.ones(a.shape)
+    for _ in range(50):
+        m = 0.5 * (lo + hi)
+        low = np.sin(m * a) + m * np.sin(a) > 0  # positive below the root, which lies between 0.5 and 1
+        lo, hi = np.where(low, m, lo), np.where(low, hi, m)
+    return 1.0 - 0.5 * (lo + hi)
+
+
+def corner_raise(size, wall):
+    """how much the mean stress of the elements at a sharp corner x (size / radius)^corner_power is raised to lie above the true peak at that radius; wall: thickness there, None if unknown"""
+    return np.where(np.asarray(size) <= 0.5 * np.asarray(0.0 if wall is None else wall), CORNER_RAISE, CORNER_RAISE_COARSE)
+
+
+def rigid_modes(comp, x):
+    B = np.zeros((len(comp), 6))
+    for c in range(3):
+        B[comp == c, c] = 1.0
+    for k, (a, b) in enumerate(((1, 2), (2, 0), (0, 1))):
+        B[comp == a, 3 + k] = -x[b, comp == a]
+        B[comp == b, 3 + k] = x[a, comp == b]
+    return B
+
+
+def no_area(mesh):
+    """tets of a mesh that are flat to round-off, or have a face that is; they come from facets without area in an STL"""
+    V = np.asarray(mesh["points"])[np.asarray(mesh["tets"])]
+    size = np.linalg.norm(V[:, [0, 0, 0, 1, 1, 2]] - V[:, [1, 2, 3, 2, 3, 3]], axis=2).max(axis=1)
+    vol = np.abs(np.linalg.det(V[:, 1:] - V[:, :1]))
+    face = np.stack([np.linalg.norm(np.cross(V[:, b] - V[:, a], V[:, c] - V[:, a]), axis=1) for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))]).min(axis=0)
+    return int(((vol < 1e-12 * size ** 3) | (face < 1e-9 * size ** 2)).sum())
+
+
+class CurvedModel(SF.Model):
+    """solid_fea.Model on a mesh from mesh_curved: mid-edge nodes on the CAD surface, stress at all 10 nodes of an element"""
+
+    tool = "solid_fea"  # the name in front of its messages
+    part_facets = False  # True: a load on part of a CAD face also covers the part of a triangle that its selector covers
+
+    def __init__(self, points, tets, faces=None, face_ids=None, mid=None, cad_volume=None, stl_corners=None, stl_arcs=None, **_):  # **_: so that a mesh dict can be passed whole
+        super().__init__(points, tets, faces, face_ids)
+        self._mid = mid or {}
+        self.from_cad = cad_volume is not None and self._face_of is not None  # mesh_curved gives it for STEP/BREP only: face_ids are then real CAD faces
+        self.stl_corners, self.stl_arcs = stl_corners, stl_arcs
+        self.exact_facets = mid is None and faces is None  # a mesh built by hand, not by a mesher from a file: its facets are the part
+        from skfem import Basis
+        self.straightened, self.curved = 0, bool(mid)
+        if mid:
+            self.mesh, self.straightened = curve_mesh(self.mesh, mid)
+        self.basis = Basis(self.mesh, self.elem, intorder=4 if mid else 3)  # straight tets: grad . sigma . grad is cubic
+
+    def _check_held(self, D, what):
+        X = self.basis.doflocs
+        R = rigid_modes(D % 3, (X[:, D] - X.mean(axis=1, keepdims=True)) / self.scale) if len(D) else np.zeros((1, 6))
+        if np.linalg.matrix_rank(R, tol=1e-6) < 6:
+            raise ValueError(f"{self.tool}: the {what} leave the part free to move as a rigid body")
+
+    def area(self, fac):
+        """area of the curved faces: using the flat-triangle area would overload a round end face (4.6 % on a 12-sided cylinder mesh)."""
+        from skfem import FacetBasis
+        return float(FacetBasis(self.mesh, self.elem, facets=fac, intorder=4).dx.sum())
+
+    def _strain_q(self, u, basis=None):
+        G = np.asarray((basis or self.basis).interpolate(u).grad)
+        return 0.5 * (G + np.transpose(G, (1, 0, 2, 3)))
+
+    def _stress_q(self, u, basis=None):
+        eps = self._strain_q(u, basis)
+        s = 2 * self.mu * eps
+        tr = self.lam * (eps[0, 0] + eps[1, 1] + eps[2, 2])
+        for i in range(3):
+            s[i, i] += tr
+        return s
+
+    def load(self, select, force=None, pressure=None):
+        """as solid_fea.Model. With `part_facets`, triangles that straddle the edge of the selected area, on the CAD faces it lies on, are loaded as far as it covers them:
+        left out, a pressure on the last 30 mm of a bar lost a third of its force on a coarse mesh."""
+        fac = self.facets(select)
+        if not self.part_facets or self._face_of is None or len(fac) == 0 or (isinstance(select, dict) and "cad_face" in select) or (force is None) == (pressure is None):
+            return super().load(select, force=force, pressure=pressure)
+        from skfem import FacetBasis, LinearForm
+        rest = self.bfacets[np.isin(self._face_of, np.unique(self._face_of[np.isin(self.bfacets, fac)])) & ~np.isin(self.bfacets, fac)]
+        on = None
+        if len(rest):
+            fb = FacetBasis(self.mesh, self.elem, facets=rest, intorder=12)
+            x = np.asarray(fb.global_coordinates())
+            on = SF._predicate(select, self.scale)(x.reshape(3, -1)).reshape(x.shape[1:]).astype(float)
+            extra = float((on * fb.dx).sum())
+        if on is None or extra < 1e-3 * self.area(fac):
+            return super().load(select, force=force, pressure=pressure)
+        area = self.area(fac) + extra
+        t = np.zeros(3) if force is None else np.asarray(force, float) / area
+        p = 0.0 if pressure is None else float(pressure)
+
+        @LinearForm
+        def lf(v, w):
+            return w["on"] * sum((t[i] - p * w.n[i]) * v[i] for i in range(3))
+        fv = self._traction(fac, lambda w: [t[i] - p * w.n[i] for i in range(3)]) + lf.assemble(fb, on=on)
+        self.f += fv
+        self.loads.append({"faces": int(len(fac)), "area_mm2": area, "resultant_n": [float(fv[c::3].sum()) for c in range(3)],
+                           "magnitude_n": abs(p) * area if force is None else float(np.linalg.norm(t)) * area})
+        return fv
+
+    def bodies(self):
+        """number of pieces that are not joined through the face of an element (an edge or a corner carries no moment)"""
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        a, b = self.mesh.f2t[:, self.mesh.f2t[1] >= 0]
+        n = self.mesh.nelements
+        return int(connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[0])
+
+    def wrapped(self):
+        """largest share of the part's volume that lies inside one support: enclosed by faces held in two directions or more, or held through and through. Nothing in there can bend"""
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        held = np.zeros(self.basis.N, dtype=bool)
+        held[np.fromiter(self.fixed, dtype=np.int64)] = True
+        held = held.reshape(-1, 3).sum(axis=1) >= 2
+        w = self.basis.dx.sum(axis=1)
+        out = float(w[self._locked()].sum())
+        T = self.mesh.facets[:, self.bfacets]
+        k = held[T].all(axis=0)
+        fac, T = self.bfacets[k], T[:, k]
+        if len(fac):
+            P, n = self.mesh.p, self.mesh.nvertices
+            x = P[:, T].mean(axis=1)
+            N = 0.5 * np.cross((P[:, T[1]] - P[:, T[0]]).T, (P[:, T[2]] - P[:, T[0]]).T).T
+            N *= np.sign(np.einsum("ij,ij->j", N, x - P[:, self.mesh.t[:4, self.mesh.f2t[0, fac]]].mean(axis=1)))
+            patch = connected_components(coo_matrix((np.ones(2 * len(fac)), (np.r_[T[0], T[1]], np.r_[T[1], T[2]])), shape=(n, n)), directed=False)[1][T[0]]
+            for q in np.unique(patch):
+                i, A = patch == q, np.linalg.norm(N[:, patch == q], axis=0)
+                out = max(out, float(np.einsum("ij,ij->", x[:, i] - (x[:, i] @ A / A.sum())[:, None], N[:, i])) / 3)
+        return out / float(w.sum())
+
+    def sharp_corner_stress(self, u):
+        """elements at sharp inside corners away from the supports: (mean stress (3, 3, n), place (3, n), element size (n,), turn of the corner in degrees (n,)); empty without such a corner"""
+        _, edges, _ = self._sharp()
+        at = np.zeros(self.mesh.nvertices, dtype=bool)
+        at[edges] = True
+        held = np.zeros(self.basis.N, dtype=bool)
+        held[self.D] = True
+        t = self.mesh.t[:4]
+        e = np.nonzero(at[t].any(axis=0) & ~(held.reshape(-1, 3).sum(axis=1) >= 2)[t].any(axis=0))[0]
+        return (*self._means(u, e), self._corner_turn[t[:, e]].max(axis=0) if len(e) else np.zeros(0))
+
+    def _corner_edges(self):
+        """vertex pairs of the boundary edges that are sharp INSIDE corners, where elastic stress has no limit, as opposed to a fillet, where it has a
+        value that must be counted however few elements there are around it.
+
+        CAD: facets of two different CAD faces whose surface normals, taken at the shared edge from the true points of the CAD faces and not from the flat
+        facets, turn by more than CORNER_CAD; a fillet is tangent there, a fillet facet of the same face never counts. Two flat CAD faces count from CORNER_FLAT_CAD, any
+        other mesh from CORNER_FACETS, and an STL must itself have such an edge at that place. Anything else is counted in full.
+        Returns (those pairs, vertices on hollow surfaces: fillets, holes, and inside edges too blunt to be a corner)."""
+        m, fac = self.mesh, self.bfacets
+        nv, P, T = m.nvertices, m.p.T, m.facets[:, fac].T  # (facets, 3)
+        sides = ((0, 1, 2), (1, 2, 0), (2, 0, 1))  # edge a b, far corner c
+        off = np.zeros((len(fac), 3, 3))  # how far the CAD puts each mid-edge node off its chord, also where curve_mesh had to hold it back
+        if self._mid:
+            q = np.array(list(self._mid), dtype=np.int64)
+            key = q[:, 0] * nv + q[:, 1]
+            o = np.argsort(key)
+            key, val = key[o], (np.array(list(self._mid.values())) - 0.5 * (P[q[:, 0]] + P[q[:, 1]]))[o]
+            for k, (a, b, _) in enumerate(sides):
+                want = np.minimum(T[:, a], T[:, b]).astype(np.int64) * nv + np.maximum(T[:, a], T[:, b])
+                i = np.minimum(np.searchsorted(key, want), len(key) - 1)
+                off[:, k] = np.where((key[i] == want)[:, None], val[i], 0.0)
+        out = P[T].mean(axis=1) - P[m.t[:, m.f2t[0, fac]].T].mean(axis=1)
+        bent = np.linalg.norm(off, axis=2).max(axis=1) > 1e-9 * self.scale
+        ed, own, nn, tt = [], [], [], []
+        for k, (a, b, c) in enumerate(sides):
+            along = P[T[:, b]] - P[T[:, a]]
+            into = P[T[:, c]] - 0.5 * (P[T[:, a]] + P[T[:, b]]) - 2 * off[:, k] + 2 * off[:, (k + 1) % 3] + 2 * off[:, (k + 2) % 3]  # of the quadratic facet
+            n = np.cross(along, into)
+            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+            n[np.einsum("ij,ij->i", n, out) < 0] *= -1
+            ed.append(np.sort(T[:, [a, b]], axis=1))
+            own.append(np.arange(len(fac)))
+            nn.append(n)
+            tt.append(into / np.maximum(np.linalg.norm(into, axis=1), 1e-300)[:, None])
+        self._into = np.stack(tt)  # from the middle of each side of each boundary facet, along the CAD surface
+        ed, own, nn, tt = (np.concatenate(q) for q in (ed, own, nn, tt))
+        o = np.lexsort(ed.T)
+        ed, own, nn, tt = ed[o], own[o], nn[o], tt[o]
+        k = np.nonzero((ed[1:] == ed[:-1]).all(axis=1))[0]
+        turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", nn[k], nn[k + 1]), -1, 1)))
+        inside = (np.einsum("ij,ij->i", nn[k], tt[k + 1]) > 0) & (np.einsum("ij,ij->i", nn[k + 1], tt[k]) > 0)  # both: a flat facet beside a small hole can fold in its own plane
+        f, g = own[k], own[k + 1]
+        if self.from_cad:
+            sharp = (self._face_of[f] != self._face_of[g]) & (turn > np.where(bent[f] | bent[g], CORNER_CAD, CORNER_FLAT_CAD))
+        elif self.stl_corners is None:
+            sharp = np.zeros(len(k), dtype=bool) if not self.exact_facets else turn > CORNER_FACETS
+        else:
+            a, b = P[ed[k, 0]], P[ed[k, 1]]
+            sharp = turn > CORNER_FACETS - 10  # the facets beside it may cut the corner a little; the file decides
+            sharp[sharp] = _on_segments(np.stack([a, 0.5 * (a + b), b])[:, sharp], self.stl_corners, 1e-3 * self.scale)
+        hollow = np.zeros(nv, dtype=bool)
+        flat = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        flat *= (np.sign(np.einsum("ij,ij->i", flat, out)) / np.maximum(np.linalg.norm(flat, axis=1), 1e-300))[:, None]
+        hollow[T[(np.einsum("fki,fi->fk", off, flat) < -1e-6 * self.scale).any(axis=1)]] = True  # the CAD face lies inside the chord: a hollow
+        hollow[ed[k[inside & ~sharp & (turn > 2)]]] = True
+        self._corner_turn = np.zeros(nv)
+        for q in (0, 1):
+            np.maximum.at(self._corner_turn, ed[k[sharp & inside], q], turn[sharp & inside])
+        # how far one element edge goes round a hollow surface, in degrees: from the height of its arc on a CAD face, from the turn of the facets elsewhere
+        h = np.maximum(-np.einsum("fki,fi->fk", off, flat), 0.0)
+        L = np.stack([np.linalg.norm(P[T[:, b]] - P[T[:, a]], axis=1) for a, b, _ in sides], axis=1)
+        arc = [(np.sort(T[:, [a, b]], axis=1), np.degrees(4 * np.arctan(2 * h[:, q] / L[:, q]))) for q, (a, b, _) in enumerate(sides)] + [(ed[k], np.where(inside & ~sharp, turn, 0.0))]
+        self._arcs = np.concatenate([q[0] for q in arc]), np.concatenate([q[1] for q in arc])
+        # radius of the hollow surface at its vertices, inf elsewhere. Between facets: width of the narrower one over their turn
+        wide = np.where(inside & ~sharp & (turn > 2), 1.5 * np.minimum(*(np.abs(np.einsum("ij,ij->i", P[T[q]].mean(axis=1) - P[ed[k, 0]], tt[j])) for q, j in ((f, k), (g, k + 1)))) / np.radians(np.maximum(turn, 2)), np.inf)
+        wide[bent[f] | bent[g]] = np.inf
+        if self.stl_arcs is not None and len(self.stl_arcs[1]):  # the mesh cuts facets up, the file knows how wide they are
+            from scipy.spatial import cKDTree
+            j = np.nonzero(np.isfinite(wide))[0]
+            wide[j] = self.stl_arcs[1][cKDTree(self.stl_arcs[0]).query(0.5 * (P[ed[k[j], 0]] + P[ed[k[j], 1]]))[1]]
+        self._hollow_r = np.full(nv, np.inf)
+        for (pair, deg), rad in zip(arc, [np.where(q[1] > 0.1, L[:, n] / np.radians(np.maximum(q[1], 0.1)), np.inf) for n, q in enumerate(arc[:3])] + [wide]):
+            for q in (0, 1):
+                np.minimum.at(self._hollow_r, pair[:, q], rad)
+        return ed[k[sharp & inside]], hollow
+
+    def _sharp(self):
+        """(vertices where elastic stress has no limit: the rim of a held face, a point or line support, a sharp inside corner; of those the corner edges that are not held;
+        vertices on hollow surfaces). See _corner_edges for what a sharp corner is."""
+        if getattr(self, "_sharp_", None) is None:
+            m = self.mesh
+            T = m.facets[:, self.bfacets]
+            sharp = np.zeros(m.nvertices, dtype=bool)
+            held = np.zeros(self.basis.N, dtype=bool)
+            held[self.D] = True
+            hv = held[:3 * m.nvertices].reshape(-1, 3)
+            for a in range(3):  # rim: a held vertex on a boundary facet that is not held itself, unless that only ends a symmetry plane
+                part = ~hv[T, a].all(axis=0)
+                rim = np.zeros(m.nvertices, dtype=bool)
+                rim[T[:, part]] = True
+                sharp |= rim & hv[:, a] & (hv.sum(axis=1) > 1)
+                inner = np.zeros(m.nvertices, dtype=bool)
+                inner[T[:, ~part]] = True
+                sharp |= hv[:, a] & ~inner  # points and lines
+            corners, hollow = self._corner_edges()
+            sharp[corners] = True
+            self._sharp_ = sharp, corners[~hv.all(axis=1)[corners].all(axis=1)], hollow
+        return self._sharp_
+
+    def stress_points(self, u, sig=None):
+        """(stress tensors (3, 3, n), places (3, n)) where the peak is looked for: the quadrature points, and the 10 nodes of every element, averaged between the
+        elements that meet there (one element alone overshoots by up to half on a coarse fillet). Elastic stress is infinite at the rim of a held face, at point
+        supports and at sharp inside corners: nodes there are left out, and elements touching one count with their volume-mean stress, so a small member made only of
+        them shows its load / area; but their nodes on a fillet or hole count where nothing else reaches them. See STRESS_BAND for how low this can come out."""
+        return self._stress_points(u, sig)[:2]
+
+    def _stress_points(self, u, sig=None):
+        """stress_points, and for each place its element, or -1 - node; and which P2 nodes are among them"""
+        from skfem import Basis
+        m = self.mesh
+        sig = self._stress_q(u) if sig is None else sig
+        at = self._stress_q(u, Basis(m, self.elem, quadrature=(_NODES10, np.full(10, 1.0 / 60))))
+        sharp, _, hollow = self._sharp()
+        ends = np.array([[0, 1, 2, 3, 0, 1, 0, 0, 1, 2], [0, 1, 2, 3, 1, 2, 2, 3, 3, 3]])  # of the 10 nodes: corners, then edges in the order of t2e
+        node = self._node10()
+        skip = sharp[m.t[ends[0]].T] & sharp[m.t[ends[1]].T]
+        touch = sharp[m.t].any(axis=0)
+        clear = np.zeros(m.nvertices + m.edges.shape[1], dtype=bool)
+        clear[node[~touch]] = True  # has an element without a sharp node: only those are averaged there
+        w = self.basis.dx
+        vol = w.sum(axis=1)
+        fillet = (hollow[m.t[ends[0]].T] & hollow[m.t[ends[1]].T]) & ~skip & ~clear[node]  # no element there is free of sharp nodes, but a fillet is never left out
+        e, q = np.nonzero(~touch[:, None] | fillet)
+        W = np.bincount(node[e, q], vol[e], len(clear))
+        avg = np.stack([np.bincount(node[e, q], at[i, j, e, q] * vol[e], len(clear))[W > 0] / W[W > 0] for i in range(3) for j in range(3)]).reshape(3, 3, -1)
+        nq = w.shape[1]
+        who = np.concatenate([np.repeat(np.nonzero(~touch)[0], nq), -1 - np.nonzero(W > 0)[0], np.nonzero(touch)[0]])
+        S = np.concatenate([sig[:, :, ~touch].reshape(3, 3, -1), avg, np.einsum("ijeq,eq->ije", sig[:, :, touch], w[touch]) / vol[touch]], axis=2)
+        x = np.asarray(self.basis.global_coordinates())
+        return S, np.concatenate([x[:, ~touch].reshape(3, -1), self.basis.doflocs[:, ::3][:, W > 0], np.einsum("ieq,eq->ie", x[:, touch], w[touch]) / vol[touch]], axis=1), who, W > 0
+
+    def coarse(self):
+        """(elements too coarse for a settled peak, size each should have): one goes right through the wall and is longer than FLAT x its thickness, or one spans more than MAX_TURN of a hole or fillet"""
+        if getattr(self, "_coarse", None) is None:
+            self._sharp()
+            m = self.mesh
+            nv, P, T = m.nvertices, m.p.T, m.facets[:, self.bfacets].T
+            n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+            n *= (np.sign(np.einsum("ij,ij->i", n, P[T].mean(axis=1) - P[m.t[:4, m.f2t[0, self.bfacets]].T].mean(axis=1))) / np.maximum(np.linalg.norm(n, axis=1), 1e-300))[:, None]
+            E = np.sort(m.edges, axis=0)
+            on = np.zeros(nv, dtype=bool)
+            on[T] = True
+            k = np.nonzero(on[E].all(axis=0))[0]
+            d = P[E[1, k]] - P[E[0, k]]
+            d /= np.linalg.norm(d, axis=1)[:, None]
+            o = np.argsort(T.ravel(), kind="stable")
+            first = np.concatenate([[0], np.cumsum(np.bincount(T.ravel(), minlength=nv))])
+            through = np.ones(len(k), dtype=bool)
+            for end, sign in ((0, -1.0), (1, 1.0)):  # the edge starts straight into the wall and comes out straight through the other side
+                v = E[end, k]
+                cnt = first[v + 1] - first[v]
+                own = np.repeat(np.arange(len(k)), cnt)
+                f = o[np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt) + np.repeat(first[v], cnt)] // 3
+                best = np.full(len(k), -1.0)
+                np.maximum.at(best, own, sign * np.einsum("ij,ij->i", n[f], d[own]))
+                through &= best > 0.8
+            thin = np.zeros(E.shape[1], dtype=bool)
+            thin[k[through]] = True
+            key = E[0].astype(np.int64) * nv + E[1]
+            order = np.argsort(key)
+            arc = np.zeros(E.shape[1])
+            np.maximum.at(arc, order[np.searchsorted(key[order], self._arcs[0][:, 0].astype(np.int64) * nv + self._arcs[0][:, 1])], self._arcs[1])
+            long = np.linalg.norm(P[E[1]] - P[E[0]], axis=1)
+            L = np.where(thin, long, np.inf)[m.t2e].min(axis=0)
+            # one layer of quadratic elements carries the bending of a flat wall exactly, if they are not much longer than the wall is thick
+            L = np.where(long[m.t2e].max(axis=0) > FLAT * L, L, np.inf)
+            bend = arc[m.t2e].max(axis=0)
+            size = np.cbrt(6 * 2 ** 0.5 * self.basis.dx.sum(axis=1))
+            if not self._mid:  # the facets of an STL can be far narrower than the elements behind them
+                R = np.where(self._sharp()[2], self._hollow_r, np.inf)[m.t[:4]].min(axis=0)
+                bend = np.maximum(bend, np.degrees(size / R))
+            self.blind = np.isfinite(L) & self._sharp()[2][m.t[:4]].any(axis=0) & (long[m.t2e].max(axis=0) > BLIND * L)
+            self._coarse = np.isfinite(L) | (bend > MAX_TURN), np.minimum(np.where(np.isfinite(L), np.minimum(0.8 * L, 0.7 * size), size), size * np.minimum(0.8 * MAX_TURN / np.maximum(bend, 1e-9), 1.0))
+        return self._coarse
+
+    def _through(self, f):
+        """thickness of the wall under boundary facets f (indices into bfacets): straight in from the middle to the first facet on the far side; inf without one"""
+        m = self.mesh
+        P, T = m.p.T, m.facets[:, self.bfacets].T
+        A, e1, e2 = P[T[:, 0]], P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]
+        n = np.cross(e1, e2)
+        c = P[T].mean(axis=1)
+        n *= (np.sign(np.einsum("ij,ij->i", n, c - P[m.t[:4, m.f2t[0, self.bfacets]].T].mean(axis=1))) / np.maximum(np.linalg.norm(n, axis=1), 1e-300))[:, None]
+        R = np.linalg.norm(P[T] - c[:, None], axis=2).max(axis=1)
+        out = np.full(len(f), np.inf)
+        for s in range(0, len(f), 100):
+            g = f[s:s + 100]
+            d = -n[g]
+            along = d @ c.T - np.einsum("ij,ij->i", d, c[g])[:, None]
+            gap = (c ** 2).sum(axis=1) + (c[g] ** 2).sum(axis=1)[:, None] - 2 * c[g] @ c.T - along ** 2
+            i, j = np.nonzero((gap <= (1.01 * R) ** 2 + 1e-9 * self.scale ** 2) & (along > -R) & (d @ n.T > 0.3))
+            h = np.cross(d[i], e2[j])
+            det = np.einsum("ij,ij->i", e1[j], h)
+            q = c[g][i] - A[j]
+            w = np.cross(q, e1[j])
+            u, v, t = np.einsum("ij,ij->i", q, h) / det, np.einsum("ij,ij->i", d[i], w) / det, np.einsum("ij,ij->i", e2[j], w) / det
+            ok = (u > -1e-6) & (v > -1e-6) & (u + v < 1 + 1e-6) & (t > 1e-6 * self.scale)
+            np.minimum.at(out, s + i[ok], t[ok])
+        return out
+
+    def _zones(self):
+        """the edges where elastic stress is endless, away from which the stress of the section can be read. {"at": points along them, "of": edge of each point, "t": wall thickness per edge,
+        "good": edges with a reading, "read": [(edge, element, weights of its 10 nodes)] x 2 for the near and the far point, "lead": how far the near one is led on}; None without any"""
+        if getattr(self, "_zone", 0) != 0:
+            return self._zone
+        from scipy.spatial.distance import cdist
+        self._zone = None
+        sharp, corners, _ = self._sharp()
+        m = self.mesh
+        nv, P, T = m.nvertices, m.p.T, m.facets[:, self.bfacets].T
+        held = np.zeros(self.basis.N, dtype=bool)
+        held[self.D] = True
+        hv = held[:3 * nv].reshape(-1, 3)
+        two = hv.sum(axis=1) > 1
+        ck = np.sort(corners[:, 0].astype(np.int64) * nv + corners[:, 1]) if len(corners) else np.zeros(0, np.int64)
+        full = (hv[T].sum(axis=2) > 1).all(axis=1)  # facets inside a support
+        ed, own, away = [], [], []
+        for side, (a, b) in enumerate(((0, 1), (1, 2), (2, 0))):
+            e = np.sort(T[:, [a, b]], axis=1)
+            key = e[:, 0].astype(np.int64) * nv + e[:, 1]
+            k = np.nonzero(~full & (two[e].all(axis=1) | np.isin(key, ck)))[0]
+            ed.append(e[k])
+            own.append(k)
+            away.append(self._into[side, k])
+        ed, own, away = np.concatenate(ed), np.concatenate(own), np.concatenate(away)
+        if not len(ed):
+            return None
+        f, back = np.unique(own, return_inverse=True)
+        t = self._through(f)[back]
+        ok = np.isfinite(t)
+        ed, own, away, t = ed[ok], own[ok], away[ok], t[ok]
+        if not len(ed) or len(ed) > 6000:
+            return None
+        mid, c = P[ed].mean(axis=1), P[T].mean(axis=1)
+        near = np.setdiff1d(np.nonzero((cdist(c, mid) < t).any(axis=1))[0], f)
+        near = near[::max(1, len(near) // 1500)]
+        for c, h in ((mid, t), (c[near], self._through(near))):  # the thinnest wall within its own thickness: where a shelf leaves a clamped back plate the shelf counts
+            if len(h):
+                t = np.minimum(t, np.maximum(cdist(mid, c), h[None]).min(axis=1))
+        d = P[ed[:, 1]] - P[ed[:, 0]]
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        away = away - np.einsum("ij,ij->i", away, d)[:, None] * d
+        away /= np.linalg.norm(away, axis=1)[:, None]
+        out = np.cross(d, away)
+        out *= np.sign(np.einsum("ij,ij->i", out, P[T[own]].mean(axis=1) - P[m.t[:4, m.f2t[0, self.bfacets[own]]].T].mean(axis=1)))[:, None]
+        top = self.basis.doflocs[:, ::3].T[nv + self._edge_index(ed)]  # the middle of the edge, on the CAD surface
+        good, lead, start = np.zeros(len(ed), dtype=bool), np.zeros(len(ed)), np.zeros(len(ed))
+        cell, W, more = np.zeros((4, len(ed)), dtype=np.int64), np.zeros((4, len(ed), 10)), np.zeros(len(ed), dtype=bool)
+        cornered = np.isin(ed[:, 0].astype(np.int64) * nv + ed[:, 1], ck)
+
+        def walk(k, q):
+            """where the points q wall thicknesses away from edges k lie: as _find"""
+            x = top[k] + q * t[k, None] * away[k]
+            g = self._find(x)
+            for deep in (0.01, 0.02, 0.04, 0.07):  # a flat facet points a little off a curved surface
+                i = np.nonzero(~g[2])[0]
+                if len(i):
+                    g[0][i], g[1][:, i], g[2][i] = self._find(x[i] - deep * t[k][i, None] * out[k][i])
+            return g
+        for near, far in ((1.0, 2.0), (ZONE, ZONE_FAR), (ZONE, 0.7)):  # a clamp: what the section carries, without the squeeze of the clamp itself; a short stub and a corner: closer
+            k = np.nonzero(~good & ~(cornered & (near > ZONE)))[0]
+            if not len(k):
+                break
+            got = [walk(k, q) for q in (near, far)]
+            in_ = got[0][2] & got[1][2]
+            j = k[in_]
+            good[j], lead[j], start[j] = True, near / (far - near), near
+            for q in (0, 1):
+                cell[q, j], W[q, j] = got[q][0][in_], self._shape10(got[q][1][:, in_]).T
+            if near == 1.0 and len(j):  # the same from 2 and 4 thicknesses: a clamped tube or sheet has a ripple beside the clamp, whose slope means nothing at the root
+                g = walk(j, 4.0)
+                more[j[g[2]]] = True
+                cell[2], W[2] = cell[1], W[1]
+                cell[3, j[g[2]]], W[3, j[g[2]]] = g[0][g[2]], self._shape10(g[1][:, g[2]]).T
+        # every edge on both sides must be read, or a side is not seen: the corner of an L has two legs
+        key = ed[:, 0].astype(np.int64) * nv + ed[:, 1]
+        _, e = np.unique(key, return_inverse=True)
+        bad = np.zeros(e.max() + 1, dtype=bool)
+        bad[e[~good]] = True
+        good &= ~bad[e]
+        s = (np.arange(5) + 0.5) / 5
+        self._zone = {"at": (P[ed[:, 0], None] + s[None, :, None] * (P[ed[:, 1]] - P[ed[:, 0]])[:, None]).reshape(-1, 3), "of": np.repeat(np.arange(len(ed)), 5), "t": t, "good": good,
+                      "cell": cell, "W": W, "lead": lead, "start": start, "more": more, "mid": mid, "corner": np.isin(key, ck)}
+        return self._zone
+
+    def _edge_index(self, ed):
+        E, nv = np.sort(self.mesh.edges, axis=0), self.mesh.nvertices
+        key = E[0].astype(np.int64) * nv + E[1]
+        o = np.argsort(key)
+        return o[np.searchsorted(key[o], ed[:, 0].astype(np.int64) * nv + ed[:, 1])]
+
+    def _find(self, x):
+        """(element, local coordinates (3, n), found) for many points at once; a point up to 2 % of an element outside is taken into it"""
+        from scipy.spatial import cKDTree
+        k = min(16, self.mesh.nelements)
+        near = cKDTree(self.mesh.p[:, self.mesh.t[:4]].mean(axis=1).T).query(x, k=k)[1].reshape(len(x), k)
+        mp, cells = self.basis.mapping, near.ravel()
+        X = np.repeat(x, k, axis=0).T[:, :, None]
+        Y = np.full(X.shape, 0.25)
+        for _ in range(8):
+            Y = np.clip(Y + np.einsum("ijkl,jkl->ikl", mp.invDF(Y, cells), X - mp.F(Y, cells)), -2, 3)
+        off = np.linalg.norm(mp.F(Y, cells) - X, axis=0)[:, 0].reshape(len(x), k)
+        Y = Y[:, :, 0].reshape(3, len(x), k)
+        inside = np.where(off < 1e-6 * self.scale, np.minimum(Y.min(axis=0), 1 - Y.sum(axis=0)), -9.0)
+        b, i = inside.argmax(axis=1), np.arange(len(x))
+        return near[i, b], Y[:, i, b], inside[i, b] > -0.02
+
+    def judged_points(self, u):
+        """what a verdict is based on: {"S": stress (3, 3, n), "x": places (3, n), "ok": settled there as far as the element sizes go, "e": an element at each}. As stress_points, but near the rim
+        of a support and a sharp inside corner the stress is led back to the edge from 0.4 and 1.0 wall thicknesses away wherever that can be read, instead of counting
+        elements that read more the smaller they are."""
+        sig = self._stress_q(u)
+        S, x, e, node = self._stress_points(u, sig)
+        coarse = self.coarse()[0]
+        means = np.zeros(len(e), dtype=bool)
+        means[len(e) - int(self._sharp()[0][self.mesh.t].any(axis=0).sum()):] = True  # elements at an endless stress that count with their mean: never settled
+        bad = np.zeros(len(node), dtype=bool)
+        n10 = self._node10()
+        bad[n10[coarse]] = True
+        ok = np.where(e >= 0, ~coarse[np.maximum(e, 0)], ~bad[np.maximum(-e - 1, 0)]) & ~means
+        some = np.zeros(len(node), dtype=np.int64)
+        some[n10] = np.arange(len(n10))[:, None]
+        some[n10[coarse]] = np.nonzero(coarse)[0][:, None]
+        hollow = self._sharp()[2]
+        ends, R = self.mesh.edges, np.where(hollow, self._hollow_r, np.inf)  # radius of the hole or fillet a place lies on
+        nodeR = np.concatenate([R, np.where(hollow[ends].all(axis=0), R[ends].min(axis=0), np.inf)])
+        t4 = self.mesh.t[:4, np.maximum(e, 0)]
+        onR = np.where(e < 0, nodeR[np.maximum(-e - 1, 0)], np.where(hollow[t4].sum(axis=0) >= 2, R[t4].min(axis=0), np.inf))
+        e = np.where(e >= 0, e, some[np.maximum(-e - 1, 0)])
+        z = self._zones()
+        if z is not None and z["good"].any():
+            from scipy.spatial import cKDTree
+            d, i = cKDTree(z["at"]).query(x.T)
+            of = z["of"][i]
+            keep = ~(z["good"][of] & (d < np.minimum(ZONE * onR, z["start"][of] * z["t"][of])))
+            g = np.nonzero(z["good"])[0]
+            N = self._node_mean(u)
+            a, b, c, d = (np.einsum("ijnk,nk->ijn", N[:, :, n10[z["cell"][q, g]]], z["W"][q, g]) for q in range(4))
+            led, far = a + (a - b) * z["lead"][g], 2 * c - d
+            less = z["more"][g] & (self.von_mises(far) < self.von_mises(led))
+            led = np.where(less, far, led)
+            led = np.where(less & (self.von_mises(a) > self.von_mises(led)), a, led)
+            S = np.concatenate([S[:, :, keep], led], axis=2)
+            x = np.concatenate([x[:, keep], z["mid"][g].T], axis=1)
+            ok = np.concatenate([ok[keep], ~coarse[z["cell"][:2, g]].any(axis=0)])
+            e = np.concatenate([e[keep], np.where(coarse[z["cell"][0, g]], *z["cell"][:2, g])])
+        return {"S": S, "x": x, "ok": ok, "e": e, "blind": self.blind[e]}
+
+    def unread_rim(self):
+        """is the rim of some support not read from a distance, so that its elements count with their mean and have to be small?"""
+        z = self._zones()
+        return z is None or not z["good"][~z["corner"]].all()
+
+    def corner_read(self):
+        """wall thickness at the nearest sharp inside corner, as a function of places (3, n); None when it is not known"""
+        from scipy.spatial import cKDTree
+        z = self._zones()
+        if z is None or not z["corner"].any():
+            return None
+        c = np.nonzero(z["corner"])[0]
+        return lambda x: z["t"][c][cKDTree(z["mid"][c]).query(x.T)[1]]
+
+    def _node_mean(self, u):
+        """stress at all P2 nodes, averaged between elements, for any displacement"""
+        keep = getattr(self, "u", None)
+        self.u = u
+        s, node = self.corner_stress(), self._node10().ravel()
+        self.u = keep
+        n = np.bincount(node)
+        return np.stack([np.bincount(node, s[i, j].ravel()) / n for i in range(3) for j in range(3)]).reshape(3, 3, -1)
+
+    def rim_elements(self, u):
+        """elements at the rim of a support, whose stress counts with its mean only: (mean stress (3, 3, n), centre (3, n), size (n,)). As big as the part, they read its root
+        stress a third too low, so a second mesh has to be finer there."""
+        return self._means(u, self._at_rim())
+
+    def _at_rim(self):
+        sharp, edges, _ = self._sharp()
+        rim = sharp.copy()
+        rim[edges] = False
+        return np.nonzero(rim[self.mesh.t[:4]].any(axis=0) & ~self._locked())[0]
+
+    def _locked(self):
+        """elements whose every node is held in two directions or more: they lie inside a support"""
+        held = np.zeros(self.basis.N, dtype=bool)
+        held[np.fromiter(self.fixed, dtype=np.int64)] = True
+        return (held.reshape(-1, 3).sum(axis=1) >= 2)[self._node10()].all(axis=1)
+
+    def rim_share(self):
+        """share of the volume, outside the supports, in elements at the rim of a support"""
+        w = self.basis.dx.sum(axis=1)
+        return float(w[self._at_rim()].sum() / max(w[~self._locked()].sum(), 1e-300))
+
+    def _means(self, u, e):
+        w = self.basis.dx[e]
+        vol = w.sum(axis=1)
+        return np.einsum("ijeq,eq->ije", self._stress_q(u)[:, :, e], w) / vol, self.mesh.p[:, self.mesh.t[:4, e]].mean(axis=1), np.cbrt(6 * 2 ** 0.5 * vol)
+
+    def _node10(self):
+        """P2 node numbers of every element, in the order of _NODES10"""
+        return np.concatenate([self.mesh.t.T, self.mesh.nvertices + self.mesh.t2e.T], axis=1)
+
+    def corner_stress(self):
+        """stress tensor at the 10 nodes of each element, unaveraged: (3, 3, nelems, 10). Linear from the four Gauss points, where a quadratic tet is most accurate;
+        read at the nodes themselves the fillet of the stepped shaft in tools/bench_linear_static.py came out 3.5 % high instead of 0.6 %."""
+        from skfem import Basis
+        g = np.full((3, 4), (5 - 5 ** 0.5) / 20)
+        g[0, 1] = g[1, 2] = g[2, 3] = (5 + 3 * 5 ** 0.5) / 20
+        lin = lambda X: np.vstack([1 - X.sum(axis=0), X])  # noqa: E731
+        s = self._stress_q(self.u, Basis(self.mesh, self.elem, quadrature=(g, np.full(4, 1.0 / 24))))
+        return np.einsum("ijeg,gn->ijen", s, np.linalg.solve(lin(g), lin(_NODES10)))
+
+    def nodal_stress(self):
+        """nodal-averaged stress tensor at all P2 nodes, vertices first, in the order of basis.doflocs[:, ::3] (and of mesh.p on a curved mesh): (3, 3, nnodes)"""
+        if getattr(self, "_nodal", None) is None:
+            s, node = self.corner_stress(), self._node10().ravel()
+            n = np.bincount(node)
+            self._nodal = np.stack([np.bincount(node, s[i, j].ravel()) / n for i in range(3) for j in range(3)]).reshape(3, 3, -1)
+            self._corner = s
+        return self._nodal
+
+    def _locate(self, points):
+        """(element, local coordinates (3, n)) of points, which may sit on the surface: a point up to 2 % of an element outside is taken into it, because a coarse curved mesh misses the
+        true surface by about that"""
+        from scipy.spatial import cKDTree
+        pts = np.asarray(points, float)
+        mp, tree = self.basis.mapping, cKDTree(self.mesh.p[:, self.mesh.t[:4]].mean(axis=1).T)
+        cell, X = np.zeros(len(pts), dtype=np.int64), np.zeros((3, len(pts)))
+        for k, x in enumerate(pts):
+            for n in (20, self.mesh.nelements):
+                near = np.atleast_1d(tree.query(x, k=min(n, self.mesh.nelements))[1])
+                y = self._local(x, near)
+                inside = np.minimum(y.min(axis=0), 1 - y.sum(axis=0))
+                if inside.max() > -0.02:
+                    break
+            else:
+                raise ValueError(f"{self.tool}: point {x.tolist()} is outside the part")
+            b = int(inside.argmax())
+            cell[k], X[:, k] = near[b], y[:, b]
+        return cell, X
+
+    def _local(self, x, cells):
+        """local coordinates of one point in each of the given elements (Newton; elements where it runs away are far from the point)"""
+        mp, Y = self.basis.mapping, np.full((3, len(cells), 1), 0.25)
+        for _ in range(20):
+            Y = np.clip(Y + np.einsum("ijkl,jkl->ikl", mp.invDF(Y, cells), x[:, None, None] - mp.F(Y, cells)), -2, 3)
+        return Y[:, :, 0]
+
+    @staticmethod
+    def _shape10(X):
+        """the 10 quadratic shape functions at local points X (3, n), in the order of _NODES10"""
+        L = np.vstack([1 - X.sum(axis=0), X])
+        return np.vstack([L * (2 * L - 1), [4 * L[a] * L[b] for a, b in _EDGES]])
+
+    def stress_at(self, points):
+        """nodal-averaged stress tensor, quadratic between the 10 nodes of the element, at points (N x 3): (N, 3, 3)"""
+        cell, X = self._locate(points)
+        return np.einsum("ijnk,kn->nij", self.nodal_stress()[:, :, self._node10()[cell]], self._shape10(X))
+
+    def displacement_at(self, points):
+        cell, X = self._locate(points)
+        return np.einsum("nkc,kn->nc", self.u.reshape(-1, 3)[self._node10()[cell]], self._shape10(X))
+
+
+# ---------------------------------------------------------------- the peak stress of a verdict, and when it has settled
+def read_peak(M, states, judge):
+    """the stress to judge on one mesh, for displacement fields `states` (the largest of them counts at each place); judge: stress tensors (3, 3, n) -> (n,)"""
+    J = None
+    for u in states:
+        q = M.judged_points(u)
+        v = judge(q["S"])
+        J = {**q, "v": v} if J is None else {**J, "v": np.maximum(J["v"], v)}
+    k = int(J["v"].argmax())
+    return {"v": J["v"], "x": J["x"], "ok": J["ok"], "blind": J["blind"], "e": J["e"], "S": J["S"], "peak": float(J["v"][k]), "at": J["x"][:, k].tolist()}
+
+
+def judge_peak(now, before, settled_band, band):
+    """{"moved": peak + change since the mesh before, "judged": that raised by the error band, "band": the band that came to, "settled"}. The small band is for places whose elements are fine
+    enough (CurvedModel.coarse) once the peak has settled; every other place keeps the large one, so a coarse spot near the peak still governs."""
+    shift = 0.0 if before is None else abs(now["peak"] - before["peak"])
+    still = before is not None and shift <= SETTLED * now["peak"]
+    v, ok = now["v"] + shift, now["ok"] & still
+    judged = float((v * (1 + np.where(ok, settled_band, np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)))).max())
+    return {"moved": now["peak"] + shift, "judged": judged, "band": judged / max(now["peak"] + shift, 1e-300) - 1, "settled": bool(still and judged <= (now["peak"] + shift) * (1 + settled_band) * (1 + 1e-9))}
+
+
+def finer_at(M, now, shift, limit, low, band):
+    """[((x, y, z), size)] for a mesh that settles every place whose stress is over `limit` only because of the large error band, and how many elements that will make. Without such a place the
+    change between the meshes stands in the way: then smaller elements at the peak"""
+    e = np.unique(now["e"][~now["ok"] & ((now["v"] + shift) * (1 + np.where(now["blind"], max(band, STRESS_BAND_BLIND), band)) > limit)])
+    coarse, want = M.coarse()
+    e = e[coarse[e]]
+    size = np.cbrt(6 * 2 ** 0.5 * M.basis.dx[e].sum(axis=1))
+    h = want[e]
+    if not len(e):
+        e = np.unique(now["e"][(now["v"] + shift) * (1 + (low if shift <= SETTLED * now["peak"] else band)) > limit])
+        size = np.cbrt(6 * 2 ** 0.5 * M.basis.dx[e].sum(axis=1))
+        h = 0.65 * size
+    P = M.mesh.p[:, M.mesh.t[:4, e]]
+    at = np.concatenate([P.mean(axis=1)[:, None], P], axis=1)  # middle and corners
+    return [(at[:, q, k], h[k]) for k in range(len(e)) for q in range(5)], M.mesh.nelements + 1.5 * float((np.maximum(size / h, 1.0) ** 3 - 1).sum())
