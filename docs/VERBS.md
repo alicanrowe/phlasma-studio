@@ -57,10 +57,12 @@ Run: `PYTHONPATH=<repo> python -m phlasma --out DIR cad <verb> job.json`. Genera
 | `sheetmetal` | `verbs.py` | sheet metal part -> folded solid (STEP) + flat pattern (DXF with a BEND layer, SVG) + a dimensioned drawing of the folded part, |
 | `sketch` | `verbs.py` | solve a 2D constraint sketch (constraints.py): points, lines, circles + constraints in, solved geometry and a dof report out. |
 | `sketch_table` | `verbs.py` | design table: solve the same constrained sketch for every row of job["table"] (each row overrides named params) and report, per row, |
+| `solid_bolted` | `verbs.py` | phlasma cad solid_bolted: bolted joints with preload between solid parts (mortar contact, two meshes, smallest and largest preload). Simulation only, nothing built. |
 | `solid_buckling` | `verbs.py` | phlasma cad solid_buckling: linear buckling load factor of a STEP/STL part (quadratic tets, two meshes). Simulation only, nothing built. |
 | `solid_contact` | `verbs.py` | phlasma cad solid_contact: contact between solid parts (quadratic tets, two meshes). Simulation only, nothing built. |
-| `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets (Netgen mesh, scikit-fem solve): max von Mises, max displacement, reaction balance, factor of safety; simulation only. |
+| `solid_fea` | `solid_fea.py` | 3D linear-elastic FEA of a STEP/STL part with quadratic tets on two meshes: peak stress, factor of safety, sharp corners, buckling under compression, displacement, reaction balance; simulation only. |
 | `solid_modal` | `verbs.py` | phlasma cad solid_modal: natural frequencies of a STEP/STL part (quadratic tets, two meshes) against the frequencies that excite it. Simulation only, nothing built. |
+| `solid_plastic` | `verbs.py` | phlasma cad solid_plastic: collapse load, plastic strain and permanent set of a STEP/STL part (von Mises, quadratic tets, two meshes). Simulation only, nothing built. |
 | `spring` | `spring.py` | Requirements in, a verified helical compression spring out (music wire, squared and ground ends). |
 | `spur_gear` | `spur_gear.py` | Requirements in, a screened spur gear pair out (Lewis bending, Hertz contact where the surface strength is known). Simulation only, nothing built. |
 | `stage` | `stage.py` | `phlasma cad stage requirements.json`: a two-axis screw-driven stage from plain requirements, with each axis's motor and screw chosen against the vendor's speed-torque chart. |
