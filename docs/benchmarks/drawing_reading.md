@@ -96,7 +96,7 @@ and said it found most of their mistakes. Now: `cad overlay_sheet`, the `dimensi
 | 121, rib 15.08 for about 16.5 | **not as a width** | it points at the same rib edges, but the missing round hides the 0.7 mm a side |
 | 122, recess end | yes | 0.38 mm beside at (81.8, 93.9), in all three views that show it |
 | 124, missing 0.5 rounds | yes | front view: the three pocket and bar edges 0.3 mm beside. Not every missing round is named |
-| 126, oval bosses | yes | side view: 2.0 to 2.3 mm beside at the corners of each oval |
+| 126, oval bosses | yes | side view: 2.0 to 2.3 mm beside at the corners of each oval (the examiner measured about 1.3 mm at most; the difference is not explained) |
 | 131, window 0.06 to 0.14 off | **no** | at most 0.4 px. Only measuring the STEP shows it |
 
 So 4 of 6. It also named R21 against the 25 drawn on 126, and the chamfer on 149, which the examiner had noted separately.
