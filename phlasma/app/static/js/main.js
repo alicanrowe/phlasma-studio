@@ -27,7 +27,7 @@ const tellIn = h('input', { id: 'tell', type: 'text', autocomplete: 'off', enter
 const tell = h('form', { class: 'tell', onsubmit: (e) => { e.preventDefault(); told(); } }, tellSay, h('label', { class: 'sr', for: 'tell', text: 'Say a change in words' }), tellIn, tellGo); stage.el.lastChild.append(tell); tellIn.addEventListener('input', () => { tellSay.replaceChildren(); tellIn.removeAttribute('aria-invalid'); ready(); }); for (const k of ['focus', 'blur']) tellIn.addEventListener(k, () => leader());
 const ready = () => { tellGo.hidden = !tellIn.value.trim(); }; // there is one button that solves, and it stands beside the list of changes
 const panel = h('div', { class: 'panel' }), first = h('div'), last = h('div'), about = h('div', { class: 'about' });
-const roll = h('div', { class: 'roll', onscroll: () => { edges(); leader(); } }, first, h('p', { class: 'stale dim-text', hidden: true, text: 'From before your change' }), proof.el, last, about), stale = roll.children[1];
+const roll = h('div', { class: 'roll', onscroll: () => { edges(); leader(); } }, first, h('p', { class: 'stale dim-text', hidden: true, text: 'From before your change' }), stage.beside, proof.el, last, about), stale = roll.children[1];
 const side = h('aside', { class: 'proof', 'aria-label': 'The checks' }, panel, roll);
 const line = svg('svg', { class: 'leader', 'aria-hidden': 'true' }, svg('path', {}), svg('circle', { r: 4.5 }));
 const work = h('main', { class: 'work', id: 'main' }, h('div', { class: 'left' }, sentence.el, stage.el), side, line);

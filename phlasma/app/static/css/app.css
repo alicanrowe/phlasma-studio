@@ -10,7 +10,7 @@
   --display:"Space Grotesk",system-ui,sans-serif; --text:"DM Sans",system-ui,sans-serif; --fig:"IBM Plex Mono",ui-monospace,monospace;
   --edge:clamp(20px,2.8vw,64px);
   --big:clamp(28px,3.25vw,60px); --say:clamp(23px,2.05vw,54px); --num:var(--text);
-  font-size:clamp(14.5px,.74vw + 4.4px,23px);
+  font-size:clamp(14.5px,min(.74vw + 4.4px,1.9vh + 1px),23px);
 }
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;background:#000;color:var(--ink)}
@@ -124,15 +124,16 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 /* the picture is the whole window; the words lie over it */
 .stage.full .canvas-box{position:fixed;inset:0;z-index:0}.stage.full .stage-main>:not(.canvas-box){z-index:1}.work:has(.stage.full)>.left>.sentence,.stage.full .stage-foot,.work:has(.stage.full)>.proof,.work:has(.stage.full)>.leader{position:relative;z-index:1}.work:has(.stage.full)>.leader{position:absolute}
 .top{position:relative;z-index:2}
-.caption{position:absolute;left:var(--edge);top:2px;width:min(330px,42%);pointer-events:none;color:var(--mid);font-size:.95rem;max-height:calc(100% - 8px);overflow:auto;scrollbar-width:none}
-.caption>*{pointer-events:auto}.caption h2{font:500 1.24rem/1.3 var(--display);letter-spacing:-.01em;color:#fff;margin-bottom:5px;text-wrap:balance}.caption p{text-wrap:pretty}
+.caption{position:absolute;left:var(--edge);top:2px;width:min(max(330px,19rem),42%);pointer-events:none;color:var(--mid);font-size:.95rem;max-height:calc(100% - 8px);overflow:auto;scrollbar-width:none}
+.caption>*{pointer-events:auto}.caption h2{font:500 1.24rem/1.3 var(--display);letter-spacing:-.01em;color:#fff;margin-bottom:5px;text-wrap:balance}.caption p{text-wrap:pretty}.caption>.link{margin-top:8px}
 .switch{display:inline-flex;align-items:center;gap:10px;color:#e0e0e0;padding:8px 0}.switch::before{content:"";width:30px;height:16px;border-radius:8px;background:radial-gradient(circle at 8px 8px,#fff 5px,#0000 5.5px) #4a4a4a;transition:background-color .15s}
 .switch[aria-checked=true]::before{background:radial-gradient(circle at 22px 8px,#000 5px,#0000 5.5px) #fff}
-.stage-foot{flex:none;padding:0 28px 14px var(--edge);display:grid;grid-template-columns:auto minmax(0,27rem);justify-content:space-between;align-items:end;gap:0 30px}.ctl{grid-column:1/-1}
+.stage-foot{position:relative;flex:none;padding:0 28px 14px var(--edge);display:grid;grid-template-columns:auto minmax(0,27rem);justify-content:space-between;align-items:end;gap:0 30px}.ctl{grid-column:1/-1}
 .tell{position:relative;grid-column:2;display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}.tell input{flex:1;min-width:0;background:#101010;border:0;border-radius:4px;box-shadow:inset 0 0 0 1px #6a6a6a;padding:10px 14px;outline:0;transition:box-shadow .15s}.tell input:hover{box-shadow:inset 0 0 0 1px #b0b0b0}.tell input::placeholder{color:#b4b4b4;opacity:1}.tell input:focus{box-shadow:inset 0 0 0 1.5px #fff}.tell input[aria-invalid]{box-shadow:inset 0 0 0 1.5px var(--fail)}
 .tell .line{flex:none;padding:7px 15px;background:#000a}.line:disabled{color:#777;box-shadow:inset 0 0 0 1px #333;cursor:default}
 .tell-say{flex:0 0 100%;font-size:.95rem;color:#fff;text-wrap:pretty}.tell-say:empty{display:none}
 .ctl{display:flex;gap:12px 26px;align-items:center;flex-wrap:wrap;min-height:44px;padding-bottom:6px}.ctl:empty{display:none}
+.ctl-row{display:flex;flex-wrap:wrap;gap:6px 22px}
 .tabs{display:flex;gap:26px;min-height:37px}.tabs:empty{display:none}
 .tabs button{font-size:1.06rem;color:var(--mid);padding:5px 0 6px;border-bottom:2px solid transparent;transition:color .15s;white-space:nowrap}
 .tabs button:hover{color:#fff}.tabs button[aria-pressed=true]{color:#fff;border-color:#fff}
@@ -245,6 +246,7 @@ summary:hover{color:#fff}
 .working .sum{color:#e4e4e4;padding-left:12px;border-left:1px solid #444}.notes li{margin:0 0 7px;font-size:.9rem;color:#b5b5b5;text-wrap:pretty}
 .working p{font-size:.9rem;line-height:1.5;color:#b5b5b5;overflow-wrap:anywhere;margin:2px 0 8px}
 .working code{font:400 .84rem var(--fig)}
+.beside{margin:0 0 22px;padding-left:14px;border-left:2px solid #6a6a6a;color:var(--mid);font-size:.95rem}.beside h3{font-weight:600;color:#fff}.beside p{margin-top:6px;text-wrap:pretty}.beside .link{margin-top:10px}
 .about p{margin-top:4px}.about h3{color:#e4e4e4;font-weight:550;margin:12px 0 4px;font-size:.93rem}.about .made{color:#a9a9a9}
 .about{margin-top:20px;color:#b8b8b8;font-size:.93rem}
 .about q{color:#d0d0d0}
@@ -341,7 +343,21 @@ input[type=search]{width:100%;background:#000;border:1px solid #6e6e6e;border-ra
 .wall details{font-size:.93rem}.wall summary{display:inline-flex;align-items:center;gap:.7em;list-style:none;text-decoration:underline;text-decoration-color:#777;text-underline-offset:.25em}.wall summary::-webkit-details-marker{display:none}.wall details li button{display:grid;grid-template-columns:14px 1fr;gap:9px;align-items:center;padding:5px 0;width:100%;color:#cfcfcf}.wall details li button:hover{color:#fff}.wall details .mark:not(.mark-fail){color:var(--mid)}
 .darkroom{position:fixed;left:-9999px;top:0;width:480px;height:360px;visibility:hidden}
 
-@media (min-width:901px){[data-page=work] #app{height:100dvh;min-height:560px}}
+@media (min-width:901px){
+  [data-page=work] #app{height:100dvh;min-height:560px}
+  /* stress and drape: the controls stand in the left-hand column beside the part, so only the tabs and the box for a change are below it */
+  .stage:is([data-tab=stress],[data-tab=drape]) .ctl{position:absolute;grid-area:auto;left:var(--edge);bottom:calc(100% + 12px);width:min(19.5rem,34%);padding:0;min-height:0;flex-direction:column;align-items:flex-start;gap:10px}
+  .stage:is([data-tab=stress],[data-tab=drape]) :is(.legend,.slide){width:100%;flex:none}
+  .stage[data-tab=drape] .ctl{width:16rem}.stage[data-tab=drape] .slide{grid-template-columns:1fr;gap:0}
+  .stage[data-tab=stress] .ctl .picker{flex-direction:column;align-items:flex-start;gap:2px}
+  .ctl .stretch{flex-direction:column;align-items:flex-start;gap:8px;width:100%}
+}
+/* a wide window gets larger words and a wider column, not more empty black. Bounded by the height as well, so a low window keeps its picture */
+@media (min-width:1600px) and (min-height:860px){
+  :root{font-size:clamp(18px,min(.98vw + 2.2px,1.96vh),29px);--say:clamp(38px,min(2.5vw,4.5vh),70px)}
+  .work{grid-template-columns:minmax(0,1fr) clamp(560px,32.5vw,900px)}
+  .top{height:72px}
+}
 @media (min-width:901px) and (max-height:760px){:root{--say:clamp(21px,1.75vw,30px)}.top{height:50px}.check-head{padding:4px 0 7px}}
 @media (max-width:900px){
   .work{display:block}.stage-main{height:min(78vw,62dvh);min-height:340px}.leader{display:none}

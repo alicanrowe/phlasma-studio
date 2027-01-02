@@ -18,7 +18,7 @@ def _r(v):
     return None if v is None else float(f"{v:.5g}")
 
 
-PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Bowing", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
+PICK = {"hand-force": "Hand force", "spine": "Frame width", "motor-x": "X motor", "motor-y": "Y motor", "motor": "Motor", "buckling": "Buckling", "force": "Force", "wire-stress": "Wire stress", "tilt": "Tilt", "moment": "Bending", "teeth": "Tooth stress", "faces": "Tooth faces", "key-length": "Key length",
         "pressure": "Pressure", "cap": "Cap thickness"}          # a word or two for a picker; the title says the rest
 CHAR, LINE = 0.0105, 0.05          # a letter's width and a line's height as shares of the plot, for 13 px type in a plot about 700 by 360
 
@@ -94,7 +94,17 @@ def lay(c):
     return c
 
 
-def chart(id_, title, x, series, y, limit=None, point=None, note=""):
+def spare(point, limit, load=1):
+    """", 1.11\u00d7 what's needed": the marked point against the limit on the scale every check uses. `load`: the power the stress goes up with when the load does, inverted (2 for a contact stress)"""
+    from .words import times
+    if not point or not limit or limit[2] not in ("above", "below") or point[1] <= 0 or limit[1] <= 0:
+        return ""
+    return f", {times((point[1] / limit[1] if limit[2] == 'above' else limit[1] / point[1]) ** load)} what's needed"
+
+
+def chart(id_, title, x, series, y, limit=None, point=None, note="", load=1):
+    if point:
+        point = (*point[:2], point[2] + spare(point, limit, load))
     return lay({"id": id_, "kind": "chart", "title": title, "x": {"label": x[0], "unit": x[1], "values": [_r(v) for v in x[2]]}, "series": [{"label": k, "values": [_r(v) for v in vs]} for k, vs in series],
             "y": {"label": y[0], "unit": y[1]}, "limit": {"label": limit[0], "value": _r(limit[1]), "good": limit[2]} if limit else None, "point": {"x": _r(point[0]), "y": _r(point[1]), "label": point[2]} if point else None, "note": note})
 
