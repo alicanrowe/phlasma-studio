@@ -222,7 +222,7 @@ def _face(r, N, iid, rest, yes):
         if fit and any(str(a.get("key")) == f"interfaces.{iid}.fit" for a in N.spec.get("assumed") or [] if isinstance(a, dict)):
             fit = {"clearance": ", and a sliding fit, assumed", "H7": ", and a close fit, assumed"}.get(f.get("fit"), fit)
         fit += f": {zone[0]}, {_mm3(zone[1])} to {_mm3(zone[2])} mm on the drawing" if zone else " H7" if f.get("fit") == "H7" else ""
-        within = f", within {_mm(r['limit'])}"
+        within = ", to the drawing\u2019s general tolerance" if f.get("fit") == "plain" and r.get("ok") else f", within {_mm(r['limit'])}"          # nobody said what goes in it
         return {"name": f"{B} is the right size" if "hole" in B.lower() else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"),
                 "said": {"actual": _mm(got) if got is not None else "missing", "asked": f"asked {_mm(want)}{fit or within}"},
                 "say": say + (f" The drawing gives the shop the limits: class {zone[0]} of ISO 286." if zone else " The drawing carries no limits for a hole this large: agree the fit with the shop." if fit else "")}
