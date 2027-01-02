@@ -457,3 +457,50 @@ def test_slot_follows_a_strip_that_gets_narrower():
     assert r["checks"]["pocket_openings"]["pass"] and z["strip_covers_stitching_mm"] > 2
     low = np.array(z["window"])[:, 1].min()
     assert low == pytest.approx(356.3, abs=.15)                                                          # still parallel to the sewn lower edge
+
+
+def test_marks_place_bags_and_pair_applied_holes(opened):
+    r, d = opened
+    M, O = json.load(open(d / "marks.json")), {p["name"]: np.array(p["sheet_offset"]) for p in r["pieces"]}
+    on = lambda n: (np.array(by(r, n)["outline"]) + O[n]) * [M["placement"][n]["sx"], 1] + M["placement"][n]["move"]  # noqa: E731
+    B, F = Polygon(on("welt_bag_back")), Polygon(on("welt_bag_front"))
+    front = Polygon(np.array(by(r, "front")["outline"]) + O["front"])
+    assert front.contains(B) and B.buffer(.01).contains(F.intersection(B)) and F.difference(B).area < 1
+    assert B.distance(Polygon(on("front_hem_facing"))) >= 0 and Polygon(on("front_hem_facing")).difference(front).area < 1
+    w = next(t for t in M["applied"] if t["piece"] == "welt")["holes"]
+    t = next(s for s in r["stitches"] if s.get("applied") == "welt" and "pairs" in s)
+    assert sum(h["state"] == "sewn" for h in w) == t["holes_below"] and len(w) == t["holes"] and {h["state"] for h in w} == {"open", "sewn"}
+    F = np.array(by(r, "front")["holes"]) + O["front"]
+    assert all(np.linalg.norm(F - h["at_below"], axis=1).min() < .01 for h in w if h["below"])
+
+
+def strapped():
+    """the full tunic with a strap lying on the front, its right-hand end on the armhole"""
+    j = full()
+    y = 840 - 260                                            # the armhole runs from (300, 540) to (265, 640)
+    x = lambda h: 300 - 35 * (h - 540) / 100  # noqa: E731
+    P = [[200, y], [x(y), y], [x(y + 30), y + 30], [200, y + 30]]
+    st = piece("strap", [(f"e{i}", [tuple(p)]) for i, p in enumerate(P)], kind="trim")
+    st.update(start=start((190, 570, 310, 620), off=1.0), glue_to=["front"])
+    j["patterns"].append(st)
+    j["cut"]["stitch"]["caught"] = [["strap", "armhole"]]
+    return j
+
+
+def test_a_strap_end_is_caught_in_the_seam_it_lies_on(tmp_path):
+    r = c.cut_pieces(strapped(), str(tmp_path), log=lambda *a: None, thick=1.5)
+    assert {k: v["problems"] for k, v in r["checks"].items() if not v["pass"]} == {}
+    p, t = by(r, "strap"), next(s for s in r["stitches"] if s.get("applied") == "strap")
+    assert p["allowance"]["e1"] == ("armhole", 10.0) and all(p["allowance"][e][1] == 0 for e in ("e0", "e2", "e3"))
+    held = [q for q in t["pairs"] if q[4] == "caught in the seam"]
+    assert len(held) == t["caught"] >= 5 and t["holes_below"] == 0
+    for x, e, b, y, _ in held:                               # drawn in the front's own coordinates here, so the two holes coincide
+        assert (e, b) == ("e1", "front") and np.linalg.norm(np.subtract(x, y)) < .1
+        assert np.linalg.norm(by(r, "front")["holes"] - np.array(y), axis=1).min() < .001
+
+
+def test_a_strap_that_nothing_holds_fails():
+    j = strapped()
+    j["cut"]["stitch"] = {"open": [["tab", "top"], *[["strap", [f"e{i}"]] for i in range(4)]]}
+    k = c.cut_pieces(j, thick=1.5)["checks"]["sewn_on_pieces_are_held"]
+    assert not k["pass"] and k["problems"][0].startswith("strap: 0")
