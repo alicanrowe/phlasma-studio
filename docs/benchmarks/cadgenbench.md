@@ -118,6 +118,13 @@ answer, measured the STEP files with its own code on the bare kernel, and shared
 
 **What was built because of it**, tested on these same eight drawings, so no longer blind: [drawing_reading.md](drawing_reading.md#after-the-third-sample).
 
+## Fourth sample, one shot
+
+Plan, committed before any sheet of it was opened: sixteen drawings drawn with seed 20270107 from the 25 never used; nine stay unseen. Four builders, four drawings each, one delivery. Two examiners, eight each, fix their list of dimensions
+from the sheets alone before they see an answer. Same rule for "complete" and same tolerance as the third sample. Main number: complete parts of 16, against 2 of 16 for the two
+earlier samples of unseen sheets together (0 of 8 and 2 of 8). Fisher's exact test, two-sided: 9 or more is a gain beyond luck (p = 0.02), 8 is borderline (0.05), fewer proves nothing. Second number: the builder's first STEP, saved before any check against the sheet, judged the same way,
+which shows what the checks add.
+
 ## The first sample again (a repeat, not blind)
 
 | | N | First run | Same jobs, build123d 0.14, before this round's changes | With the changes |
