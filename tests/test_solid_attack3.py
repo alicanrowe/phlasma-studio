@@ -29,7 +29,6 @@ def static(tmp_path, shape, **kw):
     return SF.static_check({"geometry": "p.step", **STEEL, **kw}, str(tmp_path))
 
 
-@pytest.mark.xfail(strict=True, reason="finding 1: the yield row of a tapped part whose metal is all within 0.75 d of the bolt axis shows the stress of mesh node 0")
 def test_1_tapped_standoff_is_judged(tmp_path):
     """M12 in a steel standoff of 17.8 mm outside diameter, tapped over its whole 48 mm and held at its foot; 1700 N sideways 68 mm above the foot. Bending stress at the foot, with the bolt
     counted as solid metal of the standoff (too kind): 32 M / (pi D^3) = 209 MPa, against a yield of 150"""

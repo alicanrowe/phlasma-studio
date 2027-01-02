@@ -4,7 +4,7 @@
 Coulomb friction). Verb `phlasma cad solid_bolted`, verify stage `bolted_fe` (the stage `bolted` stays the hand formula in lifecycle.py).
 A bolt is an elastic bar tied to the metal under head and nut or to the thread wall ("beam", default), or a real solid with a pretension cut ("solid").
 Tighten to F, lock the length, apply the loads; once at the smallest and once at the largest preload, each on two meshes. Numbers come from
-`tests/test_solid_bolted.py` unless marked (not in the test); 1 Jan 2027, Python 3.13; the file has 53 tests (run times at the end).
+`tests/test_solid_bolted.py` unless marked (not in the test); 1 Jan 2027, Python 3.13; the file has 60 tests (run times at the end).
 
 ## Summary
 
@@ -132,6 +132,40 @@ Arm with two r 9.6 holes, 0.4 mm ligaments, 400 N; peak 159 MPa on a much finer 
 
 On the first two meshes the peak reads only 111 MPa: with yield 150 the stress row alone rejects by the 1.20 factor, and the mesh row (57 % change) rejects as well.
 
+### Metal inside the bolt zones (2 Jan 2027)
+
+A second reviewer found a false pass: an M12 standoff 17.8 mm outside, tapped over its whole length, lay entirely in the thread's excluded zone (0.75 d round the axis), and the yield row then showed the
+stress of mesh node 0, 20.8 MPa. Now flat cuts run through every bolt zone (square to the bolt every 0.25 d, along it every 15 degrees, and at 45 degrees). The force and moment through each piece of metal
+are summed from the element nodal forces, and give a section stress sqrt((N/A + M/W)^2 + 3 (Q/A + T r/J)^2). The outside of a thin tapped post is also searched for its peak. A section of which less than
+10 % lies outside the zones is named in the row. Square to a thread the metal out to d is taken away; in the other cuts only the hole as drawn.
+
+| standoff, 1700 N at 68 mm | 32 M D / (pi (D^4 - 12^4)) | section stress | error |
+|---|---|---|---|
+| 17.8 mm (reported before: 20.8 MPa) | 263 MPa | 269 MPa | +2 % |
+| 20 mm | 169 | 173 | +2 % |
+| 24 mm | 91 | 93 | +2 % |
+
+With yield 150 the 17.8 mm post now has factors of 0.46 (peak) and 0.55 (section); with yield 355 and 800 N it passes. A 17 x 20 bar pulled by 12 kN across its tapped hole, where only the section through
+the hole is swallowed: 173 MPa; net stress 88 MPa times about 2.1 for the hole (Peterson, from memory) is 185. Each strip beside a hole is taken as its own piece, so this includes the bending that the hole causes,
+and is stricter than a net-section stress. In the ordinary joints tried it stays below the peak outside the zones.
+
+`MIN_WALL` 0.7 d is where VDI 2230's factor C1 for thread stripping starts (1.4 <= s / d < 1.9, as printed in [2]). It says something about the thread only, not about what the wall carries.
+
+### Pressed edges
+
+Stress within 0.1 d of a sharp edge that presses into a clamped face has no finite elastic value. It was left out without a word; a row now says so, with the place, how far yielding reaches, and the mean
+pressure over those 0.1 d, which must stay under the yield strength of the softer part. Both parts must be ductile: a known metal as `material`, or `"ductile": true`. **Specs with such an edge that do not say
+so now fail.** The 0.1 d and the pressure limit are our own choice. On the rims of the three standoffs the pressure changes by at most 5 % over three meshes (137-188 MPa, worse, at the small hole of the plate on top).
+Edges are found by asking for the other part's metal just beyond the edge. solid_contact's `contact_edges` misses the rim of such a standoff on a coarse mesh and reports pressure at the
+edges of lapped plates that are in fact open.
+
+### Other holes of the same kind, found by reading every masked maximum and skipped row
+
+- Part stress was taken at the largest preload only. It now includes the smallest one in service, where an opening joint can bend its parts more.
+- A contact that no bolt crosses had no pressure row and no edge check. It now has both; its slip and opening are not judged, and the row says so.
+- A NaN could lose against a number in min() or max(); it now comes first and fails.
+- `edge_indentation`, `edge_radius_mm` and `may_stay_open` were accepted and not read: refused. `"ductile": false` is refused.
+
 ## 10. Long parts, and parts that start apart
 
 With friction, an arm of 100 to 300 mm or two lapped 250 mm plates used to stop at the iteration limit: the contact state was settled but a stabilising term shrank by only 7 % per
@@ -173,6 +207,7 @@ The displacement under load is reported but not held to the mesh limit, because 
 | scatter 1, embedding 0, friction 0.9, nut factor 0.06, loosened limits | accepted, and the row says whose claim it is |
 | mesh limit 5, refine factor 1, strings, NaN, true as a number, misspelt keys | refused |
 | solver stopped early | NOT CONVERGED, fails |
+| a tapped post or a bar no wider than the thread's zone | fails on the section stress (passed before) |
 | thin ligaments away from the bolt, coarse mesh | fails (section 9; passed before) |
 | load typed in kN | a row gives the largest load as a share of the smallest preload and says to check the unit under 1 %; it does not fail |
 | `pressure_error_band`, `max_penetration_mm` | refused: this check does not read them |
@@ -185,7 +220,10 @@ The displacement under load is reported but not held to the mesh limit, because 
 - Washers as parts (solid model), solid bolts in tapped holes, half bolts on a symmetry plane (refused by the bearing ring), countersunk heads, wrench access.
 - The nut's own strength: the row says so. Use a nut of the bolt's class and full height.
 - Bolt moments are good to 10-15 % on the finer mesh, 30 % on a coarse one. Joints near the closed-share limit can fail on the mesh row; use a finer `bolt_mesh_mm` and `maxh_mm`.
-- Dents under a pressing edge smaller than 0.1 d, and stress inside the bolt zones, are not resolved.
+- Dents under a pressing edge smaller than 0.1 d are judged by mean pressure only. They are not compared with the thickness of the part under them.
+- Peak stress inside the bolt zones: only section stress is judged there, so a notch, groove or cross hole in that metal is not seen (on the outside of a tapped post it is). Twist of a section that is not
+  round comes out too low (13 % for a square, more for a thin open one).
+- The head and nut of a solid bolt: only the grip section, the pressure and the thread's class are judged.
 - Bolt groups were compared for one row of three bolts under in-plane load only.
 - A three-plate stack with 4 kN at one edge fails that way at 8 and 12 mm meshes.
 - Hole size is checked on the mesh's own corners, so STL and CAD both work; roundness, position tolerance and thread quality are not.
@@ -195,7 +233,7 @@ The displacement under load is reported but not held to the mesh limit, because 
 ## Run times (two meshes, two preloads each)
 
 On a 4-core machine shared with other jobs (load 6-10): M12 pair 12-16 s, 49 s when it needs a third mesh; M12 pair with a 100 mm arm 13 s; lapped 250 mm plates 12-15 s; two-bolt shear lap 67 s (three meshes);
-aluminium arm with two M8 in a steel block 108 s. At load 12 the same runs took up to five times as long.
+aluminium arm with two M8 in a steel block 67-108 s. Some M12 pairs now need a third mesh (25-37 s at load 2). At load 12 the same runs took up to five times as long.
 
 ## Sources (read 1 Jan 2027)
 
