@@ -847,7 +847,10 @@ def replay(rd, want):
         w = want["min_web"]
         rest = pc.difference(pc.buffer(-w / 2).buffer(w / 2 * 1.0001, quad_segs=32))
         for g in _polys(rest):                                              # corner fillets of the opening are small; anything fat or long is material thinner than the limit
-            a, b, c, d = g.bounds
+            core = g.buffer(-0.005).buffer(0.005)                           # rounding leaves hairlines under 0.01 mm wide along a notch's sides; no real web is that thin
+            if core.is_empty:
+                continue
+            a, b, c, d = core.bounds
             if math.hypot(c - a, d - b) > 1.5 * w or (g.area >= math.pi * (0.2 * w) ** 2 and not g.buffer(-0.2 * w).is_empty):
                 thin.append(n)
                 break
