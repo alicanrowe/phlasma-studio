@@ -390,3 +390,10 @@ def test_every_check_can_say_what_goes_wrong():
     names = {row[1] for rows in checks.ROWS.values() for row in rows} - set(W.OLD.values())          # a run saved under an old name is renamed before it is read
     for n in {n.format('X', 'tipping') for n in names} | set(W.FRAME):
         assert wrong.wrong(n) != n.replace("'", "\u2019") and "{" not in wrong.wrong(n), n
+
+
+def test_a_stress_that_has_not_settled_is_said_plainly():
+    from phlasma.app.make_view import _plainly
+    for raw in ("mesh convergence (stress): reached 0.2648, needs <= 0.1. Round it.", "mesh convergence (stress): reached 0.2648 , needs <= 0.1 (angle_plain). Round it."):
+        said = _plainly(raw)
+        assert "still changes by 26%, and 10% is the most" in said and "mesh convergence" not in said and "<=" not in said

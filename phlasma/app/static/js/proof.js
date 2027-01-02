@@ -91,7 +91,7 @@ const meant = (n) => (/^Holds/.test(n) ? `how well it ${low(n)}` : /^Doesn[’']
 
 /** one plain line about how close it is; a size the person holds is named first when it is the cause */
 export function summary(view) {
-  const m = tightest(view), c = view.failure?.cause; if (!m) return '';
+  const m = tightest(view), c = view.failure?.cause; if (view.status === 'failed' && m?.c.status !== 'fail' && view.failure?.reason) return regroup(view.failure.reason); if (!m) return ''; // no check of its own failed: the search says why it stopped
   const fit = view.status === 'verified' ? fitOf(view) : []; if (fit.length) { const say = (q) => (/^Length/.test(q.name) ? `${q.actual_text} long` : `${q.actual_text} of room ${low(/^Room (round the \w+)/.exec(q.name)?.[1] || '')}`); return `It fits, with ${fit.map((q, n) => (n && /^Length/.test(q.name) ? `and hangs ${say(q)}` : say(q))).join(', ').replace(', and', ' and')}.`; }
   const own = !m.c.yes_no && !match(m.c) && m.r != null, name = meant(regroup(m.c.name));
   if (m.c.status !== 'fail') return !own || (m.r >= 2 && view.closest?.text) ? regroup(view.closest?.text || '') : m.r > 10 ? 'Everything has at least ten times what’s needed.' : m.r < 1.03 ? `It passes, with almost nothing to spare: ${name}, ${figure(m.c)} what’s needed.` : `Closest to its limit: ${name}, ${figure(m.c)} what’s needed.`;

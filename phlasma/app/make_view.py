@@ -812,6 +812,7 @@ def refused(raw):
 
 
 def _plainly(s):
+    s = re.sub(r"mesh convergence \((\w+)[^)]*\): reached (\d+(?:\.\d+)?) ?, needs <= (\d+(?:\.\d+)?)(?: \(\w+\))?", lambda m: f"Worked out more finely, its {'bending' if m[1].startswith(('defl', 'bend')) else 'highest stress'} still changes by {float(m[2]):.0%}, and {float(m[3]):.0%} is the most that counts as settled", s)
     s = make_spec.plain(s)
     s = re.sub(r"\bsize_mm\.([xyz])\b", lambda m: {"x": "the size along x", "y": "the size along y", "z": "the height"}[m[1]], s)
     s = re.sub(r"\bmin_safety_factor\b", "the safety margin", s)

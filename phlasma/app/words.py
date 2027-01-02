@@ -824,6 +824,9 @@ def dress(v, root):
         v["files"] = files(v)
         v["files_say"] = "Get the files" if any(q["group"] in ("cut", "send", "print") for q in v["files"]) and v["status"] != "failed" else "Get the report"
     f = v.get("failure")
+    if f and verb == "make" and "mesh convergence" in str(f.get("reason")):          # a run saved before this was said plainly
+        from .make_view import _plainly
+        f["reason"] = _plainly(f["reason"])
     if f and v["status"] == "failed":
         f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
