@@ -276,28 +276,32 @@ void main(){ vec3 P = position;
 export const EDGE_PX = { value: 0.001 };
 export const EDGE_ROT = { value: 0 };
 
-/** stress painted on the part, flat and even: no reflections, no highlights, no tool marks, so a change of colour can only be a change of stress. A face is a little lighter or darker
- *  by the way it turns, the same all over it, which keeps the shape readable. It skips the camera's tone curve, so the colours are exactly those of the scale beside it.
- *  uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn */
-export function stressSurface(top, yieldMpa) {
-  const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: yieldMpa || 1e9 }, uTop: { value: top } };
-  const mat = new ShaderMaterial({ uniforms: u, toneMapped: false,
-    vertexShader: `attribute vec3 _bary, _disp, _c0, _c1, _c2; attribute float _c3; uniform float uLoad, uBend; varying vec3 vB, vN; flat varying vec3 c0, c1, c2; flat varying float c3;
-      void main(){ vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vN = normalMatrix * normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position + _disp * uLoad * uBend, 1.0); }`,
-    fragmentShader: `varying vec3 vB, vN; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;
-${RAMP_GLSL}
-      void main(){
+/** stress painted on the part. The metal keeps its light and its shadow under the colour, so its shape reads; the surface is dull and has no tint of its own, so any colour means stress.
+ *  uLoad runs 0 to 1, uBend is how many times larger than life the bending is drawn, uYield is where the colours turn red: the most this part is allowed */
+export function stressSurface(top, limit) {
+  const u = { uLoad: { value: 1 }, uBend: { value: 0 }, uSpan: { value: top }, uYield: { value: limit || 1e9 }, uTop: { value: top } };
+  const mat = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.62, specularIntensity: 0.55 }); mat.toneMapped = false; mat.customProgramCacheKey = () => 'phlasma-stress';
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u); sh.vertexShader = bendIt(sh.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec3 _bary, _c0, _c1, _c2; attribute float _c3; varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3;`), 'vB = _bary; c0 = _c0 * uLoad; c1 = _c1 * uLoad; c2 = _c2 * uLoad; c3 = _c3 * uLoad; vFlat = normalMatrix * normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vB, vFlat; flat varying vec3 c0, c1, c2; flat varying float c3; uniform float uSpan, uYield, uTop, uLoad;${RAMP_GLSL}`)
+      .replace('#include <color_fragment>', `
         vec3 b = vB, B = b * b; float vS = dot(B * b, c0) + 3.0 * (B.x * (b.y * c1.x + b.z * c2.z) + B.y * (b.z * c1.y + b.x * c2.x) + B.z * (b.x * c1.z + b.y * c2.y)) + 6.0 * b.x * b.y * b.z * c3; // a smooth patch through the solved values, worked out at every pixel
         vS = min(vS, uTop * uLoad); // nowhere hotter than the figure the page quotes
-        float w = max(fwidth(vS), 1e-5); vec3 col = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), smoothstep(-w, w, vS - uYield));
-        vec3 n = normalize(vN); float k = 0.5 + 0.5 * dot(n, normalize(vec3(-0.45, 0.75, 0.48))); // wide light from above on the left, seen from the camera
-        gl_FragColor = vec4(col * mix(0.34, 1.0, k * k), 1.0);
-        #include <colorspace_fragment>
-      }` });
+        float w = max(fwidth(vS), 1e-5), hot = smoothstep(-w, w, vS - uYield); vec3 paint = mix(ramp(vS / uSpan), lin(${glsl(PAST)}), hot); diffuseColor.rgb = vec3(0.78);`)
+      // the light is worked out on plain dull metal and then tinted, so a colour keeps its strength in the light and the shape still shows in the shade
+      .replace('#include <opaque_fragment>', `float lum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722)); vec3 fn = normalize(vFlat); float wide = 0.5 + 0.5 * dot(fn, normalize(vec3(-0.45, 0.75, 0.48)));
+        float shade = clamp(0.10 + 0.30 * wide * wide + 1.25 * lum / (0.62 + lum), 0.0, 1.15); outgoingLight = paint * shade;
+        #include <opaque_fragment>`);
+  };
   mat.userData.u = u; return mat;
 }
-/** Plain grey metal where little happens, then gold, then orange on the way to the limit. Past it, one red. The grey has no tint of its own, so any colour means stress. */
-const RAMP = ['#9c9c9c', '#a6a39d', '#d3b473', '#f5b541', '#f4922d', '#eb691f', '#df4617'], PAST = '#ff1f14';
+const bendIt = (v, more = '') => v.replace('#include <common>', '#include <common>\nattribute vec3 _disp; uniform float uLoad, uBend;').replace('#include <begin_vertex>', `#include <begin_vertex>\ntransformed += _disp * uLoad * uBend; ${more}`);
+/** the shadow of a stressed part, bent as it is drawn */
+export function bentDepth(u) { const m = new MeshDepthMaterial(); m.customProgramCacheKey = () => 'phlasma-bent-depth'; m.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, { uLoad: u.uLoad, uBend: u.uBend }); sh.vertexShader = bendIt(sh.vertexShader); }; return m; }
+/** Plain grey metal where little happens, then gold, then orange on the way to the most that is allowed. Past it, one red. */
+const RAMP = ['#9c9c9c', '#aca48f', '#d2b36a', '#f2bb45', '#f7a636', '#f58d2b', '#ef7322'], PAST = '#e5140c';
 /** how much of the scale is used when it is spread over a part that stays within its limit: none of the warning colours */
 export const CALM = 0.55;
 function glsl(h) { return `vec3(${[1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(4)).join(',')})`; }

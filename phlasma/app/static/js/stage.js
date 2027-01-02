@@ -19,10 +19,13 @@ const ABOUT = { 'frame-stress': /^Inside corners/, 'cap-stress': /^End caps hold
 const WHERE = {
   'frame-stress': ['The inside corner', 'Squeezing tries to bend the frame open, and that crowds into the corner.'], 'cap-stress': ['The middle of the cap', 'The pressure bends the cap outwards, most of all at its middle.'],
   'tube-stress': ['The wall beside the flange', 'The bolts pull the flange out as the pressure pushes on the caps, and that bends the wall.'], 'shaft-stress': ['The shaft', 'The load bends it while it turns.'],
-  'base-stress': ['The base plate', 'This is about staying flat. Its stress is next to nothing.'], stress: ['The hardest-worked spot', 'This is where the load works the part hardest.'],
+  'base-stress': ['The base plate', 'It rests on two edges and sags between them under everything it carries.'], stress: ['The hardest-worked spot', 'This is where the load works the part hardest.'],
 };
 /** how much of a limit is used, without rounding a pass up to the limit or a failure down to it */
 const share = (r) => { const p = 100 / r; return p >= 200 ? `${num(p / 100)} times` : `${r >= 1 ? Math.min(Math.round(p), r > 1 ? 99 : 100) : Math.max(101, Math.round(p))}% of`; };
+/** a picture about how far something sags rather than how hard it is worked: the colours are the sag itself, in mm */
+const sags = (s) => s.disp_limit_mm != null;
+const bending = (s) => (sags(s) ? { ...s, sag: true, max_mpa: s.max_disp_mm, peak_mpa: null, yield_mpa: null, governs: null } : s);
 const toCut = (p) => p.pieces.reduce((n, q) => n + (q.count || 1), 0);
 export class Stage {
   /** onPick(dim, label): a size on the part was clicked. onFrame: the picture moved */
@@ -78,7 +81,7 @@ export class Stage {
     if (!view.parts?.length && !view.sims?.length) { this.clear(); this.view = view; return; }
     const sims = view.sims || [], list = [], of = (k) => sims.filter((s) => s.kind === k), cloth = view.module === 'garment';
     if (view.parts?.length) list.push({ id: 'part', label: cloth ? 'Garment' : 'Part' });
-    for (const k of ['stress', 'motion', 'drape', 'chart']) { const l = of(k); if (l.length) list.push({ id: k, label: NAMES[k], sims: l }); else if (k === 'motion' && view.joints?.length) list.push({ id: k, label: NAMES[k] }); }
+    for (const k of ['stress', 'motion', 'drape', 'chart']) { const l = of(k); if (l.length) list.push({ id: k, label: k === 'stress' && l.every(sags) ? 'Bending' : NAMES[k], sims: l }); else if (k === 'motion' && view.joints?.length) list.push({ id: k, label: NAMES[k] }); }
     if (view.pattern?.pieces?.length) list.push({ id: 'pattern', label: 'Pattern' });
     this.list = list;
     const first = view.parts?.length ? 'part' : of('drape').length ? 'drape' : list[0]?.id;
@@ -114,7 +117,7 @@ export class Stage {
       this.message(h('p', { class: 'msg-main', text: on ? 'Working out where the stress goes' : 'This simulation didn’t finish' }), h('p', { class: 'msg-why', text: on ? 'The checks are already done. This is a second, slower look at the same part, and it appears here when it’s ready.' : sim.note || 'The checks don’t depend on it.' }), on ? h('div', { class: 'run-bar', 'aria-hidden': 'true' }) : null); this.onFrame?.(); return;
     }
     this.canvas.style.visibility = '';
-    if (id === 'stress') return this.stress(sim, t);
+    if (id === 'stress') return this.stress(bending(sim), t);
     if (id === 'drape') return this.drape(sim);
     const solid = was === 'part' || was === 'motion';
     if (!solid || !keep || this.shown !== view.id) {
@@ -144,13 +147,18 @@ export class Stage {
   /** the load a bracket is made for, and the place on its face where it lands */
   push(view) { const d = view.verb === 'make' && view.dims?.find((x) => /_reach$/.test(x.id)), l = d && view.sims?.flatMap((s) => s.loads || []).find((q) => q.vec?.some(Boolean)), vec = l?.vec || (d && [0, 0, -1]); return d ? { vec, at: this.v.touch(d.b, vec) } : null; }
   /** how far out the load is: from the wall to its arrow, level with the arrow's middle */
-  reach(view, dims) { const l = this.push(view); return !l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec) ? dims : dims.map((d) => (/_reach$/.test(d.id) ? { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, -Math.sign(l.vec[2]) * this.v.size * 0.1], keep: true } : d)); }
+  reach(view, dims) {
+    const l = this.push(view); if (!l || Math.abs(l.vec[2]) < 0.9 * Math.hypot(...l.vec)) return dims; const s = -Math.sign(l.vec[2]), S = this.v.size;
+    return dims.map((d) => { if (/_reach$/.test(d.id)) return { ...d, label: d.label.replace(/^From/, 'Load, from'), a: [d.a[0], l.at[1], l.at[2]], b: l.at, off: [0, 0, s * S * 0.1], keep: true };
+      // the whole depth runs beside it, level with it and clear over the arrow, so the two never cross
+      return Math.abs(d.b[0] - d.a[0]) > 1 && Math.abs(d.b[1] - d.a[1]) < 1e-6 && Math.abs(d.b[2] - d.a[2]) < 1e-6 && s * d.off[2] > 0 && d.b[0] >= l.at[0] && /^size_/.test(d.id) ? { ...d, a: [d.a[0], l.at[1], l.at[2]], b: [d.b[0], l.at[1], l.at[2]], off: [0, 0, s * S * 0.215], keep: true } : d; });
+  }
   /** a view whose controls stand in the left-hand column beside the part (app.css), so only the tabs are below it */
   column() { return innerWidth > 900 && ['stress', 'drape'].includes(this.tab) && this.ctl.childNodes.length > 0; }
 
   // ---- sizes on the part
   /** the switches at the top right, which sizes stay clear of */
-  keep() { const o = this.canvas.getBoundingClientRect(); return [this.back, this.old, this.cut, ...this.say.children, ...(this.column() ? [this.ctl] : [])].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect()).map((r) => [r.left - o.left - 8, r.top - o.top - 4, r.right - o.left + 8, r.bottom - o.top + 4]); }
+  keep() { const o = this.canvas.getBoundingClientRect(); const arrow = this.mode === 'part' && this.v.pushed(); return [...[this.back, this.old, this.cut, ...this.say.children, ...(this.column() ? [this.ctl] : [])].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect()).map((r) => [r.left - o.left - 8, r.top - o.top - 4, r.right - o.left + 8, r.bottom - o.top + 4]), ...(arrow ? [arrow] : [])]; }
   /** held sizes marked; sizes only the solver can settle are left off a part that isn't solved */
   local(view, dims, settled = true) {
     const held = (d) => !!d.pin && !!(this.pins[d.pin] || (this.held.has(d.pin) && this.pins[d.pin] !== null));
@@ -166,15 +174,22 @@ export class Stage {
   }
   hold(keys, pins) { const sig = JSON.stringify([[...keys], pins]); this.held = keys; this.pins = pins; if (sig === this.holdSig) return; this.holdSig = sig; if (this.gl && this.tab === 'part' && this.view?.dims && !this.sketching && this.shown === this.view.id && !this.cmp) { this.setDims(this.view, this.prev); this.v.draw(); } }
 
+  /** a small window opened over the picture (its box on the page; null when it has gone): the part moves and shrinks as much as it must to stay clear of it, and comes back into its room if any of it was cut off */
+  makeRoom(q) {
+    const P = this.partBox(); if (!this.gl || this.mode !== 'part' || !P || this.v.orbit.zoom_ < 0.99) return; const c = this.canvas.getBoundingClientRect(), A = this.v.area, was = this.room; this.room = null;
+    if (q && Math.min(q[2], P[2]) - Math.max(q[0], P[0]) > 2 && Math.min(q[3], P[3]) - Math.max(q[1], P[1]) > 2) { const l = q[2] - c.left - A.x0, r = A.x1 - (q[0] - c.left), W = A.x1 - A.x0; if (Math.min(l, r) < W * 0.5) this.room = l < r ? { l: l + 14 } : { r: r + 14 }; } else if (q && was) this.room = was;
+    const out = P[0] - c.left < A.x0 - 2 || P[1] - c.top < A.y0 - 2 || P[2] - c.left > A.x1 + 2 || P[3] - c.top > A.y1 + 2; if (out || JSON.stringify(was || null) !== JSON.stringify(this.room)) this.frame(true, this.v.orbit.moved);
+  }
   /** the whole part in its room, labels and all. keep: from the side it's looked at now, as close as it is now */
   frame(glide, keep = false) {
     if (this.mode === 'pattern') { this.v.pad = { l: 40, r: 40, t: 40, b: 34 }; this.v.fit((this.pieces || []).map((o) => o.at), { az: -Math.PI / 2, elev: 1.5 }, glide); return; }
     if (!this.v.w) { this.v.framed = true; this.v.resize(); return; }
     const w = this.main.clientWidth, H = this.main.clientHeight, wide = w > 860, say = this.el.classList.contains('has-say') && this.say.offsetHeight;
-    this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 120 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
+    this.v.pad = this.mode === 'stress' || this.mode === 'motion' ? { l: say && wide ? Math.min(w * 0.42, this.say.offsetLeft + this.say.offsetWidth + 22) : 60, r: this.mode === 'stress' ? 84 : 60, t: say && !wide ? say + 20 : 26, b: this.mode === 'stress' ? 40 : 30 } : { l: 56, r: 56, t: say ? say + 18 : 18, b: 26 };
     if (w < 700) Object.assign(this.v.pad, { l: 24, r: 24 }); if (H < 420) this.v.pad.b = 20;
-    if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(240, w * 0.22);
-    let pts = this.mode === 'part' ? this.dims.points() : []; let view = this.mode === 'drape' || (this.mode === 'stress' && this.v.sim?.cut) ? viewFor(this.mode === 'drape' ? 'drape' : 'cut', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
+    if (this.mode === 'part' && this.room) for (const k of ['l', 'r']) this.v.pad[k] = Math.max(this.v.pad[k], this.room[k] || 0);
+    if (this.mode === 'stress' && this.labels?.some((l) => l.load?.kind === 'fixed')) this.v.pad.r = Math.min(132, w * 0.13);
+    let pts = this.mode === 'part' ? this.dims.points() : []; let view = this.mode === 'stress' && this.facing_ ? this.facing_ : this.mode === 'drape' ? viewFor('drape', this.v.ext) : this.v.sideOf(this.view || this.cmp); const o = this.v.orbit, go = this.v.trying(), home = view; if (keep && o.home) view = { ...view, az: o.az, elev: o.elev };
     const how = { travel: this.mode === 'motion' }; this.v.fit(pts, view, false, how); if (pts.length && !keep) { this.dims.settle(this.v); pts = this.dims.points(); this.v.fit(pts, view, false, how); }
     if (say && wide && !pts.length && this.v.pad.l > 100) { const beside = this.v.pad, d = o.dist; this.v.pad = { ...beside, l: this.mode === 'stress' ? 96 : 60, t: say + 24 }; this.v.fit(pts, view, false, how); const P = this.partBox(), C = this.column() && this.ctl.getBoundingClientRect(), on = C && P && P[0] < C.right + 16 && P[2] > C.left && P[3] > C.top - 30; if (o.dist > d || on) { this.v.pad = beside; this.v.fit(pts, view, false, how); } } // under the words or beside them, whichever shows the part larger
     for (let k = 0; k < 3 && pts.length; k++) { // labels stay on the stage: step back until each has its first place
@@ -209,10 +224,10 @@ export class Stage {
   }
 
   /** a play and pause button that drives f(seconds) */
-  player(f, label = ['Play', 'Pause']) {
+  player(f, label = ['Play', 'Pause'], step = 0.05) {
     let t = 0, last = 0;
     const b = h('button', { type: 'button', class: 'play', text: label[0] });
-    const tick = (now) => { if (!this.playing) return; t += Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; if (f(t) === false) { t = 0; this.pause(); return; } this.playing = requestAnimationFrame(tick); };
+    const tick = (now) => { if (!this.playing) return; t += Math.max(0, Math.min(step, (now - last) / 1000)); last = now; if (f(t) === false) { t = 0; this.pause(); return; } this.playing = requestAnimationFrame(tick); };
     b.onclick = () => { if (this.playing) return this.pause(); b.textContent = label[1]; last = performance.now(); this.playing = requestAnimationFrame(tick); this.stopPlay = () => { b.textContent = t ? 'Play' : label[0]; }; };
     return b;
   }
@@ -224,37 +239,39 @@ export class Stage {
     if (ok === false || this.view !== view || this.item !== sim.id || this.tab !== 'stress') return;
     if (!ok) { this.canvas.style.visibility = 'hidden'; this.message(h('p', { class: 'msg-main', text: 'The stress map couldn’t be opened.' })); return; }
     this.shown = null; this.dims.set([]); this.dims.hide(true);
-    this.labels = this.v.loads.filter((l) => l.text || l.kind === 'peak').filter((l, i) => i < 8 || l.kind === 'peak').map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text)); this.tags.append(el); return { load: l, el }; });
+    this.labels = this.v.loads.filter((l) => l.text || l.kind === 'peak').filter((l, i) => i < 8 || l.kind === 'peak').map((l) => { const el = h('div', { class: `tag ${l.kind}` }, regroup(l.text && l.text[0].toUpperCase() + l.text.slice(1))); this.tags.append(el); return { load: l, el }; });
     const peak = this.labels.find((l) => l.load.kind === 'peak'); this.read = h('output', { class: 'probe', hidden: true }); this.tags.append(this.read);
 
-    const Y = sim.yield_mpa, c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = this.v.clipped || sim.peak_mpa > sim.max_mpa * 1.02, cases = sim.cases?.length > 1 ? sim.cases : null;
-    const bar = h('div', { class: 'ramp' }), key = h('div', { class: 'ramp-key' }), ends = h('div', { class: 'ramp-ends' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => { this.pause(); scale(this.v.scale === 'part' ? 'yield' : 'part'); set(1); } });
-    let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'yield'; // the load on show: every number is a straight multiple of the one that was solved
+    const Y = sim.yield_mpa, U = sim.sag ? 'mm' : 'MPa', c = sim.compare, off = c?.simulated != null && c.formula ? c.simulated / c.formula - 1 : null, sharp = this.v.clipped || sim.peak_mpa > sim.max_mpa * 1.02, cases = sim.cases?.length > 1 ? sim.cases : null;
+    const bar = h('div', { class: 'ramp' }), key = h('div', { class: 'ramp-key' }), ends = h('div', { class: 'ramp-ends' }), spot = h('p', { class: 'ramp-say' }), sw = h('button', { type: 'button', class: 'play', 'aria-pressed': 'false', onclick: () => { this.pause(); scale(this.v.scale === 'part' ? 'allowed' : 'part'); set(1); } });
+    let at = this.caseFor(cases), k = at?.scale ?? 1, kind = 'allowed'; // the load on show: every number is a straight multiple of the one that was solved
     // one scale everywhere: how many times what's needed. The figure is the check's own, and one line says how the picture and the check come to it
     const about = () => { const l = (view.checks || []).filter((q) => ABOUT[sim.id.replace(/\d+$/, '')]?.test(q.name) && (!at || !q.load?.id || q.load.id === at.id)); return l.sort((x, y) => (view.verb === 'make' && Y ? Math.abs(Y / x.value - sim.max_mpa) - Math.abs(Y / y.value - sim.max_mpa) : ratio(x) - ratio(y)))[0]; };
+    /** the figure at the worst spot and the most that's allowed there, as the check counts them: the title, the scale and the colours all use these two */
+    const limit = () => { const q = about(), r = q ? ratio(q) : null, top = sim.max_mpa * k, g = sim.governs?.from === 'check' ? sim.governs.mpa * k : null; if (q?.unit === 'mm') return { q, r, own: q.value, most: q.limit }; const own = g || (q?.unit === 'x' && Y && q.value ? Y / q.value : null) || top; const may = r > 0 && isFinite(r) ? own * r : null, exact = may && q.unit === 'x' && Y ? Y / q.limit : null; return { q, r, own, most: exact && Math.abs(exact / may - 1) < 0.02 ? exact : may || sim.design_mpa || Y || null }; /* the check's margin is kept to three figures: where the limit is simply the strength over the factor, it is said as that */ };
     const words = () => {
-      const g = sim.governs?.from === 'check' ? sim.governs : null, top = sim.max_mpa * k, move = sim.max_disp_mm * k, sh = sim.disp || sim.shift, bend = this.v.bend > 1 && move ? `, drawn ${num(this.v.bend)} times larger` : '', q = about(), r = q ? ratio(q) : null;
-      const moves = sh?.value != null ? `${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? `It bends ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(Number(move.toPrecision(2)), 'mm')}${bend}.` : '';
-      const most = `${withUnit(top, 'MPa')} at the most${sharp && Y && top > 0.6 * Y ? ', away from sharp corners' : ''}`, own = q?.unit === 'mm' ? null : g ? g.mpa * k : q?.unit === 'x' && Y && q.value ? Y / q.value : null; // the stress the check itself worked with
-      const tie = own && r ? `${Math.abs(own / top - 1) < 0.01 ? `, and ${withUnit(own * r, 'MPa')} is allowed.` : `. The check uses ${own > top ? 'the harsher ' : ''}${withUnit(own, 'MPa')}, and ${withUnit(own * r, 'MPa')} is allowed.`}` : q?.unit === 'mm' ? `. The check is about bending: ${withUnit(q.value, 'mm')}, and ${withUnit(q.limit, 'mm')} is allowed.` : '.';
-      const [where, why] = WHERE[sim.id.replace(/\d+$/, '')] || WHERE.stress, title = q && r > 0 && isFinite(r) ? `${where} ${q.unit === 'mm' ? 'bends' : 'reaches'} ${share(r)} what’s allowed` : Y && top ? `${where} reaches ${share(Y / top)} what would ${sim.breaks ? 'break it' : 'bend it for good'}` : `${withUnit(top, 'MPa')} at the most`;
-      this.caption(title, `${why}${q ? '' : ' No check covers that place.'}${bend ? ` The bending is drawn ${num(this.v.bend)}\u00a0times larger.` : ''}`,
+      const g = sim.governs?.from === 'check' ? sim.governs : null, top = sim.max_mpa * k, move = sim.max_disp_mm * k, sh = sim.disp || sim.shift, bend = this.v.bend > 1 && move ? `, drawn ${num(this.v.bend)} times larger` : '', { q, r, own, most: may } = limit(), apart = Math.abs(own / top - 1) > 0.04;
+      const moves = sim.sag ? '' : sh?.value != null ? `${regroup(sh.label)} ${withUnit(sh.value * k, sh.unit || 'mm')}${bend}.` : move ? `It bends ${move < 0.01 ? `less than ${withUnit(0.01, 'mm')}` : withUnit(Number(move.toPrecision(2)), 'mm')}${bend}.` : '';
+      const most = `${withUnit(top, U)} at the most${sharp && Y && top > 0.6 * Y ? ', away from sharp corners' : ''}`, tie = !q ? '.' : apart ? `. The check uses ${own > top ? 'the harsher ' : ''}${withUnit(own, U)}, and ${withUnit(may, U)} is allowed.` : `, and ${withUnit(may, U)} is allowed.`;
+      const [where, why] = WHERE[sim.id.replace(/\d+$/, '')] || WHERE.stress, title = q && r > 0 && isFinite(r) ? `${where} ${sim.sag ? 'sags' : 'reaches'} ${share(r)} what’s allowed` : may && top ? `${where} reaches ${share(may / top)} what ${sim.design_mpa ? 'is allowed' : sim.breaks ? 'would break it' : 'would bend it for good'}` : `${withUnit(top, U)} at the most`;
+      this.caption(title, `${why}${q ? '' : ' No check covers that place.'}${apart && q ? ` The picture shows ${withUnit(top, U)} there. The check counts ${withUnit(own, U)}, and the title goes by that.` : ''}${bend ? ` The bending is drawn ${num(this.v.bend)}\u00a0times larger.` : ''}`,
         h('button', { type: 'button', class: 'link', 'aria-expanded': String(!this.beside.hidden), onclick: (e) => { const on = this.beside.hidden; this.beside.hidden = !on; e.currentTarget.setAttribute('aria-expanded', String(on)); if (on) this.beside.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); this.onFrame?.(); }, text: 'See the figures' }));
-      this.beside.replaceChildren(...[h('h3', { text: 'The figures' }), h('p', { text: `${at ? `${regroup(at.label)}: ` : ''}${most}${tie}${Y && (!q || top > Y) ? ` It ${sim.breaks ? 'breaks' : 'stays bent'} from ${withUnit(Y, 'MPa')}${top > Y ? ', so this would' : ''}.` : ''} ${moves}` }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null,
+      this.beside.replaceChildren(...[h('h3', { text: 'The figures' }), h('p', { text: `${at ? `${regroup(at.label)}: ` : ''}${most}${tie}${Y && Y > (may || 0) * 1.01 ? ` ${STAYS[sim.breaks ? 1 : 0]} ${withUnit(Y, 'MPa')}${top > Y ? ', so this would' : ''}.` : ''} ${moves}` }), off != null ? h('p', { text: `${c.label || 'Stress'}: ${withUnit(c.simulated, c.unit)} simulated, ${withUnit(c.formula, c.unit)} by the formula. ${Math.abs(off) < 0.01 ? 'They agree to within 1%.' : `The simulation is ${Math.round(Math.abs(off) * 100)}% ${off > 0 ? 'higher' : 'lower'}.`}` }) : null,
         g ? h('p', { text: `The check counts a higher figure at the same place: ${withUnit(g.mpa * k, 'MPa')}. ${g.reason.replace(/^This is the check['’]s number, a little harsher than the picture: it/, 'It is the harsher of the two because it')}` }) : null, sim.note ? h('p', { text: regroup(sim.note) }) : null, h('button', { type: 'button', class: 'link', onclick: () => { this.say.querySelector('.link')?.click(); this.say.querySelector('.link')?.focus(); }, text: 'Close' })].filter(Boolean));
     };
-    // the same colours on every part, with the place where it bends for good marked; or spread over what this part sees
+    // the same colours on every part, red from the most it's allowed; or spread over what this part sees. The ring on the scale is the ring on the part
     const scale = (x) => {
-      kind = x; this.v.stressScale(x); const y = this.v.yieldAt, top = this.v.scaleTop * (x === 'part' ? k : 1), mark = (p, text, cls = '') => h('span', { class: cls, style: { left: `${p * 100}%` }, text }); bar.style.setProperty('--ramp', this.v.rampCSS());
-      key.textContent = x === 'part' ? 'Stress in this part' : sim.breaks ? 'Stress, up to where it breaks' : 'Stress, up to where it would bend for good'; bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null].filter(Boolean)); ends.replaceChildren(mark(0, '0'), x === 'yield' && y ? mark(y, withUnit(Y, 'MPa'), 'mid') : mark(1, withUnit(top, 'MPa'), 'end'));
-      sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour by what it can take' : 'Colour by this part’s own range';
+      const { own, most, q } = limit(); kind = x; this.v.stressScale(x, most, k); const y = this.v.limitAt, top = this.v.scaleTop, mark = (p, text, cls = '') => h('span', { class: cls, style: { left: `${p * 100}%` }, text }), ring = h('i', { class: 'ramp-ring', style: { left: `${Math.min(100, (100 * own) / top)}%` } }); bar.style.setProperty('--ramp', this.v.rampCSS());
+      key.textContent = `${sim.sag ? 'How far it sags' : 'Stress'}${x === 'part' ? ' in this part' : most ? `, red past what’s allowed` : ''}`; bar.replaceChildren(...[y ? h('i', { class: 'ramp-at', style: { left: `${y * 100}%` } }) : null, ring].filter(Boolean)); ends.replaceChildren(mark(0, '0'), y ? mark(y, `${withUnit(most, U)}${q || sim.design_mpa ? ' allowed' : ''}`, 'mid') : mark(1, withUnit(top, U), 'end'));
+      spot.replaceChildren(h('i', { class: 'ramp-ring' }), `${withUnit(own, U)} at the worst spot`);
+      sw.setAttribute('aria-pressed', String(x === 'part')); words(); sw.textContent = x === 'part' ? 'Colour by what’s allowed' : 'Colour by this part’s own range';
     };
     const pick = cases && h('div', { class: 'picker', role: 'group', 'aria-label': 'Load' }, cases.map((q) => h('button', { type: 'button', onclick: () => this.setCase(q), text: regroup(q.label), 'aria-pressed': 'false' })));
-    const set = (x) => { this.times_ = kind === 'yield' ? 1 : k; this.v.load(x * (kind === 'yield' ? k : 1)); }, go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Pause']);
-    const loads = () => { for (const l of this.labels) if (l === peak) l.says = 'The highest stress'; else if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa|lb|kg)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
+    const set = (x) => this.v.load(x * k), go = this.player((s) => { set(1 - (1 - Math.min(1, s / 1.6)) ** 3); return s < 1.6; }, ['Load it again', 'Pause'], 0.4);
+    const loads = () => { for (const l of this.labels) if (l === peak) l.says = sim.sag ? 'Sags most here' : 'The highest stress'; else if (l.load && l.load.kind !== 'fixed') { l.raw ??= l.el.textContent; l.el.textContent = l.raw.replace(/(\d[\d,]*(?:\.\d+)?)(?=[\s\u00a0\u2009](?:N|MPa|lb|kg)\b)/, (n) => num(Number(n.replace(/,/g, '')) * k)); } }; // the arrow says the load on show
     this.setCase = (q) => { if (this.item !== sim.id || this.mode !== 'stress') return; this.pause(); at = q; k = q?.scale ?? 1; pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === q))); scale(kind); loads(); set(1); this.onFrame?.(); };
-    scale(Y ? 'yield' : 'part'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
-    this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, key, bar, ends), h('div', { class: 'ctl-row' }, Y ? sw : null, go)].filter(Boolean));
+    this.facing_ = this.v.facing(sim.cut ? viewFor('cut', this.v.ext) : this.v.sideOf(view)); scale('allowed'); pick?.querySelectorAll('button').forEach((b, n) => b.setAttribute('aria-pressed', String(cases[n] === at)));
+    this.ctl.replaceChildren(...[this.picker(t), pick, h('div', { class: 'legend' }, key, bar, ends, spot), h('div', { class: 'ctl-row' }, this.v.limitAt ? sw : null, go)].filter(Boolean));
     loads(); this.frame(false); set(1); this.v.spotPeak(); if (calm.matches) set(1); else { set(0); go.click(); } this.onFrame?.();
   }
   /** open one stress picture and come close to a place on it */
@@ -273,7 +290,7 @@ export class Stage {
   /** the stress under the pointer */
   probe(e) {
     if (!this.read || this.mode !== 'stress' || e.buttons) { if (this.read) this.read.hidden = true; return; }
-    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = `${v.clipped ? 'over ' : ''}${withUnit(v.mpa * (this.times_ || 1), 'MPa')}`; this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this.v.stressAt(x, y); this.read.hidden = !v; if (v) { this.read.textContent = `${v.clipped ? 'over ' : ''}${withUnit(v.mpa, this.v.sim.sag ? 'mm' : 'MPa')}`; this.read.style.transform = `translate(${x + 14}px,${y - 30}px)`; }
   }
 
   placeTags() {
@@ -281,7 +298,7 @@ export class Stage {
       this.shade.classList.toggle('side', col); Object.assign(this.shade.style, { transform: `translate(${x0}px,${y0}px)`, width: `${x1 - x0}px`, height: `${y1 - y0}px` }); }
     if (this.notches && this.tab === 'pattern') this.notches.path.setAttribute('d', this.notches.at.map((q) => `M${q.map((a) => { const p = this.v.project(a); return `${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }).join('L')}`).join(''));
     for (const t of this.notches?.text || []) { const p = this.v.project(t.at), q = this.v.project(t.to); t.el.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${(Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI).toFixed(1)})`); }
-    const taken = this.mode === 'stress' ? this.keep() : [], lines = [], arrows = [], solid = this.mode === 'stress' ? this.v.shape2() : null, area = this.v.area, top = area ? area.y0 : 0, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
+    const said = new Set(), taken = this.mode === 'stress' ? this.keep() : [], lines = [], arrows = [], solid = this.mode === 'stress' ? this.v.shape2() : null, area = this.v.area, top = area ? area.y0 : 0, L = area ? area.x0 : 0, W = area ? area.x1 : this.v.w, H = area ? area.y1 : this.v.h, put = (el, x, y) => { el.style.transform = `translate(${x}px,${y}px)`; };
     if (solid) for (const [a, b] of this.v.shafts()) { const q = [[a.x, a.y], [b.x, b.y]]; lines.push(q); arrows.push(q); }
     for (const l of this.labels || []) {
       if (l.says) { const t = l.says + (l.load.far ? ', on the side turned away' : ''); if (l.el.textContent !== t) l.el.textContent = t; }
@@ -289,15 +306,15 @@ export class Stage {
       if (l.pts) { const q = l.pts.map((p) => this.v.project(p)), xs = q.map((p) => p.x), ys = q.map((p) => p.y); put(el, (Math.min(...xs) + Math.max(...xs) - w) / 2, Math.min(H - 30, Math.max(...ys) + 10)); continue; } // a version's name stands under it
       if (l.under) { const p = this.v.project(l.under), row = this.labels.filter((o) => o.under).map((o) => this.v.project(o.under).y).filter((y) => Math.abs(y - p.y) < 24); put(el, p.x - w / 2, Math.max(...row) - 2); continue; } // the name of a flat piece
       // beside the metal, never on it: the nearest clear place on any side, and a fine line back to the point
-      const { x, y } = l.load; l.wire ||= this.tags.appendChild(h('i', { class: 'wire' })); let best = null; if (x < L || x > W || y < top || y > H) { el.style.visibility = 'hidden'; l.wire.hidden = true; continue; }
+      const { x, y } = l.load, round = l.load.kind === 'peak' ? 10 : 0; l.wire ||= this.tags.appendChild(h('i', { class: 'wire' })); let best = null; const twice = l.load.kind === 'fixed' && said.has(l.load.text); /* said once: the other holds carry the same mark */ if (twice || x < L || x > W || y < top || y > H) { el.style.visibility = 'hidden'; l.wire.hidden = true; continue; }
       for (const a of TURNS) { const c = Math.cos(a), n = Math.sin(a), rx = Math.abs(c) * (w / 2) + Math.abs(n) * (hh / 2); for (const k of [12, 22, 36, 54, 76, 102, 132, 168, 210, 260, 320, 390]) {
         const cx = x + c * (k + rx), cy = y + n * (k + rx), q = [cx - w / 2, cy - hh / 2, cx + w / 2, cy + hh / 2]; if (q[0] < L + 8 || q[2] > W - 8 || q[1] < top + 4 || q[3] > H - 4 || taken.some((t) => q[0] < t[2] + 8 && q[2] > t[0] - 8 && q[1] < t[3] + 4 && q[3] > t[1] - 4) || lines.some((t) => crosses(q, t[0], t[1])) || taken.some((t) => crosses(t, [x, y], [cx, cy]))) continue;
         let on = false, across = 0; if (solid) { for (let i = 0; i <= 6 && !on; i++) for (let j = 0; j <= 2 && !on; j++) on = solid(q[0] - 4 + ((q[2] - q[0] + 8) * i) / 6, q[1] - 3 + ((q[3] - q[1] + 6) * j) / 2); const ex = Math.min(q[2], Math.max(q[0], x)), ey = Math.min(q[3], Math.max(q[1], y)), D = Math.hypot(ex - x, ey - y); for (let d = 8; d < D; d += 5) if (solid(x + ((ex - x) * d) / D, y + ((ey - y) * d) / D)) across += 5; }
         if (arrows.some((t) => cuts([x + c * 9, y + n * 9], [cx, cy], t[0], t[1]))) across += 120;
         const cost = k + across * 3.2 + (on ? 900 : 0) + (Math.abs(n) > 0.9 || Math.abs(c) > 0.9 ? 0 : 14) + (l.turn === a ? -26 : 0); if (!best || cost < best.cost) best = { cost, q, a, k }; if (!on && !across) break;
       } }
-      el.style.visibility = best && l.load.visible ? '' : 'hidden'; l.wire.hidden = !best || !l.load.visible; if (!best || !l.load.visible) continue; l.turn = best.a; const q = best.q; taken.push(q); put(el, q[0], q[1]);
-      const ex = Math.min(q[2], Math.max(q[0], x)), ey = Math.min(q[3] - 4, Math.max(q[1] + 4, y)), len = Math.hypot(ex - x, ey - y); lines.push([[x, y], [ex, ey]]); l.wire.hidden = len < 16; l.wire.style.width = `${Math.max(0, len - 4)}px`; l.wire.style.transformOrigin = '0 0'; l.wire.style.transform = `translate(${x}px,${y}px) rotate(${Math.atan2(ey - y, ex - x)}rad)`;
+      el.style.visibility = best && l.load.visible ? '' : 'hidden'; l.wire.hidden = !best || !l.load.visible; if (!best || !l.load.visible) continue; l.turn = best.a; const q = best.q; taken.push(q); put(el, q[0], q[1]); if (l.load.kind === 'fixed') said.add(l.load.text);
+      const ex = Math.min(q[2], Math.max(q[0], x)), ey = Math.min(q[3] - 4, Math.max(q[1] + 4, y)), len = Math.hypot(ex - x, ey - y); lines.push([[x, y], [ex, ey]]); l.wire.hidden = len < 16 + round; l.wire.style.width = `${Math.max(0, len - 4 - round)}px`; l.wire.style.transformOrigin = '0 0'; l.wire.style.transform = `translate(${x + ((ex - x) * round) / (len || 1)}px,${y + ((ey - y) * round) / (len || 1)}px) rotate(${Math.atan2(ey - y, ex - x)}rad)`;
     }
   }
 
@@ -435,6 +452,7 @@ export class Stage {
   light(keys) { this.lit = keys; if (this.gl) this.dims.light(keys); }
 }
 
+const STAYS = ['It stays bent from', 'It breaks at'];
 const TURNS = Array.from({ length: 16 }, (_, i) => (i * Math.PI) / 8);
 
 /** sizes of each part on its own, for parts shown side by side */

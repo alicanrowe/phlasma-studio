@@ -185,10 +185,10 @@ function sizeBox(d, el) {
   inp.addEventListener('input', () => { typing = true; take(false); }); slide?.addEventListener('input', () => { typing = false; const v = k === 1 ? Number(slide.value) : Math.min(i.max, Math.max(i.min, Math.round(Number(slide.value) / stepOf(i)) * stepOf(i))); inp.value = inWriting(i, v); err.textContent = ''; inp.removeAttribute('aria-invalid'); reads.hidden = true; put(v); track(v); });
   inp.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; e.preventDefault(); e.stopPropagation(); done = true; if (i) sentence.drop(i.key); else unpin(); b.hidePopover(); });
   document.body.append(b); b.addEventListener('toggle', (e) => {
-    if (e.newState !== 'closed') return; b.remove(); el.classList.remove('editing'); if (box === b) box = null;
+    if (e.newState !== 'closed') return; b.remove(); el.classList.remove('editing'); if (box === b) { box = null; stage.makeRoom(null); }
     if (!done && typing) { const j = judge(q, inp.value); if (j.msg && !j.empty) { if (i) sentence.reject(i.key, inp.value, j.msg); else set({ note: `${d.label} is still ${sized(d)}. ${j.msg}` }); } } leader();
   });
-  b.showPopover(); leader(); b.from = el; b.size = d; stand(b, el); new ResizeObserver(() => clear_()).observe(b); inp.select(); inp.focus();
+  b.showPopover(); leader(); b.from = el; b.size = d; stand(b, el); stage.makeRoom(rectOf(b)); new ResizeObserver(() => clear_()).observe(b); inp.select(); inp.focus();
 }
 
 // ---- a change said in words: it's staged like any other, so the shape shows it before anything runs

@@ -341,3 +341,25 @@ def test_reach_is_the_depth_and_an_assumed_load_goes_with_it():
     said = parse.parse("A shelf bracket 150 mm deep that holds 20 kg at 100 mm from the wall")["job"]
     k = next(k for k in at(said) if k.endswith("_reach"))
     assert at({**said, "size_x": 200})[k] == 100
+
+
+def test_hole_spacings_are_named_as_the_part_hangs():
+    wall, flat = {"normal": "-x"}, {"normal": "-z"}
+    assert [make_spec.way(wall, q, True) for q in ("dx", "dy")] == ["side to side", "up and down"]
+    assert [make_spec.way(flat, "dx", True), make_spec.way(flat, "dy", False)] == ["along", "across"]
+
+
+def test_a_rib_between_the_legs_is_found_and_measured():
+    rib = {"id": "rib", "type": "prism", "normal": "y", "from": "-t/2", "depth": "t", "points": [[0, 0], ["L", 0], [0, "-L"]]}
+    (a, b), = make_view.ribs({"params": {"t": 4, "L": 50}, "features": [rib, {"id": "plate", "type": "box"}]}, {"t": 6})
+    assert abs(a[1] - b[1]) == pytest.approx(6) and a[0] == b[0] and a[2] == b[2]
+    assert make_view.ribs({"params": {}, "features": [{"id": "plate", "type": "box"}]}, {}) == []
+
+
+def test_the_load_arrow_says_the_unit_that_was_asked_for():
+    def said(unit, show, value, newtons):
+        s = {"loads": [{"vec": [0, 0, -newtons], "label": f"{newtons:.0f} N"}]}
+        W.as_asked(s, {"verb": "make", "inputs": [{"key": "load", "unit": unit, "show_unit": show, "value": value}]})
+        return s["loads"][0]["label"]
+    assert said("N", "kg", 196.133, 196.133) == "20 kg" and said("kg", None, 20, 196.133) == "20 kg"
+    assert said("N", None, 300, 300) == "300 N" and said("N", "kg", 100, 196.133) == "196 N"        # another load keeps its own words

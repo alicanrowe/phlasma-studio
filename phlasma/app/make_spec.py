@@ -49,6 +49,14 @@ def hold_label(key):
     return PARAM.get(p) or ALSO.get(p) or _nice(p)
 
 
+def way(f, q, longer):
+    """which way a hole spacing (`dx` or `dy`) runs, in words: as the part hangs on a wall, or along and across a flat one"""
+    n = str(f.get("normal") or "")
+    if n[1:] in ("x", "y"):
+        return "side to side" if q == "dx" else "up and down"
+    return "along" if longer else "across"
+
+
 def _nice(s):
     s = re.sub(r"[_-]+", " ", str(s)).strip()
     return s[:1].upper() + s[1:]
@@ -283,7 +291,7 @@ def _fields(spec, like=None):
                         if s["interfaces"][n].get(q) is not None:
                             s["interfaces"][n][q] = v
                     w = w if not both or f["dx"] >= f["dy"] else {"length": "width", "width": "length"}[w]
-                    add(_length(f"i{n}_{q}", lab(f"Holes apart, {w}ways".replace("widthways", "across").replace("lengthways", "along") if both else "Screws apart" if f.get("wood_screw") else "Holes apart"), f[q], "Measured from the middle of one hole to the middle of the next."), put_gap, f"{who}.{q}", who)
+                    add(_length(f"i{n}_{q}", lab(f"Holes apart, {way(f, q, w == 'length')}" if both else "Screws apart" if f.get("wood_screw") else "Holes apart"), f[q], "Measured from the middle of one hole to the middle of the next."), put_gap, f"{who}.{q}", who)
             if num(f.get("bcd_mm")):
                 add(_length(f"i{n}_bcd", lab("Bolt circle"), f["bcd_mm"], "The diameter of the circle the holes sit on."), at("interfaces", n, "bcd_mm"), f"{who}.bcd_mm", who)
             if f.get("screw") and f["hole"] in ("clearance", "tapped"):
@@ -688,7 +696,7 @@ def edit(text, job, units=None):
     for a, b in zip(qs, qs[1:]):          # "holes 90 by 50 apart", "120 by 80 mm": the two sizes of one thing, the way round they are given
         if a.get("pair") == 1 and b.get("pair") == 2:
             gap = re.search(r"apart|spacing|holes?|screws?|bolts?|pattern", t[max(0, a["at"] - 20):b["end"] + 20])
-            two = [i["key"] for i in ins if re.search(r"Holes apart, (along|across)" if gap else r"^(Length|Width)$", i["label"])][:2]
+            two = [i["key"] for i in ins if re.search(r"Holes apart, (along|across|side to side|up and down)" if gap else r"^(Length|Width)$", i["label"])][:2]
             if len(two) == 2 and {a["kind"], b["kind"]} <= {"length", "bare"}:
                 for k, q in zip(two, (a, b)):
                     put[k], q["done"] = round(q["v"], 4), True
