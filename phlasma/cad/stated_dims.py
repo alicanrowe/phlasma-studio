@@ -13,6 +13,7 @@ A feature F is named by a point within 2 mm of it, in the STEP's coordinates:
   {"round": [x, y, z]}    the round face there, for a diameter or radius: cylinder, sphere, torus (its tube radius)
   {"corner": [x, y, z]}   a corner (vertex) of the part
   {"meet": [[p], [p]]}    the sharp corner that two flat faces or cylinders would make if they ran on, as printed for rounded corners. It is a line: give `along`, or a plane as the other end
+  {"touch": [[p], [p]]}   the line along which a flat face and a cylinder, or two cylinders, run into each other smoothly: the end of a straight piece between rounds
   {"side": [x, y, z], "to": "+x"}   the outermost point of the face there in that direction (the top of a round boss)
 A feature that is not within reach of its point is an unmet dimension, never one taken from the next face."""
 import math
@@ -24,7 +25,7 @@ from ._occ import occ
 
 REACH = 2.0
 KINDS = ("length", "diameter", "radius", "angle")
-NAMES = {"plane": {"plane", "normal"}, "axis": {"axis"}, "round": {"round"}, "corner": {"corner"}, "meet": {"meet"}, "side": {"side", "to"}}
+NAMES = {"plane": {"plane", "normal"}, "axis": {"axis"}, "round": {"round"}, "corner": {"corner"}, "meet": {"meet"}, "touch": {"touch"}, "side": {"side", "to"}}
 
 
 class Gone(Exception):
@@ -124,12 +125,12 @@ def resolve(part, F, what, direction):
         if d.min() > REACH:
             raise Gone(f"no corner within {REACH:g} mm of {p.tolist()}")
         return {"point": part.corners[int(d.argmin())]}, []
-    if k == "meet":
+    if k in ("meet", "touch"):
         if not isinstance(F[k], (list, tuple)) or len(F[k]) != 2:
-            raise BadJob(f"{what}: meet takes two places, one on each flat face")
+            raise BadJob(f"{what}: {k} takes two places, one on each face")
         spots = [_point(p, what) for p in F[k]]
         i, j = (part.near(p, lambda q: q["kind"] == "plane" or "r" in q and "d" in q, "flat face or cylinder") for p in spots)
-        return {"line": _meet(part.info(i), part.info(j), spots)}, []
+        return {"line": (_meet if k == "meet" else _touch)(part.info(i), part.info(j), *([spots] if k == "meet" else []))}, []
     n = direction(F.get("to", ""), what)
     i = part.near(_point(F[k], what), lambda q: True, "face")
     return {"point": _outermost(part.faces[i], n)}, [i]
@@ -162,6 +163,26 @@ def _meet(a, b, spots):
     t = np.cross(d, n) * math.sqrt(b["r"] ** 2 - h * h)
     flat_ = [p - (p @ d) * d for p in spots]
     return d, min((c + h * n + t, c + h * n - t), key=lambda q: sum(np.linalg.norm(q - p) for p in flat_))
+
+
+def _touch(a, b):
+    """(direction, point) of the line where a flat face and a cylinder, or two cylinders, are tangent"""
+    if a["kind"] != "plane" and (b["kind"] == "plane" or b["r"] > a["r"]):
+        a, b = b, a                                                    # a: the flat face, or the larger cylinder
+    if "r" not in b or "d" not in b:
+        raise Gone("two flat faces do not run into each other smoothly")
+    d, c = b["d"], b["p"]
+    if a["kind"] == "plane":
+        s = a["n"] @ (c - a["p"])
+        off, q, skew = abs(abs(s) - b["r"]), c - s * a["n"], abs(a["n"] @ d)
+    else:
+        e = c - a["p"]
+        e = e - (e @ d) * d
+        D = float(np.linalg.norm(e)) or 1e-12
+        off, q, skew = min(abs(D - a["r"] - b["r"]), abs(D - a["r"] + b["r"])), c - e + e * a["r"] / D, float(np.linalg.norm(np.cross(a["d"], d)))
+    if skew > 1e-4 or off > 1e-3:
+        raise Gone(f"the two faces are not tangent (off by {off:.4f} mm)")
+    return d, q
 
 
 def _outermost(face, n):
@@ -291,3 +312,16 @@ def against_sheet(path, rows, left_out):
     other = {i: f"read as {read[i]['read']:g}, asked of the part as {q['value']}" for i, Q in asked.items() if i in read for q in Q if abs(printed(q)[0] - read[i]["read"]) > 1e-9}
     return {"pass": not forgot and not other and not unread and not ghost, "readings": len(read), "asked": len(set(asked) & set(read)), "left_out": left_out, "never_asked": forgot, "different_number": other,
             "spans_nobody_read": unread, "unknown_ids": ghost}
+
+
+def from_reconciled(path, left_out):
+    """(dimension rows, the check that none was dropped) from the reconciled.json of `cad reconcile`"""
+    import json
+    try:
+        with open(path) as f:
+            s = json.load(f)
+        rows, none = s["requirements"], {**s["no_requirement"], **{i: f"set aside: {w}" for i, w in s["set_aside"].items()}}
+    except (OSError, ValueError, KeyError):
+        raise BadJob(f"reconciled: {path} is not a reconciled.json of cad reconcile")
+    open_ = {i: w for i, w in none.items() if i not in left_out}
+    return rows, {"reconciled_all_measured": {"pass": not open_, "rows": len(rows), "not_on_the_part": open_, **({"left_out": {i: left_out[i] for i in none if i in left_out}} if set(none) & set(left_out) else {})}}

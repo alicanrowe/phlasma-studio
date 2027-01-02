@@ -22,6 +22,7 @@ and radii, but never more than 1 % of the stated length (of the part's largest s
 "sheet": "found.json" (beside "step"): the report of read_sheet with your readings. Then every reading must be the `reads` of a dimension requirement with the same number, or stand in
 "left_out": {reading id: why}, and no dimension arrow found on the sheet may be unread: `sheet_dimensions_listed`. So a dimension nobody listed fails too. And every radius and chamfer callout of
 the sheet must be on the part in all its places, "all outside edges" over the whole part: `edge_callouts_placed`, with "edge_places" and "edge_exempt". Formats: edge_rounds.py.
+"reconciled": "reconciled.json": the printed list of `cad reconcile`, put to this part as `dimension` rows with the same bands. One that could not be turned into a row fails unless it is in left_out.
 Three rules keep a wrong part from passing. A requirement this file cannot measure (unknown type, unknown or misspelt key) is `not_checked` and FAILS the run. A hole, boss,
 slot or body that is measured and that no requirement states FAILS the run (`unstated_features`). Faces no stated item explains FAIL the run unless a volume is stated, which
 bounds what they can be (`coverage`). Not measured here: threads (a STEP carries the drilled hole, not the thread), surface finish, tolerances, GD&T."""
@@ -587,11 +588,17 @@ def step_path(job, verb):
 def part_check(job, out, log, **opts):
     """is this STEP the part the drawing states? Measures a list of stated requirements (bbox, volume, bodies, holes, bosses, slots, radii, planes, distances, wall, symmetry, and any printed dimension between two named features) on the re-read file;
     an unmet or unmeasurable requirement fails, and so does a hole, boss, slot or body nobody stated. job: {"step": "part.step", "requirements": [...]}; the types are in part_check.py."""
-    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "edge_places", "edge_exempt"))
+    odd = sorted(k for k in job if not k.startswith("_") and k not in ("step", "requirements", "name", "sheet", "left_out", "reconciled", "edge_places", "edge_exempt"))
     if odd:
-        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, edge_places, edge_exempt")
+        raise BadJob(f"part_check: unknown keys {odd}; known: step, requirements, sheet, left_out, reconciled, edge_places, edge_exempt")
     f = job.get("sheet")
     f = f if f is None or os.path.isabs(str(f)) else os.path.join(job.get("_dir", "."), str(f))
-    checks, rep, measured = check_file(step_path(job, "part_check"), job.get("requirements"), out, sheet=f, left_out=job.get("left_out"), edge_places=job.get("edge_places"), edge_exempt=job.get("edge_exempt"))
+    reqs, extra = job.get("requirements"), {}
+    if "reconciled" in job:
+        from .stated_dims import from_reconciled
+        more, extra = from_reconciled(os.path.join(job.get("_dir", "."), str(job["reconciled"])), job.get("left_out") or {})
+        reqs = list(reqs or []) + more
+    checks, rep, measured = check_file(step_path(job, "part_check"), reqs, out, sheet=f, left_out=job.get("left_out"), edge_places=job.get("edge_places"), edge_exempt=job.get("edge_exempt"))
+    checks.update(extra)
     log("part_check", "info", failed=[k for k, v in checks.items() if not v["pass"]])
     return {"outputs": {"report": rep}, "checks": checks, "metrics": measured}

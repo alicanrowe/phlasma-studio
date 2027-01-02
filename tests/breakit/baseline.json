@@ -6605,6 +6605,177 @@
   "detail": "wrong file reported ok: hole offset [-15.  -50.3] in the DXF, [-15.   50.3] in the SVG: mirrored",
   "commit": "c39c26e"
  },
+ "fit5/bend-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/bend-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/bend-small-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/chain-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/chain-last-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/chain-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/integer-apart": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/part-right": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/part-unmeasured": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/part-wall-off": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/unfixed-none": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/unfixed-radius": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/wedge-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/wedge-fine-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/wedge-integer-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/wedge-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/yoke-digit": {
+  "area": "reconcile",
+  "truth": "bad",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "correct",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/yoke-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "dev",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
+ "fit5/yoke-more-met": {
+  "area": "reconcile",
+  "truth": "good",
+  "split": "heldout",
+  "verdict": "refused",
+  "result": "false_alarm",
+  "detail": "PHLASMA has no verb 'reconcile'",
+  "commit": "0bf6e47"
+ },
  "garment/cap-ease-12pct": {
   "area": "garment/drape",
   "truth": "bad",

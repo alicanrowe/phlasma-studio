@@ -109,10 +109,25 @@ One line per feature: what it is, which view shows its outline, which view or se
 **Chains of rounded numbers.** A sheet printed to 0.1 can say 64.2, 13.7 and 87.5 where 73.8 + 13.7 = 87.5 and 9.7 + 64.2 = 73.9. No number is wrong: each was rounded by itself. If you take some as exact, the
 last one comes out 0.1 off and the part misses a stated dimension.
 
-- Before modelling, write each chain down, with what it adds up to. `closes_only_by_rounding` in the report lists the ones drawn on one set of lines.
-- Hold exact: overall sizes, hole diameters and positions, thicknesses, numbers that end in 0 or 5, and values printed in two views.
-- Let the rest move inside their own rounding (9.4 is anything from 9.35 to 9.45) until every printed number in the chain comes out. In that example 73.85 does it: 64.15 to 64.2 on one side, 13.65 to 13.7 on the other.
-- The same goes for a corner worked out from a radius and a wall. 8.3, 9.4 and R12.5 cannot all be exact; 9.37 gives all three.
+Don't settle this by hand. Give all printed numbers to `cad reconcile` together, before you model:
+
+```json
+{"points": {"O": [0, 0], "a": [-9.3, 0], "b": [-9.3, 30]}, "lines": {"wall": ["a", "b"]}, "circles": {"pin": ["O", 12.6]}, "drawn_mm": 0.3,
+ "constraints": [{"type": "fix", "p": "O"}, {"type": "vertical", "a": "wall"}],
+ "printed": [
+  {"id": "x", "value": "9.4", "along": "x", "of": ["O", "wall"]}, {"id": "r", "value": "12.5", "kind": "radius", "of": ["pin"]},
+  {"id": "corner", "value": "8.3", "along": "y", "of": ["O", {"meet": ["wall", "pin"], "near": [-9.4, 8.3]}]}]}
+```
+
+`phlasma --out out/rec cad reconcile sheet.json`. As exact numbers these three put the corner at 8.24. The result meets all three; build from the points, radii and `outlines` in `reconciled.json`, unrounded.
+
+- Points and radii are where the sheet *draws* them, scaled. `drawn_mm` is how far off that can be. Relations the sheet draws (tangent, parallel, symmetric) go in `constraints`; printed numbers never do.
+- **Put in every printed number of the view, also those you don't need.** Only numbers in the list are held. A position you scale although a number fixes it is the most common small miss.
+- `hold` the hole sizes and datum positions. They stay exactly as printed if the others allow it.
+- `printed_numbers_agree` fails: the named numbers contradict each other. Look at those again first. If the sheet really contradicts itself, name one in `set_aside` and say so in the report.
+- `near_the_drawing` fails: a shape exists, but far from the drawn one. A number hangs on the wrong feature.
+- `scaled_only` lists what no printed number fixes. Look for the number once more, then say in the report that it was scaled.
+- A modelling workaround (a gap of 0.08 so that a round builds) moves where lengths end. Put it in the relations and solve again; don't add it afterwards.
 - Never scale a radius or arc centre that is printed. Look for it among the numbers first: an oval boss "68.7" and "51.3" is an arc of R68.7 centred 51.3 out, not an ellipse.
 
 ## 5. Model
@@ -158,6 +173,9 @@ What it does not see: errors under about half a pixel (0.1 to 0.5 mm on most she
   {"id": "corner y", "type": "dimension", "value": "8.3", "along": "y", "of": [{"meet": [[-9.4, 20, 4], [-2, 12.3, 4]]}, {"axis": [0, 0, 0]}], "reads": "d4"},
   {"id": "floor rounds", "type": "dimension", "kind": "radius", "value": "5", "every": [[{"round": [70, 0, 6]}], [{"round": [99, 5, 6]}]], "reads": "d5"}]}
 ```
+
+If you used `cad reconcile`, add `"reconciled": "out/rec/reconciled.json"`: its printed numbers become rows with the same bands, so you don't type them again. Numbers it can't place on the part are named and fail until you
+give them a `part` or a reason in `left_out`. It needs `place` in the reconcile job (where the view lies on the part).
 
 It holds each number to half its last printed digit, so a miss of 0.06 shows. With `sheet`, a reading nobody turned into a row fails, and so does a dimension arrow nobody read. Give "4X" and "TYP" all their places in `every`.
 The features you can name are listed in `phlasma/cad/stated_dims.py`. A radius on a drafted or free-form wall can't be measured there: check it in the overlay and say so.

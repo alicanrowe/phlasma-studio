@@ -170,3 +170,45 @@ Planted cases (`tests/breakit/cases_round5.py`, sheets and parts made by the tes
 
 Before, the new keys did not exist, so nearly everything was refused. One good dev case measured a thickness through its own hole and was corrected after the freeze. The held-out one left is a mistake in the case: the rounds cut
 the stated 80.0 over corners to 79.7.
+
+## Why sizes come out 0.05 to 0.16 mm off
+
+Practice, not blind: sheets 121, 122, 124, 126, 131 and 149 were used for finding the causes and for trying the fix. 33 sizes: 21 the examiner marked not met by less than about 0.3 mm, and 12 met but more than 0.02 mm off.
+
+| Cause | Sizes | Where |
+|---|---|---|
+| Position scaled though a printed number fixes it | 12 | 124: 3, 131: 7, 121: 2 |
+| More numbers than unknowns, settled by dropping one | 9 | 122: corner heights worked out from a width and a radius taken as exact |
+| A modelling workaround, or the surface a length ends on | 6 | 124: 4 (a 0.08 gap so that a round builds), 122: 2 |
+| Rounded numbers in a chain taken as exact | 4 | 122 |
+| Not clear which end the sheet or the examiner means | 2 | 149, 126 |
+| Misread digit, kernel or mesh, sheet proven to contradict itself | 0 | |
+
+Nobody had put the printed numbers together before modelling. That explains 13 of the 33 directly. The 12 scaled ones are numbers left out of the job, which a solver sees only if they are entered.
+
+**Is there a shape that meets every number?** For the sizes entered: 122 yes (41 numbers, without the recess at 120.3 degrees), 124 yes (28), 131 yes (window and tongues only). 149 yes for 2 of the 25 combinations of end points
+tried. 121 only estimated by hand, 126 not computed.
+
+**With `cad reconcile`**, measured with a copy of the examiner's code on rebuilt parts:
+
+| | Near misses not met | All sizes met |
+|---|---|---|
+| 122 | 10 -> 0 | 109 -> 119 of 120 |
+| 124 | 5 -> 0 | 31 -> 35 of 39 (36 with one size measured separately, because two faces merged) |
+| 131 | 4 -> 0 | 59 -> 60 of 63 |
+
+- 124 is **not a usable part yet**: a blend takes no mesh, and the benchmark's validity check fails, as it did for the original.
+- 131: three thickness rows read 50.38 instead of 50. It is the bounding box of one free-form face; the planes are at 0 and 50. It was built with the older version the builders used, because the current one refuses the 2.71 round, also in
+  the original job.
+
+Planted sheets (`tests/breakit/cases_fit5.py`, frozen first; the verb did not exist, so everything was refused):
+
+| Split | Bad / good | Wrong passed | Right failed, before -> after |
+|---|---|---|---|
+| dev | 5 / 6 | 0 | 6 -> 0 |
+| held out | 4 / 4 | 0 | 4 -> 0 |
+
+One generator was corrected after the freeze: it had printed a height as "-0.2", which no sheet does. Besides these, 840 random sheets were all met, and in 280 with one number changed the changed one was always among those named.
+Part of the first half had been used to find a fault in the solver; the second half was fresh.
+
+Limits: it searches near the drawn positions. It does not read the picture, so a number you leave out stays scaled.
