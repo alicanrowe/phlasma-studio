@@ -108,3 +108,17 @@ A current-limited spool keeps the hold margin of the rigid version and pays in t
 
 ### Retension schedule (`tendon_hand.py` retension_s, `tendon_retension.py`, `tendon_retension.sealed_record.json`)
 Locked spool, 300 N per finger cap, one real hour of hold, creep constant 0.02 (assumed): no retension 0/24 holds; every 60 min 0/24; every 30 min 0/24; every 15 min 2/24; every 5 min 24/24; every 1 min 24/24. An always-pulling servo spool holds 24/24 at 16 mm of travel. So a locked drive needs a retension about every 5 minutes, or a current-limited spool. Estimates for the creep constant and stiffness; simulation only; sealed unsigned.
+
+## Closed-loop retension (6 to 8 Dec)
+
+`tendon_retension_closed.py` retensions when sensed cable tension (load cell or motor current) falls below a fraction of its lift-off value, instead of on a timer. Same assumed creep (0.02), EA 28 kN, 300 N cap, 1 hour hold, 24 episodes per row. Simulation only; every number rests on assumed creep and sensing.
+
+| Trigger | Sensing noise | Success | Retensions per hour |
+|---|---|---|---|
+| 95% of lift-off tension | 0 | 1.00 | 9.4 |
+| 90% | 0 | 1.00 | 5.2 |
+| 80% | 0 | 1.00 | 3.1 |
+| 90% | 5% | 1.00 | 8.9 |
+| 90% | 15% | 1.00 | 17.2 |
+
+Fixed timers (tendon_retension.json) needed 300 s (17 per hour) to hold; 900 s and slower failed. Triggering on tension holds the load with about 3 to 5 retensions an hour because creep is fastest early and the loop follows it. Noisy sensing costs retensions (15% noise is as many as the best timer), not success. The 80% trigger was not tested for tension margin at a heavier load.
