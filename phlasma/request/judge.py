@@ -1337,7 +1337,7 @@ def _judge(solid, M, src, spec, cand, P, level, t0):
         detail["process_notes"] = M.process_notes
     _advice(M, W, found, mat, cases, fixed, rows, warn)
     if cases and (p := pull(M, W, found, fixed, cases)):
-        detail["pull"] = p
+        detail["pull"] = {**p, "lever_n": p["each_n"]}            # by leverage alone, as if the face were stiff and bore on the wall right to its edge: the least it can be
     base = (f"linear elastic, solved with the grain of the wood along {mat['runs']}: {mat['grain']['EL']:g} MPa stiff along it and {mat['grain']['ET']:g} across; strengths {mat['grain']['tension']:g} MPa in bending, {mat['grain']['crush']:g} crushed "
             f"along, {mat['grain']['shear']:g} sheared along, {mat['grain']['tension_across']:g} pulled apart across and {mat['grain']['crush_across']:g} crushed across, put together by the Tsai-Hill criterion" if mat["runs"] else f"linear elastic, one material strength in every direction ({mat['basis']} {mat['sy']:g} MPa" + (", the value ACROSS the printed layers" if mat["family"] == "printed" else ", the value across the face grain" if mat["family"] == "wood" else "") + ")")
     base = (base + "; steady load, no self weight" + ("" if spec.get("material") else f"; material not stated, {key} assumed") + ("" if sf_src == "stated" else f"; factor {sf:g} is the usual one for this material"))

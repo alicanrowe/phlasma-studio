@@ -97,6 +97,11 @@ def restate(c):
         c.update(value=off, limit=100 * (1 - c["limit"]), op="<=", unit="% weaker" if "softest" in c["name"] else "% off")
     elif c["unit"] == "x" and c["name"] == "Not too strong with the stiffest wire":
         c.update(value=max(0.0, 100 * (c["value"] - 1)), limit=100 * (c["limit"] - 1), op="<=", unit="% stronger")
+    elif c["name"].endswith("motor stays cool enough") and (warm := re.search(r" K on (-?[\d.]+) C", (c.get("sealed") or c).get("method") or "")):          # a temperature has no zero to measure from: what the current makes is the rise over the room
+        room_ = float(warm[1])
+        if c["limit"] <= room_:
+            return
+        c.update(value=round(c["value"] - room_, 4), limit=c["limit"] - room_, unit="\u00b0C over the room")
     elif c["op"][0] == "<" and not c["unit"] and c["limit"] == 1:          # a share of a rating
         c.update(value=100 * c["value"], limit=100.0, unit="% of their rating")
     else:
@@ -309,6 +314,11 @@ def _whole(v):
     return int(v) if v == int(v) else v
 
 
+def figure_error(checks):
+    """how far the strength figure itself may be off, as a share: what two runs of the calculation, one finer than the other, differ by. 0 where a part has no such figure"""
+    return max((float(c["value"]) / 100 for c in checks if c.get("back") and re.search(r"stress|Strength", c["name"]) and isinstance(c.get("value"), (int, float))), default=0.0)
+
+
 def closest(checks, verb=None, job=None):
     """the passing check with the least room, as a sentence: {id, text, tight, more}; None when nothing measured is near anything"""
     near = [(room(c), c) for c in checks if c["status"] == "pass" and c.get("kind", "margin") == "margin" and not c.get("rule") and not c.get("back") and room(c) not in (None, math.inf)]
@@ -318,6 +328,9 @@ def closest(checks, verb=None, job=None):
     if r >= 2:
         every = "every check of strength and function" if any(q.get("rule") and (room(q) or 9) < 2 for q in checks) else "every measured check"
         return {"id": c["id"], "text": f"Nothing is near its limit: {every} has at least twice what's needed.", "tight": False, "more": None}
+    err = figure_error(checks) if c["name"].startswith("Holds the load") else 0.0
+    if r < 1 + err:
+        return {"id": c["id"], "text": f"Too close to call: {about_(c['name'])}, {c['short']}, and that figure is only good to about {max(100 * err, 1):.0f}%.", "tight": True, "unsure": True, "more": more(verb, job or {}, c)}
     return {"id": c["id"], "text": f"{c['name']}, but with almost nothing to spare: {c['short']}." if r < TIGHT else f"Closest to its limit: {about_(c['name'])}, {c['short']}.", "tight": r < TIGHT, "more": more(verb, job or {}, c) if r < MORE else None}
 
 
@@ -551,6 +564,25 @@ def compare(new, old, unit=None):
     return {"checks": rows, "results": results, "sentence": say.strip()}
 
 
+BENDS = ("Inside corners hold the load", "Back of the frame holds the load", "Top arm holds the load")          # a clamp's checks against the stress at which its metal stays bent, at the force that was asked for
+
+
+def bent(v):
+    """a clamp whose metal stays bent at the very first tightening: says so, and takes the figure off the check of its repeated use, which is worked out for metal that springs back. Returns the worst of those checks"""
+    if v.get("verb") != "clamp":
+        return None
+    figure = lambda c: (c.get("recorded") or c).get("value")
+    gone = [c for c in v.get("checks") or [] if c["name"] in BENDS and c.get("unit") == "x" and isinstance(figure(c), (int, float)) and figure(c) < 1]
+    tired = next((c for c in v.get("checks") or [] if c["name"] == "Frame survives repeated use"), None)
+    if not gone:
+        return None
+    if tired and tired["status"] == "fail":
+        tired.setdefault("recorded", {k: tired[k] for k in ("value", "limit", "op", "unit")})
+        tired.update(yes_no=True, short="Can\u2019t be said", value_text="Can\u2019t be said", limit_text="", reason="The frame bends for good the first time, so there is no second time to check.")
+        tired.pop("scale_text", None)
+    return min(gone, key=figure)
+
+
 def headline(bad, n):
     """what the checks came to when some fail: "1 check fails, 16 pass\""""
     ok = n - bad
@@ -746,11 +778,19 @@ def dress(v, root):
         here = at.get(c["id"]) or at.get(c["name"]) or at.get(OLD.get(c["name"]))
         if "place" not in c and here:
             c["place"] = here
+    yielded = bent(v)
     v["closest"] = closest(v.get("checks") or [], verb, job)
     if v.get("roomier") and any(c["id"] == (v["closest"] or {}).get("id") and (room(c) or MORE) < MORE for c in v.get("checks") or []):          # a made part's run has already looked for the design with room to spare
         v["closest"]["more"] = v["roomier"]
     v["caveat"] = caveat(v)
     v["weighs"] = weighs(v)
+    if v["weighs"] and isinstance(v.get("sag_mm"), (int, float)) and v["sag_mm"] > 0:
+        x, u = shown(v["sag_mm"], "mm", unit)
+        v["weighs"]["sag"] = f"It gives by about {with_unit(num(x, 2 if x >= 1 else 1), u)} under the load." if x >= (0.001 if u == "in" else 0.02) else "It hardly moves under the load."
+    if verb == "spur_gear":          # the sentence says which gear the torque is on; dashed when nobody did
+        for i in v.get("inputs") or []:
+            if i["key"] == "torque_nm":
+                i["placed"] = bool(re.search(r"\b(?:small(?:er)?|large[r]?|big(?:ger)?|driv(?:ing|en)|input|output) (?:gear|shaft|wheel)|\bpinion\b", str(v.get("request") or a.get("request") or ""), re.I))
     bad, n = sum(c["status"] == "fail" for c in v.get("checks") or []), len(v.get("checks") or [])
     if bad and v["status"] == "failed":          # runs saved before the wording changed say it the new way too
         v["headline"] = headline(bad, n)
@@ -791,8 +831,10 @@ def dress(v, root):
         f["nothing_to_cut"] = v.get("nearest") or ("It fails, so there is nothing to cut." if verb in catalog.CATALOG else "")
         bad = [c for c in rank(v["checks"]) if c["status"] == "fail"]
         f["cause"] = _cause(v, job, f.get("fixes") or [], unit) or f.get("weak")
+        if yielded and bad:
+            f["bends"] = f"It bends for good the first time it is tightened, with {yielded['short']}."
         if bad:
-            f["reason"] = f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}: no, it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
+            f["reason"] = f["bends"] if yielded else f"{bad[0]['name']}: no, only {bad[0]['scale_text']}." if bad[0].get("scale_text") else f"{bad[0]['name']}: no, it gets to {bad[0]['value_text']} and needs {bad[0]['limit_text']}." if not bad[0]["yes_no"] else f"{bad[0]['question']} No."
     elif f and v["status"] == "refused":
         err = _read(os.path.join(root, "out", "run.json"), {}).get("error", "") or f["reason"]
         said = refusal(verb, job, err, v.get("inputs") or [], unit)

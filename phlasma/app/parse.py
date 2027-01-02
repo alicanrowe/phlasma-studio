@@ -322,6 +322,11 @@ def _derive(t, verb, qs, got, notes):
         q = first("power")
         got["torque_nm"] = {**q, "v": q["v"] / (2 * math.pi * val("pinion_rpm") / 60), "kind": "torque"}
         notes["torque_nm"] = "worked out from the power at the pinion speed"
+    on = re.search(r"\b(?:on|at|from) the (?:large|larger|big|bigger|output|driven|slow) (?:gear|shaft|wheel)\b", t) if verb == "spur_gear" and "torque_nm" in got and val("ratio") else None
+    if on and not any(q is not got["torque_nm"] and got["torque_nm"]["end"] < q["end"] <= on.start() for q in qs):          # the generator's torque is the small gear's
+        q = got["torque_nm"]
+        got["torque_nm"] = {**q, "v": q["v"] / val("ratio")}
+        notes["torque_nm"] = f"{q['v']:g} N m on the large gear is {q['v'] / val('ratio'):.3g} N m on the small one"
     if verb == "spring" and first("rate"):
         q = first("rate")
         if "force_n" not in got and val("deflection_mm"):

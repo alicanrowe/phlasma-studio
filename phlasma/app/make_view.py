@@ -113,6 +113,11 @@ def _size(r, want, tail=""):
     return {"actual": _mm(got) if got is not None else "missing", "asked": f"asked {_mm(want)}{tail}, within {_mm(r['limit'])}"}
 
 
+def _free(r):
+    """a row about inside corners that found none only an upright cutter can reach: nothing was checked, so there is no check to show"""
+    return r["name"] == "make (inside corners)" and re.match(r"(?:\w+: )?0 corners", r.get("method") or "") is not None
+
+
 def told(r, N):
     """one row -> {name, question, inputs, said?, yes_no?, say?, value?, limit?, unit?}"""
     name, q = str(r["name"]), r.get("plain") or ""
@@ -137,7 +142,7 @@ def told(r, N):
         n, ask = CUT[m[1]]
         how, free = "A rule of thumb for this way of making it, measured on the finished model.", False
         if m[1] == "inside corners":
-            free = (r.get("method") or "").startswith("0 corners")
+            free = _free(r)
             t = re.search(r"radius ([\d.]+) mm, ([\d.]+) mm deep, needs ([\d.]+) mm", r.get("method") or "")
             how += " No corner on this part is so closed in that only an upright cutter reaches it." if free else f" The tightest is {_mm(float(t[1]))} round and {_mm(float(t[2]))} deep, and a cutter needs {_mm(float(t[3]))} there: a twelfth of the depth." if t else ""
         return {"name": n, "question": ask, "inputs": ["process", *N.holds, *[k for k in N.keys if re.search(r"_(screw|d)$", k)]], "say": how, "rule": True, "yes_no": free or m[1] in ("one flat profile", "one thickness")}
@@ -214,6 +219,8 @@ def _face(r, N, iid, rest, yes):
         fit = {"clearance": ", sliding", "H7": ", close", "press": ", press fit"}.get(f.get("fit"), "")
         got = _measured(r)
         zone = fits.bore(f.get("fit"), got) if got else None          # the same limits as the drawing prints (request/workshop.py callouts)
+        if fit and any(str(a.get("key")) == f"interfaces.{iid}.fit" for a in N.spec.get("assumed") or [] if isinstance(a, dict)):
+            fit = {"clearance": ", and a sliding fit, assumed", "H7": ", and a close fit, assumed"}.get(f.get("fit"), fit)
         fit += f": {zone[0]}, {_mm3(zone[1])} to {_mm3(zone[2])} mm on the drawing" if zone else " H7" if f.get("fit") == "H7" else ""
         within = f", within {_mm(r['limit'])}"
         return {"name": f"{B} is the right size" if "hole" in B.lower() else f"Hole for the {B.lower()} is the right size", "question": "Is the hole the right size for what goes in it?", "inputs": N.mine(iid, "d", "fit"),
@@ -256,6 +263,8 @@ def checks(m, N, spots):
     """every row, in order, as the window's checks. `id` is the record's own number for it"""
     out, used, sizes = [], {}, []
     for n, r in enumerate(m.get("rows") or [], 1):
+        if _free(r) and r.get("ok"):
+            continue
         t = told(r, N)
         ok = r.get("ok")
         if t.get("one") and t["name"] in used:          # the same said of each file: one line for all of them, which fails when one does
@@ -712,6 +721,10 @@ def build(root, a, run):
         new = {k: x for k, x in more["set"].items() if x != (m.get("params") or {}).get(k)}
         size = _list([f"{make_spec.hold_label(k).lower()} {_mm(x)}" for k, x in new.items()]) if len(new) < 3 else "a little larger all over"
         v["roomier"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in more["set"].items()}, "text": f"Give it more room: {size}, about {_weight(more['mass_g'])}", "run": True}
+    v["sag_mm"] = _sag(m, out) if status == "verified" and spec.get("loads") else None
+    less = m.get("lighter") or {}
+    if status == "verified" and less.get("set") and all(isinstance(x, (int, float)) for x in less["set"].values()):
+        v["lighter"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in less["set"].items()}, "text": f"Lighter, with almost nothing to spare: about {_weight(less['mass_g'])}", "run": True}
     t = (m.get("pull") or {}).get("taller")
     if status == "verified" and t:
         v["taller"] = {"set": {f"{make_spec.HOLD}{k}": [x, x] for k, x in {**make_spec.held(job), **t["set"]}.items()}, "text": f"Make the back leg {t['by_mm']:g} mm taller, about {_weight(t['mass_g'])}", "run": True}
@@ -719,6 +732,12 @@ def build(root, a, run):
         v["nearest"] = "This is the closest design that was tried. It doesn\u2019t do what you asked, so there are no files to make it from."
         v["context_note"] = v["nearest"]
     return v
+
+
+def _sag(m, out):
+    """mm, the furthest any point moves under the load, from the same calculation as the strength; the give of what it is fixed to is in it. None when that isn't on record"""
+    case = ((_obj(os.path.join(out, "record", "judge.json")).get("detail") or {}).get("fea") or {}).get("cases") or {}
+    return max((float(c["deflection_mm"]) for c in case.values() if isinstance(c.get("deflection_mm"), (int, float))), default=None)
 
 
 def _weight(g):
@@ -846,6 +865,9 @@ def _pull(m):
         return ""
     who = "The screw" if p["screws"] == 1 else "Each screw" if p["hardest"] >= p["screws"] else "The screw that works hardest"
     t = p.get("taller")
+    low = p.get("lever_n") or p["each_n"]
+    if p["each_n"] >= 1.5 * low:          # the two ends of what the wall may do: only the washer carries the bending, or the whole back leg leans on the wall
+        return f"{who} is pulled out with up to about {_two(p['each_n'])} N, so choose plugs for that. Where the back leg bears on the wall right down to its lower edge it is nearer {_two(low)} N." + (f" With a back leg {t['by_mm']:g} mm taller it is at most about {_two(t['each_n'])} N." if t else "")
     return f"{who} is pulled out with about {_two(p['each_n'])} N, so choose plugs for that." + (f" With a back leg {t['by_mm']:g} mm taller it is about {_two(t['each_n'])} N." if t else "")
 
 

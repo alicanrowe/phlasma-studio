@@ -20,7 +20,7 @@ WOOD_R = 20.0          # the largest curve sawn into the corner of a wooden brac
 DRILL = 19.9          # hole diameters, the thickest back a screw hole is drilled through, half way from each side: the judge's rule for the depth of a hole
 STOUT = (0.8, 1.8, 150.0)          # solid wood: the range of a leg's thickness, as shares of what bending at the corner asks by hand, and the most, mm. MY CHOICE
 LIP = {"lip_height", "hook_depth", "lip", "hook_height"}          # the free leg's end turned up, as on a hook (peg.py)
-DROP = 1 / 2           # the leg on the wall is about this share of the reach when nothing is said: a short one pries its screws out. MY CHOICE
+DROP = 1 / 2           # the leg on the wall goes on below its top screws for this share of the reach when nothing is said. It turns about its lower edge, so the pull on the screws is the load's moment over that distance: 11 mm of it under a load 100 mm out pulled each of two screws with six times the load. OUR CHOICE
 DROP_LIGHT = 1 / 3     # and this share where the request limits the mass: a camera arm 400 mm long with at most 1.5 kg was found with it (0.8 kg) and not with a half, whose search starts over the limit. MY CHOICE
 CUTTER = 10.5          # a milled inside corner is its depth over this in radius: the judge asks for a twelfth (judge.py, "inside corners"), and the round edge runs on a little past the rib's tip
 EFFORT = (1.0, 1.25, 1.5)          # milled: what a rib, and a pair with a channel between them, must save in weight to be worth cutting. MY CHOICE
@@ -180,9 +180,15 @@ def _make(p, spec, ribs, g=(0.9, 0.9)):
     qa, qb = qa.pop(), qb.pop()
     inside = qa == -sb and qb == -sa
     stands = abs(now(_far(A, b, qa, 0.0)) - now(pb))
-    eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", 0.0, max(6.0, 0.6 * reach))
+    light = bool((spec.get("limits") or {}).get("max_mass_g"))
+    push = sum((w.get("force_n") or [0, 0, 0])[b] for w in spec.get("loads") or []) * qa          # > 0: the free end of the leg is pressed on the wall, so what it has below its screws is a lever that eases them
+    row = [abs(now(f.coord(b)) + min((q[f.uv.index(b)] for q in f.pts), key=lambda v: abs(now(f.coord(b)) + v - now(pb))) - now(pb)) for f in A if f.kind == "bolt_pattern"]
+    stands -= min(row) if push > 0 and row and not light else 0.0          # the lever, from the screws nearest the corner
+    drop = max(0.0, math.ceil((DROP_LIGHT if light else DROP) * reach - stands))
+    firm = drop if push > 0 and row and not light and "max" not in size.get(AX[b], {}) else 0.0          # a search for the least weight would take it away again, because nothing here checks the wall
+    eA = 0.0 if "eq" in size.get(AX[b], {}) else p.var("e_fixed", firm, max(6.0, 0.6 * reach, firm + 6.0))
     ew = 0.0 if "eq" in size.get(AX[w], {}) else p.var("e_width", 0.0, max(20.0, width, 2 * hi))
-    p.lean = {"e_fixed": max(0.0, math.ceil((DROP_LIGHT if (spec.get("limits") or {}).get("max_mass_g") else DROP) * reach - stands)), "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
+    p.lean = {"e_fixed": drop, "e_width": 0.0, **({"bend": p.free["bend"][0]} if sheet and "bend" in p.free else {})}
     tg = None
     if ribs:
         if not inside:

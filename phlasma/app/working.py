@@ -18,7 +18,7 @@ ARM = (r"cantilever", "The arm is worked out as a beam held at the back of the f
 BEAM = (rf"centre load {N} N.*?span {N} mm, width {N} mm, thickness {N} mm", "The plate is worked out as a beam held at its two edges, {1} mm apart, {2} mm wide and {3} mm thick, with everything it carries, {0} N, in the middle.")
 SHAPES = (r"Worked out on the solid shapes", "Worked out on the 3D model, moved through its whole travel.")
 DRIVE = (r"speed-torque chart", "The torque the move needs (speeding up, the load and friction) against what the motor gives at that speed on its maker's own chart.")
-HEAT = (rf"Copper loss {N} W.*?\+{N} K on {N} C", "The windings give off {0} W. Cooled from its outside in still air at {2} °C, the motor settles {1} °C warmer than the room. The limit is the temperature its insulation is made for.")
+HEAT = (rf"Copper loss {N} W.*?\+{N} K on {N} C", "The windings give off {0} W. Cooled from its outside in still air at {2} °C, the motor settles {1} °C warmer than the room. The limit is the temperature its insulation is made for. The figure is how much warmer than the room it may get, over how much warmer it gets.")
 GUIDE = (rf"HIWIN (\S+) basic static load rating C0 {N} kN.*?against {N} N per block.*?factor {N}", "Each {0} guide block is rated for {1} kN. It carries {2} N here, and {3} times that is allowed for.")
 STEP = (rf"\({N}\)", "How far the lead screw moves in one turn, over the {0} steps the driver makes in a turn.")
 TIRED = (r"", "The stress swings from nothing to full each time. It is compared with what the metal can take for that many times, allowing for its surface, its size and the steady part of the load.")
@@ -29,7 +29,7 @@ SAY = {  # the check's name in the record's own table (checks.ROWS, checks.MECH)
     "Frame spine holds the load": SPINE, "Frame spine holds a hard twist": SPINE, "Top arm holds the load": ARM, "Top arm holds a hard twist": ARM,
     "Hand torque makes the force": (r"", "Force is the torque over 0.2 times the screw's diameter. The 0.2 is the usual figure for a plain steel screw."),
     "Screw survives a hard twist": (rf"= {N} mm: pull.*?yield {N} MPa", "At the bottom of its thread the screw is {0} mm thick. A hand that gives all it has pulls on it and twists it at once. The figure is the stress at which the steel stays bent, {1} MPa, over the two together."),
-    "Screw stays straight": (rf"length {N} mm.*?root diameter {N} mm", "Wound right down, {0} mm of screw stands free, {1} mm thick at the bottom of its thread. The figure is the force at which a rod like that bows sideways, over the most a hand can make. It counts on no help from the thread or the pad in keeping it straight."),
+    "Screw stays straight": (rf"length {N} mm.*?root diameter {N} mm(?:.*?free to slide sideways \(C = 1/4\) it would be {N} times)?", "Wound right down, {0} mm of screw stands free, {1} mm thick at the bottom of its thread. The figure is the force at which a rod like that bows sideways, over the most a hand can make. Both its ends are taken as held from moving sideways, by the thread and by the grip of the pad, and free to tilt, though the thread and the pad also help to keep them in line.{2}"),
     "Frame threads don't strip": (r"shear area", "The force a full twist makes, spread over half the thread's surface in the frame, against the stress at which that metal shears."),
     "Enough metal beside the screw hole": (r"", "Half of what is left of the plate's thickness beside the screw hole. It should be at least half the screw's diameter."),
     "Frame wide enough to cut": (r"", "A strip narrower than the plate is thick is hard to cut cleanly with a waterjet or a laser, so the frame is at least that wide."),
@@ -164,6 +164,9 @@ def _method(name, text):
     m = re.search(rx, text, re.S) if rx is not None else None
     if not m:
         return _bare(text)
+    if name == "Screw stays straight":          # the same rod with its pad slipping, for whoever wonders; runs saved before have no such figure
+        loose = float(m[3]) if m[3] else None
+        return say.format(_n(m[1]), _n(m[2]), "" if loose is None else f" If the pad could slide freely the figure would be {loose:.2f}: " + ("it would still stay straight, with less to spare." if loose >= 1 else "it would bow, so keep the pad from slipping."))
     return say.format(*[_n(g) if re.fullmatch(N, g or "") and not re.fullmatch(r"6\d{3}|51[12]0\d", g) else g for g in m.groups()])
 
 

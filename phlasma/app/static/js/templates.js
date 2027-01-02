@@ -10,7 +10,7 @@ const T = {
   shaft_bearing: { main: 'A shaft on two bearings {span_mm} apart, carrying {radial_load_n} {~radial_load_n} at {rpm} for {required_life_h}',
     tail: 'Turning against {torque_nm}, loaded {load_position} along, at least {min_bore_mm} thick, in {shaft_material}' },
   screw_jack: { main: 'A screw jack that lifts {load_n} {~load_n} through {stroke_mm} at {speed_mm_s}', tail: 'With the screw {end_condition} and its thread {lubrication}, built to hold {strength_factor} the load, with a motor {margin} as strong as needed, in {screw_material}' },
-  spur_gear: { main: 'A {ratio} gear pair for {torque_nm} at {pinion_rpm}', tail: 'Built so the teeth, keys and shafts hold {design_factor} that torque, in {material}' },
+  spur_gear: { main: 'A {ratio} gear pair for {torque_nm} {?torque_nm:on the small gear} at {pinion_rpm}', tail: 'Built so the teeth, keys and shafts hold {design_factor} that torque, in {material}' },
   pressure_vessel: { main: 'A pressure tube for {pressure_mpa}, {inner_diameter_mm} inside and {length_mm} long', tail: 'Built for {yield_factor} the pressure, with walls at least {min_wall_mm} thick, in {material}' },
   vest: { main: 'A sleeveless vest for a {chest_mm} chest, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, with a {neckline} neckline {neck_drop_mm} deep, {shoulder_mm} across the shoulders, {waist_mm} at the waist and {hip_mm} at the hips, {ease_mm} of room at the chest, and {allowance_mm} seams cut from a {width_mm} width' },
   skirt: { main: 'An A-line skirt for a {waist_mm} waist, {length_mm} long, on a {form} body form', tail: 'In {colour} {material}, for {hip_mm} hips, with {ease_mm} of room there and {waist_ease_mm} at the waist, an extra flare of {flare_mm}, and {allowance_mm} seams cut from a {width_mm} width' },
@@ -23,7 +23,7 @@ export const offWord = (i, v) => (v === 0 && ['min_id_mm', 'min_key_length_mm'].
 
 const AFTER = { load_position: 'of the way', min_key_length_mm: 'mm or longer' };
 
-const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
+const split = (text) => text.replace(/ (?=\{~)/g, '').split(/(\{\?\w+:[^}]+\}|\{~?\w+\})/).filter(Boolean).map((t) => (t[0] !== '{' ? { text: t } : t[1] === '?' ? { place: t.slice(t.indexOf(':') + 1, -1), of: t.slice(2, t.indexOf(':')) } : t[1] === '~' ? { feel: t.slice(2, -1) } : { key: t.slice(1, -1) }));
 /** small counts are words, so "four 5 mm holes" never reads as 45 */
 export const inWords = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 /** what an amount feels like, said right after it in the sentence */
