@@ -371,3 +371,21 @@ def test_sentences_about_a_part_read_in_inches():
     u = units.Units({"size_x": "in"}, [{"key": "size_x", "unit": "mm"}])
     assert units.say("asked 203.2 mm, within 0.1 mm", u) == "asked 8 in, within 0.004 in"
     assert units.say("at least 120.65 \u00d7 76.2 mm", u) == "at least 4 3/4 \u00d7 3 in"
+
+
+def test_a_pull_is_said_in_what_plugs_are_sold_by():
+    said = "Each screw is pulled out with about 370 N, so choose plugs for that."
+    kg, lb = (units.Units({"load0": u}, [{"key": "load0", "unit": "N"}]) for u in ("kg", "lb"))
+    assert "370\u202fN (38 kg)" in W.plugs(said, None)
+    assert "38 kg (370\u202fN)" in units.say(W.plugs(said, kg), kg) and "83 lb (370\u202fN)" in units.say(W.plugs(said, lb), lb)
+
+
+def test_no_number_is_finer_than_the_part():
+    assert W.num(0.00437) == "0.004" and W.num(0.437) == "0.437" and W.pair(0.0043, 0.004) == ("0.0043", "0.004")
+
+
+def test_every_check_can_say_what_goes_wrong():
+    from phlasma.app import checks, wrong
+    names = {row[1] for rows in checks.ROWS.values() for row in rows}
+    for n in names | set(W.FRAME):
+        assert wrong.wrong(n) != n.replace("'", "\u2019") and "{" not in wrong.wrong(n), n

@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from phlasma.app.make_spec import furniture
 from phlasma.app.parse import parse
 
 CASES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "plain_requests.json"), encoding="utf-8"))["requests"]
@@ -36,7 +37,7 @@ def wrong(c):
     if got != c["expect"]:
         return f"{got}, not {c['expect']}: {asked}"
     if got == "no":
-        return f"offers {r['near']}" if r.get("near") else ""
+        return f"offers {r['near']}" if r.get("near") and not furniture(c["text"]) else ""          # furniture is answered with what can be made for it
     if got == "ask":
         return "" if any(re.search(rx, asked, re.I) for rx in c["about"]) else f"asks about something else: {asked}"
     job = {k: v for k, v in r["job"].items() if k != "text"}
@@ -120,12 +121,67 @@ def test_wood_alone_is_asked_about_with_a_way_on():
     assert "Which wood" in r["refused"] and parse(r["rest"]["text"])["verb"] == "make"
 
 
-@pytest.mark.parametrize("text", ["a table leg for an oak table, 720 mm high", "a hinge for a cabinet door"])
+@pytest.mark.parametrize("text", ["a hinge for a cabinet door"])
 def test_nothing_near_is_offered_when_nothing_is(text):
     assert not parse(text).get("near")
+
+
+@pytest.mark.parametrize("text, wood", [("A walnut stool 18 inches tall that holds 100 kg", "walnut"), ("a table leg for an oak table, 720 mm high", "oak"), ("a birch plywood chair leg", "birch plywood")])
+def test_furniture_gets_one_sentence_and_things_to_make_from_its_wood(text, wood):
+    r = parse(text)
+    assert r["refused"].count(".") == 1 and len(r["near"]) >= 2
+    for t in r["near"]:
+        q = parse(t)
+        assert wood in t.lower() and q["verb"] == "make" and not q["refused"] and not q["missing"]
 
 
 def test_what_was_assumed_is_said_plainly():
     from phlasma.app.taken import say
     line = say({"key": "material", "value": "6061_T6", "why": "the request names no material"})
     assert line.startswith("Material: 6061") and line.endswith("because you didn\u2019t name one.")
+
+
+def hints():
+    from phlasma.app import catalog
+    from phlasma.app.make_spec import NEAR
+    return list(dict.fromkeys([c["example"] for c in catalog.CATALOG.values() if c.get("example") and c.get("module") != "garment"] + [t for _, l in NEAR for t in l]))
+
+
+@pytest.mark.parametrize("text", hints())
+def test_what_the_window_suggests_is_understood(text):
+    """under a part it says: Say a change, like "depth 75 mm". Every label it can name there has to work when it is typed back"""
+    from phlasma.app import catalog, units as U
+    from phlasma.app.parse import edit
+    r = parse(text)
+    assert r["verb"] and not r["refused"]
+    made = r["verb"] == "make"
+    job = r["job"] if made else {**r["job"], **{a["key"]: a["value"] for a in r["assumed"]}}
+    ins = r.get("inputs") or [{**i, "value": job.get(i["key"], i["default"])} for i in catalog.CATALOG[r["verb"]]["inputs"]]
+    unit, seen = U.Units(r.get("units") or {}, ins), set()
+    for i in ins:
+        name = i["label"].split(",")[0].lower()
+        if i["type"] != "number" or not i["value"] or name in seen:          # two sizes of one name: the words mean the first
+            continue
+        seen.add(name)
+        new = min(i["max"], max(i["min"], round(i["value"] * 1.25 / i["step"]) * i["step"]))
+        if new == i["value"]:
+            continue
+        v, u = U.shown(new, i["unit"], unit.of(i["key"], i["unit"]))
+        e = edit(f"{name} {v:g} {u}", r["verb"], job, unit)
+        assert set(e["set"]) == {i["key"]} and not e["unread"], f"{name} {v:g} {u}"
+
+
+def test_a_part_with_no_load_is_given_one_and_says_where_it_took_it():
+    from phlasma.app.parse import edit
+    job = parse("A steel plate 120 by 80 mm, 6 mm thick, with four M6 holes")["job"]
+    e = edit("holds 200 N", "make", job, None)
+    assert e["start"]["request"] and e["job"]["spec"]["loads"] and "didn\u2019t say where" in e["start"]["say"]
+    both = edit("10 mm thick, holds 200 N and paint it blue", "make", job, None)
+    assert both["job"]["spec"]["loads"] and "Thickness" in both["understood"] and any("paint" in u for u in both["unread"])
+
+
+def test_wood_screws_can_be_countersunk():
+    from phlasma.app.parse import edit
+    job = parse("An oak shelf bracket, 200 mm deep, that holds 20 kg, two screws")["job"]
+    e = edit("countersink the screws", "make", job, None)
+    assert e["set"] == {"i0_head": "sunk"} and not e["unread"]

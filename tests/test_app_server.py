@@ -462,3 +462,14 @@ def test_a_small_picture_is_kept_with_the_run_and_nothing_else_is(app):
     assert ask(app, "GET", path)[0] == 200 and runs.info(rid)["thumb"] is True
     r = ask(app, "POST", "/api/parse", {"verb": "clamp", "key": "opening_mm", "text": "80+15"})
     assert r[0] == 200 and ask(app, "POST", "/api/parse", {"verb": ["x"], "key": "a"})[0] == 400
+
+
+def test_a_waiting_run_says_what_it_waits_for(home, monkeypatch):
+    monkeypatch.setattr(runs, "held", lambda r: True)
+    oak = {"spec": {"material": "white_oak", "process": "cnc"}}
+    for n, (title, state, job) in enumerate([("Shelf bracket", "running", oak), ("C-clamp", "queued", {}), ("Spur gears", "queued", {})]):
+        rid = f"270101-10000{n}-aaaaa{n}"
+        os.makedirs(home / "runs" / rid)
+        (home / "runs" / rid / "app.json").write_text(json.dumps({"id": rid, "verb": "make" if job else "clamp", "title": title, "state": state, "created": 1000.0 + n, "started": 1000.5 if state == "running" else None, "job": job}))
+    one, two, three = (runs.ahead(f"270101-10000{n}-aaaaa{n}", 1000.0 + n) for n in range(3))
+    assert one is None and two == {"say": "the oak shelf bracket", "more": 0} and three == {"say": "the oak shelf bracket", "more": 1}
