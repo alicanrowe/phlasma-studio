@@ -15,7 +15,6 @@ is one list. Everything else goes to cam3d_auto, without the round holes its cut
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import subprocess

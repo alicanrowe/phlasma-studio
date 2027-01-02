@@ -88,7 +88,8 @@ def describe(plan, stl, names):
         if grip >= GRIP:
             hold = (f"Hold it in a vise by its lowest {_mm(math.floor(grip * 2) / 2)} mm or less. The cutters stop there." if i == 0 else f"Hold it by the sides that are finished, in soft jaws, below the top {_mm(max(0.5, -floor))} mm. The cutters stop there.")
         else:
-            hold = "The cutters go right through and clear the stock all round the part, so no clamp can stay on it. Stick it down with double-sided tape or hold it on a vacuum plate, over a flat board you can cut into."
+            deep = f"The cutters go down to {_mm(grip)} mm above the bottom of the stock" if grip > 0.05 else "The cutters go right through"
+            hold = f"{deep} and clear the stock all round the part, so no clamp can stay on it. Stick it down with double-sided tape or hold it on a vacuum plate" + (", over a flat board you can cut into." if grip <= 0.05 or any(o["op"] == "drill" for o in q["ops"]) else ".")
         order = {}
         for o in q["ops"]:
             order.setdefault(o["tool"], []).append(WORK.get(o["op"], "cuts"))
