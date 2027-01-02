@@ -407,7 +407,7 @@ class _Roll:
         edges = [z or m for z, m in zip((edges[0], edges[-1]), ends)][:1] + edges[1:-1] + [edges[-1] or ends[1]]
         if edges[0] is None or edges[-1] is None:
             raise NoRoll(f"a wall breaks off at the end of the edge at {self.where(v)}")
-        return {"how": "face", "faces": walls[1:-1], "K": edges, "past": past, "bare": bare, "meet": ends}
+        return {"how": "face", "faces": walls[1:-1], "K": edges, "past": past, "bare": bare, "meet": ends, "at": [v] * len(edges), "used": []}
 
     def at_corner(self, i, v):
         """the normal of face i in its corner v"""
@@ -725,17 +725,31 @@ def _until(R, piece, s, row, way, stop, watch, fin):
                 return q, z, [watch[j] for _, j in same]
             if walls and (done or walls[0][0] * way < max(h[0] * way for h in hits)):
                 raise NoRoll("a wall changes while the round runs out")
+            turned = False
             for q, j in ends:
                 z = R.ball(q, *piece.walls, _ahead(piece, q, row, way))
                 watch[j][2].side(z[0], z[2 + watch[j][0]])
+                while watch[j][1] == "end" and (on := _next_end(R, piece, watch[j], fin)):
+                    watch[j] = on
+                    back = _back(R, piece, on, q, z, way)          # where the two edges bend away from each other the line of touch has crossed the next one already
+                    if back is None:
+                        turned = True
+                        break
+                    q, z = back
+                if turned:
+                    val[j] = watch[j][2].side(row[0], row[2 + watch[j][0]])
+                    break
                 done[j] = (q, z, watch[j][2].t)
+            if turned:
+                done = {j: d for j, d in done.items() if (d[0] - s) * way <= 0}
+                continue
         piece.rows[s2] = row2
         s, row = s2, row2
         if len(done) == 2 and {watch[j][0] for j in done} == {0, 1}:
             a, b = (next((*done[j], watch[j]) for j in done if watch[j][0] == k) for k in (0, 1))
             for q, z, _, _ in (a, b):
                 piece.rows[q] = z
-            node = {"s": [a[0], b[0]], "how": "face", "faces": fin["faces"], "K": fin["K"], "t": [a[2], b[2]], "rows": [a[1], b[1]], "corner": R.corners[0 if way < 0 else -1]}
+            node = {"s": [a[0], b[0]], "how": "face", "faces": fin["faces"], "K": fin["K"], "t": [a[2], b[2]], "rows": [a[1], b[1]], "corner": R.corners[0 if way < 0 else -1], "at": fin["at"], "used": fin["used"]}
             over = [k for k, w in enumerate((a[3], b[3])) if w[1] == "wall"]
             if len(over) > 1:
                 raise NoRoll("walls change on both sides while the round runs out")
@@ -751,6 +765,50 @@ def _until(R, piece, s, row, way, stop, watch, fin):
     if fin["how"] == "round":
         return s, row, "round"
     raise NoRoll("the round never meets the face at its end")
+
+
+def _next_end(R, piece, w, fin):
+    """the watch on the wall's next edge, when the line of touch left the wall past the far end of this one: the round then also meets the face behind that next edge"""
+    c, k = w[2], w[0]
+    far = c.c.b if c.t0 == c.c.a else c.c.a
+    if (c.t - far) * (far - c.t0) <= 1e-9 * abs(far - c.t0):
+        return None
+    net, wall = R.net, piece.walls[k]
+    v = next((q for q in net.ends(c.edge) if q is not None and not q.IsSame(c.corner)), None)
+    at = {} if v is None else net.at_corner.get(net.key(v), {})
+    nxt = [q for q in at if q != net.key(c.edge) and any(i == wall for i, _ in net.of_edge[q])]
+    if len(nxt) != 1:
+        raise NoRoll("the round is wider than a face beside it")
+    G, H = fin["faces"][-1 if k else 0], net.other(nxt[0], wall)
+    mid = [q for q in at if {i for i, _ in net.of_edge[q]} == {G, H}]
+    if H in fin["faces"] or len(mid) != 1 or len(fin["used"]) > 6:
+        raise NoRoll("the round meets too many faces at its end")
+    i = -1 if k else 0
+    e, m = net.as_edge(nxt[0]), net.as_edge(mid[0])
+    fin["used"].append(net.key(c.edge))
+    fin["K"][i], fin["at"][i] = m, v
+    fin["K"].insert(len(fin["K"]) if k else 0, e)
+    fin["at"].insert(len(fin["at"]) if k else 0, v)
+    fin["faces"].insert(len(fin["faces"]) if k else 0, H)
+    return k, "end", _Crossing(R, wall, e, v), None
+
+
+def _back(R, piece, w, q, z, way):
+    """(station, row) where the line of touch crossed this edge before station q; None when it has not"""
+    def f(x, near):
+        y = R.ball(x, *piece.walls, _ahead(piece, x, near, way))
+        return w[2].side(y[0], y[2 + w[0]]), y
+    b, vb, yb = q, w[2].side(z[0], z[2 + w[0]]), z
+    for a in sorted((x for x in piece.rows if (q - x) * way > 1e-9), key=lambda x: -x * way):
+        ya = piece.rows[a]
+        va = w[2].side(ya[0], ya[2 + w[0]])
+        if w[2].far:
+            return None
+        if va * vb <= 0:
+            x = _root(lambda x: f(x, ya)[0], a, va, b, vb)
+            return x, f(x, ya)[1]
+        b, vb = a, va
+    return None
 
 
 def _ahead_of(R, piece, row, way, w, q):
@@ -963,8 +1021,9 @@ def _on_round(R, piece, s, k, x):
 def _end_curves(R, piece, end):
     """[(face, run, points, [edge, its parameter] where it goes over to the next face or None)], from side 0 to side 1: where the round meets the faces at its end"""
     marks = [(end["s"][0], 0.0, end["rows"][0], end["rows"][0][2], None)]
-    for e in end["K"][1:-1]:
-        c = _Crossing(R, end["faces"][0], e, end["corner"])
+    at = end.get("at") or [end["corner"]] * len(end["K"])
+    for e, v0 in zip(end["K"][1:-1], at[1:-1]):
+        c = _Crossing(R, end["faces"][0], e, v0)
         s, k, t, h = sum(end["s"]) / 2, .5, c.t0, 1e-6 * max(1.0, R.r)
         x = end["rows"][0][0] * .5 + end["rows"][1][0] * .5
         for _ in range(60):
@@ -982,12 +1041,12 @@ def _end_curves(R, piece, end):
             raise NoRoll("the round misses the edge between the faces at its end")
         if not marks[-1][1] < k < 1:
             raise NoRoll("the round meets the faces at its end in another order")
-        marks.append((s, k, row, p, (e, t)))
+        marks.append((s, k, row, p, (e, t, v0)))
     marks.append((end["s"][1], 1.0, end["rows"][1], end["rows"][1][3], None))
-    return [(g, *_end_curve(R, piece, end, g, end["K"][i:i + 2], a, b), b[4]) for i, (g, a, b) in enumerate(zip(end["faces"], marks, marks[1:]))]
+    return [(g, *_end_curve(R, piece, end, g, end["K"][i:i + 2], at[i:i + 2], a, b), b[4]) for i, (g, a, b) in enumerate(zip(end["faces"], marks, marks[1:]))]
 
 
-def _end_curve(R, piece, end, g, K, m0, m1):
+def _end_curve(R, piece, end, g, K, at, m0, m1):
     G, n = R.w(g), 24
     lam = (1 - np.cos(np.linspace(0, math.pi, n + 1))) / 2 * (m1[1] - m0[1]) + m0[1]
     span, h = max(abs(m1[0] - m0[0]), 1e-3 * R.r), 1e-6 * max(1.0, R.r)
@@ -995,8 +1054,8 @@ def _end_curve(R, piece, end, g, K, m0, m1):
     def slope(s, k, x, uv, d):
         return (G.foot(_on_round(R, piece, s + h, k, x)[1], uv)[1] - d) / h
     uvs, steep = [], []
-    for e, m in zip(K, (m0, m1)):
-        uvs.append(G.foot(m[3], R.uv(g, e, _Crossing(R, g, e, end["corner"]).t0)))
+    for e, v, m in zip(K, at, (m0, m1)):
+        uvs.append(G.foot(m[3], R.uv(g, e, _Crossing(R, g, e, v).t0)))
         steep.append(abs(slope(m[0], m[1], m[2][0], *uvs[-1])))
     a = 0 if steep[0] >= steep[1] else 1          # from the side where the round meets the face more squarely: at the other the two may only touch, and a search that starts there goes astray
     first, last = (m0, m1) if a == 0 else (m1, m0)
@@ -1315,18 +1374,20 @@ def _roll(solid, edges, r, cut=.5, breaks=()):
                 continue
             parts = _end_curves(R, q, end)
             ends = [M.vertex(parts[0][2][0])] + [M.vertex(x[2][-1]) for x in parts]
+            at = end.get("at") or [end["corner"]] * len(end["K"])
+            M.whole |= set(end.get("used", ()))
             for k in (0, 1):
                 if end["t"][k] is not None:
-                    M.shorten(end["K"][-k], end["corner"], end["t"][k], ends[-k])
+                    M.shorten(end["K"][-k], at[-k], end["t"][k], ends[-k])
             line = []
             for (g, S, P, over), va, vb in zip(parts, ends, ends[1:]):
                 e = M.edge(S, P, va, vb)
                 line.append(e)
                 G, e0 = R.w(g), end["K"][end["faces"].index(g)]
-                uv, _ = G.foot(P[len(P) // 2], R.uv(g, e0, _Crossing(R, g, e0, end["corner"]).t0))
+                uv, _ = G.foot(P[len(P) // 2], R.uv(g, e0, _Crossing(R, g, e0, at[end["faces"].index(g)]).t0))
                 add.setdefault(g, []).append((e, end is q.hi, uv))
                 if over:
-                    M.shorten(over[0], end["corner"], over[1], vb)
+                    M.shorten(over[0], over[2], over[1], vb)
             if "deeper" in end:
                 k, e, t, past, g = end["deeper"]
                 up = M.part(e, end["corner"], t, ends[-k])
